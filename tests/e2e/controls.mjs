@@ -71,7 +71,22 @@ export async function controls({ page, click, fill, button, credentials }) {
   }
   await activate(46 * 86400);
   await page.getByText(/Read-only emergency mode/).waitFor();
+  assert.equal(await button("Add Districts").count(), 0);
+  await click("Blood donors");
+  assert.equal(await button("Add blood donor").count(), 0);
+  await click("NGO Finance & HR");
+  assert.equal(await button("Add account").count(), 0);
+  await click("Cash book");
+  assert.equal(await button("Add expense").count(), 0);
+  await click("Donations");
+  assert.equal(await button("Add donor").count(), 0);
+  await page.evaluate(() => { window.__CLINIC__.licenseConfigured = false; });
+  await click("Administration");
+  await page.getByText("Activation unavailable").waitFor();
+  assert.equal(await page.locator('input[accept=".lic"]').count(), 0);
+  await page.evaluate(() => { window.__CLINIC__.licenseConfigured = true; });
   await click("Patient Care");
+  assert.equal(await button("Register child").count(), 0);
   await page
     .locator("main button")
     .filter({ hasText: /Synthetic/ })
@@ -98,8 +113,18 @@ export async function controls({ page, click, fill, button, credentials }) {
   }
   await click("Administration");
   await activate(0);
+  await button("Add Districts").waitFor();
+  await click("Blood donors");
+  await button("Add blood donor").waitFor();
+  await click("Patient Care");
+  await button("Register child").waitFor();
   await click("NGO Finance & HR");
+  await button("Add account").waitFor();
+  await click("Cash book");
+  await button("Add expense").waitFor();
   await click("Donations");
+  await button("Add donor").waitFor();
+  console.log("PASS entry controls locked in emergency and restored after signed activation");
   await click("A4 receipt");
   await page
     .locator(".paper header")

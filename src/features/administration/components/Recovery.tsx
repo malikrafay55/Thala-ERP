@@ -27,6 +27,8 @@ export function Recovery({ admin, write }: { admin: boolean; write: boolean }) {
     [health, report] = useState<Diagnostics>(),
     [latest, last] = useState("");
   const emergency = useEmergency();
+  const review = window.__CLINIC__?.review;
+  const unconfigured = emergency && window.__CLINIC__?.licenseConfigured === false;
   async function run(task: () => Promise<void>) {
     wait(true);
     tell("");
@@ -62,12 +64,12 @@ export function Recovery({ admin, write }: { admin: boolean; write: boolean }) {
   useEffect(() => {
     void run(async () => {
       set((await request<License>("/license")).data);
-      if (admin)
+      if (admin && !review && !unconfigured)
         activation(
           (await request<Activation>("/license/activation")).data.request_code,
         );
     });
-  }, [admin]);
+  }, [admin, review, unconfigured]);
   useEffect(() => {
     if (!paper) return;
     const timer = setTimeout(() => sheet(""), 60000);
@@ -80,7 +82,14 @@ export function Recovery({ admin, write }: { admin: boolean; write: boolean }) {
   return (
     <fieldset disabled={busy} className="grid gap-4 min-w-0">
       {message && <p role="status">{message}</p>}
-      <div className="panel p-4">
+      {review || unconfigured ? (
+        <div className="panel p-4">
+          <h2>{review ? "Thalas Review" : "Activation unavailable"}</h2>
+          <p>{review
+            ? "No activation is needed. Use synthetic data and test backups only."
+            : "This copy cannot verify a license. Ask your provider for a configured build or use Thalas Review for testing."}</p>
+        </div>
+      ) : <div className="panel p-4">
         <h2>License · {info?.mode}</h2>
         <p>
           {info?.organization} · {info?.grace_remaining_days} days offline
@@ -119,7 +128,7 @@ export function Recovery({ admin, write }: { admin: boolean; write: boolean }) {
             </Button>
           </>
         )}
-      </div>
+      </div>}
       {!emergency && write && (
         <div className="panel p-4">
           <h2>Encrypted backups</h2>

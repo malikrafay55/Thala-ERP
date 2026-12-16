@@ -9,6 +9,25 @@ use thalas::{
 #[cfg(debug_assertions)]
 #[path = "core/config/mod.rs"]
 mod demo;
+const REVIEW: bool = cfg!(feature = "review");
+const REVIEW_ID: &str = "org.thalas.review";
+const STANDARD_ID: &str = "org.thalas.desktop";
+
+fn storage_namespace(
+    identifier: &str,
+    review: bool,
+    preview: bool,
+) -> std::io::Result<&'static str> {
+    match (identifier, review, preview) {
+        (REVIEW_ID, true, false) => Ok(REVIEW_ID),
+        (STANDARD_ID, false, true) => Ok("org.thalas.preview"),
+        (STANDARD_ID, false, false) => Ok(STANDARD_ID),
+        _ => Err(std::io::Error::other(
+            "Build edition and application identifier disagree",
+        )),
+    }
+}
+
 fn main() {
     let smoke = std::env::args().any(|s| s == "--smoke-test");
     let scratch = smoke.then(|| tempfile::tempdir().expect("smoke test directory"));
@@ -19,7 +38,19 @@ fn main() {
     let synthetic = demo::Demo::detect();
     tauri::Builder::default().plugin(tauri_plugin_updater::Builder::new().build())
         .setup(move |app| {
-            #[cfg(debug_assertions)]let isolated=synthetic.is_some();#[cfg(not(debug_assertions))]let isolated=false;let preview=cfg!(debug_assertions)&&option_env!("THALAS_LICENSE_PUBLIC").is_none();let service=if preview{"org.thalas.preview"}else{"org.thalas.desktop"};let dir = if let Some(path) = smoke_dir {path}else if preview{app.path().app_local_data_dir()?.join("synthetic-preview")}else{app.path().app_local_data_dir()?};
+            #[cfg(debug_assertions)]
+            let isolated = synthetic.is_some();
+            #[cfg(not(debug_assertions))]
+            let isolated = false;
+            let preview = !REVIEW && cfg!(debug_assertions) && option_env!("THALAS_LICENSE_PUBLIC").is_none();
+            let service = storage_namespace(&app.config().identifier, REVIEW, preview)?;
+            let dir = if let Some(path) = smoke_dir {
+                path
+            } else if preview {
+                app.path().app_local_data_dir()?.join("synthetic-preview")
+            } else {
+                app.path().app_local_data_dir()?
+            };
             #[cfg(debug_assertions)] let dir=synthetic.as_ref().map(|d|d.root.clone()).unwrap_or(dir);
 std::fs::create_dir_all(&dir)?;
             let lock = std::fs::OpenOptions::new()
@@ -57,7 +88,7 @@ let handle=app.handle().clone();
 let mut runtime=backup::Runtime::configured(config,settings,Some(Arc::new(move||handle.restart())));
 if !isolated{runtime.vault=service.into();}
 state.backup=Arc::new(runtime);
-if !preview&&!isolated {state.policy=Arc::new(licensing::Policy::installed(dir.clone(),&key).map_err(|_|std::io::Error::other("Machine identification failed"))?);}
+if !REVIEW && !preview && !isolated {state.policy=Arc::new(licensing::Policy::installed(dir.clone(),&key).map_err(|_|std::io::Error::other("Machine identification failed"))?);}
 app.manage(state.clone());if smoke{reject_forgery(app.handle())?;}
 if !smoke&&!isolated{
 let jobs=state.clone();
@@ -70,7 +101,7 @@ tauri::async_runtime::spawn(async move{let mut cycle=0;
 loop{
 let _=client.policy.checkpoint();
 if cycle%15==0{let _=client.policy.refresh().await;}
-if cycle%360==0&&!preview{let _=update(&desktop,&client).await;}
+if cycle%360==0&&!preview&&!REVIEW{let _=update(&desktop,&client).await;}
 cycle=(cycle+1)%1440;
 tokio::time::sleep(std::time::Duration::from_secs(60)).await;}});
 }
@@ -78,8 +109,8 @@ let listener =
                 tauri::async_runtime::block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))?;
             let host = listener.local_addr()?.to_string();
             let init = format!(
-                "window.__CLINIC__={{url:'http://{host}/api/v1',setup:'{}'}}",
-                state.setup
+                "window.__CLINIC__={{url:'http://{host}/api/v1',setup:'{}',review:{REVIEW},licenseConfigured:{}}}",
+                state.setup, option_env!("THALAS_LICENSE_PUBLIC").is_some_and(|key| hex::decode(key).is_ok_and(|bytes| bytes.len()==32))
             );
             // The CLI enables the protocol on Tauri directly. Both navigation
             // and the API must use the same mode as the actual webview.
@@ -104,15 +135,15 @@ let api = thalas::router(state, host, origin);
                 "main",
                 tauri::WebviewUrl::App("index.html".into()),
             )
-            .title("Thalas • NGO Operations")
+            .title(if REVIEW {"Thalas Review • Synthetic data only"} else {"Thalas • NGO Operations"})
             .inner_size(1180., 760.)
             .initialization_script(init)
             .on_navigation(move |url| url.origin().ascii_serialization() == origin);
             if smoke {
                 window=window.visible(false).data_directory(dir.join("webview"))
-                .initialization_script("setInterval(()=>{if(document.querySelector('form button:enabled')?.innerText.includes('Create account'))document.title='setup-ready'},250)")
+                .initialization_script(if REVIEW { include_str!("../tests/review-smoke.js") } else { "setInterval(()=>{if(document.querySelector('form button:enabled')?.innerText.includes('Create account'))document.title='setup-ready'},250)" })
                 .on_document_title_changed(move |w,title|{if title=="setup-ready"{signal.store(true,std::sync::atomic::Ordering::SeqCst);println!("PASS WebView2 setup connected");let _=w.close();}});
-                std::thread::spawn(||{std::thread::sleep(std::time::Duration::from_secs(25));std::process::exit(2);});
+                std::thread::spawn(||{std::thread::sleep(std::time::Duration::from_secs(45));std::process::exit(2);});
             }
 #[cfg(debug_assertions)]if let Some(d)=synthetic{
 let ready=if d.restore{"Sign in"}else{"Create account"};
@@ -142,6 +173,7 @@ tauri::async_runtime::block_on(async{let _freeze=state.backup.gate.write().await
         std::process::exit(3);
     }
 }
+
 async fn update(handle: &tauri::AppHandle, state: &App) -> backup::archive::Fallible<()> {
     use tauri_plugin_updater::UpdaterExt;
     let (Some(url), Some(key)) = (
@@ -196,4 +228,27 @@ fn reject_forgery(handle: &tauri::AppHandle) -> Result<(), Box<dyn std::error::E
     }
     println!("PASS forged update rejected");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn review_cannot_open_standard_or_preview_storage() {
+        assert_eq!(
+            storage_namespace(REVIEW_ID, true, false).unwrap(),
+            REVIEW_ID
+        );
+        assert!(storage_namespace(STANDARD_ID, true, false).is_err());
+        assert!(storage_namespace(REVIEW_ID, false, false).is_err());
+        assert!(storage_namespace(REVIEW_ID, true, true).is_err());
+        assert_ne!(
+            storage_namespace(STANDARD_ID, false, true).unwrap(),
+            REVIEW_ID
+        );
+        assert_eq!(
+            storage_namespace(STANDARD_ID, false, false).unwrap(),
+            STANDARD_ID
+        );
+    }
 }

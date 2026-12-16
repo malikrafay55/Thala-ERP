@@ -1,9 +1,10 @@
 [package]
 name="thalas"
 default-run="thalas"
-version="0.1.1"
+version="0.1.2"
 edition="2021"
 [features]
+review= []
 custom-protocol= ["tauri/custom-protocol"]
 [build-dependencies]
 tauri-build= { version = "2", features = [] }

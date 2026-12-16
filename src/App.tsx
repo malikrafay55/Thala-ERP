@@ -116,11 +116,21 @@ const [stock, inventory] = useState(false);
         signOut={() => void logout().finally(clear)}
         password={() => edit(true)}
       >
-        {setupNotice&&session.mode==="active"&&session.user.role==="super_admin"&&<p className="panel p-3">Print and secure your recovery key under Administration → Backups & license. <Button variant="ghost" onClick={()=>showNotice(false)}>Dismiss</Button></p>}
-{session.mode !== "active" && (
-          <p className="panel p-3" role="status">
+        {window.__CLINIC__?.review && (
+          <p className="panel p-3 mb-3" role="status">
+            <strong>Thalas Review</strong> · Synthetic data only. Records stay in this separate test workspace.
+            {current === 1 && setupNotice && " Start by adding a district, tehsil and village under Locations."}
+          </p>
+        )}
+        {setupNotice && !window.__CLINIC__?.review && session.mode === "active" && session.user.role === "super_admin" && <p className="panel p-3">Print and secure your recovery key under Administration → Backups & license. <Button variant="ghost" onClick={()=>showNotice(false)}>Dismiss</Button></p>}
+        {session.mode !== "active" && (
+          <p className="panel p-3 mb-3" role="status">
             {session.mode === "emergency"
-              ? "Read-only emergency mode · Contact your administrator for license recovery."
+              ? window.__CLINIC__?.licenseConfigured === false
+                ? "Read-only emergency mode · This build has no activation key. Open Thalas Review to enter synthetic test data. For live use, contact your provider."
+                : session.user.role === "super_admin"
+                  ? "Read-only emergency mode · Data entry is locked. Open Administration → Backups & license to restore access."
+                  : "Read-only emergency mode · Contact your administrator for license recovery."
               : "License renewal due"}
           </p>
         )}

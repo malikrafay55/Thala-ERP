@@ -2,7 +2,18 @@
 
 Offline Windows desktop software for an NGO coordinating thalassemia support. The four workspaces cover Patient Care, Blood Bank & Alerts, NGO Finance & HR, and Administration. Clinical records describe care provided externally.
 
-**Review build 0.1.1. Use synthetic data only.** The release is unsigned and unprovisioned. Restricted access is expected without a valid license. Acceptance testing on Windows 10 and 11 is pending. The SQLCipher database and encrypted archives have separate storage from live media, which remains unencrypted.
+**Version 0.1.2. Use synthetic data only.** For editable testing install **Thalas Review**. The separate standard Thalas application requires a valid license for data entry. The installers are unsigned. Acceptance testing on Windows 10 and 11 is pending. The SQLCipher database and encrypted archives have separate storage from live media, which remains unencrypted.
+
+## Editable testing
+
+Build the Review installer from the project root after preparing the Windows dependencies below.
+
+```powershell
+npm run tauri -- build --config src-tauri/tauri.review.conf.json --features review --ci --bundles nsis
+./docs/M8/verify-review.ps1
+```
+
+The Review installation has a separate shortcut, database, media directory and credential namespace. Create a fresh test administrator. Existing Thalas credentials and records stay in the standard installation. Use synthetic records and test backup files only. See the [tester checklist](docs/M8/REVIEW.md).
 
 ## Start a review
 
@@ -31,7 +42,7 @@ node tests/e2e/foundation.mjs
 
 Type checking includes a Rust-to-TypeScript binding comparison. Run `node scripts/check-bindings.mjs --write` after intentional wire type changes. The browser workflow launches a synthetic local backend. For a desktop development session run `npm run tauri -- dev`.
 
-## Windows packages
+## Standard Windows packages
 
 ```powershell
 npm run tauri -- build --ci --bundles nsis,msi

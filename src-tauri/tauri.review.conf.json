@@ -1,0 +1,5 @@
+{
+  "productName": "Thalas Review",
+  "identifier": "org.thalas.review",
+  "bundle": { "targets": ["nsis"] }
+}

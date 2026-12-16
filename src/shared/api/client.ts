@@ -1,7 +1,7 @@
 import type { Envelope } from "./generated";
 declare global {
   interface Window {
-    __CLINIC__?: { url: string; setup: string };
+    __CLINIC__?: { url: string; setup: string; review?: boolean; licenseConfigured?: boolean };
   }
 }
 const messages: Record<string, string> = {

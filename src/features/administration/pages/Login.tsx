@@ -77,7 +77,8 @@ export function Login({ onLogin }: { onLogin: (s: Session,created:boolean) => vo
           <p className="kicker">
             {setup ? "FIRST-TIME SETUP" : "STAFF ACCESS"}
           </p>
-          <h2>{setup ? "Set up Thalas" : "Welcome back"}</h2>
+          <h2>{window.__CLINIC__?.review ? "Thalas Review" : setup ? "Set up Thalas" : "Welcome back"}</h2>
+          {window.__CLINIC__?.review && <p>Synthetic data only. This test workspace has separate accounts and records.</p>}
           <p>
             {setup
               ? "Create the first Super Admin account on this computer."
