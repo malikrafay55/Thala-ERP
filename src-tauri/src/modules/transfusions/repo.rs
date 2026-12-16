@@ -1,0 +1,28 @@
+use super::models::*;
+use crate::core::{error::*, *};
+pub async fn transfusions(
+    tx: &mut Tx<'_>,
+    key: Option<&str>,
+    patient: Option<&str>,
+) -> Result<Vec<Transfusion>> {
+    Ok(sqlx::query_as("SELECT * FROM transfusions WHERE deleted_at IS NULL AND (?1 IS NULL OR id=?1) AND (?2 IS NULL OR patient_id=?2) ORDER BY coalesce(performed_on,due_on) DESC,created_at DESC,id").bind(key).bind(patient).fetch_all(&mut **tx).await?)
+}
+pub async fn save_transfusion(
+    tx: &mut Tx<'_>,
+    key: &str,
+    actor: &str,
+    v: &TransfusionInput,
+    arrangement_status: &str,
+    assigned_donor_id: Option<&str>,
+) -> Result<()> {
+    sqlx::query("INSERT INTO transfusions(id,created_by,created_at,updated_at,patient_id,due_on,performed_on,facility,pre_hb,transfused_group,quantity,unit,actual_donor_id,reaction,reaction_notes,mismatch_reason,next_due_on,arrangement_status,assigned_donor_id) VALUES(?1,?2,?3,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18) ON CONFLICT(id) DO UPDATE SET updated_at=excluded.updated_at,patient_id=excluded.patient_id,due_on=excluded.due_on,performed_on=excluded.performed_on,facility=excluded.facility,pre_hb=excluded.pre_hb,transfused_group=excluded.transfused_group,quantity=excluded.quantity,unit=excluded.unit,actual_donor_id=excluded.actual_donor_id,reaction=excluded.reaction,reaction_notes=excluded.reaction_notes,mismatch_reason=excluded.mismatch_reason,next_due_on=excluded.next_due_on,arrangement_status=excluded.arrangement_status,assigned_donor_id=excluded.assigned_donor_id").bind(key).bind(actor).bind(now()).bind(&v.patient_id).bind(&v.due_on).bind(&v.performed_on).bind(&v.facility).bind(v.pre_hb).bind(&v.transfused_group).bind(v.quantity).bind(&v.unit).bind(&v.actual_donor_id).bind(&v.reaction).bind(&v.reaction_notes).bind(&v.mismatch_reason).bind(&v.next_due_on).bind(arrangement_status).bind(assigned_donor_id).execute(&mut **tx).await?;
+    Ok(())
+}
+pub async fn donor(tx: &mut Tx<'_>, key: &str) -> Result<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM blood_donors WHERE id=? AND deleted_at IS NULL)",
+    )
+    .bind(key)
+    .fetch_one(&mut **tx)
+    .await?)
+}

@@ -1,0 +1,199 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+use std::sync::Arc;
+use tauri::Manager;
+use thalas::core::{backup, licensing};
+use thalas::{
+    core::{db, storage::LocalFsStorage},
+    App,
+};
+#[cfg(debug_assertions)]
+#[path = "core/config/mod.rs"]
+mod demo;
+fn main() {
+    let smoke = std::env::args().any(|s| s == "--smoke-test");
+    let scratch = smoke.then(|| tempfile::tempdir().expect("smoke test directory"));
+    let smoke_dir = scratch.as_ref().map(|d| d.path().to_owned());
+    let ready = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let signal = ready.clone();
+    #[cfg(debug_assertions)]
+    let synthetic = demo::Demo::detect();
+    tauri::Builder::default().plugin(tauri_plugin_updater::Builder::new().build())
+        .setup(move |app| {
+            #[cfg(debug_assertions)]let isolated=synthetic.is_some();#[cfg(not(debug_assertions))]let isolated=false;let preview=cfg!(debug_assertions)&&option_env!("THALAS_LICENSE_PUBLIC").is_none();let service=if preview{"org.thalas.preview"}else{"org.thalas.desktop"};let dir = if let Some(path) = smoke_dir {path}else if preview{app.path().app_local_data_dir()?.join("synthetic-preview")}else{app.path().app_local_data_dir()?};
+            #[cfg(debug_assertions)] let dir=synthetic.as_ref().map(|d|d.root.clone()).unwrap_or(dir);
+std::fs::create_dir_all(&dir)?;
+            let lock = std::fs::OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .read(true)
+                .write(true)
+                .open(dir.join("instance.lock"))?;
+            fs2::FileExt::try_lock_exclusive(&lock)?;
+            app.manage(lock);
+            let path = dir.join("clinic.db");
+            let entry = keyring::Entry::new(service, "clinic-key")?;
+            let key = if smoke||isolated {format!("{}{}",uuid::Uuid::new_v4().simple(),uuid::Uuid::new_v4().simple())}else{match entry.get_password() {
+                Ok(k) => k,
+                Err(keyring::Error::NoEntry) if !path.exists() => {
+                    let k = rand::random::<[u8; 32]>()
+                        .iter()
+                        .map(|b| format!("{b:02x}"))
+                        .collect::<String>();
+                    entry.set_password(&k)?;
+                    k
+                }
+                Err(e) => return Err(e.into()),
+            }};
+            #[cfg(debug_assertions)]let key=synthetic.as_ref().map(|d|d.key.clone()).unwrap_or(key);
+let recovery=if smoke||isolated{rand::random()}else{
+let e=keyring::Entry::new(service,"recovery")?;
+match e.get_password(){Ok(v)=>hex::decode(v)?.try_into().map_err(|_|std::io::Error::other("Invalid recovery key"))?,Err(keyring::Error::NoEntry)=>{let v=rand::random::<[u8;32]>();e.set_password(&hex::encode(v))?;v},Err(e)=>return Err(e.into())}};
+let config=backup::Config{root:dir.clone(),db_key:key.clone(),recovery};
+tauri::async_runtime::block_on(backup::recover(&config)).map_err(|_|std::io::Error::other("Restore failed. Restart to reopen prior data."))?;
+let settings=if smoke||isolated{Default::default()}else{keyring::Entry::new(service,"backup-settings")?.get_password().ok().and_then(|x|serde_json::from_str(&x).ok()).unwrap_or_default()};
+let db=tauri::async_runtime::block_on(db::open(&path,&key)).map_err(|e|std::io::Error::other(e.to_string()))?;
+let mut state=App::new(db,LocalFsStorage(dir.join("media")));
+let handle=app.handle().clone();
+let mut runtime=backup::Runtime::configured(config,settings,Some(Arc::new(move||handle.restart())));
+if !isolated{runtime.vault=service.into();}
+state.backup=Arc::new(runtime);
+if !preview&&!isolated {state.policy=Arc::new(licensing::Policy::installed(dir.clone(),&key).map_err(|_|std::io::Error::other("Machine identification failed"))?);}
+app.manage(state.clone());if smoke{reject_forgery(app.handle())?;}
+if !smoke&&!isolated{
+let jobs=state.clone();
+tauri::async_runtime::spawn(async move{
+let _=backup::resume(&jobs).await;let _=backup::daily(&jobs,false).await;
+loop{let _=backup::transfer(&jobs).await;tokio::time::sleep(std::time::Duration::from_secs(30)).await;}
+});
+let client=state.clone();let desktop=app.handle().clone();
+tauri::async_runtime::spawn(async move{let mut cycle=0;
+loop{
+let _=client.policy.checkpoint();
+if cycle%15==0{let _=client.policy.refresh().await;}
+if cycle%360==0&&!preview{let _=update(&desktop,&client).await;}
+cycle=(cycle+1)%1440;
+tokio::time::sleep(std::time::Duration::from_secs(60)).await;}});
+}
+let listener =
+                tauri::async_runtime::block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))?;
+            let host = listener.local_addr()?.to_string();
+            let init = format!(
+                "window.__CLINIC__={{url:'http://{host}/api/v1',setup:'{}'}}",
+                state.setup
+            );
+            // The CLI enables the protocol on Tauri directly. Both navigation
+            // and the API must use the same mode as the actual webview.
+            let origin = if tauri::is_dev() {
+                "http://localhost:5173"
+            } else {
+                "http://tauri.localhost"
+            };
+            #[cfg(debug_assertions)]if isolated{println!("QA {host} {}",state.setup);}
+let api = thalas::router(state, host, origin);
+            let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+            app.manage(std::sync::Mutex::new(Some(tx)));
+            tauri::async_runtime::spawn(async move {
+                let _ = axum::serve(listener, api)
+                    .with_graceful_shutdown(async {
+                        let _ = rx.await;
+                    })
+                    .await;
+            });
+            let mut window=tauri::WebviewWindowBuilder::new(
+                app,
+                "main",
+                tauri::WebviewUrl::App("index.html".into()),
+            )
+            .title("Thalas • NGO Operations")
+            .inner_size(1180., 760.)
+            .initialization_script(init)
+            .on_navigation(move |url| url.origin().ascii_serialization() == origin);
+            if smoke {
+                window=window.visible(false).data_directory(dir.join("webview"))
+                .initialization_script("setInterval(()=>{if(document.querySelector('form button:enabled')?.innerText.includes('Create account'))document.title='setup-ready'},250)")
+                .on_document_title_changed(move |w,title|{if title=="setup-ready"{signal.store(true,std::sync::atomic::Ordering::SeqCst);println!("PASS WebView2 setup connected");let _=w.close();}});
+                std::thread::spawn(||{std::thread::sleep(std::time::Duration::from_secs(25));std::process::exit(2);});
+            }
+#[cfg(debug_assertions)]if let Some(d)=synthetic{
+let ready=if d.restore{"Sign in"}else{"Create account"};
+window=window.visible(false).title("Thalas · Synthetic demo").data_directory(dir.join("webview")).initialization_script(format!("const testTimer=setInterval(()=>{{if(document.body?.innerText.includes('{ready}')){{clearInterval(testTimer);document.title='demo-ready'}}}},50)")).on_document_title_changed(|_,title|{if title=="demo-ready"{println!("READY")}});
+let handle=app.handle().clone();
+std::thread::spawn(move||{use std::io::BufRead;for line in std::io::stdin().lock().lines().map_while(Result::ok){match line.as_str(){"PEAK"=>println!("PEAK {}",d.peak()),"SHOW" if !d.benchmark=>{if let Some(w)=handle.get_webview_window("main"){let _=w.eval("location.reload()");let _=w.show();}},"EXIT"=>break,_=>{}}}handle.exit(0);});}
+window.build()?;
+            Ok(())
+        })
+        .build(tauri::generate_context!())
+        .expect("desktop initialization")
+        .run(|app, event| {
+            if let tauri::RunEvent::ExitRequested { .. } = event {
+                if let Some(tx) = app
+                    .state::<std::sync::Mutex<Option<tokio::sync::oneshot::Sender<()>>>>()
+                    .lock()
+                    .unwrap()
+                    .take()
+                {
+                    let _ = tx.send(());
+let state=app.state::<App>();
+tauri::async_runtime::block_on(async{let _freeze=state.backup.gate.write().await;let _=state.policy.checkpoint();let _=backup::daily(&state,true).await;state.db.close().await;});
+                }
+            }
+        });
+    if smoke && !ready.load(std::sync::atomic::Ordering::SeqCst) {
+        std::process::exit(3);
+    }
+}
+async fn update(handle: &tauri::AppHandle, state: &App) -> backup::archive::Fallible<()> {
+    use tauri_plugin_updater::UpdaterExt;
+    let (Some(url), Some(key)) = (
+        option_env!("THALAS_UPDATE_URL"),
+        option_env!("THALAS_UPDATE_PUBLIC"),
+    ) else {
+        return Ok(());
+    };
+    if !url.starts_with("https://") || key.is_empty() {
+        return Err("invalid updater configuration".into());
+    }
+    if let Some(update) = handle
+        .updater_builder()
+        .endpoints(vec![url.parse()?])?
+        .pubkey(key)
+        .build()?
+        .check()
+        .await?
+    {
+        let bytes = update.download(|_, _| {}, || {}).await?;
+        let _freeze = state.backup.gate.write().await;
+        backup::daily(state, true)
+            .await
+            .map_err(|_| "safety snapshot failed")?;
+        update.install(bytes)?;
+    }
+    Ok(())
+}
+
+fn reject_forgery(handle: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    use tauri_plugin_updater::UpdaterExt;
+    let key = STANDARD.encode(format!(
+        "untrusted comment: demo\n{}",
+        STANDARD.encode([b"Ed".as_slice(), &[1; 40]].concat())
+    ));
+    let sig = STANDARD.encode(format!(
+        "untrusted comment: demo\n{}\ntrusted comment: demo\n{}",
+        STANDARD.encode([b"Ed".as_slice(), &[1; 72]].concat()),
+        STANDARD.encode([1; 64])
+    ));
+    let u = handle
+        .updater_builder()
+        .target("demo")
+        .endpoints(vec!["https://example.invalid/update".parse()?])?
+        .pubkey(key)
+        .build()?;
+    let m = serde_json::json!({"version":"99.0.0","platforms":{"demo":{"url":"https://example.invalid/package","signature":sig}}});
+    let update = u.restore_update(m)?.ok_or("missing test update")?;
+    if update.verify(b"forged package").is_ok() {
+        return Err("forged update accepted".into());
+    }
+    println!("PASS forged update rejected");
+    Ok(())
+}

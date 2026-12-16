@@ -1,0 +1,483 @@
+use super::{models::*, repo};
+use crate::{
+    core::{audit::log, error::*, rbac::Matrix, *},
+    App,
+};
+use axum::http::HeaderMap;
+pub fn name(s: &str) -> Result<String> {
+    let n = s.trim().to_ascii_lowercase();
+    if !(3..=64).contains(&n.len())
+        || !n
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+    {
+        return Err(INVALID);
+    }
+    Ok(n)
+}
+pub async fn grants(tx: &mut Tx<'_>, actor: &str, user: &str, m: &Matrix) -> Result<()> {
+    if m.len() != 16
+        || !rbac::MODULES.iter().all(|k| {
+            matches!(
+                m.get(*k).map(String::as_str),
+                Some("none" | "view" | "edit" | "full_void")
+            )
+        })
+    {
+        return Err(INVALID);
+    }
+    for (module, level) in m {
+        let new = id();
+        let row:String=sqlx::query_scalar("INSERT INTO user_permissions(id,created_at,updated_at,created_by,user_id,module,level) VALUES(?1,?2,?2,?3,?4,?5,?6) ON CONFLICT(user_id,module) DO UPDATE SET level=excluded.level,updated_at=excluded.updated_at RETURNING id").bind(&new).bind(now()).bind(actor).bind(user).bind(module).bind(level).fetch_one(&mut **tx).await?;
+        log(
+            tx,
+            actor,
+            "administration",
+            &row,
+            if row == new { "CREATE" } else { "UPDATE" },
+            Some(&format!("{module} {level}")),
+        )
+        .await?;
+    }
+    Ok(())
+}
+pub async fn create(s: &App, h: &HeaderMap, input: NewUser, setup: bool) -> Result<User> {
+    let uid = http::key(h)?;
+    let mut tx = s.db.begin_with("BEGIN IMMEDIATE").await?;
+    let actor = if setup {
+        let n: i64 = sqlx::query_scalar("SELECT count(*) FROM users")
+            .fetch_one(&mut *tx)
+            .await?;
+        if n != 0
+            || input.role != "super_admin"
+            || h.get("x-setup").and_then(|x| x.to_str().ok()) != Some(s.setup.as_str())
+        {
+            return Err(DENIED);
+        }
+        uid.clone()
+    } else {
+        let a = auth::actor(&mut tx, h, s).await?;
+        a.require_admin()?;
+        a.id
+    };
+    let username = name(&input.username)?;
+    if !matches!(input.role.as_str(), "super_admin" | "manager") {
+        return Err(INVALID);
+    }
+    let hash = auth::hash(input.password).await?;
+    sqlx::query("INSERT INTO users(id,created_at,updated_at,created_by,username,password_hash,role,active) VALUES(?1,?2,?2,?3,?4,?5,?6,1)").bind(&uid).bind(now()).bind(&actor).bind(username).bind(hash).bind(&input.role).execute(&mut *tx).await?;
+    log(&mut tx, &actor, "administration", &uid, "CREATE", None).await?;
+    grants(
+        &mut tx,
+        &actor,
+        &uid,
+        &rbac::defaults(input.role == "super_admin"),
+    )
+    .await?;
+    if setup {
+        for (table, items) in [
+            (
+                "lab_test_types",
+                vec![
+                    "CBC",
+                    "Serum Ferritin",
+                    "Hb Electrophoresis",
+                    "Viral Screening",
+                    "LFT/RFT",
+                    "Other",
+                ],
+            ),
+            ("accounts", vec!["Cash in Hand"]),
+            (
+                "expense_categories",
+                vec![
+                    "Medicines",
+                    "External Lab/Transfusion Bills",
+                    "Patient Support",
+                    "Salaries",
+                    "Rent",
+                    "Utilities",
+                    "Fuel/Generator",
+                    "Office Supplies",
+                ],
+            ),
+        ] {
+            for (i, item) in items.iter().enumerate() {
+                let (cols, vals) = match table {
+                    "accounts" => (",kind", ",'cash_in_hand'"),
+                    "expense_categories" if i < 3 => {
+                        (",classification,zakat_allowed", ",'patient',1")
+                    }
+                    "expense_categories" => {
+                        (",classification,zakat_allowed", ",'administrative',0")
+                    }
+                    _ => ("", ""),
+                };
+                let row = id();
+                sqlx::query(&format!("INSERT INTO {table}(id,created_at,updated_at,created_by,name{cols}) VALUES(?1,?2,?2,?3,?4{vals})")).bind(&row).bind(now()).bind(&actor).bind(item).execute(&mut *tx).await?;
+                log(
+                    &mut tx,
+                    &actor,
+                    table,
+                    &row,
+                    "CREATE",
+                    Some("initial defaults"),
+                )
+                .await?;
+            }
+        }
+    }
+    let user = repo::user(&mut tx, &uid).await?;
+    tx.commit().await?;
+    if setup && s.backup.config.is_some() {
+        let state = s.clone();
+        tokio::spawn(async move {
+            let _ = backup::daily(&state, false).await;
+        });
+    }
+    Ok(user)
+}
+pub async fn login(s: &App, input: Login) -> Result<Session> {
+    let n = name(&input.username)?;
+    {
+        let mut attempts = s.attempts.lock().map_err(|_| INTERNAL)?;
+        attempts.retain(|t| t.elapsed().as_secs() < 60);
+        if attempts.len() >= 12 {
+            return Err(Error(429, "RATE_LIMITED"));
+        }
+        attempts.push(std::time::Instant::now());
+    }
+    let (uid, hash): (String, String) = sqlx::query_as(
+        "SELECT id,password_hash FROM users WHERE username=? AND active=1 AND deleted_at IS NULL",
+    )
+    .bind(n)
+    .fetch_optional(&s.db)
+    .await?
+    .ok_or(AUTH)?;
+    auth::verify(input.password, hash.clone()).await?;
+    let mut tx = s.db.begin_with("BEGIN IMMEDIATE").await?;
+    let user = repo::user(&mut tx, &uid).await?;
+    let sid = id();
+    let exp = chrono::Utc::now() + chrono::Duration::minutes(30);
+    let expires_at = exp.to_rfc3339_opts(chrono::SecondsFormat::Micros, true);
+    let r=sqlx::query("INSERT INTO sessions(id,created_at,updated_at,created_by,user_id,expires_at) SELECT ?1,?2,?2,id,id,?3 FROM users WHERE id=?4 AND password_hash=?5 AND active=1").bind(&sid).bind(now()).bind(&expires_at).bind(&uid).bind(hash).execute(&mut *tx).await?;
+    if r.rows_affected() != 1 {
+        return Err(AUTH);
+    }
+    log(&mut tx, &uid, "auth", &sid, "CREATE", None).await?;
+    let permissions = rbac::read(&mut tx, &uid, user.role == "super_admin").await?;
+    let token = auth::token(&uid, &sid, exp.timestamp(), &s.key)?;
+    tx.commit().await?;
+    Ok(Session {
+        token,
+        user,
+        permissions: s.policy.effective(permissions),
+        expires_at,
+        mode: s.policy.summary().mode,
+    })
+}
+pub enum Change {
+    Edit(EditUser),
+    Permissions(Matrix),
+    Password(Password),
+}
+pub async fn change(
+    s: &App,
+    h: &HeaderMap,
+    target: Option<String>,
+    change: Change,
+) -> Result<Account> {
+    let mut tx = s.db.begin_with("BEGIN IMMEDIATE").await?;
+    let a = auth::actor(&mut tx, h, s).await?;
+    if target.is_some() {
+        a.require_admin()?
+    }
+    let uid = target.clone().unwrap_or_else(|| a.id.clone());
+    let u = repo::user(&mut tx, &uid).await?;
+    if target.is_some() {
+        http::revision(h, &u.updated_at)?
+    }
+    let mut action = "UPDATE";
+    match change {
+        Change::Edit(e) => {
+            let active = e.active.unwrap_or(u.active);
+            let role = e.role.unwrap_or(u.role.clone());
+            if !matches!(role.as_str(), "manager" | "super_admin") {
+                return Err(INVALID);
+            }
+            if uid == a.id && (!active || role != "super_admin") {
+                return Err(DENIED);
+            }
+            if role != u.role {
+                grants(&mut tx, &a.id, &uid, &rbac::defaults(role == "super_admin")).await?
+            }
+            if active != u.active || role != u.role {
+                action = "STATUS_CHANGE"
+            }
+            sqlx::query("UPDATE users SET username=?,active=?,role=? WHERE id=?")
+                .bind(name(&e.username.unwrap_or(u.username))?)
+                .bind(active)
+                .bind(role)
+                .bind(&uid)
+                .execute(&mut *tx)
+                .await?;
+        }
+        Change::Permissions(m) => {
+            if u.role == "super_admin" {
+                return Err(DENIED);
+            }
+            grants(&mut tx, &a.id, &uid, &m).await?
+        }
+        Change::Password(p) => {
+            if target.is_none() {
+                let hash: String = sqlx::query_scalar("SELECT password_hash FROM users WHERE id=?")
+                    .bind(&uid)
+                    .fetch_one(&mut *tx)
+                    .await?;
+                auth::verify(p.current_password.ok_or(AUTH)?, hash).await?
+            }
+            sqlx::query("UPDATE users SET password_hash=? WHERE id=?")
+                .bind(auth::hash(p.new_password).await?)
+                .bind(&uid)
+                .execute(&mut *tx)
+                .await?;
+        }
+    }
+    sqlx::query("UPDATE users SET updated_at=? WHERE id=?")
+        .bind(now())
+        .bind(&uid)
+        .execute(&mut *tx)
+        .await?;
+    log(&mut tx, &a.id, "administration", &uid, action, None).await?;
+    revoke(&mut tx, &a.id, &uid, None).await?;
+    let user = repo::user(&mut tx, &uid).await?;
+    let permissions = rbac::read(&mut tx, &uid, user.role == "super_admin").await?;
+    tx.commit().await?;
+    Ok(Account { user, permissions })
+}
+pub async fn revoke(tx: &mut Tx<'_>, actor: &str, uid: &str, sid: Option<&str>) -> Result<()> {
+    let rows:Vec<String>=sqlx::query_scalar("UPDATE sessions SET revoked_at=?1,updated_at=?1 WHERE user_id=?2 AND id=coalesce(?3,id) AND revoked_at IS NULL RETURNING id").bind(now()).bind(uid).bind(sid).fetch_all(&mut **tx).await?;
+    for row in rows {
+        log(tx, actor, "auth", &row, "STATUS_CHANGE", Some("revoked")).await?
+    }
+    Ok(())
+}
+use crate::core::{
+    backup::{self, BackupStatus, Job},
+    licensing::License,
+};
+async fn operator(s: &App, h: &HeaderMap, admin: bool) -> Result<auth::Actor> {
+    let mut tx = s.db.begin().await?;
+    let a = auth::actor(&mut tx, h, s).await?;
+    if admin {
+        a.require_admin()?
+    }
+    Ok(a)
+}
+async fn note(s: &App, a: &auth::Actor, k: &str, action: &str, reason: &str) -> Result<()> {
+    let mut tx = s.db.begin_with("BEGIN IMMEDIATE").await?;
+    log(&mut tx, &a.id, "administration", k, action, Some(reason)).await?;
+    tx.commit().await?;
+    Ok(())
+}
+pub async fn backup_status(s: &App, h: &HeaderMap) -> Result<BackupStatus> {
+    operator(s, h, false).await?;
+    backup::status(s).await
+}
+pub async fn backups(s: &App, h: &HeaderMap) -> Result<Vec<Job>> {
+    operator(s, h, true).await?;
+    backup::list(s, None).await
+}
+pub async fn job(s: &App, h: &HeaderMap, key: &str) -> Result<Job> {
+    let a = operator(s, h, false).await?;
+    rbac::check(&a.grants, "administration", false)?;
+    let j = backup::list(s, Some(key)).await?.pop().ok_or(MISSING)?;
+    if !a.admin && j.created_by != a.id {
+        return Err(DENIED);
+    }
+    Ok(j)
+}
+pub async fn pick(s: &App, h: &HeaderMap, v: Pick) -> Result<NativeSelection> {
+    let a = operator(s, h, v.kind != "usb").await?;
+    rbac::check(&a.grants, "administration", true)?;
+    let path = match v.kind.as_str() {
+        "restore" => {
+            rfd::AsyncFileDialog::new()
+                .add_filter("Thalas archive", &["thalas"])
+                .pick_file()
+                .await
+        }
+        "usb" | "local" | "sync_folder" => rfd::AsyncFileDialog::new().pick_folder().await,
+        _ => return Err(INVALID),
+    }
+    .ok_or(Error(400, "CANCELLED"))?;
+    Ok(NativeSelection {
+        selection_token: s.backup.pick(&a.id, &v.kind, path.path().to_owned()),
+    })
+}
+pub async fn configure(s: &App, h: &HeaderMap, v: Destination) -> Result<BackupStatus> {
+    let a = operator(s, h, true).await?;
+    let mut set = s.backup.settings.lock().unwrap().clone();
+    match v.target.as_str() {
+        "cloud" => {
+            let remote = storage::r2::Remote {
+                account: v.account.ok_or(INVALID)?,
+                bucket: v.bucket.ok_or(INVALID)?,
+                access: v.access.ok_or(INVALID)?,
+                secret: v.secret.ok_or(INVALID)?,
+            };
+            if !remote.valid() {
+                return Err(INVALID);
+            }
+            set.remote = Some(remote)
+        }
+        "local" | "sync_folder" => {
+            let p = s
+                .backup
+                .consume(&a.id, &v.target, &v.selection_token.ok_or(INVALID)?)?
+                .join("ThalasBackups");
+            if v.target == "local" {
+                if backup::status(s).await?.pending > 0 {
+                    return Err(CONFLICT);
+                }
+                set.local = Some(p)
+            } else {
+                set.sync = Some(p)
+            }
+        }
+        "disconnect_cloud" => set.remote = None,
+        "disconnect_sync" => set.sync = None,
+        _ => return Err(INVALID),
+    }
+    s.backup.save(set)?;
+    note(s, &a, &a.id, "UPDATE", &v.target).await?;
+    backup::status(s).await
+}
+pub async fn start_backup(s: &App, h: &HeaderMap, v: BackupRequest) -> Result<Job> {
+    let a = operator(s, h, false).await?;
+    rbac::check(&a.grants, "administration", true)?;
+    let usb = if v.target == "usb" {
+        Some(
+            s.backup
+                .consume(&a.id, "usb", &v.selection_token.ok_or(INVALID)?)?
+                .join("ThalasBackups"),
+        )
+    } else {
+        None
+    };
+    backup::start(s, &a.id, &v.target, usb, "manual").await
+}
+pub async fn recovery(s: &App, h: &HeaderMap, v: Reauth) -> Result<RecoverySheet> {
+    let a = operator(s, h, true).await?;
+    let hash = repo::password(&s.db, &a.id).await?;
+    auth::verify(v.password, hash).await?;
+    note(s, &a, &a.id, "STATUS_CHANGE", "recovery sheet accessed").await?;
+    Ok(RecoverySheet {
+        recovery_key: hex::encode(s.backup.config()?.recovery),
+    })
+}
+pub async fn verify_restore(s: &App, h: &HeaderMap, v: RestoreRequest) -> Result<Job> {
+    let a = operator(s, h, true).await?;
+    let path = s.backup.consume(&a.id, "restore", &v.selection_token)?;
+    backup::verify(
+        s,
+        &a.id,
+        path,
+        hex::decode(v.recovery_key)
+            .map_err(|_| INVALID)?
+            .try_into()
+            .map_err(|_| INVALID)?,
+    )
+    .await
+}
+pub async fn apply_restore(s: &App, h: &HeaderMap, key: &str, v: ConfirmRestore) -> Result<Job> {
+    let a = operator(s, h, true).await?;
+    if !v.confirmation {
+        return Err(INVALID);
+    }
+    let j = job(s, h, key).await?;
+    http::revision(h, &j.updated_at)?;
+    backup::apply(s, &a.id, key).await
+}
+pub async fn license(s: &App, h: &HeaderMap) -> Result<License> {
+    operator(s, h, false).await?;
+    Ok(s.policy.summary())
+}
+pub async fn activation(s: &App, h: &HeaderMap) -> Result<Activation> {
+    operator(s, h, true).await?;
+    Ok(Activation {
+        request_code: s.policy.activation(),
+    })
+}
+pub async fn refresh_license(s: &App, h: &HeaderMap) -> Result<License> {
+    let a = operator(s, h, true).await?;
+    s.policy.refresh().await?;
+    note(s, &a, &a.id, "STATUS_CHANGE", "license refreshed").await?;
+    Ok(s.policy.summary())
+}
+pub async fn import_license(s: &App, h: &HeaderMap, bytes: &[u8]) -> Result<License> {
+    let a = operator(s, h, true).await?;
+    s.policy.import(bytes)?;
+    note(s, &a, &a.id, "STATUS_CHANGE", "license imported").await?;
+    Ok(s.policy.summary())
+}
+pub async fn consent(s: &App, h: &HeaderMap, v: ConsentInput) -> Result<Consent> {
+    let a = operator(s, h, true).await?;
+    let exp = chrono::DateTime::parse_from_rfc3339(&v.expires_at)
+        .map_err(|_| INVALID)?
+        .timestamp();
+    if !(1..=3600).contains(&(exp - chrono::Utc::now().timestamp()))
+        || v.scope != "diagnostics"
+        || v.consent_ref.trim().is_empty()
+        || v.operator.trim().is_empty()
+    {
+        return Err(INVALID);
+    }
+    let key = id();
+    note(
+        s,
+        &a,
+        &key,
+        "VENDOR_SUPPORT",
+        &serde_json::to_string(&v).map_err(|_| INVALID)?,
+    )
+    .await?;
+    s.backup
+        .consent
+        .lock()
+        .unwrap()
+        .insert(key.clone(), (a.sid, exp));
+    Ok(Consent {
+        id: key,
+        expires_at: v.expires_at,
+    })
+}
+pub async fn end_support(s: &App, h: &HeaderMap, key: &str, v: EndConsent) -> Result<Ended> {
+    let a = operator(s, h, true).await?;
+    if v.reason.trim().is_empty() {
+        return Err(INVALID);
+    }
+    if s.backup.consent.lock().unwrap().remove(key).is_none() {
+        return Err(MISSING);
+    }
+    note(s, &a, key, "VENDOR_SUPPORT", &v.reason).await?;
+    Ok(Ended { ended_at: now() })
+}
+pub async fn diagnostics(s: &App, h: &HeaderMap) -> Result<Diagnostics> {
+    let a = operator(s, h, true).await?;
+    let key = s
+        .backup
+        .consent
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|(_, v)| v.0 == a.sid && v.1 > chrono::Utc::now().timestamp())
+        .map(|(k, _)| k.clone())
+        .ok_or(DENIED)?;
+    note(s, &a, &key, "VENDOR_SUPPORT", "health viewed").await?;
+    Ok(Diagnostics {
+        version: env!("CARGO_PKG_VERSION").into(),
+        health: "online".into(),
+        backup_status: backup::status(s).await?,
+    })
+}

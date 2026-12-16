@@ -1,0 +1,253 @@
+import { Seal, useEmergency } from "../../../shared/ui/License";
+import { IssueLog } from "../../medicines";
+import { AidLog } from "../../aid";
+import { LabLog } from "../../labs";
+import { VisitLog } from "../../consultations";
+import { BloodLog } from "../../transfusions";
+import { useState } from "react";
+import { request } from "../../../shared/api/client";
+import type { Output } from "../../../shared/api/generated";
+import { Button } from "../../../shared/ui/button";
+import { badges, Details, History } from "../components/Details";
+export function Print({
+  id,
+  photo,
+  slip,
+  blood,
+}: {
+  id: string;
+  photo?: string;
+  slip: boolean;
+  blood: boolean;
+}) {
+  const [from, a] = useState(""),
+    [to, b] = useState(""),
+    [error, fail] = useState(""),
+    [busy, wait] = useState(false),
+    [job, set] = useState<{ result: Output; short: boolean; log: boolean }>();
+  if (useEmergency()) return null;
+  async function print(short: boolean, log = false) {
+    wait(true);
+    fail("");
+    try {
+      const r = await request<Output>(
+        "/outputs/" +
+          (log
+            ? "transfusion-log"
+            : short
+              ? "registration-slip"
+              : "patient-file"),
+        "POST",
+        {
+          id,
+          format: "a4",
+          from: short ? null : from || null,
+          to: short ? null : to || null,
+        },
+      );
+      set({ result: r.data, short, log });
+    } catch (e) {
+      fail((e as Error).message);
+    } finally {
+      wait(false);
+    }
+  }
+  const p = job?.result.sections,
+    c = p?.patient;
+  return (
+    <>
+      <details className="panel p-4 my-4">
+        <summary className="cursor-pointer font-semibold">
+          Print / Save PDF
+        </summary>
+        <p>Dates filter the file history. Current details remain visible.</p>
+        <div className="flex gap-3 items-end flex-wrap">
+          <label>
+            From
+            <input
+              type="date"
+              value={from}
+              onChange={(e) => a(e.target.value)}
+            />
+          </label>
+          <label>
+            Through
+            <input
+              type="date"
+              value={to}
+              min={from}
+              onChange={(e) => b(e.target.value)}
+            />
+          </label>
+          <Button disabled={busy} onClick={() => print(false)}>
+            Complete file
+          </Button>
+          {blood && (
+            <Button disabled={busy} onClick={() => print(false, true)}>
+              Transfusion log
+            </Button>
+          )}
+          {slip && (
+            <Button
+              variant="outline"
+              disabled={busy}
+              onClick={() => print(true)}
+            >
+              Registration slip
+            </Button>
+          )}
+        </div>
+        {error && <p role="alert">{error}</p>}
+      </details>
+      {job && p && c && (
+        <div className="preview">
+          <div className="flex gap-2 justify-center mb-4 print:hidden">
+            <Button variant="outline" onClick={() => set(undefined)}>
+              Back to profile
+            </Button>
+            <Button onClick={() => window.print()}>Print A4</Button>
+          </div>
+          <article className="paper">
+            <table className="w-full table-fixed">
+              <thead>
+                <tr>
+                  <td>
+                    <header>
+                      <strong>
+                        <Seal />
+                        {job.result.branding} · {c.reg_no}
+                      </strong>
+                      <span>{job.result.as_of}</span>
+                    </header>
+                  </td>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>
+                    <h2>
+                      {job.log
+                        ? "Transfusion log"
+                        : job.short
+                          ? "Registration slip"
+                          : "Complete patient file"}
+                    </h2>
+                    {!job.short && (
+                      <p>
+                        History · {from || "First record"} –{" "}
+                        {to || "Latest record"}
+                      </p>
+                    )}
+                    {photo && (
+                      <img
+                        src={photo}
+                        alt="Child"
+                        className="float-right w-24 h-28 object-cover"
+                      />
+                    )}
+                    <h3>
+                      {c.reg_no} · {c.full_name}
+                    </h3>
+                    <p>
+                      {c.dob} · {c.gender} · {c.blood_group} ·{" "}
+                      {c.lifecycle_status}{" "}
+                    </p>
+                    {job.log ? (
+                      <BloodLog p={p} />
+                    ) : (
+                      <>
+                        <p>
+                          {c.phone} · {c.address}, {p.area}
+                        </p>
+                        <p>{c.diagnosis}</p>
+                        <strong>
+                          {badges(p.support).join(" · ") ||
+                            "No current entitlements"}
+                        </strong>
+                        <p>{p.warnings.join(" · ")}</p>
+                        {job.short ? (
+                          <footer className="mt-20 border-t pt-3">
+                            Authorized signature ____________________
+                          </footer>
+                        ) : (
+                          <>
+                            <h3>Child and medical history</h3>
+                            <Details record={c} />
+                            {p.family && (
+                              <>
+                                <h3>Household</h3>
+                                <Details record={p.family} />
+                                <p>
+                                  {p.siblings
+                                    .map((x) => x.reg_no + " " + x.full_name)
+                                    .join(", ")}
+                                </p>
+                              </>
+                            )}
+                            <h3>Support history</h3>
+                            <History items={p.history} />
+                            <h3>Activity</h3>
+                            {p.activity.map((x, i) => (
+                              <p key={i}>
+                                {x.date} · {x.event} · {x.actor}
+                              </p>
+                            ))}
+                            <h3>Document index</h3>
+                            {!p.documents.length && (
+                              <p>No documents in this period.</p>
+                            )}
+                            {p.documents.map((x) => (
+                              <p key={x.id}>
+                                {x.purpose} ·{" "}
+                                {new Date(x.created_at).toLocaleDateString()} ·{" "}
+                                {x.mime}
+                              </p>
+                            ))}
+                          </>
+                        )}
+                        {!job.short && (
+                          <>
+                            {p.transfusions && (
+                              <>
+                                <h3>Transfusions</h3>
+                                <BloodLog p={p} />
+                              </>
+                            )}
+                            {p.reports && (
+                              <>
+                                <h3>Lab reports</h3>
+                                <LabLog p={p} />
+                              </>
+                            )}
+                            {p.issues && (
+                              <>
+                                <h3>Medicines</h3>
+                                <IssueLog p={p} />
+                              </>
+                            )}
+                            {p.assistance && (
+                              <>
+                                <h3>Financial assistance</h3>
+                                <AidLog p={p} />
+                              </>
+                            )}
+                            {p.consultations && (
+                              <>
+                                <h3>Checkups</h3>
+                                <VisitLog p={p} />
+                              </>
+                            )}
+                          </>
+                        )}
+                      </>
+                    )}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </article>
+        </div>
+      )}
+    </>
+  );
+}

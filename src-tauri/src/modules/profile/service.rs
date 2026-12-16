@@ -1,0 +1,318 @@
+use super::{models::*, repo::*};
+use crate::modules::{
+    consultations::service as visit, labs::service as lab, registration::service as reg,
+    transfusions::service as blood,
+};
+use crate::{
+    core::{error::*, *},
+    App,
+};
+use axum::http::HeaderMap;
+use chrono::{Datelike, NaiveDate};
+pub async fn access<'a>(s: &'a App, h: &HeaderMap) -> Result<(Tx<'a>, auth::Actor)> {
+    let mut tx = s.db.begin().await?;
+    let a = auth::actor(&mut tx, h, s).await?;
+    rbac::check(&a.grants, "profile", false)?;
+    Ok((tx, a))
+}
+pub fn age(dob: NaiveDate, on: NaiveDate) -> i32 {
+    (on.year() - dob.year()) * 12 + on.month() as i32
+        - dob.month() as i32
+        - i32::from(on.day() < dob.day())
+}
+pub async fn profile(s: &App, h: &HeaderMap, uid: &str) -> Result<Profile> {
+    let (mut tx, a) = access(s, h).await?;
+    let p = patient(&mut tx, uid).await?;
+    let f = if rbac::check(&a.grants, "registration", false).is_ok() {
+        Some(family(&mut tx, &p.family_id).await?)
+    } else {
+        None
+    };
+    let mut siblings = hits(&mut tx, "", Some(&p.family_id), u32::MAX, 0).await?;
+    siblings.retain(|x| x.id != uid);
+    let on = today();
+    let history = history(&mut tx, uid).await?;
+    let on_text = on.to_string();
+    let support = history.iter().find(|x| x.effective_on <= on_text).cloned();
+    let age_months = age(p.dob.parse().map_err(|_| INTERNAL)?, on);
+    let mut warnings = vec![];
+    if let Some(v) = &p.allergies {
+        if !v.trim().is_empty() {
+            warnings.push(format!("Allergies: {v}"))
+        }
+    }
+    for (label, value) in [("Hep B", &p.hep_b), ("Hep C", &p.hep_c), ("HIV", &p.hiv)] {
+        if value.as_deref() == Some("positive") {
+            warnings.push(label.into())
+        }
+    }
+    let mut activity = super::repo::timeline(&mut tx, uid).await?;
+    let mut documents = if f.is_some() {
+        crate::modules::registration::service::documents(&mut tx, uid).await?
+    } else {
+        activity.retain(|e| e.event != "documents");
+        vec![]
+    };
+    let area = super::repo::area(&mut tx, &p.village_id).await?;
+    let can = |m| rbac::check(&a.grants, m, false).is_ok();
+    let editable = ["transfusions", "labs", "consultations", "medicines", "aid"]
+        .into_iter()
+        .filter(|m| rbac::check(&a.grants, m, true).is_ok())
+        .map(String::from)
+        .collect();
+    let existing = activity.len();
+    let mut event = |date: &str, event: String, actor: &str| {
+        activity.push(Activity {
+            date: date.into(),
+            event,
+            actor: actor.into(),
+        })
+    };
+    let mut ids: Vec<String> = vec![];
+    let (mut next_due, mut last_hb, mut next_checkup) = (None, None, None);
+    let transfusions = if can("transfusions") {
+        let rows = blood::transfusions(&mut tx, &a, Some(uid), None).await?;
+        for x in &rows {
+            ids.extend(x.media_ids.iter().cloned());
+            if let Some(day) = &x.performed_on {
+                if last_hb.is_none() {
+                    last_hb = x.pre_hb
+                }
+                event(
+                    day,
+                    format!(
+                        "Transfusion • {}",
+                        x.facility.as_deref().unwrap_or_default()
+                    ),
+                    &x.created_by,
+                )
+            } else if let Some(day) = &x.due_on {
+                next_due = Some(day.clone());
+                event(day, "Transfusion due".into(), &x.created_by)
+            }
+        }
+        Some(rows)
+    } else {
+        None
+    };
+    let consultations = if can("consultations") {
+        let rows = visit::doctor_consultations(&mut tx, &a, Some(uid), None).await?;
+        for x in &rows {
+            ids.extend(x.media_ids.iter().cloned());
+            if x.status == "scheduled" {
+                next_checkup = Some(x.scheduled_on.clone())
+            }
+            event(
+                x.completed_on.as_ref().unwrap_or(&x.scheduled_on),
+                format!("Checkup • {} • {}", x.doctor, x.status),
+                &x.created_by,
+            )
+        }
+        Some(rows)
+    } else {
+        None
+    };
+    let (mut categories, mut metrics) = (vec![], vec![]);
+    let (reports, orders) = if can("labs") {
+        categories = lab::lab_test_types(&mut tx, &a, None).await?;
+        metrics = lab::lab_metrics(&mut tx, &a, None).await?;
+        let reports = lab::lab_reports(&mut tx, &a, Some(uid), None).await?;
+        let orders = lab::lab_orders(&mut tx, &a, Some(uid), None).await?;
+        for x in &reports {
+            ids.extend(x.media_ids.iter().cloned());
+            event(
+                &x.test_date,
+                format!("Report • {}", x.lab_name),
+                &x.created_by,
+            )
+        }
+        for x in &orders {
+            event(
+                &x.due_on,
+                if x.report_id.is_some() {
+                    "Lab order fulfilled"
+                } else {
+                    "Lab order due"
+                }
+                .into(),
+                &x.created_by,
+            )
+        }
+        (Some(reports), Some(orders))
+    } else {
+        (None, None)
+    };
+    let issues = if can("medicines") {
+        let rows = crate::modules::medicines::service::issues(&mut tx, &a, None, Some(uid)).await?;
+        for x in &rows {
+            event(
+                &x.issued_on,
+                format!("Medicine • {} × {}", x.name, x.quantity),
+                &x.issued_by,
+            )
+        }
+        Some(rows)
+    } else {
+        None
+    };
+    let assistance = if can("aid") {
+        let rows = crate::modules::aid::service::aid(&mut tx, &a, None, Some(uid)).await?;
+        for x in &rows {
+            ids.extend(x.media_ids.iter().cloned());
+            event(
+                &x.paid_on,
+                format!("Assistance • {}", x.kind),
+                &x.created_by,
+            )
+        }
+        Some(rows)
+    } else {
+        None
+    };
+    for key in ids {
+        documents.push(reg::clinical_doc(&mut tx, &key).await?)
+    }
+    let mut names = std::collections::HashMap::new();
+    for e in &mut activity[existing..] {
+        if !names.contains_key(&e.actor) {
+            names.insert(
+                e.actor.clone(),
+                super::repo::actor_name(&mut tx, &e.actor).await?,
+            );
+        }
+        e.actor = names[&e.actor].clone();
+    }
+    activity.sort_by(|a, b| b.date.cmp(&a.date));
+    Ok(Profile {
+        issues,
+        assistance,
+        transfusions,
+        consultations,
+        reports,
+        orders,
+        categories,
+        metrics,
+        last_hb,
+        next_due,
+        next_checkup,
+        editable,
+        donor_access: can("blood_donors"),
+        activity,
+        documents,
+        history,
+        area,
+        patient: p,
+        family: f,
+        siblings,
+        support,
+        age_months,
+        warnings,
+    })
+}
+
+pub async fn output(s: &App, h: &HeaderMap, template: &str, req: PrintRequest) -> Result<Output> {
+    if req.format != "a4" || req.from.zip(req.to).is_some_and(|(a, b)| a > b) {
+        return Err(INVALID);
+    }
+    let mut p = profile(s, h, &req.id).await?;
+    match template {
+        "registration-slip" => {
+            if p.family.is_none() {
+                return Err(DENIED);
+            }
+            p.family = None;
+            p.siblings.clear();
+            p.activity.clear();
+            p.history.clear();
+            p.documents.clear();
+            p.transfusions = None;
+            p.consultations = None;
+            p.issues = None;
+            p.assistance = None;
+            p.orders = None;
+            p.reports = None;
+            p.categories.clear();
+            p.metrics.clear();
+            p.last_hb = None;
+            p.next_due = None;
+            p.next_checkup = None;
+        }
+        "patient-file" | "transfusion-log" => {
+            let within = |date: &str| {
+                date.parse::<NaiveDate>()
+                    .is_ok_and(|d| req.from.is_none_or(|f| d >= f) && req.to.is_none_or(|t| d <= t))
+            };
+            if template == "transfusion-log" {
+                if p.transfusions.is_none() {
+                    return Err(DENIED);
+                }
+                p.consultations = None;
+                p.issues = None;
+                p.assistance = None;
+                p.orders = None;
+                p.reports = None;
+                p.documents.clear();
+                p.history.clear();
+                p.activity.clear();
+                p.family = None;
+                p.siblings.clear();
+                p.categories.clear();
+                p.metrics.clear();
+                p.next_checkup = None;
+            }
+            if let Some(rows) = &mut p.issues {
+                rows.retain(|x| within(&x.issued_on))
+            }
+            if let Some(rows) = &mut p.assistance {
+                rows.retain(|x| within(&x.paid_on))
+            }
+            if let Some(rows) = &mut p.transfusions {
+                rows.retain(|x| {
+                    within(
+                        x.performed_on
+                            .as_deref()
+                            .or(x.due_on.as_deref())
+                            .unwrap_or_default(),
+                    )
+                })
+            }
+            if let Some(rows) = &mut p.consultations {
+                rows.retain(|x| within(x.completed_on.as_ref().unwrap_or(&x.scheduled_on)))
+            }
+            if let Some(rows) = &mut p.reports {
+                rows.retain(|x| within(&x.test_date))
+            }
+            if let Some(rows) = &mut p.orders {
+                rows.retain(|x| within(&x.due_on))
+            }
+            p.history.retain(|x| within(&x.effective_on));
+            p.activity.retain(|x| within(&x.date));
+            let clinical_ids: std::collections::HashSet<_> = p
+                .transfusions
+                .iter()
+                .flatten()
+                .flat_map(|r| &r.media_ids)
+                .chain(p.assistance.iter().flatten().flat_map(|r| &r.media_ids))
+                .chain(p.reports.iter().flatten().flat_map(|r| &r.media_ids))
+                .chain(p.consultations.iter().flatten().flat_map(|r| &r.media_ids))
+                .collect();
+            p.documents.retain(|x| {
+                if matches!(
+                    x.purpose.as_str(),
+                    "aid_receipt" | "slip" | "receipt" | "lab_report" | "prescription"
+                ) {
+                    return clinical_ids.contains(&x.id);
+                }
+                chrono::DateTime::parse_from_rfc3339(&x.created_at).is_ok_and(|d| {
+                    within(&(d + chrono::Duration::hours(5)).date_naive().to_string())
+                })
+            });
+        }
+        _ => return Err(MISSING),
+    }
+    Ok(Output {
+        branding: s.policy.summary().organization,
+        as_of: today().to_string(),
+        sections: p,
+    })
+}

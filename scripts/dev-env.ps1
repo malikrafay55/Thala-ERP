@@ -1,0 +1,13 @@
+$vc=(Get-ChildItem 'C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Tools\MSVC' -Directory | Sort-Object Name -Descending | Select-Object -First 1).FullName
+$sdk="$PWD\.tools\sdk\c"
+$inc="$sdk\Include\10.0.26100.0"
+$env:Path="$vc\bin\Hostx64\x64;$sdk\bin\10.0.26100.0\x64;$HOME\.rustup\toolchains\stable-x86_64-pc-windows-msvc\bin;$PWD\.tools\perl\perl\bin;"+$env:Path
+$env:LIB="$vc\lib\x64;$sdk\um\x64;$sdk\ucrt\x64"
+$env:INCLUDE="$vc\include;$inc\ucrt;$inc\shared;$inc\um;$inc\winrt"
+$env:LC_ALL='C'
+$env:VSCMD_ARG_TGT_ARCH='x64'
+$env:OPENSSL_NO_ASM='1'
+$env:VCINSTALLDIR=(Resolve-Path "$vc/../../..").Path+"\"
+$env:VCToolsInstallDir="$vc\"
+$env:VSINSTALLDIR=(Resolve-Path "$vc/../../../..").Path+"\"
+$env:VisualStudioVersion="17.0"

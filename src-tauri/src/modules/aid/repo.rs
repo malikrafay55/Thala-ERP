@@ -1,0 +1,9 @@
+use super::models::*;
+use crate::core::{error::*, *};
+pub async fn aid(tx: &mut Tx<'_>, key: Option<&str>, patient: Option<&str>) -> Result<Vec<Aid>> {
+    Ok(sqlx::query_as("SELECT m.* FROM patient_financial_assistance m WHERE m.deleted_at IS NULL AND (?1 IS NULL OR m.id=?1) AND (?2 IS NULL OR m.patient_id=?2) ORDER BY m.paid_on DESC,m.created_at DESC,m.id").bind(key).bind(patient).fetch_all(&mut **tx).await?)
+}
+pub async fn insert_aid(tx: &mut Tx<'_>, key: &str, actor: &str, v: &AidInput) -> Result<()> {
+    sqlx::query("INSERT INTO patient_financial_assistance(id,created_at,updated_at,created_by,patient_id,paid_on,kind,amount_paisa,fund,method,account_id,recipient,notes,auto_post) VALUES(?1,?2,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)").bind(key).bind(now()).bind(actor).bind(&v.patient_id).bind(&v.paid_on).bind(&v.kind).bind(v.amount_paisa).bind(&v.fund).bind(&v.method).bind(&v.account_id).bind(&v.recipient).bind(&v.notes).bind(v.auto_post).execute(&mut **tx).await?;
+    Ok(())
+}

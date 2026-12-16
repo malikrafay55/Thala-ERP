@@ -1,0 +1,54 @@
+use super::models::*;
+use crate::core::now;
+use crate::core::{error::*, Tx};
+#[derive(sqlx::FromRow)]
+pub struct Due {
+    pub id: String,
+    pub patient_id: String,
+    pub due_on: String,
+    pub updated_at: String,
+    pub summary: String,
+    pub village_id: String,
+    pub tehsil_id: String,
+    pub district_id: String,
+    pub blood: bool,
+    pub labs: bool,
+    pub aid: bool,
+    pub medicines: bool,
+    pub missed: bool,
+}
+pub async fn due(tx: &mut Tx<'_>, kind: &str, today: &str) -> Result<Vec<Due>> {
+    let query=match kind{
+"transfusion"=>"SELECT id,updated_at,patient_id,due_on,'Transfusion' label,0 missed FROM transfusions WHERE performed_on IS NULL AND deleted_at IS NULL",
+"consultation"=>"SELECT id,updated_at,patient_id,scheduled_on due_on,'Checkup • '||doctor||' • '||status label,status='missed' missed FROM doctor_consultations c WHERE deleted_at IS NULL AND (status='scheduled' OR (status='missed' AND NOT EXISTS(SELECT 1 FROM doctor_consultations x WHERE x.previous_id=c.id AND x.deleted_at IS NULL)))",
+"lab"=>"SELECT o.id,o.updated_at,o.patient_id,o.due_on,'Lab • '||l.name label,0 missed FROM lab_orders o JOIN lab_test_types l ON l.id=o.test_type_id WHERE o.report_id IS NULL AND o.deleted_at IS NULL",_=>return Err(INVALID)};
+    Ok(sqlx::query_as(&format!("WITH events AS ({query}) SELECT e.*,p.reg_no||' • '||p.full_name||' • '||e.label summary,p.village_id,v.tehsil_id,t.district_id,coalesce(s.free_medicines,0) medicines,coalesce(s.free_lab_tests,0) labs,coalesce(s.blood_transfusion_support,0) blood,coalesce(s.financial_assistance,0) aid FROM events e JOIN patients p ON p.id=e.patient_id JOIN villages v ON v.id=p.village_id JOIN tehsils t ON t.id=v.tehsil_id LEFT JOIN patient_support_history s ON s.id=(SELECT id FROM patient_support_history WHERE patient_id=p.id AND effective_on<=? ORDER BY effective_on DESC,sequence_no DESC LIMIT 1) WHERE p.lifecycle_status='active' AND p.deleted_at IS NULL ORDER BY e.due_on,e.id")).bind(today).fetch_all(&mut **tx).await?)
+}
+pub async fn contacts(tx: &mut Tx<'_>, key: &str) -> Result<Vec<Reminder>> {
+    Ok(sqlx::query_as("WITH RECURSIVE chain(id) AS (SELECT ?1 UNION SELECT c.previous_id FROM doctor_consultations c JOIN chain ON chain.id=c.id WHERE c.previous_id IS NOT NULL) SELECT * FROM reminders WHERE deleted_at IS NULL AND coalesce(transfusion_id,consultation_id,lab_order_id) IN (SELECT id FROM chain) ORDER BY contacted_at DESC").bind(key).fetch_all(&mut **tx).await?)
+}
+pub async fn add(tx: &mut Tx<'_>, key: &str, actor: &str, v: &Contact) -> Result<()> {
+    let link = |k: &str| (k == v.source.kind).then_some(&v.source.id);
+    sqlx::query("INSERT INTO reminders(id,created_by,created_at,updated_at,contacted_at,transfusion_id,consultation_id,lab_order_id,notes) VALUES(?1,?2,?3,?3,?3,?4,?5,?6,?7)").bind(key).bind(actor).bind(now()).bind(link("transfusion")).bind(link("consultation")).bind(link("lab_order")).bind(&v.notes).execute(&mut **tx).await?;
+    Ok(())
+}
+pub async fn find(tx: &mut Tx<'_>, key: &str) -> Result<Reminder> {
+    Ok(sqlx::query_as("SELECT * FROM reminders WHERE id=?")
+        .bind(key)
+        .fetch_one(&mut **tx)
+        .await?)
+}
+pub async fn reschedule(tx: &mut Tx<'_>, v: &Reschedule) -> Result<()> {
+    let sql = match v.source.kind.as_str() {
+        "transfusion" => "UPDATE transfusions SET due_on=?,updated_at=? WHERE id=?",
+        "lab_order" => "UPDATE lab_orders SET due_on=?,updated_at=? WHERE id=?",
+        _ => return Err(INVALID),
+    };
+    sqlx::query(sql)
+        .bind(&v.due_on)
+        .bind(now())
+        .bind(&v.source.id)
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}

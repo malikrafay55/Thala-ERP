@@ -1,0 +1,145 @@
+use crate::core::rbac::Matrix;
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+#[derive(Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct Login {
+    pub username: String,
+    pub password: String,
+}
+#[derive(Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct NewUser {
+    pub username: String,
+    pub password: String,
+    pub role: String,
+}
+#[derive(Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct EditUser {
+    pub active: Option<bool>,
+    pub username: Option<String>,
+    pub role: Option<String>,
+}
+#[derive(Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct Password {
+    pub current_password: Option<String>,
+    pub new_password: String,
+}
+#[derive(Serialize, TS, sqlx::FromRow)]
+pub struct User {
+    pub id: String,
+    pub username: String,
+    pub role: String,
+    pub active: bool,
+    pub created_at: String,
+    pub created_by: String,
+    pub updated_at: String,
+}
+#[derive(Serialize, TS)]
+pub struct Account {
+    pub user: User,
+    pub permissions: Matrix,
+}
+#[derive(Serialize, TS)]
+pub struct Session {
+    pub token: String,
+    pub user: User,
+    pub permissions: Matrix,
+    pub expires_at: String,
+    pub mode: String,
+}
+#[derive(Serialize, TS, sqlx::FromRow)]
+pub struct AuditLog {
+    pub id: String,
+    pub created_at: String,
+    pub created_by: String,
+    pub module: String,
+    pub action: String,
+    pub record_id: String,
+    pub reason: Option<String>,
+    pub trace_id: String,
+}
+#[derive(serde::Serialize, serde::Deserialize, ts_rs::TS, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct Pick {
+    pub kind: String,
+}
+#[derive(serde::Serialize, serde::Deserialize, ts_rs::TS, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct NativeSelection {
+    pub selection_token: String,
+}
+#[derive(serde::Serialize, serde::Deserialize, ts_rs::TS, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct Destination {
+    pub target: String,
+    pub selection_token: Option<String>,
+    pub account: Option<String>,
+    pub bucket: Option<String>,
+    pub access: Option<String>,
+    pub secret: Option<String>,
+}
+#[derive(serde::Serialize, serde::Deserialize, ts_rs::TS, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct BackupRequest {
+    pub target: String,
+    pub selection_token: Option<String>,
+}
+#[derive(serde::Serialize, serde::Deserialize, ts_rs::TS, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct RestoreRequest {
+    pub selection_token: String,
+    pub recovery_key: String,
+}
+#[derive(serde::Serialize, serde::Deserialize, ts_rs::TS, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct ConfirmRestore {
+    pub confirmation: bool,
+}
+#[derive(serde::Serialize, serde::Deserialize, ts_rs::TS, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct RecoverySheet {
+    pub recovery_key: String,
+}
+#[derive(serde::Serialize, serde::Deserialize, ts_rs::TS, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct Reauth {
+    pub password: String,
+}
+#[derive(serde::Serialize, serde::Deserialize, ts_rs::TS, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct Activation {
+    pub request_code: String,
+}
+#[derive(serde::Serialize, serde::Deserialize, ts_rs::TS, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct ConsentInput {
+    pub consent_ref: String,
+    pub operator: String,
+    pub scope: String,
+    pub expires_at: String,
+}
+#[derive(serde::Serialize, serde::Deserialize, ts_rs::TS, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct Consent {
+    pub id: String,
+    pub expires_at: String,
+}
+#[derive(serde::Serialize, serde::Deserialize, ts_rs::TS, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct EndConsent {
+    pub reason: String,
+}
+#[derive(serde::Serialize, serde::Deserialize, ts_rs::TS, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct Ended {
+    pub ended_at: String,
+}
+#[derive(Serialize, TS)]
+pub struct Diagnostics {
+    pub version: String,
+    pub health: String,
+    pub backup_status: crate::core::backup::BackupStatus,
+}

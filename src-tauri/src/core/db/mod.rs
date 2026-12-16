@@ -1,0 +1,130 @@
+use sqlx::{
+    sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous},
+    SqlitePool,
+};
+use std::{path::Path, time::Duration};
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
+static MIGRATIONS: sqlx::migrate::Migrator = sqlx::migrate!();
+fn options(path: &Path, key: &str) -> Result<SqliteConnectOptions> {
+    if key.len() != 64 || !key.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return Err("Invalid key".into());
+    }
+    Ok(SqliteConnectOptions::new()
+        .filename(path)
+        .pragma("key", format!("\"x'{key}'\""))
+        .foreign_keys(true)
+        .busy_timeout(Duration::from_secs(5))
+        .synchronous(SqliteSynchronous::Full))
+}
+pub async fn open(path: &Path, key: &str) -> Result<SqlitePool> {
+    let existing = path.try_exists()?;
+    let pool=SqlitePoolOptions::new().max_connections(4).after_connect(|conn,_|Box::pin(async move{
+let _:String=sqlx::query_scalar("PRAGMA cipher_version").fetch_one(&mut *conn).await?;
+let state:(String,i64,i64)=sqlx::query_as("SELECT journal_mode,foreign_keys,timeout FROM pragma_journal_mode,pragma_foreign_keys,pragma_busy_timeout").fetch_one(conn).await?;
+if state!=("wal".into(),1,5000){return Err(sqlx::Error::Protocol("unsafe database settings".into()))} Ok(())
+})).connect_with(options(path,key)?.create_if_missing(true).journal_mode(SqliteJournalMode::Wal)).await?;
+    if existing {
+        let known: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='_sqlx_migrations')",
+        )
+        .fetch_one(&pool)
+        .await?;
+        let mut count = 0;
+        if known {
+            let applied: Vec<(i64, Vec<u8>, bool)> = sqlx::query_as(
+                "SELECT version,checksum,success FROM _sqlx_migrations ORDER BY version",
+            )
+            .fetch_all(&pool)
+            .await?;
+            for (version, sum, success) in applied {
+                if !success
+                    || !MIGRATIONS
+                        .iter()
+                        .nth(count)
+                        .is_some_and(|m| m.version == version && m.checksum.as_ref() == sum)
+                {
+                    return Err("Unexpected migration history".into());
+                }
+                count += 1;
+            }
+        }
+        if count < MIGRATIONS.iter().count() {
+            snapshot(&pool, path, key).await?
+        }
+    }
+    MIGRATIONS.run(&pool).await?;
+    Ok(pool)
+}
+pub async fn snapshot(pool: &SqlitePool, path: &Path, key: &str) -> Result<()> {
+    let dest = path.with_file_name(format!(
+        "pre-migration-{}-{}.db",
+        chrono::Utc::now().format("%Y%m%dT%H%M%SZ"),
+        super::id()
+    ));
+    sqlx::query("VACUUM INTO ?")
+        .bind(dest.to_str().ok_or("invalid path")?)
+        .execute(pool)
+        .await?;
+    let copy = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(options(&dest, key)?.read_only(true))
+        .await?;
+    let result: String = sqlx::query_scalar("PRAGMA integrity_check")
+        .fetch_one(&copy)
+        .await?;
+    if result != "ok"
+        || sqlx::query("PRAGMA foreign_key_check")
+            .fetch_optional(&copy)
+            .await?
+            .is_some()
+    {
+        return Err("Snapshot invalid".into());
+    }
+    super::storage::verify_manifest(&copy, path.with_file_name("media")).await?;
+    copy.close().await;
+    Ok(())
+}
+pub async fn memory() -> Result<SqlitePool> {
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect("sqlite::memory:")
+        .await?;
+    MIGRATIONS.run(&pool).await?;
+    Ok(pool)
+}
+pub async fn inspect(path: &Path, key: &str) -> Result<Vec<super::storage::Stored>> {
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(options(path, key)?.read_only(true))
+        .await?;
+    let result=async{
+let rows:Vec<(i64,Vec<u8>,bool)>=sqlx::query_as("SELECT version,checksum,success FROM _sqlx_migrations ORDER BY version").fetch_all(&pool).await?;
+if rows.len()!=MIGRATIONS.iter().count()||rows.iter().zip(MIGRATIONS.iter()).any(|((v,c,s),m)|!*s||*v!=m.version||*c!=m.checksum.as_ref()){return Err("schema".into())}
+let check:String=sqlx::query_scalar("PRAGMA integrity_check").fetch_one(&pool).await?;
+if check!="ok"||sqlx::query("PRAGMA foreign_key_check").fetch_optional(&pool).await?.is_some(){return Err("integrity".into())}
+Ok(sqlx::query_as("SELECT * FROM media WHERE patient_id IS NOT NULL OR report_id IS NOT NULL OR consultation_id IS NOT NULL OR transfusion_id IS NOT NULL OR aid_id IS NOT NULL OR voucher_id IS NOT NULL OR staff_id IS NOT NULL ORDER BY id").fetch_all(&pool).await?)
+}.await;
+    pool.close().await;
+    result
+}
+pub async fn prepare_restore(path: &Path, old: &str, new: &str) -> Result<()> {
+    use sqlx::Connection;
+    let mut conn = sqlx::SqliteConnection::connect_with(
+        &options(path, old)?.journal_mode(SqliteJournalMode::Delete),
+    )
+    .await?;
+    if old != new {
+        options(path, new)?;
+        sqlx::query(&format!("PRAGMA rekey=\"x'{new}'\""))
+            .execute(&mut conn)
+            .await?;
+    }
+    let t = super::now();
+    sqlx::query("UPDATE sessions SET revoked_at=?1,updated_at=?1 WHERE revoked_at IS NULL")
+        .bind(&t)
+        .execute(&mut conn)
+        .await?;
+    sqlx::query("UPDATE backup_logs SET status='failed',error_code='RESTORED',updated_at=?1,finished_at=?1 WHERE status IN ('queued','running')").bind(&t).execute(&mut conn).await?;
+    conn.close().await?;
+    Ok(())
+}

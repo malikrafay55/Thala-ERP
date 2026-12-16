@@ -1,0 +1,1 @@
+{"style":"new-york","rsc":false,"tsx":true,"tailwind":{"config":"","css":"src/index.css","baseColor":"slate","cssVariables":true},"aliases":{"components":"@/shared","ui":"@/shared/ui","utils":"@/shared/ui/utils"}}

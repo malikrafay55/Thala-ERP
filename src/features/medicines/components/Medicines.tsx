@@ -1,0 +1,498 @@
+import { useEffect, useState } from "react";
+import { Button } from "../../../shared/ui/button";
+import { Drawer, field, today, val, type Props } from "../../../shared/ui/Care";
+import type {
+  Stock,
+  Medicine,
+  MedicineInput,
+  BatchInput,
+  Profile,
+  IssueInput,
+  Repeat,
+} from "../../../shared/api/generated";
+import { request } from "../../../shared/api/client";
+import { inventory } from "../api";
+type Item = Medicine & Stock;
+const label = (m: Medicine) => [m.name, m.strength, m.unit].join(" · ");
+const source = (s: string) =>
+  s === "in_kind"
+    ? "Donated in-kind"
+    : s === "purchased"
+      ? "Purchased"
+      : s === "general"
+        ? "General"
+        : "Zakat";
+function whole(
+  name: string,
+  title: string,
+  value?: number,
+  min = 1,
+  max = 2147483647,
+) {
+  return (
+    <label>
+      {title}
+      <input
+        name={name}
+        defaultValue={value}
+        required
+        type="number"
+        step={1}
+        min={min}
+        max={max}
+      />
+    </label>
+  );
+}
+function useItems() {
+  const [rows, set] = useState<Item[]>(),
+    [error, fail] = useState(""),
+    [version, bump] = useState(0);
+  useEffect(() => {
+    let alive = true;
+    fail("");
+    inventory()
+      .then((r) => {
+        if (alive) set(r);
+      })
+      .catch((e) => {
+        if (alive) fail(e.message);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [version]);
+  return { rows, error, refresh: () => bump((n) => n + 1) };
+}
+export function Inventory({ edit }: { edit: boolean }) {
+  const { rows, error, refresh } = useItems(),
+    [mode, open] = useState(""),
+    [current, choose] = useState<Item>(),
+    [q, search] = useState(""),
+    [filter, select] = useState("all");
+  function start(action: string, item?: Item) {
+    choose(item);
+    open(action);
+  }
+  async function save(f: FormData) {
+    if (mode === "Receive stock") {
+      const input: BatchInput = {
+        medicine_id: val(f, "medicine_id"),
+        batch_no: val(f, "batch_no"),
+        source: val(f, "source"),
+        received: Number(val(f, "received")),
+        received_on: val(f, "received_on"),
+        expires_on: val(f, "expires_on"),
+      };
+      await request(
+        "/stock-batches",
+        "POST",
+        input,
+        undefined,
+        val(f, "submission_id"),
+      );
+    } else if (mode === "Retire item" && current) {
+      await request(
+        "/medicines/" + current.id + "/retire",
+        "POST",
+        { reason: val(f, "reason") },
+        current.updated_at,
+      );
+    } else {
+      const input: MedicineInput = {
+        name: val(f, "name"),
+        strength: val(f, "strength"),
+        unit: val(f, "unit"),
+        low_threshold: Number(val(f, "low_threshold")),
+      };
+      if (current)
+        await request(
+          "/medicines/" + current.id,
+          "PATCH",
+          { ...input, reason: val(f, "reason") },
+          current.updated_at,
+        );
+      else
+        await request(
+          "/medicines",
+          "POST",
+          input,
+          undefined,
+          val(f, "submission_id"),
+        );
+    }
+    open("");
+    refresh();
+  }
+  const shown = rows?.filter(
+    (m) =>
+      (label(m) + " " + m.batches.map((b) => b.batch_no).join(" "))
+        .toLowerCase()
+        .includes(q.toLowerCase()) &&
+      (filter === "all" ||
+        (filter === "low"
+          ? m.low
+          : filter === "expired"
+            ? m.expired_ids.length
+            : m.expiring_ids.length)),
+  );
+  return (
+    <section className="panel p-5 my-4">
+      <h2>Medicine & consumable stock</h2>
+      <div className="flex flex-wrap gap-2 items-end my-3">
+        <label>
+          Find an item or batch
+          <input value={q} onChange={(e) => search(e.target.value)} />
+        </label>
+        <label>
+          Show
+          <select value={filter} onChange={(e) => select(e.target.value)}>
+            <option value="all">All items</option>
+            <option value="low">Low stock</option>
+            <option value="expiring">Expiring within 60 days</option>
+            <option value="expired">Expired</option>
+          </select>
+        </label>
+        {edit && (
+          <>
+            <Button onClick={() => start("Add item")}>Add item</Button>
+            <Button
+              disabled={!rows?.length}
+              onClick={() => start("Receive stock")}
+            >
+              Receive stock
+            </Button>
+          </>
+        )}
+        <Button variant="outline" onClick={refresh}>
+          Refresh
+        </Button>
+      </div>
+      {error && <p role="alert">{error}</p>}
+      {shown?.length === 0 && <p>No matching items.</p>}
+      {shown?.map((m) => (
+        <div key={m.id} className="event">
+          <strong>{label(m)}</strong> · Available {m.remaining} · Threshold{" "}
+          {m.low_threshold}{" "}
+          <span
+            className={m.low ? "badge bg-amber-100! text-amber-950!" : "badge"}
+          >
+            {m.low ? "Low stock" : "In stock"}
+          </span>
+          {m.batches.map((b) => (
+            <p key={b.id}>
+              Batch {b.batch_no} · {source(b.source)} · Received {b.received_on}{" "}
+              · {b.remaining} of {b.received} left · Expires {b.expires_on}{" "}
+              {m.expired_ids.includes(b.id) ? (
+                <span className="badge warning">Expired · excluded</span>
+              ) : m.expiring_ids.includes(b.id) ? (
+                <span className="badge bg-amber-100! text-amber-950!">
+                  Expires within 60 days
+                </span>
+              ) : null}
+            </p>
+          ))}
+          {edit && (
+            <>
+              <Button variant="ghost" onClick={() => start("Edit item", m)}>
+                Edit item
+              </Button>
+              {!m.batches.some((b) => b.remaining) && (
+                <Button variant="ghost" onClick={() => start("Retire item", m)}>
+                  Retire item
+                </Button>
+              )}
+            </>
+          )}
+        </div>
+      ))}
+      {mode && (
+        <Drawer title={mode} close={() => open("")} save={save}>
+          {mode === "Receive stock" ? (
+            <>
+              <label>
+                Catalog item
+                <select name="medicine_id" required>
+                  {rows?.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {label(m)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {field("batch_no", "Batch number")}
+              {whole("received", "Units received")}
+              {field("received_on", "Received on", "date", false, today())}
+              {field("expires_on", "Expiry date", "date")}
+              <label>
+                Source
+                <select name="source">
+                  <option value="purchased">Purchased</option>
+                  <option value="in_kind">Donated in-kind</option>
+                </select>
+              </label>
+            </>
+          ) : (
+            <>
+              {mode !== "Retire item" ? (
+                <>
+                  <fieldset className="grid gap-3">
+                    {(["name", "strength", "unit"] as const).map((k, i) => (
+                      <label key={k}>
+                        {
+                          [
+                            "Medicine or consumable",
+                            "Strength or size (N/A if none)",
+                            "Dispensing unit",
+                          ][i]
+                        }
+                        <input
+                          required
+                          name={k}
+                          readOnly={!!current?.batches.length}
+                          defaultValue={current?.[k]}
+                        />
+                      </label>
+                    ))}
+                  </fieldset>
+                  {whole(
+                    "low_threshold",
+                    "Low stock at or below",
+                    current?.low_threshold ?? 0,
+                    0,
+                  )}
+                </>
+              ) : (
+                current && label(current)
+              )}
+              {current && field("reason", "Reason for change")}
+            </>
+          )}
+        </Drawer>
+      )}
+    </section>
+  );
+}
+export function IssueLog({ p }: { p: Profile }) {
+  return (
+    <>
+      {p.issues?.map((r) => (
+        <div className="event" key={r.id}>
+          <strong>
+            {r.issued_on} · {r.name} · {r.strength}
+          </strong>
+          <p>
+            {r.quantity} {r.unit} · Batch {r.batch_no} · {r.dosage} ·{" "}
+            {r.duration_days} days
+          </p>
+          <p>
+            {source(r.funding)} · Issued by {r.issuer}
+          </p>
+        </div>
+      ))}
+    </>
+  );
+}
+function Line({
+  rows,
+  item,
+  i,
+}: {
+  rows: Item[];
+  item?: IssueInput;
+  i: number;
+}) {
+  const [med, set] = useState(
+      rows.find((m) => m.batches.some((b) => b.id === item?.batch_id))?.id ??
+        (item ? "" : rows[0]?.id),
+    ),
+    [id, pick] = useState(item?.batch_id ?? "");
+  const m = rows.find((m) => m.id === med);
+  const options =
+    m?.batches.filter((b) => b.remaining > 0 && b.expires_on >= today()) ?? [];
+  const batch = options.find((b) => b.id === id) ?? options[0],
+    donated = batch?.source === "in_kind";
+  return (
+    <div className="grid gap-3 border-t pt-3">
+      {item ? (
+        <strong>{m ? label(m) : "Original item retired or unavailable"}</strong>
+      ) : (
+        <label>
+          Catalog item
+          <select
+            required
+            value={med}
+            onChange={(e) => {
+              set(e.target.value);
+              pick("");
+            }}
+          >
+            {rows.map((x) => (
+              <option key={x.id} value={x.id}>
+                {label(x)}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {item && !options.some((x) => x.id === item.batch_id) && (
+        <p role="alert">
+          Prior batch unavailable. Review the replacement batch.
+        </p>
+      )}
+      <label>
+        Batch
+        <select
+          required
+          name={"batch" + i}
+          value={batch?.id ?? ""}
+          onChange={(e) => pick(e.target.value)}
+        >
+          {!batch && <option value="">No usable stock</option>}
+          {options.map((x) => (
+            <option key={x.id} value={x.id}>
+              {x.batch_no} · {source(x.source)} · {x.remaining} left · Exp{" "}
+              {x.expires_on}
+            </option>
+          ))}
+        </select>
+      </label>
+      {field("dosage" + i, "Dosage as recorded", "text", false, item?.dosage)}
+      {whole("quantity" + i, "Quantity", item?.quantity, 1, batch?.remaining)}
+      {whole("duration" + i, "Duration (days)", item?.duration_days)}
+      <label>
+        Funding
+        <select
+          key={batch?.id}
+          name={"funding" + i}
+          defaultValue={
+            donated
+              ? "in_kind"
+              : item?.funding === "zakat"
+                ? "zakat"
+                : "general"
+          }
+        >
+          {donated ? (
+            <option value="in_kind">Donated in-kind</option>
+          ) : (
+            <>
+              <option value="general">General</option>
+              <option value="zakat">Zakat</option>
+            </>
+          )}
+        </select>
+      </label>
+    </div>
+  );
+}
+export function Medicines({ p, add, close, saved }: Props) {
+  const [preview, set] = useState<(IssueInput & { lineId: string })[]>(),
+    [error, fail] = useState(""),
+    [month, period] = useState(today().slice(0, 7));
+  const { rows, error: problem, refresh } = useItems();
+  const patient_id = p.patient.id,
+    path = "/patients/" + patient_id + "/repeat";
+  const list = preview ?? [undefined];
+  async function save(f: FormData) {
+    if (!rows?.length || !list.length) throw Error("No items available.");
+    const items: IssueInput[] = list.map((_, i) => ({
+      patient_id,
+      issued_on: val(f, "issued_on"),
+      batch_id: val(f, "batch" + i),
+      quantity: Number(val(f, "quantity" + i)),
+      duration_days: Number(val(f, "duration" + i)),
+      dosage: val(f, "dosage" + i),
+      funding: val(f, "funding" + i),
+    }));
+    if (preview)
+      await request(
+        path,
+        "POST",
+        { month, items } satisfies Repeat,
+        undefined,
+        val(f, "submission_id"),
+      );
+    else
+      await request(
+        "/issues",
+        "POST",
+        items[0],
+        undefined,
+        val(f, "submission_id"),
+      );
+    set(undefined);
+    refresh();
+    await saved();
+  }
+  return (
+    <>
+      <h2>Medicines</h2>
+      {p.editable.includes("medicines") && (
+        <Button
+          variant="outline"
+          onClick={async () => {
+            try {
+              fail("");
+              refresh();
+              const target = today().slice(0, 7);
+              period(target);
+              const items = (
+                await request<IssueInput[]>(path + "-preview?month=" + target)
+              ).data;
+              if (!items.length)
+                fail("No medicines issued last calendar month.");
+              else
+                set(
+                  items.map((item) => ({
+                    ...item,
+                    lineId: crypto.randomUUID(),
+                  })),
+                );
+            } catch (e) {
+              fail((e as Error).message);
+            }
+          }}
+        >
+          Repeat Last Month's Medicines
+        </Button>
+      )}
+      {(error || problem) && <p role="alert">{error || problem}</p>}
+      <IssueLog p={p} />
+      {(add || preview) && (
+        <Drawer
+          title={preview ? "Review repeat for " + month : "Issue medicine"}
+          close={() => {
+            set(undefined);
+            close();
+          }}
+          save={save}
+        >
+          {problem && <p role="alert">{problem}</p>}
+          {field("issued_on", "Issue date", "date", false, today())}
+          {!rows ? (
+            <p>Loading stock…</p>
+          ) : !rows.length ? (
+            <p>Add items and receive batches in Medicine stock first.</p>
+          ) : (
+            list.map((x, i) => (
+              <div key={x?.lineId ?? "new"}>
+                {preview && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    onClick={() => set(preview.filter((_, j) => j !== i))}
+                    disabled={preview.length === 1}
+                  >
+                    Remove from repeat
+                  </Button>
+                )}
+                <Line rows={rows} item={x} i={i} />
+              </div>
+            ))
+          )}
+        </Drawer>
+      )}
+    </>
+  );
+}

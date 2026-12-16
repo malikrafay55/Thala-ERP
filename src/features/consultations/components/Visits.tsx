@@ -1,0 +1,178 @@
+import { useState } from "react";
+import {
+  Drawer,
+  field,
+  Trend,
+  today,
+  val,
+  num,
+  type Props,
+} from "../../../shared/ui/Care";
+import { Button } from "../../../shared/ui/button";
+import { request } from "../../../shared/api/client";
+import type {
+  Profile,
+  Consultation,
+  ConsultationInput,
+  VisitStatus,
+} from "../../../shared/api/generated";
+export function VisitLog({
+  p,
+  change,
+}: {
+  p: Profile;
+  change?: (r: Consultation) => void;
+}) {
+  return (
+    <>
+      {p.consultations?.map((r) => (
+        <div key={r.id} className="event">
+          <strong>
+            {r.scheduled_on} · {r.status} · {r.doctor} · {r.facility}
+          </strong>
+          <p>{r.purpose}</p>
+          {r.completed_on && (
+            <>
+              <p>
+                Seen {r.completed_on} · {r.weight_kg ?? "—"} kg ·{" "}
+                {r.height_cm ?? "—"} cm · Follow-up {r.follow_up_on ?? "—"}
+              </p>
+              <p>Instructions · {r.instructions}</p>
+              <p>Treatment · {r.treatment}</p>
+              {!!r.media_ids.length && <p>Prescription in Documents</p>}
+            </>
+          )}
+          {change && ["scheduled", "missed"].includes(r.status) && (
+            <Button onClick={() => change(r)}>Update visit</Button>
+          )}
+        </div>
+      ))}
+    </>
+  );
+}
+export function Visits({ p, add, close, saved }: Props) {
+  const [row, set] = useState<Consultation>(),
+    [status, choose] = useState("scheduled");
+  const done = status === "completed",
+    reset = () => {
+      set(undefined);
+      choose("scheduled");
+      close();
+    };
+  return (
+    <>
+      <h2>Checkups & growth</h2>
+      <div className="grid sm:grid-cols-2 gap-4">
+        {(["weight_kg", "height_cm"] as const).map((k) => (
+          <Trend
+            key={k}
+            title={k === "weight_kg" ? "Weight (kg)" : "Height (cm)"}
+            points={(p.consultations ?? []).map((r) => [
+              r.completed_on ?? "",
+              r[k],
+            ])}
+          />
+        ))}
+      </div>
+      <VisitLog
+        p={p}
+        change={
+          p.editable.includes("consultations")
+            ? (r) => {
+                set(r);
+                choose(r.status === "missed" ? "rescheduled" : "completed");
+              }
+            : undefined
+        }
+      />
+      {(row || add) && (
+        <Drawer
+          title={
+            row ? "Update visit · " + row.scheduled_on : "External checkup"
+          }
+          close={reset}
+          purpose={done ? "prescription" : undefined}
+          save={async (f, media_ids) => {
+            const common = {
+              status,
+              media_ids,
+              completed_on: val(f, "completed_on") || null,
+              weight_kg: num(f, "weight_kg"),
+              height_cm: num(f, "height_cm"),
+              instructions: val(f, "instructions") || null,
+              treatment: val(f, "treatment") || null,
+              follow_up_on: val(f, "follow_up_on") || null,
+            };
+            const input: VisitStatus | ConsultationInput = row
+              ? {
+                  ...common,
+                  reason: val(f, "reason"),
+                  scheduled_on: val(f, "scheduled_on") || null,
+                }
+              : {
+                  ...common,
+                  patient_id: p.patient.id,
+                  scheduled_on: val(f, "scheduled_on"),
+                  doctor: val(f, "doctor"),
+                  facility: val(f, "facility"),
+                  purpose: val(f, "purpose"),
+                };
+            await request(
+              "/consultations" + (row ? "/" + row.id + "/status" : ""),
+              "POST",
+              input,
+              row?.updated_at,
+            );
+            reset();
+            await saved();
+          }}
+        >
+          <label>
+            Status
+            <select
+              name="status"
+              value={status}
+              onChange={(e) => choose(e.target.value)}
+            >
+              {(row
+                ? row.status === "missed"
+                  ? ["rescheduled"]
+                  : ["completed", "missed", "rescheduled"]
+                : ["scheduled", "completed"]
+              ).map((x) => (
+                <option key={x}>{x}</option>
+              ))}
+            </select>
+          </label>
+          {(!row || status === "rescheduled") &&
+            field(
+              "scheduled_on",
+              row ? "Replacement date" : "Scheduled date",
+              "date",
+              false,
+              today(),
+            )}
+          {row ? (
+            field("reason", "Reason for update")
+          ) : (
+            <>
+              {field("doctor", "External doctor")}
+              {field("facility", "Clinic or hospital")}
+              {field("purpose", "Visit purpose")}
+            </>
+          )}
+          {done && (
+            <>
+              {field("completed_on", "Seen on", "date", false, today())}
+              {field("weight_kg", "Weight (kg)", "number", true)}
+              {field("height_cm", "Height (cm)", "number", true)}
+              {field("instructions", "Doctor’s instructions", "text", true)}
+              {field("treatment", "Prescribed treatment", "text", true)}
+              {field("follow_up_on", "Follow-up date", "date", true)}
+            </>
+          )}
+        </Drawer>
+      )}
+    </>
+  );
+}

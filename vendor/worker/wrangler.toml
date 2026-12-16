@@ -1,0 +1,13 @@
+name = "thalas-control"
+main = "src/index.ts"
+compatibility_date = "2025-09-01"
+workers_dev = false
+
+[assets]
+directory = "../dashboard/src"
+binding = "ASSETS"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "thalas-control"
+database_id = "provision-before-deployment"

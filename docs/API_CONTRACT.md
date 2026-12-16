@@ -1,0 +1,158 @@
+# REST contract v1
+
+All paths below follow /api/v1. HTTPS required outside desktop loopback. JSON UTF-8 unless specified. Rust DTO names and fields below are the source for ts-rs exports. No client persistence types. Reject unknown inputs. Dates YYYY-MM-DD, months YYYY-MM, instants UTC RFC3339, IDs UUID v4 strings, flags boolean, counts safe integers, decimal readings finite numbers, money integer paisa except monthly_stipend_pkr in whole rupees. Optional fields accept null to clear. Omitted PATCH fields remain unchanged.
+
+```text
+Success<T> = {data:T, meta:{request_id:string, next_cursor?:string|null}}
+Failure = {error:{code:string,message:string,fields?:Record<string,string[]>,request_id:string}}
+RecordMeta = {id:UUID,created_at:Instant,updated_at:Instant,created_by:UUID}
+Page<T> = Success<T[]>
+Login = {username:string,password:string}
+Session = {token:string,expires_at:Instant,user:User,permissions:Record<Module,Level>,mode:Mode}
+Level = none | view | edit | full_void
+Mode = active | renewal_notice | emergency
+PatientHit = {id:UUID,reg_no:string,full_name:string,father_name:string,village_id:UUID}
+Profile = {patient:Patient,family?:Family,siblings:PatientHit[],support:Support,age_months:number,
+ warnings:string[],photo_id?:UUID,last_hb?:number,next_due?:Date,next_checkup?:Date}
+Intake = {patient:PatientInput,family:FamilyInput|{id:UUID},support:SupportInput,
+ media_ids:UUID[],confirm_duplicate?:boolean}
+DemandRow = {blood_group:Group,active:number,unscheduled:number,overdue:number,
+ today_to_7:number,day_8_to_14:number,day_15_to_30:number,gross_bags:number,
+ remaining_bags:number,ready:number,unassigned:number,shortage:boolean}
+Source = {kind:transfusion|consultation|lab_order,id:UUID}
+Job = {id:UUID,status:queued|running|verified|failed,error_code?:string}
+```
+
+## Route notation and payload dictionary
+
+Each row is method, path, required grant, input and result. Unspecified input is empty. V/E/F mean view/edit/full_void inclusive in ascending order. S means super_admin only. A means authenticated. Public routes expose no private records. Super Admin bypasses grants only. Manager defaults to edit on modules 1–15 and none on administration. Users inherit a template on creation, missing grants deny. Only Super Admin can change grants. Protect last administrator. All read projections require corresponding source V for optional sections, omit forbidden sections including print, search counts and aggregates. Demand grants include minimum operational child and donor summaries, donor contact requires blood_donors.V. Emergency allows authorized reads and session/license recovery only, denies exports, print generation and business mutations. Enforce on server and hide controls.
+
+Resource R(path,grant,Type) expands to GET path V → Type[], GET path/{id} V → Type, POST path E TypeInput → Type, PATCH path/{id} E partial TypeInput → Type. A trailing minus omits PATCH. List paths only accept documented filters. All single-record writes return the refreshed named record unless specified. No DELETE. POST path/{id}/retire E {reason} → Type soft-retires only R masters marked *. Reject retirement with open dependencies. No generic retirement of events.
+
+Type names are PascalCase singulars of SQL draft tables (Support = patient_support_history, Consultation = doctor_consultations, Aid = patient_financial_assistance, Batch = medicine_stock_batches, Issue = medicine_issuances, Voucher = accounting_vouchers, Attendance = staff_attendance). Wire fields match those columns exactly with RecordMeta, SQL nullable → nullable, enum checks → literal unions, integer flags → boolean. Omit deleted_at, password_hash, session secrets, storage keys, machine identifiers and internal job details. UserInput adds password on create. Inputs omit RecordMeta, server codes, generated columns, role grants, derived balances, donor dates, actor fields, approval fields and nested parent IDs bound by path. Status fields with dedicated actions are create-only. Never accept posting source IDs on manual vouchers. Attachment-bearing inputs accept media_ids as additional UUID array. LabReportInput accepts optional values:LabReportValueInput[]. Embedded children omit owner FK. Responses include authorized media IDs and nested values. SupportInput excludes server sequence. Event corrections require reason and preserve prior values in audit. Do not expose unlisted SQL tables as routes.
+
+200 reads/updates/actions, 201 creates with Location, 202 asynchronous Job. Return ETag based on revision, require If-Match on changes to existing records including actions, except session control. Transactional create commands use client UUID as Idempotency-Key and root record ID. Same actor and identical retry returns original, conflict otherwise. Compare immutable creation audit snapshot. Lists default limit 25, maximum 100, opaque cursor bound to filters, stable ascending id tie-break after sort (default created_at descending, allow name or date where applicable). Common filters q for directory name/code/phone, from/to inclusive for dated events, district_id/tehsil_id/village_id for area, patient_id for patient events and status for stateful records. Reject incompatible filters.
+
+400 INVALID_INPUT, 401 UNAUTHENTICATED, 403 FORBIDDEN or EMERGENCY_MODE, 404 NOT_FOUND, 409 DUPLICATE_WARNING / MISMATCH_WARNING / CONFLICT / INSUFFICIENT_STOCK, 412 STALE_VERSION, 413 TOO_LARGE, 415 UNSUPPORTED_MEDIA, 422 RULE_VIOLATION, 428 REVISION_REQUIRED, 429 RATE_LIMITED, 503 BUSY, 500 INTERNAL. No SQL or paths in messages.
+
+## Session, administration and shared utilities
+
+```text
+GET /branding public → {organization,logo_url,mode}
+GET /branding/logo public → verified logo bytes
+POST /auth/login public Login → Session
+GET /auth/me A → Session without token
+POST /auth/logout A → {revoked:true}
+POST /auth/password A {current_password,new_password} → {revoked:true}
+R(/users, S, User)   all methods S, password changes via reset only
+POST /users/{id}/reset-password S {new_password} → User
+PUT /users/{id}/permissions S Record<Module,Level> → effective matrix
+GET /audit-logs administration.V ?module,record_id,created_by,action → AuditLog[]
+POST /media owner.E multipart(file,purpose,owner_kind) → {id,mime,bytes}
+GET /media/{id} owner.V → inline image or PDF bytes
+GET /backup/status A → {local_at,cloud_at,pending,local_color,cloud_color}
+POST /backups administration.E {target,selection_token?} → Job
+GET /backups S → BackupLog[]
+GET /backups/{id} administration.V → Job
+POST /restores/verify S {selection_token,recovery_key} → Job
+POST /restores/{id}/apply S {confirmation} → Job
+GET /license A → {mode,renewal_on,grace_remaining_days,modules}
+GET /license/activation S → {request_code}
+POST /license/import S multipart(license) → license summary
+POST /license/refresh S → license summary
+POST /support/sessions S {consent_ref,operator,scope,expires_at} → {id,expires_at}
+POST /support/sessions/{id}/end S {reason} → {ended_at}
+GET /support/diagnostics S + active consent → {version,health,backup_status}
+```
+
+Selection tokens are native picker capabilities consumed once by Rust. No raw paths. Stage media per actor, enforce purpose and module on linking, serve only linked content. Owner keys are registration for identity, labs for reports, consultations for prescriptions, transfusions for slips, aid for receipts, accounting for bills and hr for staff. Profile gallery requires profile.V plus owner.V. Worker heartbeat and updater are outbound infrastructure outside v1.
+
+## Patient care
+
+```text
+R(/families, registration, Family)
+GET /patients profile.V ?q,lifecycle_status,support,blood_group → PatientHit[]
+POST /patients registration.E Intake → Patient
+PATCH /patients/{id} registration.E partial PatientInput → Patient
+GET /patients/{id} profile.V → Profile
+GET /patients/{id}/timeline profile.V → {date,kind,id,summary}[]
+GET /patients/{id}/documents profile.V → {id,purpose,mime,created_at}[]
+POST /patients/{id}/documents registration.E {media_ids} → linked IDs
+POST /patients/{id}/lifecycle registration.E {lifecycle_status,status_date,status_note} → Patient
+GET /patients/{id}/support profile.V → Support[]
+POST /patients/{id}/support registration.E SupportInput → Support
+R(/transfusions, transfusions, Transfusion)
+POST /transfusions/{id}/complete transfusions.E actual fields + next_due_on → Transfusion
+GET /patients/{id}/transfusion-suggestion transfusions.V ?performed_on → {next_due_on,interval_days}
+R(/lab-test-types, labs, LabTestType)*
+R(/lab-metrics, labs, LabMetric)*
+R(/lab-orders, labs, LabOrder)
+R(/lab-reports, labs, LabReport)
+PUT /lab-reports/{id}/values labs.E {values,reason} → LabReport
+GET /patients/{id}/lab-comparison labs.V ?report_ids → {date,metric_id,value,unit,flag}[]
+R(/consultations, consultations, Consultation)
+POST /consultations/{id}/status consultations.E {status,scheduled_on?,completed_on?,follow_up_on?,reason} → Consultation
+GET /patients/{id}/growth consultations.V → {date,weight_kg,height_cm}[]
+R(/medicines, medicines, Medicine)*
+R(/stock-batches, medicines, Batch)-
+GET /stock medicines.V ?medicine_id,low,expiring_days → {medicine_id,remaining,low,batches}[]
+R(/issues, medicines, Issue)-
+GET /patients/{id}/repeat-preview medicines.V ?month → IssueInput[]
+POST /patients/{id}/repeat medicines.E {month,items:IssueInput[]} → Issue[]
+R(/aid, aid, Aid)-
+```
+
+Add sibling reuses Intake with existing family ID. Family edits use explicit PATCH only. Exclude family_id from patient edits. Transfusion create accepts due or completed event, completion fields include mismatch_reason on acknowledged retry. Assignment fields only via demand. Lab reports require media, allow zero values, optional order_id resolves matching order. Comparison requires comma-separated IDs from same patient on 2–5 distinct dates. Stock starts at received. Repeat revalidates all rows atomically. Aid defaults auto_post true. Linked posts are constrained internal operations, never confer manual accounting rights.
+
+## Planning and reporting
+
+```text
+R(/districts, locations, District)*
+R(/tehsils, locations, Tehsil)*
+R(/villages, locations, Village)*
+GET /locations/counts locations.V → {id,children,by_support,donors}[]
+R(/blood-donors, blood_donors, BloodDonor)
+POST /blood-donors/{id}/status blood_donors.E {status,reason} → BloodDonor
+R(/blood-donations, blood_donors, BloodDonation)-
+GET /demand demand.V → DemandRow[]
+GET /demand/{group}/children demand.V → {patient,due_on,last_hb,bags,estimated,arrangement_status,transfusion_id,assigned_donor_id}[]
+GET /demand/{group}/donors demand.V + blood_donors.V ?patient_id → BloodDonor[]
+POST /demand/{id}/arrangement demand.E {arrangement_status,assigned_donor_id?,reason?} → Transfusion
+GET /alerts alerts.V ?queue,bucket,support → {source,due_on,bucket,summary,patient_id?}[]
+POST /alerts/contact alerts.E {source,notes} → Reminder
+POST /alerts/reschedule alerts.E + source.E {source,due_on,reason} → updated source
+GET /dashboard dashboard.V ?month → {active,by_support,overdue,transfusions,demand,finance?}
+GET /reports/{key} dashboard.V + key.V ?month,format → Report or CSV
+```
+
+Donor filters blood_group and eligible_today. Board accepts area, supported_only, window=7|14|30|custom, from/to, bucket and arrangement_status. Encode plus as %2B. Assignment ID is open transfusion ID. Require blood_donors.V to assign. Forward transitions only, release to pending with reason if unavailable. Alert queues transfusion, consultation, lab, stock. Buckets overdue/today/next_7 and inventory low/expiring/expired. Stock source uses batch or medicine ID and has no parent actions. Require source V for all queues. Finance KPIs require accounting.V and donations.V.
+
+Report = {title,columns:string[],rows:(string|number|null)[][],totals:Record<string,number>}. Keys and extra grants are area, blood-groups, deserving-families (registration), monthly-transfusions (transfusions), monthly-checkups (consultations), dispensed and stock (medicines), assistance (aid), utilization, income-expense, categories and ledger (accounting). Financial filters account_id, fund, category_id. CSV UTF-8 with spreadsheet formula escaping. Use same filtered rows for A4.
+
+## NGO Finance & HR
+
+```text
+R(/financial-donors, donations, FinancialDonor)
+R(/donations, donations, Donation)-
+GET /pledges/overdue donations.V ?month → {donor_id,due_paisa,paid_paisa}[]
+GET /financial-donors/{id}/statement donations.V ?year → {donations,totals_by_fund}
+R(/accounts, accounting, Account)*
+GET /payment-accounts aid.E or donations.E or hr.E → {id,name,kind}[]
+R(/expense-categories, accounting, ExpenseCategory)*
+R(/vouchers, accounting, Voucher)-
+POST /vouchers/{id}/void accounting.F {reason} → VoucherVoid
+GET /balances accounting.V ?as_of → {account_id,fund,balance_paisa}[]
+R(/staff, hr, Staff)
+GET /attendance hr.V ?month,staff_id → Attendance[]
+PUT /attendance hr.E {month,entries:AttendanceInput[]} → Attendance[]
+R(/payroll-runs, hr, PayrollRun)-
+GET /payroll-runs/{id}/items hr.V → PayrollItem[]
+PATCH /payroll-items/{id} hr.E {allowance_paisa,deduction_paisa,advance_paisa} → PayrollItem
+POST /payroll-runs/{id}/approve hr.E {confirmation} → PayrollRun
+```
+
+Manual vouchers are expenses only. Source totals include void status without mutating source entries. Monthly pledge shortfall uses completed months from pledge start, excludes noncash and voids. Payroll create accepts month and account_id, snapshots active staff base pay. Attendance writes are atomic upserts. Freeze approved items.
+
+## Output actions
+
+POST /outputs/{template} {id?,from?,to?,filters?,format:a4|text} → {branding,as_of,sections:Report[],text?}. Bind filters to same validated read contracts. ID required except weekly and report. Every template requires V on its named module and included sources. registration-slip (registration), patient-file (profile, optional date range), transfusion-log (transfusions), weekly (demand), receipt (donations), statement (donations), salary-slip and payroll-sheet (hr), report (dashboard plus report grants). Text only for weekly, donor-request (demand plus blood_donors), reminder (alerts plus source), receipt. Use minimized copy-only WhatsApp text, no automatic transmission. Render A4 via shared print CSS and locked branding. Emergency disables output routes and CSV. OS screenshots and printing outside the app cannot be guaranteed blocked.

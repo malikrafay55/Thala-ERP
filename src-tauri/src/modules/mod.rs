@@ -1,0 +1,16 @@
+pub mod accounting;
+pub mod administration;
+pub mod aid;
+pub mod alerts;
+pub mod blood_donors;
+pub mod consultations;
+pub mod dashboard;
+pub mod demand;
+pub mod donations;
+pub mod hr;
+pub mod labs;
+pub mod locations;
+pub mod medicines;
+pub mod profile;
+pub mod registration;
+pub mod transfusions;

@@ -1,0 +1,451 @@
+pub use super::repo::{family, history, hits, patient};
+use super::{models::*, repo};
+use crate::{
+    core::{error::*, *},
+    App,
+};
+use axum::http::HeaderMap;
+pub fn today() -> chrono::NaiveDate {
+    (chrono::Utc::now() + chrono::Duration::hours(5)).date_naive()
+}
+pub fn digits(s: &str) -> String {
+    s.chars().filter(char::is_ascii_digit).collect()
+}
+pub fn normalized(s: &str) -> String {
+    s.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+fn date(s: &str) -> Result<chrono::NaiveDate> {
+    chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").map_err(|_| INVALID)
+}
+fn validate_family(f: &mut FamilyInput) -> Result<()> {
+    if f.father_name.trim().is_empty()
+        || f.members < 1
+        || f.income_paisa < 0
+        || !(0..=f.members).contains(&f.earners)
+        || !(0..=f.members).contains(&f.affected_children)
+        || !matches!(f.housing.as_str(), "owned" | "rented")
+        || !matches!(
+            f.tier.as_str(),
+            "zakat_eligible" | "partial" | "self_sustaining"
+        )
+    {
+        return Err(INVALID);
+    }
+    if let Some(c) = &mut f.father_cnic {
+        *c = digits(c);
+        if c.len() != 13 {
+            return Err(INVALID);
+        }
+    }
+    Ok(())
+}
+fn validate_status(status: &str, on: &str, dob: &str) -> Result<()> {
+    if !matches!(
+        status,
+        "active" | "transferred" | "completed_bmt" | "deceased"
+    ) || date(on)? > today()
+        || date(on)? < date(dob)?
+    {
+        return Err(INVALID);
+    }
+    Ok(())
+}
+async fn support(
+    tx: &mut Tx<'_>,
+    actor: &str,
+    patient: &str,
+    input: &SupportInput,
+    initial: bool,
+) -> Result<Support> {
+    let effective = date(&input.effective_on)?;
+    if (initial && effective > today())
+        || input.reason.trim().is_empty()
+        || input
+            .monthly_stipend_pkr
+            .is_some_and(|n| n < 0 || !input.financial_assistance)
+    {
+        return Err(INVALID);
+    }
+    let seq = repo::sequence(tx, patient).await?;
+    let row = repo::insert_support(tx, &id(), actor, patient, seq, input).await?;
+    audit::log(
+        tx,
+        actor,
+        "registration",
+        &row.id,
+        "CREATE",
+        Some("support history"),
+    )
+    .await?;
+    Ok(row)
+}
+pub async fn access<'a>(s: &'a App, h: &HeaderMap, write: bool) -> Result<(Tx<'a>, auth::Actor)> {
+    let mut tx = if write {
+        s.db.begin_with("BEGIN IMMEDIATE").await?
+    } else {
+        s.db.begin().await?
+    };
+    let a = auth::actor(&mut tx, h, s).await?;
+    rbac::check(&a.grants, "registration", write)?;
+    Ok((tx, a))
+}
+pub async fn intake(s: &App, h: &HeaderMap, mut i: Intake) -> Result<Patient> {
+    let (mut tx, a) = access(s, h, true).await?;
+    let uid = http::key(h)?;
+    let p = &mut i.patient;
+    validate_patient(&mut tx, p).await?;
+    let f = match &mut i.family {
+        FamilyChoice::Existing(link) => family(&mut tx, &link.id).await?,
+        FamilyChoice::New(input) => {
+            validate_family(input)?;
+            let code = repo::code(&mut tx, "FAM", &a.id).await?;
+            let row = repo::insert_family(&mut tx, &id(), &a.id, &code, input).await?;
+            audit::log(
+                &mut tx,
+                &a.id,
+                "registration",
+                &row.id,
+                "CREATE",
+                Some("family"),
+            )
+            .await?;
+            row
+        }
+    };
+    if !i.confirm_duplicate.unwrap_or(false) {
+        let names = repo::names(&mut tx, &f, &uid).await?;
+        if names
+            .iter()
+            .any(|n| normalized(n) == normalized(&p.full_name))
+        {
+            return Err(Error(409, "DUPLICATE_WARNING"));
+        }
+    }
+    let code = repo::code(&mut tx, "REG", &a.id).await?;
+    let patient = repo::insert_patient(&mut tx, &uid, &a.id, &code, &f.id, p).await?;
+    audit::log(
+        &mut tx,
+        &a.id,
+        "registration",
+        &uid,
+        "CREATE",
+        Some("patient"),
+    )
+    .await?;
+    link(&mut tx, &a.id, &uid, &i.media_ids).await?;
+    support(&mut tx, &a.id, &uid, &i.support, true).await?;
+    tx.commit().await?;
+    Ok(patient)
+}
+pub async fn edit_family(s: &App, h: &HeaderMap, uid: &str, mut f: FamilyInput) -> Result<Family> {
+    let (mut tx, a) = access(s, h, true).await?;
+    http::revision(h, &family(&mut tx, uid).await?.updated_at)?;
+    validate_family(&mut f)?;
+    let updated = repo::update_family(&mut tx, uid, &f).await?;
+    audit::log(
+        &mut tx,
+        &a.id,
+        "registration",
+        uid,
+        "UPDATE",
+        Some("shared family"),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(updated)
+}
+pub async fn change_support(s: &App, h: &HeaderMap, uid: &str, i: SupportInput) -> Result<Support> {
+    let (mut tx, a) = access(s, h, true).await?;
+    let p = patient(&mut tx, uid).await?;
+    http::revision(h, &p.updated_at)?;
+    let row = support(&mut tx, &a.id, uid, &i, false).await?;
+    repo::touch(&mut tx, uid).await?;
+    audit::log(
+        &mut tx,
+        &a.id,
+        "registration",
+        uid,
+        "UPDATE",
+        Some("support package"),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(row)
+}
+pub async fn lifecycle(s: &App, h: &HeaderMap, uid: &str, i: Lifecycle) -> Result<Patient> {
+    let (mut tx, a) = access(s, h, true).await?;
+    let p = patient(&mut tx, uid).await?;
+    http::revision(h, &p.updated_at)?;
+    validate_status(&i.lifecycle_status, &i.status_date, &p.dob)?;
+    if i.lifecycle_status != "active" {
+        crate::modules::demand::service::release(&mut tx, &a.id, uid, true).await?
+    }
+    let row = repo::apply_status(&mut tx, &i, uid).await?;
+    audit::log(
+        &mut tx,
+        &a.id,
+        "registration",
+        uid,
+        "STATUS_CHANGE",
+        Some(&i.lifecycle_status),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(row)
+}
+
+pub use super::repo::{documents, families};
+pub async fn upload(
+    s: &App,
+    h: &HeaderMap,
+    purpose: String,
+    mime: String,
+    data: Vec<u8>,
+) -> Result<Document> {
+    let module = owner(&purpose)?.0;
+    let (_, a) = auth::access(s, h, module, true).await?;
+    if matches!(purpose.as_str(), "photo" | "staff_photo") && !mime.starts_with("image/") {
+        return Err(INVALID);
+    }
+    let owner = a.id.parse().map_err(|_| INTERNAL)?;
+    let storage = s.storage.clone();
+    let obj = tokio::task::spawn_blocking(move || {
+        let o = storage.stage(owner, &mime, &data).map_err(|e| {
+            if matches!(
+                e.kind(),
+                std::io::ErrorKind::InvalidInput | std::io::ErrorKind::InvalidData
+            ) {
+                INVALID
+            } else {
+                INTERNAL
+            }
+        })?;
+        storage.commit(owner, &o).map_err(|_| INTERNAL)?;
+        Ok::<_, Error>(o)
+    })
+    .await
+    .map_err(|_| INTERNAL)??;
+    let (mut tx, a) = auth::access(s, h, module, true).await?;
+    let row = repo::save_media(&mut tx, &obj, &purpose).await?;
+    audit::log(
+        &mut tx,
+        &a.id,
+        module,
+        &row.id,
+        "CREATE",
+        Some("staged document"),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(row)
+}
+async fn link(tx: &mut Tx<'_>, actor: &str, uid: &str, ids: &[String]) -> Result<()> {
+    if ids.len() > 10 {
+        return Err(INVALID);
+    }
+    for doc in ids {
+        repo::attach(tx, actor, uid, doc).await?;
+        audit::log(
+            tx,
+            actor,
+            "registration",
+            doc,
+            "UPDATE",
+            Some("document linked"),
+        )
+        .await?;
+    }
+    Ok(())
+}
+pub async fn add_documents(
+    s: &App,
+    h: &HeaderMap,
+    uid: &str,
+    ids: Vec<String>,
+) -> Result<Vec<String>> {
+    if ids.is_empty() {
+        return Err(INVALID);
+    }
+    let (mut tx, a) = access(s, h, true).await?;
+    http::revision(h, &patient(&mut tx, uid).await?.updated_at)?;
+    link(&mut tx, &a.id, uid, &ids).await?;
+    repo::touch(&mut tx, uid).await?;
+    audit::log(
+        &mut tx,
+        &a.id,
+        "registration",
+        uid,
+        "UPDATE",
+        Some("documents"),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(ids)
+}
+pub async fn download(s: &App, h: &HeaderMap, id: &str) -> Result<(String, Vec<u8>)> {
+    let mut tx = s.db.begin().await?;
+    let a = auth::actor(&mut tx, h, s).await?;
+    if !matches!(
+        owner(&repo::purpose(&mut tx, id).await?)?.0,
+        "hr" | "accounting"
+    ) {
+        rbac::check(&a.grants, "profile", false)?;
+    }
+    rbac::check(
+        &a.grants,
+        owner(&repo::purpose(&mut tx, id).await?)?.0,
+        false,
+    )?;
+    let o = repo::linked(&mut tx, id)
+        .await?
+        .object()
+        .map_err(|_| INTERNAL)?;
+    tx.commit().await?;
+    let storage = s.storage.clone();
+    let mime = o.mime.clone();
+    let data = tokio::task::spawn_blocking(move || storage.open(o.owner, &o))
+        .await
+        .map_err(|_| INTERNAL)?
+        .map_err(|_| INTERNAL)?;
+    Ok((mime, data))
+}
+
+async fn validate_patient(tx: &mut Tx<'_>, p: &mut PatientInput) -> Result<()> {
+    validate_status(&p.lifecycle_status, &p.status_date, &p.dob)?;
+    p.full_name = p.full_name.split_whitespace().collect::<Vec<_>>().join(" ");
+    p.phone = digits(&p.phone);
+    p.secondary_phone = p.secondary_phone.as_deref().map(digits);
+    if p.secondary_phone
+        .as_ref()
+        .is_some_and(|n| !(7..=15).contains(&n.len()))
+        || p.full_name.is_empty()
+        || p.gender.trim().is_empty()
+        || p.diagnosis.trim().is_empty()
+        || p.address.trim().is_empty()
+        || !(7..=15).contains(&p.phone.len())
+        || !matches!(
+            p.blood_group.as_str(),
+            "A+" | "A-" | "B+" | "B-" | "AB+" | "AB-" | "O+" | "O-"
+        )
+    {
+        return Err(INVALID);
+    }
+    if let Some(d) = &p.diagnosed_on {
+        if date(d)? < date(&p.dob)? || date(d)? > today() {
+            return Err(INVALID);
+        }
+    }
+    if let Some(extra) = &p.extra_data {
+        serde_json::from_str::<serde_json::Value>(extra).map_err(|_| INVALID)?;
+    }
+    let valid = repo::valid_village(tx, p).await?;
+    if !valid {
+        return Err(INVALID);
+    }
+    Ok(())
+}
+
+pub async fn correct(
+    s: &App,
+    h: &HeaderMap,
+    uid: &str,
+    mut patch: serde_json::Value,
+) -> Result<Patient> {
+    let (mut tx, a) = access(s, h, true).await?;
+    let current = patient(&mut tx, uid).await?;
+    http::revision(h, &current.updated_at)?;
+    let mut value = serde_json::to_value(&current).map_err(|_| INTERNAL)?;
+    let obj = value.as_object_mut().ok_or(INTERNAL)?;
+    for k in [
+        "id",
+        "reg_no",
+        "family_id",
+        "created_at",
+        "updated_at",
+        "created_by",
+    ] {
+        obj.remove(k);
+    }
+    let edits = patch.as_object_mut().ok_or(INVALID)?;
+    let reason = edits
+        .remove("reason")
+        .and_then(|x| x.as_str().map(str::to_owned))
+        .filter(|x| !x.trim().is_empty())
+        .ok_or(INVALID)?;
+    if edits.is_empty() {
+        return Err(INVALID);
+    }
+    for (k, v) in edits.iter() {
+        if !obj.contains_key(k)
+            || matches!(
+                k.as_str(),
+                "lifecycle_status" | "status_date" | "status_note"
+            )
+        {
+            return Err(INVALID);
+        }
+        obj.insert(k.clone(), v.clone());
+    }
+    let mut p: PatientInput = serde_json::from_value(value).map_err(|_| INVALID)?;
+    validate_patient(&mut tx, &mut p).await?;
+    if normalized(&p.full_name) != normalized(&current.full_name) {
+        let f = family(&mut tx, &current.family_id).await?;
+        let names = repo::names(&mut tx, &f, uid).await?;
+        if names
+            .iter()
+            .any(|n| normalized(n) == normalized(&p.full_name))
+        {
+            return Err(Error(409, "DUPLICATE_WARNING"));
+        }
+    }
+    if p.blood_group != current.blood_group {
+        crate::modules::demand::service::release(&mut tx, &a.id, uid, true).await?
+    }
+    let row = repo::correct(&mut tx, uid, &p).await?;
+    crate::core::audit::correction(&mut tx, &a.id, uid, &reason, &current).await?;
+    tx.commit().await?;
+    Ok(row)
+}
+pub use repo::{clinical_doc, clinical_ids};
+pub fn owner(p: &str) -> Result<(&'static str, &'static str)> {
+    match p {
+        "photo" | "identity" | "b_form" | "referral" => Ok(("registration", "patient")),
+        "lab_report" => Ok(("labs", "report")),
+        "prescription" => Ok(("consultations", "consultation")),
+        "bill" => Ok(("accounting", "voucher")),
+        "staff_photo" => Ok(("hr", "staff")),
+        "aid_receipt" => Ok(("aid", "aid")),
+        "slip" | "receipt" => Ok(("transfusions", "transfusion")),
+        _ => Err(INVALID),
+    }
+}
+pub async fn clinical_link(
+    tx: &mut Tx<'_>,
+    module: &str,
+    key: &str,
+    a: &auth::Actor,
+    ids: &[String],
+) -> Result<()> {
+    rbac::check(&a.grants, module, true)?;
+    if ids.len() > 10 {
+        return Err(INVALID);
+    }
+    for doc in ids {
+        if owner(&repo::purpose(tx, doc).await?)?.0 != module {
+            return Err(DENIED);
+        }
+        repo::bind_doc(tx, module, key, &a.id, doc).await?;
+        audit::log(tx, &a.id, module, doc, "UPDATE", Some("document linked")).await?;
+    }
+    Ok(())
+}
+pub fn event_date(value: &str, dob: &str, actual: bool) -> Result<chrono::NaiveDate> {
+    let d = date(value)?;
+    if d.to_string() != value || value < dob || actual && d > today() {
+        return Err(INVALID);
+    }
+    Ok(d)
+}

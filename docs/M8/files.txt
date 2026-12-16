@@ -1,0 +1,14 @@
+.\src-tauri\src\core\backup\mod.rs
+.\src-tauri\src\core\config\mod.rs
+.\src-tauri\src\main.rs
+.\src-tauri\tests\migrations.rs
+.\Cargo.lock
+.\scripts\check-bindings.mjs
+.\scripts\seed-demo.mjs
+.\src-tauri\Cargo.toml
+.\src-tauri\tauri.conf.json
+.\src-tauri\examples\bindings.rs (moved from src-tauri/src/bin/bindings.rs)
+.\docs\M8_CHECKPOINT.md
+.\docs\M8\verify-packages.ps1
+.\docs\M8\files.txt
+.\docs\M8\verification.txt

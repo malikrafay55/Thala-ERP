@@ -1,0 +1,112 @@
+use super::models::*;
+use crate::core::{error::*, *};
+pub async fn lab_test_types(tx: &mut Tx<'_>, key: Option<&str>) -> Result<Vec<LabTestType>> {
+    Ok(sqlx::query_as("SELECT * FROM lab_test_types WHERE deleted_at IS NULL AND (?1 IS NULL OR id=?1) ORDER BY name,id").bind(key).fetch_all(&mut **tx).await?)
+}
+pub async fn save_lab_test_type(
+    tx: &mut Tx<'_>,
+    key: &str,
+    actor: &str,
+    v: &LabTestTypeInput,
+) -> Result<()> {
+    sqlx::query("INSERT INTO lab_test_types(id,created_by,created_at,updated_at,name) VALUES(?1,?2,?3,?3,?4) ON CONFLICT(id) DO UPDATE SET updated_at=excluded.updated_at,name=excluded.name").bind(key).bind(actor).bind(now()).bind(&v.name).execute(&mut **tx).await?;
+    Ok(())
+}
+pub async fn lab_metrics(tx: &mut Tx<'_>, key: Option<&str>) -> Result<Vec<LabMetric>> {
+    Ok(sqlx::query_as("SELECT * FROM lab_metrics WHERE deleted_at IS NULL AND (?1 IS NULL OR id=?1) ORDER BY name,id").bind(key).fetch_all(&mut **tx).await?)
+}
+pub async fn save_lab_metric(
+    tx: &mut Tx<'_>,
+    key: &str,
+    actor: &str,
+    v: &LabMetricInput,
+) -> Result<()> {
+    sqlx::query("INSERT INTO lab_metrics(id,created_by,created_at,updated_at,test_type_id,name,unit) VALUES(?1,?2,?3,?3,?4,?5,?6) ON CONFLICT(id) DO UPDATE SET updated_at=excluded.updated_at,test_type_id=excluded.test_type_id,name=excluded.name,unit=excluded.unit").bind(key).bind(actor).bind(now()).bind(&v.test_type_id).bind(&v.name).bind(&v.unit).execute(&mut **tx).await?;
+    Ok(())
+}
+pub async fn lab_orders(
+    tx: &mut Tx<'_>,
+    key: Option<&str>,
+    patient: Option<&str>,
+) -> Result<Vec<LabOrder>> {
+    Ok(sqlx::query_as("SELECT * FROM lab_orders WHERE deleted_at IS NULL AND (?1 IS NULL OR id=?1) AND (?2 IS NULL OR patient_id=?2) ORDER BY due_on DESC,created_at DESC,id").bind(key).bind(patient).fetch_all(&mut **tx).await?)
+}
+pub async fn save_lab_order(
+    tx: &mut Tx<'_>,
+    key: &str,
+    actor: &str,
+    v: &LabOrderInput,
+    report_id: Option<&str>,
+) -> Result<()> {
+    sqlx::query("INSERT INTO lab_orders(id,created_by,created_at,updated_at,patient_id,test_type_id,due_on,report_id) VALUES(?1,?2,?3,?3,?4,?5,?6,?7) ON CONFLICT(id) DO UPDATE SET updated_at=excluded.updated_at,patient_id=excluded.patient_id,test_type_id=excluded.test_type_id,due_on=excluded.due_on,report_id=excluded.report_id").bind(key).bind(actor).bind(now()).bind(&v.patient_id).bind(&v.test_type_id).bind(&v.due_on).bind(report_id).execute(&mut **tx).await?;
+    Ok(())
+}
+pub async fn lab_reports(
+    tx: &mut Tx<'_>,
+    key: Option<&str>,
+    patient: Option<&str>,
+) -> Result<Vec<LabReport>> {
+    Ok(sqlx::query_as("SELECT * FROM lab_reports WHERE deleted_at IS NULL AND (?1 IS NULL OR id=?1) AND (?2 IS NULL OR patient_id=?2) ORDER BY test_date DESC,created_at DESC,id").bind(key).bind(patient).fetch_all(&mut **tx).await?)
+}
+pub async fn save_lab_report(
+    tx: &mut Tx<'_>,
+    key: &str,
+    actor: &str,
+    v: &LabReportInput,
+) -> Result<()> {
+    sqlx::query("INSERT INTO lab_reports(id,created_by,created_at,updated_at,patient_id,test_type_id,test_date,lab_name,notes,extra_data) VALUES(?1,?2,?3,?3,?4,?5,?6,?7,?8,?9) ON CONFLICT(id) DO UPDATE SET updated_at=excluded.updated_at,patient_id=excluded.patient_id,test_type_id=excluded.test_type_id,test_date=excluded.test_date,lab_name=excluded.lab_name,notes=excluded.notes,extra_data=excluded.extra_data").bind(key).bind(actor).bind(now()).bind(&v.patient_id).bind(&v.test_type_id).bind(&v.test_date).bind(&v.lab_name).bind(&v.notes).bind(&v.extra_data).execute(&mut **tx).await?;
+    Ok(())
+}
+pub async fn readings(tx: &mut Tx<'_>, key: &str) -> Result<Vec<Reading>> {
+    Ok(sqlx::query_as("SELECT * FROM lab_report_values WHERE report_id=? AND deleted_at IS NULL ORDER BY metric_id").bind(key).fetch_all(&mut **tx).await?)
+}
+pub async fn set_value(
+    tx: &mut Tx<'_>,
+    actor: &str,
+    key: &str,
+    v: &Reading,
+) -> Result<(String, bool)> {
+    Ok(sqlx::query_as("INSERT INTO lab_report_values(id,created_by,created_at,updated_at,report_id,metric_id,value,reference_low,reference_high,reference_source) VALUES(?1,?2,?3,?3,?4,?5,?6,?7,?8,?9) ON CONFLICT(report_id,metric_id) DO UPDATE SET updated_at=excluded.updated_at,deleted_at=NULL,value=excluded.value,reference_low=excluded.reference_low,reference_high=excluded.reference_high,reference_source=excluded.reference_source RETURNING id,created_at=updated_at").bind(id()).bind(actor).bind(now()).bind(key).bind(&v.metric_id).bind(v.value).bind(v.reference_low).bind(v.reference_high).bind(&v.reference_source).fetch_one(&mut **tx).await?)
+}
+pub async fn remove_value(tx: &mut Tx<'_>, key: &str, metric: &str) -> Result<String> {
+    Ok(sqlx::query_scalar("UPDATE lab_report_values SET deleted_at=?1,updated_at=?1 WHERE report_id=?2 AND metric_id=?3 RETURNING id").bind(now()).bind(key).bind(metric).fetch_one(&mut **tx).await?)
+}
+pub async fn touch(tx: &mut Tx<'_>, key: &str) -> Result<()> {
+    sqlx::query("UPDATE lab_reports SET updated_at=? WHERE id=?")
+        .bind(now())
+        .bind(key)
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
+pub async fn used_lab_test_type(tx: &mut Tx<'_>, key: &str) -> Result<bool> {
+    Ok(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM lab_reports WHERE test_type_id=?1 UNION ALL SELECT 1 FROM lab_orders WHERE test_type_id=?1 UNION ALL SELECT 1 FROM lab_metrics WHERE test_type_id=?1 AND deleted_at IS NULL)").bind(key).fetch_one(&mut **tx).await?)
+}
+pub async fn retire_lab_test_type(tx: &mut Tx<'_>, key: &str) -> Result<LabTestType> {
+    Ok(sqlx::query_as(
+        "UPDATE lab_test_types SET deleted_at=?1,updated_at=?1 WHERE id=?2 RETURNING *",
+    )
+    .bind(now())
+    .bind(key)
+    .fetch_one(&mut **tx)
+    .await?)
+}
+pub async fn used_lab_metric(tx: &mut Tx<'_>, key: &str) -> Result<bool> {
+    Ok(
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM lab_report_values WHERE metric_id=?1)")
+            .bind(key)
+            .fetch_one(&mut **tx)
+            .await?,
+    )
+}
+pub async fn retire_lab_metric(tx: &mut Tx<'_>, key: &str) -> Result<LabMetric> {
+    Ok(
+        sqlx::query_as(
+            "UPDATE lab_metrics SET deleted_at=?1,updated_at=?1 WHERE id=?2 RETURNING *",
+        )
+        .bind(now())
+        .bind(key)
+        .fetch_one(&mut **tx)
+        .await?,
+    )
+}

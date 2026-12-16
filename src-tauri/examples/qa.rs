@@ -1,0 +1,43 @@
+//! Isolated browser test fixture. Never opens desktop data.
+#[tokio::main]
+async fn main() {
+    let dir = tempfile::tempdir().unwrap();
+    use std::sync::Arc;
+    use thalas::core::{
+        backup::{Config, Runtime},
+        licensing::Policy,
+    };
+    let root = dir.path().to_owned();
+    let db_key = hex::encode(rand::random::<[u8; 32]>());
+    let mut s = thalas::App::new(
+        thalas::core::db::open(&root.join("clinic.db"), &db_key)
+            .await
+            .unwrap(),
+        thalas::core::storage::LocalFsStorage(root.join("media")),
+    );
+    s.backup = Arc::new(Runtime::configured(
+        Config {
+            root,
+            db_key,
+            recovery: rand::random(),
+        },
+        Default::default(),
+        None,
+    ));
+    if let Ok(k) = std::env::var("QA_PUBLIC") {
+        s.policy = Arc::new(Policy::new(
+            None,
+            "demo".into(),
+            hex::decode(k).unwrap(),
+            vec![],
+            &[],
+            true,
+        ));
+    }
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let host = listener.local_addr().unwrap().to_string();
+    println!("{host} {}", s.setup);
+    axum::serve(listener, thalas::router(s, host, "http://localhost:5173"))
+        .await
+        .unwrap()
+}

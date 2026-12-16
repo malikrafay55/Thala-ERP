@@ -1,0 +1,177 @@
+use super::{models::*, repo};
+use crate::{
+    core::{error::*, *},
+    modules::registration::service as reg,
+    App,
+};
+use axum::http::HeaderMap;
+const MODULE: &str = "blood_donors";
+use axum::Json;
+use http::{Envelope, Filters};
+pub const GROUPS: [&str; 8] = ["A+", "A-", "B+", "B-", "O+", "O-", "AB+", "AB-"];
+pub async fn pool(tx: &mut Tx<'_>) -> Result<Vec<BloodDonor>> {
+    repo::rows(tx, None, &reg::today().to_string()).await
+}
+pub async fn donor(tx: &mut Tx<'_>, key: &str) -> Result<BloodDonor> {
+    repo::rows(tx, Some(key), &reg::today().to_string())
+        .await?
+        .pop()
+        .ok_or(MISSING)
+}
+pub async fn list(s: &App, h: &HeaderMap, f: Filters) -> Result<Json<Envelope<Vec<BloodDonor>>>> {
+    let (mut tx, _) = auth::access(s, h, MODULE, false).await?;
+    let q = f.q.clone().unwrap_or_default().to_lowercase();
+    let mut rows = pool(&mut tx).await?;
+    rows.retain(|x| {
+        f.area(&x.district_id, &x.tehsil_id, &x.village_id)
+            && f.blood_group.as_ref().is_none_or(|g| g == &x.blood_group)
+            && f.status.as_ref().is_none_or(|v| v == &x.status)
+            && (!f.eligible_today.unwrap_or(false) || x.ready && x.reserved.is_none())
+            && (x.name.to_lowercase().contains(&q) || x.phone.contains(&q))
+    });
+    f.page(MODULE, rows, |x| &x.id)
+}
+pub async fn one(s: &App, h: &HeaderMap, key: &str) -> Result<BloodDonor> {
+    let (mut tx, _) = auth::access(s, h, MODULE, false).await?;
+    donor(&mut tx, key).await
+}
+fn validate(v: &BloodDonorInput) -> Result<()> {
+    reg::event_date(&v.dob, "0001-01-01", true)?;
+    if !GROUPS.contains(&v.blood_group.as_str())
+        || v.name.trim().is_empty()
+        || v.gender.trim().is_empty()
+        || !(7..=15).contains(&reg::digits(&v.phone).len())
+        || !matches!(
+            v.status.as_str(),
+            "eligible" | "temporarily_deferred" | "permanently_deferred"
+        )
+        || v.status != "eligible" && v.reason.as_ref().is_none_or(|x| x.trim().is_empty())
+    {
+        return Err(INVALID);
+    }
+    Ok(())
+}
+pub async fn create(s: &App, h: &HeaderMap, v: BloodDonorInput) -> Result<BloodDonor> {
+    let (mut tx, a) = auth::access(s, h, MODULE, true).await?;
+    let key = http::key(h)?;
+    validate(&v)?;
+    if let Some(original) = audit::original(&mut tx, &a.id, &key, "donor", &v).await? {
+        return Ok(original);
+    }
+    {
+        repo::save(&mut tx, &a.id, &key, &v).await?
+    }
+    let r = donor(&mut tx, &key).await?;
+    audit::created_record(&mut tx, &a.id, MODULE, &key, "donor", &v, &r).await?;
+    tx.commit().await?;
+    Ok(r)
+}
+fn input(x: &BloodDonor) -> BloodDonorInput {
+    BloodDonorInput {
+        name: x.name.clone(),
+        phone: x.phone.clone(),
+        blood_group: x.blood_group.clone(),
+        village_id: x.village_id.clone(),
+        dob: x.dob.clone(),
+        gender: x.gender.clone(),
+        status: x.status.clone(),
+        reason: x.reason.clone(),
+    }
+}
+pub async fn edit(
+    s: &App,
+    h: &HeaderMap,
+    key: &str,
+    patch: serde_json::Value,
+) -> Result<BloodDonor> {
+    let (mut tx, a) = auth::access(s, h, MODULE, true).await?;
+    let old = donor(&mut tx, key).await?;
+    http::revision(h, &old.updated_at)?;
+    let (v, reason): (BloodDonorInput, _) = http::correction(
+        &input(&old),
+        patch,
+        &[
+            "name",
+            "phone",
+            "gender",
+            "village_id",
+            "blood_group",
+            "dob",
+        ],
+    )?;
+    validate(&v)?;
+    if old.reserved.is_some() && old.blood_group != v.blood_group
+        || repo::events(&mut tx, None)
+            .await?
+            .iter()
+            .any(|e| e.donor_id == key && e.donated_on < v.dob)
+    {
+        return Err(CONFLICT);
+    }
+    audit::change(&mut tx, &a.id, MODULE, key, &reason, &old).await?;
+    repo::save(&mut tx, &a.id, key, &v).await?;
+    let r = donor(&mut tx, key).await?;
+    tx.commit().await?;
+    Ok(r)
+}
+pub async fn status(s: &App, h: &HeaderMap, key: &str, d: Deferral) -> Result<BloodDonor> {
+    let (mut tx, a) = auth::access(s, h, MODULE, true).await?;
+    let old = donor(&mut tx, key).await?;
+    http::revision(h, &old.updated_at)?;
+    let mut v = input(&old);
+    v.status = d.status;
+    v.reason = Some(d.reason.clone());
+    validate(&v)?;
+    audit::change(&mut tx, &a.id, MODULE, key, &d.reason, &old).await?;
+    repo::save(&mut tx, &a.id, key, &v).await?;
+    if v.status != "eligible" {
+        crate::modules::demand::service::release(&mut tx, &a.id, key, false).await?
+    }
+    let r = donor(&mut tx, key).await?;
+    tx.commit().await?;
+    Ok(r)
+}
+pub async fn history(
+    s: &App,
+    h: &HeaderMap,
+    f: Filters,
+) -> Result<Json<Envelope<Vec<BloodDonation>>>> {
+    let (mut tx, _) = auth::access(s, h, MODULE, false).await?;
+    let mut rows = repo::events(&mut tx, None).await?;
+    rows.retain(|r| f.donor_id.as_ref().is_none_or(|d| d == &r.donor_id) && f.dated(&r.donated_on));
+    f.page("donations_blood", rows, |x| &x.id)
+}
+pub async fn event(s: &App, h: &HeaderMap, key: &str) -> Result<BloodDonation> {
+    let (mut tx, _) = auth::access(s, h, MODULE, false).await?;
+    repo::events(&mut tx, Some(key)).await?.pop().ok_or(MISSING)
+}
+pub async fn donate(s: &App, h: &HeaderMap, v: BloodDonationInput) -> Result<BloodDonation> {
+    let (mut tx, a) = auth::access(s, h, MODULE, true).await?;
+    let key = http::key(h)?;
+    if !audit::replay(&mut tx, &a.id, MODULE, &key, "blood donation", &v).await? {
+        let old = donor(&mut tx, &v.donor_id).await?;
+        reg::event_date(&v.donated_on, &old.dob, true)?;
+        if v.transfusion_id.is_some() {
+            rbac::check(&a.grants, "transfusions", false)?
+        }
+        repo::log(&mut tx, &a.id, &key, &v).await?;
+        audit::change(
+            &mut tx,
+            &a.id,
+            MODULE,
+            &v.donor_id,
+            "donation recorded",
+            &old,
+        )
+        .await?;
+        if !donor(&mut tx, &v.donor_id).await?.ready {
+            crate::modules::demand::service::release(&mut tx, &a.id, &v.donor_id, false).await?
+        }
+    }
+    let row = repo::events(&mut tx, Some(&key))
+        .await?
+        .pop()
+        .ok_or(MISSING)?;
+    tx.commit().await?;
+    Ok(row)
+}

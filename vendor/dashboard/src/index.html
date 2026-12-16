@@ -1,0 +1,13 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Thalas vendor control</title><h1>License status</h1>
+<form><label>Vendor token <input type="password" name="token" required autocomplete="off"></label>
+<label>License ID <input name="license_id" required></label>
+<label>Activation request <input name="machine_id" required pattern="[0-9a-f]{64}"></label>
+<select aria-label="Status" name="status"><option>active</option><option>renewal_notice</option><option>suspended</option></select>
+<button>Save status</button><button type="button" id="list">Refresh list</button></form><pre role="status"></pre>
+<script type="module">
+const form=document.querySelector('form')
+async function run(save){const {token,...data}=Object.fromEntries(new FormData(form))
+const r=await fetch('/licenses',{method:save?'POST':'GET',headers:{Authorization:'Bearer '+token},body:save?JSON.stringify(data):undefined})
+document.querySelector('pre').textContent=r.ok?JSON.stringify(await r.json(),null,2):'Request failed '+r.status}
+form.onsubmit=e=>{e.preventDefault();run(true)}
+document.querySelector('#list').onclick=()=>run(false)</script></html>

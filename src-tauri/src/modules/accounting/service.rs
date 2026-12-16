@@ -1,0 +1,443 @@
+use super::{models::*, repo};
+use crate::{
+    core::{error::*, *},
+    App,
+};
+use axum::http::HeaderMap;
+const MODULE: &str = "accounting";
+pub async fn accounts(
+    tx: &mut Tx<'_>,
+    a: &auth::Actor,
+    key: Option<&str>,
+) -> Result<Vec<LedgerAccount>> {
+    rbac::check(&a.grants, MODULE, false)?;
+    let rows = repo::accounts(tx, key).await?;
+    Ok(rows)
+}
+pub async fn one_accounts(tx: &mut Tx<'_>, a: &auth::Actor, key: &str) -> Result<LedgerAccount> {
+    accounts(tx, a, Some(key)).await?.pop().ok_or(MISSING)
+}
+pub async fn create_accounts(
+    s: &App,
+    h: &HeaderMap,
+    v: LedgerAccountInput,
+) -> Result<LedgerAccount> {
+    let (mut tx, a) = auth::access(s, h, MODULE, true).await?;
+    let key = http::key(h)?;
+    if let Some(original) = audit::original(&mut tx, &a.id, &key, "accounts", &v).await? {
+        return Ok(original);
+    }
+    validate_accounts(&mut tx, &v).await?;
+    repo::insert_accounts(&mut tx, &key, &a.id, &v).await?;
+    let row = one_accounts(&mut tx, &a, &key).await?;
+    audit::created_record(&mut tx, &a.id, MODULE, &key, "accounts", &v, &row).await?;
+    tx.commit().await?;
+    Ok(row)
+}
+
+pub async fn edit_accounts(
+    s: &App,
+    h: &HeaderMap,
+    key: &str,
+    patch: serde_json::Value,
+    retire: bool,
+) -> Result<LedgerAccount> {
+    let (mut tx, a) = auth::access(s, h, MODULE, true).await?;
+    let old = one_accounts(&mut tx, &a, key).await?;
+    http::revision(h, &old.updated_at)?;
+    let row = if retire {
+        let reason: Retire = serde_json::from_value(patch).map_err(|_| INVALID)?;
+        guard_accounts(&mut tx, &old, None).await?;
+        audit::change(&mut tx, &a.id, MODULE, key, &reason.reason, &old).await?;
+        repo::retire_accounts(&mut tx, key).await?
+    } else {
+        let (v, reason): (LedgerAccountInput, String) =
+            http::correction(&old, patch, &["name", "kind"])?;
+        validate_accounts(&mut tx, &v).await?;
+        guard_accounts(&mut tx, &old, Some(&v)).await?;
+        audit::change(&mut tx, &a.id, MODULE, key, &reason, &old).await?;
+        repo::update_accounts(&mut tx, key, &v).await?;
+        one_accounts(&mut tx, &a, key).await?
+    };
+    tx.commit().await?;
+    Ok(row)
+}
+
+pub async fn expense_categories(
+    tx: &mut Tx<'_>,
+    a: &auth::Actor,
+    key: Option<&str>,
+) -> Result<Vec<ExpenseCategory>> {
+    rbac::check(&a.grants, MODULE, false)?;
+    let rows = repo::expense_categories(tx, key).await?;
+    Ok(rows)
+}
+pub async fn one_expense_categories(
+    tx: &mut Tx<'_>,
+    a: &auth::Actor,
+    key: &str,
+) -> Result<ExpenseCategory> {
+    expense_categories(tx, a, Some(key))
+        .await?
+        .pop()
+        .ok_or(MISSING)
+}
+pub async fn create_expense_categories(
+    s: &App,
+    h: &HeaderMap,
+    v: ExpenseCategoryInput,
+) -> Result<ExpenseCategory> {
+    let (mut tx, a) = auth::access(s, h, MODULE, true).await?;
+    let key = http::key(h)?;
+    if let Some(original) = audit::original(&mut tx, &a.id, &key, "expense_categories", &v).await? {
+        return Ok(original);
+    }
+    validate_expense_categories(&mut tx, &v).await?;
+    repo::insert_expense_categories(&mut tx, &key, &a.id, &v).await?;
+    let row = one_expense_categories(&mut tx, &a, &key).await?;
+    audit::created_record(&mut tx, &a.id, MODULE, &key, "expense_categories", &v, &row).await?;
+    tx.commit().await?;
+    Ok(row)
+}
+
+pub async fn edit_expense_categories(
+    s: &App,
+    h: &HeaderMap,
+    key: &str,
+    patch: serde_json::Value,
+    retire: bool,
+) -> Result<ExpenseCategory> {
+    let (mut tx, a) = auth::access(s, h, MODULE, true).await?;
+    let old = one_expense_categories(&mut tx, &a, key).await?;
+    http::revision(h, &old.updated_at)?;
+    let row = if retire {
+        let reason: Retire = serde_json::from_value(patch).map_err(|_| INVALID)?;
+        guard_expense_categories(&mut tx, &old, None).await?;
+        audit::change(&mut tx, &a.id, MODULE, key, &reason.reason, &old).await?;
+        repo::retire_expense_categories(&mut tx, key).await?
+    } else {
+        let (v, reason): (ExpenseCategoryInput, String) =
+            http::correction(&old, patch, &["name", "classification", "zakat_allowed"])?;
+        validate_expense_categories(&mut tx, &v).await?;
+        guard_expense_categories(&mut tx, &old, Some(&v)).await?;
+        audit::change(&mut tx, &a.id, MODULE, key, &reason, &old).await?;
+        repo::update_expense_categories(&mut tx, key, &v).await?;
+        one_expense_categories(&mut tx, &a, key).await?
+    };
+    tx.commit().await?;
+    Ok(row)
+}
+
+async fn validate_accounts(_tx: &mut Tx<'_>, v: &LedgerAccountInput) -> Result<()> {
+    if v.name.trim().is_empty()
+        || v.name.trim() != v.name
+        || !matches!(v.kind.as_str(), "cash_in_hand" | "bank")
+    {
+        return Err(INVALID);
+    }
+    Ok(())
+}
+async fn guard_accounts(
+    tx: &mut Tx<'_>,
+    old: &LedgerAccount,
+    new: Option<&LedgerAccountInput>,
+) -> Result<()> {
+    if new.is_none_or(|v| v.kind != old.kind) && repo::account_used(tx, &old.id).await? {
+        return Err(CONFLICT);
+    }
+    Ok(())
+}
+async fn validate_expense_categories(_tx: &mut Tx<'_>, v: &ExpenseCategoryInput) -> Result<()> {
+    if v.name.trim().is_empty()
+        || v.name.trim() != v.name
+        || !matches!(v.classification.as_str(), "patient" | "administrative")
+    {
+        return Err(INVALID);
+    }
+    if v.classification == "administrative" && v.zakat_allowed
+        || v.classification == "patient"
+            && matches!(
+                v.name.to_lowercase().as_str(),
+                "salary" | "salaries" | "rent" | "utilities" | "office utilities" | "payroll"
+            )
+    {
+        return Err(Error(422, "RULE_VIOLATION"));
+    }
+    Ok(())
+}
+async fn guard_expense_categories(
+    tx: &mut Tx<'_>,
+    old: &ExpenseCategory,
+    new: Option<&ExpenseCategoryInput>,
+) -> Result<()> {
+    if matches!(
+        old.name.as_str(),
+        "Salaries" | "Rent" | "Utilities" | "Fuel/Generator" | "Office Supplies"
+    ) && new.is_none_or(|v| v.name != old.name || v.classification != "administrative")
+    {
+        return Err(CONFLICT);
+    }
+    if old.name == "Patient Support"
+        && new.is_none_or(|v| v.name != old.name || v.classification != "patient")
+    {
+        return Err(CONFLICT);
+    }
+    if repo::category_used(tx, &old.id).await?
+        && new.is_none_or(|v| v.classification != old.classification || old.name != v.name)
+    {
+        return Err(CONFLICT);
+    }
+    Ok(())
+}
+pub async fn payment_accounts(s: &App, h: &HeaderMap) -> Result<Vec<PaymentAccount>> {
+    let mut tx = s.db.begin().await?;
+    let a = auth::actor(&mut tx, h, s).await?;
+    if !["aid", "donations", "hr"]
+        .iter()
+        .any(|m| rbac::check(&a.grants, m, true).is_ok())
+    {
+        return Err(DENIED);
+    }
+    Ok(repo::accounts(&mut tx, None)
+        .await?
+        .into_iter()
+        .map(|r| PaymentAccount {
+            id: r.id,
+            name: r.name,
+            kind: r.kind,
+        })
+        .collect())
+}
+pub async fn check_payment(tx: &mut Tx<'_>, account: &str, method: &str) -> Result<()> {
+    let row = repo::accounts(tx, Some(account))
+        .await?
+        .pop()
+        .ok_or(INVALID)?;
+    if (method == "cash") != (row.kind == "cash_in_hand") {
+        return Err(Error(422, "RULE_VIOLATION"));
+    }
+    Ok(())
+}
+pub async fn linked_number(tx: &mut Tx<'_>, a: &auth::Actor, aid: &str) -> Result<Option<String>> {
+    if rbac::check(&a.grants, MODULE, false).is_err() {
+        return Ok(None);
+    }
+    repo::linked(tx, aid).await
+}
+pub async fn post_aid(tx: &mut Tx<'_>, a: &auth::Actor, aid: &str) -> Result<()> {
+    rbac::check(&a.grants, "aid", true)?;
+    let v = repo::expense(tx, aid, &a.id).await?;
+    let category = repo::support_category(tx).await?;
+    if category.classification != "patient" || v.fund == "zakat" && !category.zakat_allowed {
+        return Err(Error(422, "RULE_VIOLATION"));
+    }
+    let year: i32 = v
+        .paid_on
+        .get(..4)
+        .ok_or(INVALID)?
+        .parse()
+        .map_err(|_| INVALID)?;
+    let (counter, n) = repo::next(tx, year, &a.id).await?;
+    audit::log(
+        tx,
+        &a.id,
+        MODULE,
+        &counter,
+        if n == 1 { "CREATE" } else { "UPDATE" },
+        Some("expense sequence"),
+    )
+    .await?;
+    let key = repo::post(
+        tx,
+        &a.id,
+        aid,
+        &v,
+        &category.id,
+        &format!("EXP-{year:04}-{n:04}"),
+    )
+    .await?;
+    audit::log(
+        tx,
+        &a.id,
+        MODULE,
+        &key,
+        "CREATE",
+        Some("linked patient assistance"),
+    )
+    .await
+}
+use crate::modules::registration::service as reg;
+use axum::Json;
+use http::{Envelope, Filters};
+pub async fn number(tx: &mut Tx<'_>, actor: &str, prefix: &str, date: &str) -> Result<String> {
+    let year = date.get(..4).ok_or(INVALID)?.parse().map_err(|_| INVALID)?;
+    let (counter, n) = repo::sequence(tx, prefix, year, actor).await?;
+    audit::log(
+        tx,
+        actor,
+        MODULE,
+        &counter,
+        if n == 1 { "CREATE" } else { "UPDATE" },
+        Some(prefix),
+    )
+    .await?;
+    Ok(format!("{prefix}-{year:04}-{n:04}"))
+}
+pub async fn post_link(
+    tx: &mut Tx<'_>,
+    a: &auth::Actor,
+    source: &str,
+    date: &str,
+    payroll: bool,
+) -> Result<()> {
+    let module = if payroll { "hr" } else { "donations" };
+    rbac::check(&a.grants, module, true)?;
+    let n = number(tx, &a.id, if payroll { "EXP" } else { "INC" }, date).await?;
+    let key = repo::linked_post(tx, &a.id, source, &n, date, payroll).await?;
+    audit::log(tx, &a.id, MODULE, &key, "CREATE", Some(module)).await
+}
+pub use repo::aid_void;
+pub async fn active_account(tx: &mut Tx<'_>, key: &str) -> Result<()> {
+    repo::accounts(tx, Some(key)).await?.pop().ok_or(INVALID)?;
+    Ok(())
+}
+pub fn positive(n: i64) -> Result<()> {
+    if !(1..=1_000_000_000_000).contains(&n) {
+        return Err(INVALID);
+    }
+    Ok(())
+}
+pub fn fund(f: &str) -> Result<()> {
+    if !matches!(f, "zakat" | "general" | "sadaqah") {
+        return Err(INVALID);
+    }
+    Ok(())
+}
+fn within(x: &Voucher, f: &Filters) -> bool {
+    f.dated(&x.posted_on)
+        && f.account_id
+            .as_ref()
+            .is_none_or(|a| Some(a) == x.account_id.as_ref())
+        && f.category_id
+            .as_ref()
+            .is_none_or(|c| Some(c) == x.category_id.as_ref())
+        && f.fund.as_ref().is_none_or(|v| v == &x.fund)
+}
+async fn get_voucher(tx: &mut Tx<'_>, key: &str) -> Result<Voucher> {
+    let mut row = repo::ledger(tx, Some(key)).await?.pop().ok_or(MISSING)?;
+    row.media_ids = reg::clinical_ids(tx, MODULE, key).await?;
+    Ok(row)
+}
+pub async fn voucher(s: &App, h: &HeaderMap, key: &str) -> Result<Voucher> {
+    let (mut tx, _) = auth::access(s, h, MODULE, false).await?;
+    get_voucher(&mut tx, key).await
+}
+pub async fn vouchers(s: &App, h: &HeaderMap, f: Filters) -> Result<Json<Envelope<Vec<Voucher>>>> {
+    let (mut tx, _) = auth::access(s, h, MODULE, false).await?;
+    let mut rows = repo::ledger(&mut tx, None).await?;
+    f.validate("account_id category_id fund from to limit cursor sort")?;
+    if let Some(v) = &f.fund {
+        fund(v)?
+    }
+    rows.retain(|x| within(x, &f));
+    for r in &mut rows {
+        r.media_ids = reg::clinical_ids(&mut tx, MODULE, &r.id).await?;
+    }
+    f.order(&mut rows, Some("date"), |x| {
+        (&x.id, &x.created_at, &x.posted_on)
+    })?;
+    f.page("voucher", rows, |x| &x.id)
+}
+pub async fn add_voucher(s: &App, h: &HeaderMap, v: VoucherInput) -> Result<Voucher> {
+    let (mut tx, a) = auth::access(s, h, MODULE, true).await?;
+    let key = http::key(h)?;
+    if let Some(row) = audit::original(&mut tx, &a.id, &key, "voucher", &v).await? {
+        return Ok(row);
+    }
+    reg::event_date(&v.posted_on, "1900-01-01", true)?;
+    positive(v.amount_paisa)?;
+    fund(&v.fund)?;
+    if v.payee.trim().is_empty() {
+        return Err(INVALID);
+    }
+    active_account(&mut tx, &v.account_id).await?;
+    let c = one_expense_categories(&mut tx, &a, &v.category_id).await?;
+    if v.fund == "zakat" && (!c.zakat_allowed || c.classification != "patient") {
+        return Err(Error(422, "RULE_VIOLATION"));
+    }
+    let n = number(&mut tx, &a.id, "EXP", &v.posted_on).await?;
+    repo::manual(&mut tx, &a.id, &key, &n, &v).await?;
+    reg::clinical_link(&mut tx, MODULE, &key, &a, &v.media_ids).await?;
+    let row = get_voucher(&mut tx, &key).await?;
+    audit::created_record(&mut tx, &a.id, MODULE, &key, "voucher", &v, &row).await?;
+    tx.commit().await?;
+    Ok(row)
+}
+pub async fn void_voucher(s: &App, h: &HeaderMap, key: &str, v: VoidInput) -> Result<VoucherVoid> {
+    let (mut tx, a) = auth::access(s, h, MODULE, true).await?;
+    if a.grants.get(MODULE).map(String::as_str) != Some("full_void") {
+        return Err(DENIED);
+    }
+    let old = get_voucher(&mut tx, key).await?;
+    http::revision(h, &old.updated_at)?;
+    if v.reason.trim().is_empty() {
+        return Err(INVALID);
+    }
+    if old.void_reason.is_some() {
+        return Err(CONFLICT);
+    }
+    let row = repo::reverse(&mut tx, &a.id, key, v.reason.trim()).await?;
+    audit::log(&mut tx, &a.id, MODULE, key, "VOID", Some(&row.reason)).await?;
+    tx.commit().await?;
+    Ok(row)
+}
+pub async fn balances(s: &App, h: &HeaderMap, f: Filters) -> Result<Vec<Balance>> {
+    let (mut tx, _) = auth::access(s, h, MODULE, false).await?;
+    f.validate("as_of")?;
+    let d = f.as_of.unwrap_or_else(|| reg::today().to_string());
+    reg::event_date(&d, "1900-01-01", false)?;
+    repo::balances(&mut tx, &d).await
+}
+use std::collections::BTreeMap;
+pub async fn financial(tx: &mut Tx<'_>, a: &auth::Actor, f: &Filters) -> Result<Vec<Voucher>> {
+    rbac::check(&a.grants, MODULE, false)?;
+    f.validate("month format account_id category_id fund")?;
+    if let Some(v) = &f.fund {
+        fund(v)?
+    }
+    let month = f.period()?;
+    let mut rows = repo::ledger(tx, None).await?;
+    rows.retain(|x| {
+        x.void_reason.is_none()
+            && x.kind != "noncash"
+            && x.posted_on.starts_with(&month)
+            && within(x, f)
+    });
+    rows.reverse();
+    Ok(rows)
+}
+pub async fn summary(
+    tx: &mut Tx<'_>,
+    a: &auth::Actor,
+    f: &Filters,
+) -> Result<BTreeMap<String, f64>> {
+    rbac::check(&a.grants, "donations", false)?;
+    f.validate("month")?;
+    let mut totals = BTreeMap::from([("Donations".to_owned(), 0i64), ("Expenses".to_owned(), 0)]);
+    for x in financial(tx, a, f).await? {
+        *totals
+            .entry(if x.kind == "income" {
+                "Donations".into()
+            } else {
+                "Expenses".into()
+            })
+            .or_default() += x.amount_paisa
+    }
+    for b in repo::balances(tx, &format!("{}-31", f.period()?)).await? {
+        *totals.entry(format!("{} balance", b.fund)).or_default() += b.balance_paisa
+    }
+    Ok(totals
+        .into_iter()
+        .map(|(k, v)| (format!("{k} (PKR)"), v as f64 / 100.))
+        .collect())
+}
