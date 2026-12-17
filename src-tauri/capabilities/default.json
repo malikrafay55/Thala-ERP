@@ -1,1 +1,6 @@
-{"identifier":"default","windows":["main"],"permissions":[]}
+{
+  "identifier": "default",
+  "description": "Main window. Only the desktop update commands are exposed; all business operations use the loopback API.",
+  "windows": ["main"],
+  "permissions": ["allow-check-for-update", "allow-install-update"]
+}

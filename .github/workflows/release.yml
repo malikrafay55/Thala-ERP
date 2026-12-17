@@ -1,0 +1,125 @@
+name: Release
+
+# Runs only when a version tag such as v0.1.4 is pushed. See docs/UPDATES.md.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build, sign and publish
+    runs-on: windows-latest
+    timeout-minutes: 150
+    env:
+      OPENSSL_SRC_PERL: C:\Strawberry\perl\bin\perl.exe
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check tag, versions, notes and signing setup
+        id: meta
+        shell: pwsh
+        env:
+          TAG: ${{ github.ref_name }}
+          HAS_SIGNING_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+          HAS_SIGNING_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD != '' }}
+          HAS_REVIEW_KEY: ${{ secrets.REVIEW_SIGNING_PRIVATE_KEY != '' }}
+          HAS_REVIEW_PASSWORD: ${{ secrets.REVIEW_SIGNING_PRIVATE_KEY_PASSWORD != '' }}
+          HAS_LICENSE_KEY: ${{ vars.THALAS_LICENSE_PUBLIC != '' }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = $env:TAG -replace '^v', ''
+          $conf = (Get-Content -Raw src-tauri/tauri.conf.json | ConvertFrom-Json).version
+          $pkg = (Get-Content -Raw package.json | ConvertFrom-Json).version
+          $cargo = (Select-String -Path src-tauri/Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          if ($conf -ne $version -or $pkg -ne $version -or $cargo -ne $version) {
+            throw "Tag $env:TAG does not match tauri.conf.json $conf, package.json $pkg and src-tauri/Cargo.toml $cargo"
+          }
+          $notes = "docs/releases/$env:TAG.md"
+          if (-not (Test-Path $notes)) { throw "Release notes $notes are missing" }
+          if ($env:HAS_SIGNING_KEY -ne 'true' -or $env:HAS_SIGNING_PASSWORD -ne 'true') {
+            throw 'Repository secrets TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD are required'
+          }
+          if ($env:HAS_REVIEW_KEY -ne 'true' -or $env:HAS_REVIEW_PASSWORD -ne 'true') {
+            throw 'The separate Review signing credentials are required'
+          }
+          if ($env:HAS_LICENSE_KEY -ne 'true') {
+            throw 'Repository variable THALAS_LICENSE_PUBLIC is required. A build without it opens in read-only emergency mode.'
+          }
+          $delimiter = "NOTES_$([guid]::NewGuid().ToString('N'))"
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "body<<$delimiter"
+          Add-Content -Path $env:GITHUB_OUTPUT -Value (Get-Content -Raw $notes)
+          Add-Content -Path $env:GITHUB_OUTPUT -Value $delimiter
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install JavaScript dependencies
+        run: npm ci
+
+      - name: Type check and binding drift
+        run: npm run typecheck
+
+      - name: Rust tests
+        run: cargo test --locked
+
+      - name: Clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      # Compile-time endpoints and public keys. Empty values are not exported,
+      # because the application treats a present but empty value as configured.
+      - name: Provision release build
+        shell: pwsh
+        env:
+          LICENSE_PUBLIC: ${{ vars.THALAS_LICENSE_PUBLIC }}
+          STATUS_PUBLIC: ${{ vars.THALAS_STATUS_PUBLIC }}
+          HEARTBEAT: ${{ vars.THALAS_HEARTBEAT }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($pair in @(@('THALAS_LICENSE_PUBLIC', $env:LICENSE_PUBLIC), @('THALAS_STATUS_PUBLIC', $env:STATUS_PUBLIC), @('THALAS_HEARTBEAT', $env:HEARTBEAT))) {
+            if ($pair[1]) { Add-Content -Path $env:GITHUB_ENV -Value "$($pair[0])=$($pair[1])" }
+          }
+
+      - name: Build signed standard installers
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          npm.cmd run tauri -- build --ci --bundles nsis,msi
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node scripts/release-assets.mjs standard
+
+      - name: Build signed Review installer with isolated feed
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.REVIEW_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.REVIEW_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          npm.cmd run tauri -- build --ci --features review --config src-tauri/tauri.review.conf.json --bundles nsis
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node scripts/release-assets.mjs review
+
+      - name: Publish both feeds together
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $assets = @(Get-ChildItem target/publish -File | ForEach-Object FullName)
+          if ($assets.Count -ne 8) { throw 'Incomplete release' }
+          gh release create $tag @assets --verify-tag --draft --title "Thalas $tag" --notes-file "docs/releases/$tag.md"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          gh release edit $tag --draft=false --latest

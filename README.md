@@ -2,7 +2,7 @@
 
 Offline Windows desktop software for an NGO coordinating thalassemia support. The four workspaces cover Patient Care, Blood Bank & Alerts, NGO Finance & HR, and Administration. Clinical records describe care provided externally.
 
-**Version 0.1.2. Use synthetic data only.** For editable testing install **Thalas Review**. The separate standard Thalas application requires a valid license for data entry. The installers are unsigned. Acceptance testing on Windows 10 and 11 is pending. The SQLCipher database and encrypted archives have separate storage from live media, which remains unencrypted.
+**Version 0.1.3. Use synthetic data only.** For editable testing install **Thalas Review**. The separate standard Thalas application requires a valid license for data entry. The installers are unsigned. Acceptance testing on Windows 10 and 11 is pending. The SQLCipher database and encrypted archives have separate storage from live media, which remains unencrypted.
 
 ## Editable testing
 
@@ -42,12 +42,18 @@ node tests/e2e/foundation.mjs
 
 Type checking includes a Rust-to-TypeScript binding comparison. Run `node scripts/check-bindings.mjs --write` after intentional wire type changes. The browser workflow launches a synthetic local backend. For a desktop development session run `npm run tauri -- dev`.
 
+## Updates
+
+From 0.1.3, a super administrator can install new versions from inside the app after reviewing the release notes. Thalas saves a verified backup first and checks only when online. Installations of 0.1.2 or earlier need one manual install of 0.1.3. Releases are built, signed and published by GitHub Actions when a version tag is pushed. See [in-app updates and releases](docs/UPDATES.md).
+
 ## Standard Windows packages
 
 ```powershell
-npm run tauri -- build --ci --bundles nsis,msi
+npm run tauri -- build --ci --bundles nsis,msi --config src-tauri/tauri.unsigned.conf.json
 ./docs/M8/verify-packages.ps1
 ```
+
+Omit the unsigned overlay when the updater signing key is set in the environment. Published releases come only from the release workflow.
 
 Packaging can download build tools and the offline WebView2 runtime. The verification script uses 7-Zip and starts extracted executables with disposable storage. Actual installation and upgrade checks require separate test machines. See the [M8 checkpoint](docs/M8_CHECKPOINT.md) for test scope and limitations.
 

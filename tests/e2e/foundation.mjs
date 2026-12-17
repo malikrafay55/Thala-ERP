@@ -620,6 +620,8 @@ try {
       "PASS intake, sibling linkage, direct sibling navigation and global search",
     );
   }
+  await click("Backups & License");
+  await page.getByRole("heading", { name: "Software updates" }).waitFor();
   await click("Users & Permissions");
   await credentials("demo-manager");
   await click("Add user");
@@ -637,10 +639,30 @@ try {
       .selectOption("none");
   await click("Save permissions");
   await button("Save permissions").waitFor({ state: "hidden" });
+  await credentials("backup-manager");
+  await click("Add user");
+  await page.locator(".line").filter({ hasText: "backup-manager" })
+    .getByRole("button", { name: "Permissions", exact: true }).click();
+  await page
+    .locator(".matrix label")
+    .filter({ hasText: /^administration/i })
+    .locator("select")
+    .selectOption("edit");
+  await click("Save permissions");
+  await button("Save permissions").waitFor({ state: "hidden" });
   await click("Audit Log");
   await page.locator(".line").first().waitFor();
   await click("Deleted Records");
   await page.getByRole("heading", { name: "Deleted Records" }).waitFor();
+  await click("Sign out");
+  await credentials("backup-manager");
+  await click("Sign in");
+  await page.getByRole("heading", { name: "Patients" }).waitFor();
+  await click("Backups & License");
+  await page.getByRole("heading", { name: "Backups & License" }).waitFor();
+  assert.equal(await page.getByRole("heading", { name: "Software updates" }).count(), 0);
+  assert.equal(await button("Review update").count(), 0);
+  console.log("PASS sidebar shows updates only to Super Admin, even with manager backup access");
   await click("Sign out");
   await credentials("demo-manager");
   await click("Sign in");

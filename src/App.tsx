@@ -8,6 +8,7 @@ import { useEffect, useState } from "react";
 import {
   Brand,
   Login,
+  UpdateNotice,
   Admin,
   DeletedRecords,
   logout,
@@ -247,6 +248,7 @@ export default function App() {
         signOut={() => void logout().finally(clear)}
         password={() => edit(true)}
       >
+        {session.user.role === "super_admin" && <UpdateNotice />}
         {window.__CLINIC__?.review && (
           <p className="notice" role="status">
             <strong>Thalas Review:</strong> synthetic data only. Records stay in this separate

@@ -37,6 +37,8 @@ fn main() {
     #[cfg(debug_assertions)]
     let synthetic = demo::Demo::detect();
     tauri::Builder::default().plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(PendingUpdate::default())
+        .invoke_handler(tauri::generate_handler![check_for_update, install_update])
         .setup(move |app| {
             #[cfg(debug_assertions)]
             let isolated = synthetic.is_some();
@@ -96,12 +98,11 @@ tauri::async_runtime::spawn(async move{
 let _=backup::resume(&jobs).await;let _=backup::daily(&jobs,false).await;
 loop{let _=backup::transfer(&jobs).await;tokio::time::sleep(std::time::Duration::from_secs(30)).await;}
 });
-let client=state.clone();let desktop=app.handle().clone();
+let client=state.clone();
 tauri::async_runtime::spawn(async move{let mut cycle=0;
 loop{
 let _=client.policy.checkpoint();
 if cycle%15==0{let _=client.policy.refresh().await;}
-if cycle%360==0&&!preview&&!REVIEW{let _=update(&desktop,&client).await;}
 cycle=(cycle+1)%1440;
 tokio::time::sleep(std::time::Duration::from_secs(60)).await;}});
 }
@@ -174,33 +175,139 @@ tauri::async_runtime::block_on(async{let _freeze=state.backup.gate.write().await
     }
 }
 
-async fn update(handle: &tauri::AppHandle, state: &App) -> backup::archive::Fallible<()> {
+/// Each installed edition has its own feed and signing key.
+/// Debug builds and smoke runs never contact the release feed.
+fn updates_enabled() -> bool {
+    !cfg!(debug_assertions) && !std::env::args().any(|a| a == "--smoke-test")
+}
+
+/// The update found by the last check. Installing always uses this exact
+/// release, so the version and notes the administrator approved are the ones
+/// that get installed.
+#[derive(Default)]
+struct PendingUpdate(tokio::sync::Mutex<Option<tauri_plugin_updater::Update>>);
+
+#[derive(serde::Serialize)]
+#[serde(tag = "status", rename_all = "camelCase")]
+enum UpdateCheck {
+    /// This edition does not update itself.
+    Disabled { current: String },
+    /// The installed version is the latest published release.
+    Current { current: String },
+    #[serde(rename_all = "camelCase")]
+    Available {
+        current: String,
+        version: String,
+        notes: Option<String>,
+        published: Option<String>,
+    },
+}
+
+/// Asks the signed GitHub release feed whether a newer version exists. It
+/// never downloads or installs anything. Errors are short codes the screen
+/// turns into calm messages; being offline is reported as `UPDATE_OFFLINE`.
+#[tauri::command]
+async fn check_for_update(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, App>,
+    token: String,
+    pending: tauri::State<'_, PendingUpdate>,
+) -> Result<UpdateCheck, String> {
     use tauri_plugin_updater::UpdaterExt;
-    let (Some(url), Some(key)) = (
-        option_env!("THALAS_UPDATE_URL"),
-        option_env!("THALAS_UPDATE_PUBLIC"),
-    ) else {
-        return Ok(());
-    };
-    if !url.starts_with("https://") || key.is_empty() {
-        return Err("invalid updater configuration".into());
+    thalas::core::update::authorize(&state, &token)
+        .await
+        .map_err(|e| e.1.to_string())?;
+    let current = app.package_info().version.to_string();
+    if !updates_enabled() {
+        return Ok(UpdateCheck::Disabled { current });
     }
-    if let Some(update) = handle
+    let found = app
         .updater_builder()
-        .endpoints(vec![url.parse()?])?
-        .pubkey(key)
-        .build()?
+        .timeout(std::time::Duration::from_secs(20))
+        .build()
+        .map_err(|_| "UPDATE_NOT_CONFIGURED".to_string())?
         .check()
-        .await?
-    {
-        let bytes = update.download(|_, _| {}, || {}).await?;
-        let _freeze = state.backup.gate.write().await;
-        backup::daily(state, true)
-            .await
-            .map_err(|_| "safety snapshot failed")?;
-        update.install(bytes)?;
+        .await
+        .map_err(|e| match e {
+            tauri_plugin_updater::Error::Reqwest(_) | tauri_plugin_updater::Error::Network(_) => {
+                "UPDATE_OFFLINE".to_string()
+            }
+            _ => "UPDATE_CHECK_FAILED".to_string(),
+        })?;
+    let mut slot = pending.0.lock().await;
+    *slot = found.clone();
+    Ok(match found {
+        None => UpdateCheck::Current { current },
+        Some(u) => UpdateCheck::Available {
+            current,
+            version: u.version.clone(),
+            notes: u.body.clone(),
+            published: u
+                .raw_json
+                .get("pub_date")
+                .and_then(|v| v.as_str())
+                .map(str::to_owned),
+        },
+    })
+}
+
+/// Installs the release the administrator reviewed. Order: confirm the
+/// session is an active super administrator, download and verify the signed
+/// package, stop the API after in-flight requests finish, write a verified
+/// local safety snapshot, then start the installer, which closes and reopens
+/// Thalas. Any failure before the installer starts leaves the app running.
+#[tauri::command]
+async fn install_update(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, App>,
+    pending: tauri::State<'_, PendingUpdate>,
+    token: String,
+    version: String,
+) -> Result<(), String> {
+    use thalas::core::update;
+    if !updates_enabled() {
+        return Err("UPDATE_DISABLED".into());
     }
-    Ok(())
+    let actor = update::authorize(&state, &token)
+        .await
+        .map_err(|e| e.1.to_string())?;
+    let release = pending
+        .0
+        .lock()
+        .await
+        .clone()
+        .filter(|u| u.version == version)
+        .ok_or("UPDATE_CHANGED")?;
+    let bytes = release
+        .download(|_, _| {}, || {})
+        .await
+        .map_err(|e| match e {
+            tauri_plugin_updater::Error::Reqwest(_) | tauri_plugin_updater::Error::Network(_) => {
+                "UPDATE_OFFLINE".to_string()
+            }
+            _ => "UPDATE_SIGNATURE_INVALID".to_string(),
+        })?;
+    // A session may expire or be revoked during a large download.
+    let confirmed = update::authorize(&state, &token)
+        .await
+        .map_err(|e| e.1.to_string())?;
+    if confirmed != actor {
+        return Err("FORBIDDEN".into());
+    }
+    update::prepare(&state, &actor, &release.version)
+        .await
+        .map_err(|e| match e.1 {
+            "RESTARTING" => "RESTARTING".to_string(),
+            _ => "UPDATE_BACKUP_FAILED".to_string(),
+        })?;
+    let _ = state.policy.checkpoint();
+    // On Windows a successful install starts the installer and exits this
+    // process; the installer reopens Thalas when it finishes.
+    if release.install(bytes).is_err() {
+        update::reopen(&state);
+        return Err("UPDATE_INSTALL_FAILED".into());
+    }
+    app.restart();
 }
 
 fn reject_forgery(handle: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> {

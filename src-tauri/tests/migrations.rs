@@ -1,4 +1,74 @@
 use thalas::core::db;
+
+#[tokio::test]
+async fn review_012_keeps_login_family_location_and_attachment_on_upgrade_and_reopen() {
+    use sqlx::{migrate::Migrate, sqlite::SqliteConnectOptions, Connection, SqliteConnection};
+    use thalas::core::{
+        id,
+        storage::{LocalFsStorage, StorageService},
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("clinic.db");
+    let key = "fc".repeat(32);
+    let opts = SqliteConnectOptions::new()
+        .filename(&path)
+        .create_if_missing(true)
+        .pragma("key", format!("\"x'{key}'\""))
+        .foreign_keys(true);
+    let mut conn = SqliteConnection::connect_with(&opts).await.unwrap();
+    conn.ensure_migrations_table().await.unwrap();
+    // SHA-384 of the two SQL files embedded in the original Windows Review executable.
+    let hashes = [
+        "af7fd891e6b2068233b78b6fee357a23b15646c917d3f05d5b200bc9fccd53af6e3427a98e378c588088f95862c20289",
+        "54c0e4da59d0f8e48e2787b3c1db69885dd7e083ab5f1325c19c30f0e73db44922dc31ac11d7b4673c6e68fb642fc7b4",
+    ];
+    for (migration, hash) in sqlx::migrate!().iter().zip(hashes) {
+        assert_eq!(hex::encode(&migration.checksum), hash);
+        conn.apply(migration).await.unwrap();
+    }
+    let actor = uuid::Uuid::new_v4();
+    let user = actor.to_string();
+    let (d, t, v, f, p) = (id(), id(), id(), id(), id());
+    sqlx::query("INSERT INTO users(id,created_at,updated_at,created_by,username,password_hash,role,active) VALUES(?1,'t','t',?1,'review-fixture','fixture','super_admin',1)").bind(&user).execute(&mut conn).await.unwrap();
+    sqlx::query("INSERT INTO districts(id,created_at,updated_at,created_by,name) VALUES(?,'t','t',?,'Kotli')").bind(&d).bind(&user).execute(&mut conn).await.unwrap();
+    sqlx::query("INSERT INTO tehsils(id,created_at,updated_at,created_by,district_id,name) VALUES(?,'t','t',?,?,'Kotli')").bind(&t).bind(&user).bind(&d).execute(&mut conn).await.unwrap();
+    sqlx::query("INSERT INTO villages(id,created_at,updated_at,created_by,tehsil_id,name) VALUES(?,'t','t',?,?,'Synthetic Village')").bind(&v).bind(&user).bind(&t).execute(&mut conn).await.unwrap();
+    sqlx::query("INSERT INTO families(id,created_at,updated_at,created_by,family_code,father_name,father_alive,income_paisa,members,earners,affected_children,housing,tier) VALUES(?,'t','t',?,'TF-1','Test Parent',1,0,3,1,1,'rented','partial')").bind(&f).bind(&user).execute(&mut conn).await.unwrap();
+    sqlx::query("INSERT INTO patients(id,created_at,updated_at,created_by,reg_no,family_id,full_name,dob,gender,blood_group,village_id,address,phone,lifecycle_status,status_date,diagnosis) VALUES(?,'t','t',?,'TEST-1',?,'Test Child','2019-01-01','female','A+',?,'Test','00000000000','active','2026-01-01','Test')").bind(&p).bind(&user).bind(&f).bind(&v).execute(&mut conn).await.unwrap();
+    let fs = LocalFsStorage(dir.path().join("media"));
+    let obj = fs
+        .stage(actor, "application/pdf", b"%PDF-synthetic")
+        .unwrap();
+    fs.commit(actor, &obj).unwrap();
+    sqlx::query("INSERT INTO media(id,created_at,updated_at,created_by,relative_key,sha256,mime,bytes,purpose,patient_id) VALUES(?,'t','t',?,?,?,?,?,'identity',?)").bind(obj.id.to_string()).bind(&user).bind(format!("{actor}/{}.media",obj.id)).bind(&obj.sha256).bind(&obj.mime).bind(obj.bytes as i64).bind(&p).execute(&mut conn).await.unwrap();
+    conn.close().await.unwrap();
+    for _ in 0..2 {
+        let pool = db::open(&path, &key).await.unwrap();
+        assert_eq!(fs.open(actor, &obj).unwrap(), b"%PDF-synthetic");
+        let count:i64 = sqlx::query_scalar("SELECT count(*) FROM patients p JOIN users u ON u.id=p.created_by JOIN families f ON f.id=p.family_id JOIN villages v ON v.id=p.village_id JOIN tehsils t ON t.id=v.tehsil_id JOIN districts d ON d.id=t.district_id JOIN media m ON m.patient_id=p.id WHERE p.id=? AND p.reg_no='TEST-1' AND u.username='review-fixture' AND u.password_hash='fixture' AND u.active=1 AND f.id=? AND f.father_name='Test Parent' AND v.id=? AND t.id=? AND d.id=? AND m.sha256=?").bind(&p).bind(&f).bind(&v).bind(&t).bind(&d).bind(&obj.sha256).fetch_one(&pool).await.unwrap();
+        assert_eq!(count, 1);
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM districts WHERE name='Kotli'")
+                .fetch_one(&pool)
+                .await
+                .unwrap(),
+            1
+        );
+        pool.close().await;
+    }
+    assert_eq!(
+        std::fs::read_dir(dir.path())
+            .unwrap()
+            .flatten()
+            .filter(|e| e
+                .file_name()
+                .to_string_lossy()
+                .starts_with("pre-migration-")
+                && e.path().extension().is_some_and(|x| x == "db"))
+            .count(),
+        1
+    );
+}
 #[tokio::test]
 async fn encrypted_pool_and_upgrade() {
     let dir = tempfile::tempdir().unwrap();

@@ -1,0 +1,5 @@
+# SQLx hashes the exact bytes. Preserve the original mixed and CRLF files
+# shipped in 0.1.2, and use a deterministic checkout for subsequent SQL.
+src-tauri/migrations/*.sql text eol=crlf
+src-tauri/migrations/001_initial_schema.sql -text
+src-tauri/migrations/002_media_checksum.sql -text

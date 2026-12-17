@@ -1,0 +1,91 @@
+# In-app updates
+
+From version 0.1.3, Thalas installs new versions from inside the app. Each release is built and signed by GitHub Actions and published on the repository's Releases page. The installed app checks `https://github.com/malikrafay55/Thala-ERP/releases/latest/download/latest.json`, verifies the signature against the public key compiled into the app, and installs only after a super administrator reviews the release and confirms.
+
+## Moving from 0.1.2
+
+Versions 0.1.2 and earlier have no updater key, so they cannot verify a release. Install 0.1.3 manually once on every computer, over the existing installation. Records, media, backups and credentials stay where they are. Every later version arrives through the app.
+
+## How the update works in the app
+
+- **Who sees it.** Only a super administrator. Other roles never see update notices or controls.
+- **Checking.** About five seconds after a super administrator signs in, and every six hours after that, Thalas checks the release feed. It checks only while Windows reports a network connection and checks again when the connection returns. A quiet check never shows errors. If a newer version exists, a single line appears at the top of the workspace with **Review update** and **Not now**. Administrators can turn the background check off under Administration, Backups & license, Software updates. The **Check for updates** button there runs a check on request and reports being offline or a failed check in plain words.
+- **Reviewing.** The review window shows the installed version, the new version, its publish date and its release notes. Nothing is downloaded until the administrator chooses **Install and restart**. **Later** closes the window. Thalas never installs by itself.
+- **Unsaved work.** If any form on screen holds entered values that are not yet saved, Thalas refuses to install and asks the administrator to save or cancel the form first. Search boxes are ignored.
+- **Installing.** After confirmation, the desktop shell runs these steps in order. If any step before the installer fails, Thalas keeps running the current version and shows what went wrong.
+  1. Confirms the request carries an active super administrator session, the same bearer token the loopback API accepts.
+  2. Downloads the installer for exactly the version that was reviewed and verifies its signature. The signature must also carry that version, so an older signed installer cannot be passed off as a newer one.
+  3. Stops the loopback API. Requests already in progress finish; new ones receive `RESTARTING`.
+  4. Writes a verified local safety backup and records the approval in the audit log. The safety backup appears in the backup list with the operation `safety` and is kept outside the daily rotation.
+  5. Starts the installer in passive mode, which shows a progress bar, replaces the program files and reopens Thalas. The database, media and backups are in the user's app data folder and are not touched.
+- **Offline computers.** A computer that never connects keeps working normally. It can still be updated by installing the new setup file from the Releases page by hand.
+- **Editions.** Thalas Review uses its own isolated signing key and `latest-review.json` feed (never crossing over with the licensed standard edition). Development, preview, and `--smoke-test` runs never check for or install updates.
+
+## Cutting a release
+
+1. Update the version to the same value in three places:
+   - `src-tauri/tauri.conf.json` (`version`)
+   - `src-tauri/Cargo.toml` (`version`)
+   - `package.json` (`version`)
+
+   Then run `cargo check` and `npm install` so `Cargo.lock` and `package-lock.json` record the new version. The CI and release builds use `--locked` and fail if the lockfile is stale.
+2. Write the release notes in `docs/releases/v<version>.md`, for example `docs/releases/v0.1.4.md`. Administrators read these in the review window before installing, so describe what changes for them in plain language. Mention anything they must do afterwards.
+3. Open a pull request. The CI workflow runs the full verification gate on Windows. Merge it once it passes.
+4. Tag the merged commit and push the tag:
+
+   ```powershell
+   git checkout main
+   git pull
+   git tag v0.1.4
+   git push origin v0.1.4
+   ```
+
+The release workflow then checks that the tag matches all three versions and that the notes file exists, runs the type check, Rust tests and Clippy, builds the NSIS and MSI installers, signs them, and publishes the GitHub release with `latest.json`. Installed copies see the new version on their next check. A release appears to users only when it is published, not as a draft or prerelease, because the feed always points at the latest published release.
+
+Do not delete or replace the assets of a published release. If a release is broken, publish a fixed higher version.
+
+## Repository configuration
+
+Set these once under the repository's Settings, Secrets and variables, Actions.
+
+| Name | Kind | Required | Purpose |
+| --- | --- | --- | --- |
+| `TAURI_SIGNING_PRIVATE_KEY` | Secret | Yes | Contents of the updater private key file |
+| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Secret | Yes | Password for that key |
+| `REVIEW_SIGNING_PRIVATE_KEY` | Secret | Yes | Contents of the isolated Thalas Review updater private key file |
+| `REVIEW_SIGNING_PRIVATE_KEY_PASSWORD` | Secret | Yes | Password for the Review updater key |
+| `THALAS_LICENSE_PUBLIC` | Variable | Yes | License verification public key, 32 bytes in hex. Without it a build opens in read-only emergency mode, so the release workflow refuses to run. Use the same value as every earlier licensed build. |
+| `THALAS_STATUS_PUBLIC` | Variable | No | License status public key, 32 bytes in hex |
+| `THALAS_HEARTBEAT` | Variable | No | HTTPS Worker endpoint ending in `/heartbeat` |
+
+The license variables are public keys and endpoints. They are compiled into the app as described in the [operations guide](M7_OPERATIONS.md).
+
+## Signing key custody
+
+The updater public key is in `src-tauri/tauri.conf.json` under `plugins.updater.pubkey`. The private key and its password are never committed. Keep two offline copies, for example a password manager entry and an encrypted USB drive stored separately. The repository's `.gitignore` excludes `*.key`.
+
+- **If the private key or its password is lost**, no new release can be signed for the installed copies. Generate a new key pair, put the new public key in `tauri.conf.json`, update both secrets and publish a release. Every computer must then install that release manually once, exactly as with the move from 0.1.2.
+- **If the private key leaks**, treat every unreviewed release as suspect. Generate a new key pair, publish one release signed with the old key that contains the new public key, then sign everything after it with the new key and destroy the old one. Replace both repository secrets.
+- **Generating a key pair** uses the Tauri CLI: `npx tauri signer generate -w <path outside the repository>`. It asks for a password. Store the key file and the password as described above.
+
+The updater key is separate from the license signer in `tools/license-gen/`. Never use one for the other.
+
+## Local builds
+
+The standard configuration produces signed updater artifacts, so a local `tauri build` needs the signing key in `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. To build unsigned installers for testing, add the unsigned overlay:
+
+```powershell
+npm run tauri -- build --ci --bundles nsis,msi --config src-tauri/tauri.unsigned.conf.json
+```
+
+Review release builds sign against `src-tauri/tauri.review.conf.json` (using the separate Review updater key) and publish `latest-review.json`.
+
+## Checking an update on Windows
+
+Before relying on a new release, test on a spare computer:
+
+1. Install the previous release and create synthetic records.
+2. Publish the new release and open Thalas as a super administrator while online. The notice appears within a few seconds.
+3. Type in any form without saving and choose **Install and restart**. Thalas refuses and asks you to save or cancel.
+4. Cancel the form and install. Confirm that Thalas reopens on the new version, the synthetic records are intact, and a new `safety` backup is listed under Backups & license.
+5. Disconnect the network and choose **Check for updates**. Thalas reports being offline and keeps working.
