@@ -12,16 +12,23 @@ import {
 } from "../api";
 import type { AuditLog, User, Account } from "../types";
 import { Button } from "../../../shared/ui/button";
-export function Admin({ self, write }: { self: User; write: boolean }) {
+export type AdminView = "users" | "recovery" | "audit";
+export function Admin({
+  self,
+  write,
+  view,
+}: {
+  self: User;
+  write: boolean;
+  view: AdminView;
+}) {
   const superUser = self.role === "super_admin",
     emergency = useEmergency(),
     admin = superUser && !emergency;
   const [records, setRecords] = useState<User[]>([]),
     [logs, setLogs] = useState<AuditLog[]>([]),
     [next, setNext] = useState<string | null>(null),
-    [tab, setTab] = useState(
-      emergency && superUser ? "recovery" : admin ? "users" : "audit",
-    ),
+    tab = view,
     [selected, setSelected] = useState<Account>(),
     [error, fail] = useState(""),
     [busy, setBusy] = useState(false);
@@ -50,32 +57,25 @@ export function Admin({ self, write }: { self: User; write: boolean }) {
   }, [tab]);
   return (
     <>
-      <p className="kicker">ADMINISTRATION</p>
-      <h1>Access & activity</h1>
-      <div className="flex gap-2 my-5">
-        {(superUser || write) && (
-          <Button onClick={() => setTab("recovery")}>Backups & license</Button>
-        )}
-        {admin && (
-          <Button
-            variant={tab === "users" ? "default" : "outline"}
-            onClick={() => setTab("users")}
-          >
-            Users & permissions
-          </Button>
-        )}
-        <Button
-          variant={tab === "audit" ? "default" : "outline"}
-          onClick={() => setTab("audit")}
-        >
-          Audit log
-        </Button>
-      </div>
+      <h1>
+        {tab === "users"
+          ? "Users & Permissions"
+          : tab === "recovery"
+            ? "Backups & License"
+            : "Audit Log"}
+      </h1>
+      {tab === "users" && emergency && (
+        <p className="notice warning" role="status">
+          Read-only emergency mode. Accounts and permissions are shown for reference; changes
+          unlock after the license is renewed.
+        </p>
+      )}
       {error && <p role="alert">{error}</p>}
       {tab === "recovery" ? (
         <Recovery admin={superUser} write={write} />
       ) : tab === "users" ? (
         <>
+          <fieldset disabled={!admin} className="contents">
           <form
             className="panel flex flex-wrap items-end gap-3 p-5"
             onSubmit={(e) => {
@@ -116,6 +116,7 @@ export function Admin({ self, write }: { self: User; write: boolean }) {
             </label>
             <Button disabled={busy}>Add user</Button>
           </form>
+          </fieldset>
           <div className="panel mt-5">
             {records.map((u) => (
               <div className="line" key={u.id}>
@@ -138,7 +139,7 @@ export function Admin({ self, write }: { self: User; write: boolean }) {
                 {u.id !== self.id && (
                   <Button
                     variant="ghost"
-                    disabled={busy}
+                    disabled={busy || !admin}
                     onClick={() =>
                       void run(async () => {
                         await toggle(u);
@@ -154,7 +155,7 @@ export function Admin({ self, write }: { self: User; write: boolean }) {
           </div>
           {selected && (
             <section className="panel p-5 mt-5">
-              <h3>Permissions · {selected.user.username}</h3>
+              <h3>Permissions for {selected.user.username}</h3>
               <p>Saving signs this user out of active sessions.</p>
               <div className="matrix">
                 {Object.entries(selected.permissions).map(([k, v]) => (
@@ -182,7 +183,7 @@ export function Admin({ self, write }: { self: User; write: boolean }) {
                 ))}
               </div>
               <Button
-                disabled={busy}
+                disabled={busy || !admin}
                 onClick={() =>
                   void run(async () => {
                     await save(selected.user, selected.permissions);
@@ -209,7 +210,7 @@ export function Admin({ self, write }: { self: User; write: boolean }) {
                   New password
                   <input type="password" required minLength={12} name="new" />
                 </label>
-                <Button disabled={busy} variant="outline">
+                <Button disabled={busy || !admin} variant="outline">
                   Reset password
                 </Button>
               </form>

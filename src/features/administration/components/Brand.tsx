@@ -22,7 +22,7 @@ export function Brand() {
         />
       </svg>
       <div>
-        Thalas<small>NGO OPERATIONS</small>
+        Thalas<small>NGO Operations</small>
       </div>
     </div>
   );

@@ -1,4 +1,5 @@
 import { Seal, useEmergency } from "../../../shared/ui/License";
+import { genders, labelOf, lifecycles } from "../../../shared/ui/vocab";
 import { IssueLog } from "../../medicines";
 import { AidLog } from "../../aid";
 import { LabLog } from "../../labs";
@@ -115,7 +116,7 @@ export function Print({
                     <header>
                       <strong>
                         <Seal />
-                        {job.result.branding} · {c.reg_no}
+                        {job.result.branding}, {c.reg_no}
                       </strong>
                       <span>{job.result.as_of}</span>
                     </header>
@@ -134,7 +135,7 @@ export function Print({
                     </h2>
                     {!job.short && (
                       <p>
-                        History · {from || "First record"} –{" "}
+                        History: {from || "First record"} –{" "}
                         {to || "Latest record"}
                       </p>
                     )}
@@ -146,25 +147,27 @@ export function Print({
                       />
                     )}
                     <h3>
-                      {c.reg_no} · {c.full_name}
+                      {c.full_name} ({c.reg_no})
                     </h3>
                     <p>
-                      {c.dob} · {c.gender} · {c.blood_group} ·{" "}
-                      {c.lifecycle_status}{" "}
+                      Born {c.dob}, {labelOf(genders, c.gender)}, blood group{" "}
+                      {c.blood_group}, {labelOf(lifecycles, c.lifecycle_status)}
                     </p>
                     {job.log ? (
                       <BloodLog p={p} />
                     ) : (
                       <>
                         <p>
-                          {c.phone} · {c.address}, {p.area}
+                          {c.phone}. {c.address}, {p.area}
                         </p>
                         <p>{c.diagnosis}</p>
                         <strong>
-                          {badges(p.support).join(" · ") ||
+                          {badges(p.support).join(", ") ||
                             "No current entitlements"}
                         </strong>
-                        <p>{p.warnings.join(" · ")}</p>
+                        {p.warnings.map((w) => (
+                          <p key={w}>{w}</p>
+                        ))}
                         {job.short ? (
                           <footer className="mt-20 border-t pt-3">
                             Authorized signature ____________________
@@ -189,7 +192,7 @@ export function Print({
                             <h3>Activity</h3>
                             {p.activity.map((x, i) => (
                               <p key={i}>
-                                {x.date} · {x.event} · {x.actor}
+                                {x.date}: {x.event} by {x.actor}
                               </p>
                             ))}
                             <h3>Document index</h3>
@@ -198,8 +201,8 @@ export function Print({
                             )}
                             {p.documents.map((x) => (
                               <p key={x.id}>
-                                {x.purpose} ·{" "}
-                                {new Date(x.created_at).toLocaleDateString()} ·{" "}
+                                {x.purpose.replaceAll("_", " ")},{" "}
+                                {new Date(x.created_at).toLocaleDateString()},{" "}
                                 {x.mime}
                               </p>
                             ))}

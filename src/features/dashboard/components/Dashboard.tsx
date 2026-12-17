@@ -23,6 +23,28 @@ import type {
   ExpenseCategory,
 } from "../../../shared/api/generated";
 import { funds, opt } from "../../../shared/ui/Finance";
+/** Display names for the support flags counted on the dashboard. */
+const supportTitles: Record<string, string> = {
+  Medicines: "Free Medicines",
+  Labs: "Free Lab Tests",
+  Blood: "Transfusion Support",
+  Aid: "Financial Assistance",
+};
+/** Report keys as staff read them. */
+export const reportTitles: Record<string, string> = {
+  area: "Children by Area",
+  "blood-groups": "Children by Blood Group",
+  "deserving-families": "Deserving Families",
+  "monthly-transfusions": "Monthly Transfusions",
+  "monthly-checkups": "Monthly Checkups",
+  dispensed: "Medicines Dispensed",
+  stock: "Medicine Stock",
+  assistance: "Financial Assistance",
+  ledger: "Cash Book Ledger",
+  categories: "Expense Categories",
+  utilization: "Fund Utilization",
+  "income-expense": "Income & Expense",
+};
 export function Dashboard({ p }: { p: Access }) {
   const reports: Record<string, string> = {
     area: "registration",
@@ -84,48 +106,77 @@ export function Dashboard({ p }: { p: Access }) {
       live = false;
     };
   }, [month, key, suffix]);
+  const clinical: [string, number | null | undefined][] = data
+    ? [
+        ["Active Children", data.active],
+        ["Overdue Alerts", data.overdue],
+        ["Transfusions This Month", data.transfusions],
+        ...Object.keys(supportTitles)
+          .filter((k) => data.by_support?.[k] != null)
+          .map((k): [string, number] => [supportTitles[k], data.by_support?.[k] ?? 0]),
+      ]
+    : [];
+  const financialKpis = Object.entries(data?.finance ?? {}).map(
+    ([k, v]): [string, number] => [k, v ?? 0],
+  );
   return (
     <>
-      <h1>Management dashboard</h1>
-      <label>
-        Month
-        <input
-          type="month"
-          value={month}
-          onChange={(e) => period(e.target.value)}
-        />
-      </label>
+      <div className="page-head">
+        <h1>Management Dashboard</h1>
+        <label className="w-56">
+          Month
+          <input
+            type="month"
+            value={month}
+            onChange={(e) => period(e.target.value)}
+          />
+        </label>
+      </div>
       {error && <p role="alert">{error}</p>}
       {data && (
         <>
-          <div className="flex gap-3 flex-wrap my-4">
-            {Object.entries({
-              "Active children": data.active,
-              "Overdue alerts": data.overdue,
-              "Monthly transfusions": data.transfusions,
-              ...data.by_support,
-              ...data.finance,
-            }).map(
-              ([name, v]) =>
-                v != null && (
-                  <div key={name} className="panel p-4">
-                    {name}
-                    <h2>{v}</h2>
-                    {!name.includes("PKR") && data.active != null && (
-                      <meter
-                        aria-label={name}
-                        min={0}
-                        max={Math.max(data.active, v, 1)}
-                        value={v}
-                      />
-                    )}
+          {clinical.some(([, v]) => v != null) && (
+            <section className="kpi-row" aria-labelledby="kpi-clinical">
+              <h2 id="kpi-clinical">Clinical & Support</h2>
+              <div className="kpis">
+                {clinical.map(
+                  ([name, v]) =>
+                    v != null && (
+                      <div key={name} className="panel kpi">
+                        <span>{name}</span>
+                        <strong>{v.toLocaleString()}</strong>
+                        {data.active != null && name !== "Active Children" && (
+                          <meter
+                            aria-label={name}
+                            min={0}
+                            max={Math.max(data.active, v, 1)}
+                            value={v}
+                          />
+                        )}
+                      </div>
+                    ),
+                )}
+              </div>
+            </section>
+          )}
+          {financialKpis.length > 0 && (
+            <section className="kpi-row" aria-labelledby="kpi-finance">
+              <h2 id="kpi-finance">Financial Balances</h2>
+              <div className="kpis">
+                {financialKpis.map(([name, v]) => (
+                  <div key={name} className="panel kpi">
+                    <span>{name}</span>
+                    <strong className={v < 0 ? "negative" : undefined}>
+                      {v.toLocaleString("en-PK", { maximumFractionDigits: 2 })}
+                    </strong>
                   </div>
-                ),
-            )}
-          </div>
+                ))}
+              </div>
+            </section>
+          )}
           {data.demand && (
             <>
-              <h2>30-day blood demand</h2>
+              <h2 className="section-title">30-Day Blood Demand</h2>
               <Grid rows={data.demand} />
             </>
           )}
@@ -137,7 +188,7 @@ export function Dashboard({ p }: { p: Access }) {
             <Select
               name="report"
               label="Report"
-              items={items}
+              items={items.map((k): [string, string] => [k, reportTitles[k] ?? k])}
               value={key}
               change={choose}
             />
@@ -197,7 +248,7 @@ export function Dashboard({ p }: { p: Access }) {
                   const idx = key === "stock" ? 3 : r.length - 1;
                   return (
                     <div key={i}>
-                      {r.slice(0, idx).join(" · ")}{" "}
+                      {r.slice(0, idx).join(", ")}{" "}
                       <meter
                         aria-label={r[0]}
                         max={Math.max(

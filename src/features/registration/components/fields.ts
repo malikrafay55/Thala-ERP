@@ -3,6 +3,7 @@ import type {
   FamilyInput,
   SupportInput,
 } from "../../../shared/api/generated";
+import { diagnosis } from "../../../shared/ui/Fields";
 export function values(data: FormData) {
   const text = (k: string) => String(data.get(k) ?? "").trim(),
     opt = (k: string) => text(k) || null;
@@ -16,7 +17,7 @@ export function values(data: FormData) {
     phone: text("phone"),
     lifecycle_status: text("lifecycle_status"),
     status_date: text("status_date"),
-    diagnosis: text("diagnosis"),
+    diagnosis: diagnosis(data),
     b_form: opt("b_form"),
     secondary_phone: opt("secondary_phone"),
     status_note: opt("status_note"),
