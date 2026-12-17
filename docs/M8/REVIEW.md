@@ -6,11 +6,11 @@ The existing Thalas shortcut opens the standard application. Its license rules c
 
 ## Five checks
 
-1. In Blood Bank & Alerts, open Locations. Use the plus buttons to add a district, then a tehsil and village.
-2. In Patient Care, select Register child. Save a fictional child using the test village and reopen the child from search.
-3. In Blood Bank & Alerts, select Blood donors, then Add blood donor. Save a fictional donor.
-4. In NGO Finance & HR, open Donations, select Add donor and save a fictional financial donor. Select the donor and use Record donation.
-5. In NGO Finance & HR, check Payment setup and Add account, Cash book and Add expense, then Staff and Add staff. Reopen Thalas Review and verify saved data remains.
+1. In Blood Bank & Alerts, open AJK Area Map. Districts and tehsils are already filled in. Select Kotli, then a tehsil, and use Add village to add a test village.
+2. In Patient Care, select Register Child. Save a fictional child using the test village and reopen the child from search.
+3. In Blood Bank & Alerts, select Blood Donors, then Add blood donor. Save a fictional donor.
+4. In NGO Finance & HR, open Financial Donors, select Add donor and save a fictional financial donor. Select the donor and use Record donation.
+5. In NGO Finance & HR, check Payment Setup and Add account, Cash Book and Add expense, then Staff Directory and Add staff. Reopen Thalas Review and verify saved data remains.
 
 Use only fictional entries. Do not import clinic backups or configure live services. Report the app name, version, steps and result without account details, activation codes or private records.
 
