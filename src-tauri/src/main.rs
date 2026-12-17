@@ -209,9 +209,14 @@ enum UpdateCheck {
 #[tauri::command]
 async fn check_for_update(
     app: tauri::AppHandle,
+    state: tauri::State<'_, App>,
+    token: String,
     pending: tauri::State<'_, PendingUpdate>,
 ) -> Result<UpdateCheck, String> {
     use tauri_plugin_updater::UpdaterExt;
+    thalas::core::update::authorize(&state, &token)
+        .await
+        .map_err(|e| e.1.to_string())?;
     let current = app.package_info().version.to_string();
     if !updates_enabled() {
         return Ok(UpdateCheck::Disabled { current });
@@ -282,6 +287,13 @@ async fn install_update(
             }
             _ => "UPDATE_SIGNATURE_INVALID".to_string(),
         })?;
+    // A session may expire or be revoked during a large download.
+    let confirmed = update::authorize(&state, &token)
+        .await
+        .map_err(|e| e.1.to_string())?;
+    if confirmed != actor {
+        return Err("FORBIDDEN".into());
+    }
     update::prepare(&state, &actor, &release.version)
         .await
         .map_err(|e| match e.1 {

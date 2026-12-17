@@ -16,7 +16,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEY5MjFBMTgzQTM2NkNCODAKUldTQXkyYWpnNkVoK2ZIZzFnSEhvMXEwNW5rVjhjTG03Vnd3Vyt1T3daZENzK3JPYlpDaU84b3QK",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDgwQkE3NTRBMTc2ODU0NjUKUldSbFZHZ1hTblc2Z0F2d01jOUZvOEU4QmRBR1ByK05OM0ZwZzQ3RWJicCtWVHl0TDIwRHZwNTAK",
       "endpoints": [
         "https://github.com/malikrafay55/Thala-ERP/releases/latest/download/latest.json"
       ],
