@@ -35,8 +35,12 @@ pub async fn one(s: &App, h: &HeaderMap, key: &str) -> Result<BloodDonor> {
     let (mut tx, _) = auth::access(s, h, MODULE, false).await?;
     donor(&mut tx, key).await
 }
-fn validate(v: &BloodDonorInput) -> Result<()> {
+fn validate(v: &mut BloodDonorInput) -> Result<()> {
     reg::event_date(&v.dob, "0001-01-01", true)?;
+    reg::gender(&mut v.gender)?;
+    if let Some(d) = &v.last_donation_date {
+        reg::event_date(d, &v.dob, true)?;
+    }
     if !GROUPS.contains(&v.blood_group.as_str())
         || v.name.trim().is_empty()
         || v.gender.trim().is_empty()
@@ -51,15 +55,35 @@ fn validate(v: &BloodDonorInput) -> Result<()> {
     }
     Ok(())
 }
-pub async fn create(s: &App, h: &HeaderMap, v: BloodDonorInput) -> Result<BloodDonor> {
+/// Records a donation the donor reports from before registration (or a newer one entered on edit)
+/// as donation history, so the next eligible date follows the usual 90-day rule.
+async fn prior_donation(tx: &mut Tx<'_>, actor: &str, key: &str, on: &str) -> Result<()> {
+    let event = id();
+    repo::log(
+        tx,
+        actor,
+        &event,
+        &BloodDonationInput {
+            donor_id: key.into(),
+            donated_on: on.into(),
+            facility: None,
+            transfusion_id: None,
+            notes: Some("Last donation entered with donor details".into()),
+        },
+    )
+    .await?;
+    audit::log(tx, actor, MODULE, &event, "CREATE", Some("last donation date")).await
+}
+pub async fn create(s: &App, h: &HeaderMap, mut v: BloodDonorInput) -> Result<BloodDonor> {
     let (mut tx, a) = auth::access(s, h, MODULE, true).await?;
     let key = http::key(h)?;
-    validate(&v)?;
+    validate(&mut v)?;
     if let Some(original) = audit::original(&mut tx, &a.id, &key, "donor", &v).await? {
         return Ok(original);
     }
-    {
-        repo::save(&mut tx, &a.id, &key, &v).await?
+    repo::save(&mut tx, &a.id, &key, &v).await?;
+    if let Some(on) = &v.last_donation_date {
+        prior_donation(&mut tx, &a.id, &key, on).await?;
     }
     let r = donor(&mut tx, &key).await?;
     audit::created_record(&mut tx, &a.id, MODULE, &key, "donor", &v, &r).await?;
@@ -76,6 +100,7 @@ fn input(x: &BloodDonor) -> BloodDonorInput {
         gender: x.gender.clone(),
         status: x.status.clone(),
         reason: x.reason.clone(),
+        last_donation_date: x.last_donation_date.clone(),
     }
 }
 pub async fn edit(
@@ -87,7 +112,7 @@ pub async fn edit(
     let (mut tx, a) = auth::access(s, h, MODULE, true).await?;
     let old = donor(&mut tx, key).await?;
     http::revision(h, &old.updated_at)?;
-    let (v, reason): (BloodDonorInput, _) = http::correction(
+    let (mut v, reason): (BloodDonorInput, _) = http::correction(
         &input(&old),
         patch,
         &[
@@ -97,9 +122,10 @@ pub async fn edit(
             "village_id",
             "blood_group",
             "dob",
+            "last_donation_date",
         ],
     )?;
-    validate(&v)?;
+    validate(&mut v)?;
     if old.reserved.is_some() && old.blood_group != v.blood_group
         || repo::events(&mut tx, None)
             .await?
@@ -108,8 +134,22 @@ pub async fn edit(
     {
         return Err(CONFLICT);
     }
+    let newer = match (&v.last_donation_date, &old.last_donation_date) {
+        (Some(new), Some(last)) if new < last => return Err(INVALID),
+        (Some(new), Some(last)) => (new != last).then_some(new.clone()),
+        (Some(new), None) => Some(new.clone()),
+        (None, Some(_)) => return Err(INVALID),
+        (None, None) => None,
+    };
     audit::change(&mut tx, &a.id, MODULE, key, &reason, &old).await?;
     repo::save(&mut tx, &a.id, key, &v).await?;
+    if let Some(on) = newer {
+        prior_donation(&mut tx, &a.id, key, &on).await?;
+    }
+    let r = donor(&mut tx, key).await?;
+    if !r.ready {
+        crate::modules::demand::service::release(&mut tx, &a.id, key, false).await?
+    }
     let r = donor(&mut tx, key).await?;
     tx.commit().await?;
     Ok(r)
@@ -121,7 +161,7 @@ pub async fn status(s: &App, h: &HeaderMap, key: &str, d: Deferral) -> Result<Bl
     let mut v = input(&old);
     v.status = d.status;
     v.reason = Some(d.reason.clone());
-    validate(&v)?;
+    validate(&mut v)?;
     audit::change(&mut tx, &a.id, MODULE, key, &d.reason, &old).await?;
     repo::save(&mut tx, &a.id, key, &v).await?;
     if v.status != "eligible" {
@@ -174,4 +214,41 @@ pub async fn donate(s: &App, h: &HeaderMap, v: BloodDonationInput) -> Result<Blo
         .ok_or(MISSING)?;
     tx.commit().await?;
     Ok(row)
+}
+
+/// Archives (soft deletes) a blood donor. Needs full_void on blood_donors. Any open assignment
+/// to this donor is released back to pending.
+pub async fn archive(s: &App, h: &HeaderMap, key: &str, reason: &str) -> Result<audit::Archived> {
+    let (mut tx, a) = auth::access(s, h, MODULE, true).await?;
+    rbac::check_void(&a.grants, MODULE)?;
+    let old = donor(&mut tx, key).await?;
+    http::revision(h, &old.updated_at)?;
+    if reason.trim().is_empty() {
+        return Err(INVALID);
+    }
+    crate::modules::demand::service::release(&mut tx, &a.id, key, false).await?;
+    let stamp = now();
+    repo::archive(&mut tx, key, &a.id, reason.trim(), &stamp).await?;
+    audit::archival(&mut tx, &a.id, MODULE, key, false, reason, &old).await?;
+    tx.commit().await?;
+    Ok(audit::Archived {
+        id: key.into(),
+        kind: "blood_donor".into(),
+        deleted_at: stamp,
+    })
+}
+/// Restores an archived blood donor. Super Admin only.
+pub async fn restore(s: &App, h: &HeaderMap, key: &str, reason: &str) -> Result<BloodDonor> {
+    let (mut tx, a) = auth::access(s, h, MODULE, true).await?;
+    a.require_admin()?;
+    let old = repo::archived(&mut tx, key).await?;
+    http::revision(h, &old.updated_at)?;
+    audit::archival(&mut tx, &a.id, MODULE, key, true, reason, &old).await?;
+    repo::restore(&mut tx, key).await?;
+    let r = donor(&mut tx, key).await?;
+    tx.commit().await?;
+    Ok(r)
+}
+pub async fn deleted(tx: &mut Tx<'_>) -> Result<Vec<audit::DeletedRecord>> {
+    repo::deleted(tx).await
 }

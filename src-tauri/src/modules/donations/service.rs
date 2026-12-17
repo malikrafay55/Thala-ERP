@@ -47,6 +47,7 @@ pub async fn add_donor(s: &App, h: &HeaderMap, v: FinancialDonorInput) -> Result
         return Ok(row);
     }
     validate(&v)?;
+    place(&mut tx, &v).await?;
     repo::insert(&mut tx, &key, &a.id, &v).await?;
     let row = get_donor(&mut tx, &key).await?;
     audit::created_record(&mut tx, &a.id, MODULE, &key, "donor", &v, &row).await?;
@@ -76,15 +77,28 @@ pub async fn edit_donor(
             "pledge_paisa",
             "pledge_start",
             "pledge_end",
+            "district_id",
+            "tehsil_id",
+            "village_id",
         ],
     )?;
     validate(&v)?;
+    place(&mut tx, &v).await?;
     audit::change(&mut tx, &a.id, MODULE, key, &reason, &old).await?;
 
     repo::update(&mut tx, key, &v).await?;
     let row = get_donor(&mut tx, key).await?;
     tx.commit().await?;
     Ok(row)
+}
+async fn place(tx: &mut Tx<'_>, v: &FinancialDonorInput) -> Result<()> {
+    crate::modules::locations::service::check_placement(
+        tx,
+        v.district_id.as_deref(),
+        v.tehsil_id.as_deref(),
+        v.village_id.as_deref(),
+    )
+    .await
 }
 fn validate(v: &FinancialDonorInput) -> Result<()> {
     if v.name.trim().is_empty()
@@ -239,4 +253,40 @@ pub async fn overdue(s: &App, h: &HeaderMap, f: Filters) -> Result<Vec<Pledge>> 
         }
     }
     Ok(rows)
+}
+
+/// Archives (soft deletes) an NGO donor. Needs full_void on donations. Posted donations and their
+/// Cash Book vouchers stay untouched; listings show the donor as "Archived Donor".
+pub async fn archive(s: &App, h: &HeaderMap, key: &str, reason: &str) -> Result<audit::Archived> {
+    let (mut tx, a) = auth::access(s, h, MODULE, true).await?;
+    rbac::check_void(&a.grants, MODULE)?;
+    let old = get_donor(&mut tx, key).await?;
+    http::revision(h, &old.updated_at)?;
+    if reason.trim().is_empty() {
+        return Err(INVALID);
+    }
+    let stamp = now();
+    repo::archive(&mut tx, key, &a.id, reason.trim(), &stamp).await?;
+    audit::archival(&mut tx, &a.id, MODULE, key, false, reason, &old).await?;
+    tx.commit().await?;
+    Ok(audit::Archived {
+        id: key.into(),
+        kind: "financial_donor".into(),
+        deleted_at: stamp,
+    })
+}
+/// Restores an archived NGO donor. Super Admin only.
+pub async fn restore(s: &App, h: &HeaderMap, key: &str, reason: &str) -> Result<FinancialDonor> {
+    let (mut tx, a) = auth::access(s, h, MODULE, true).await?;
+    a.require_admin()?;
+    let old = repo::archived(&mut tx, key).await?;
+    http::revision(h, &old.updated_at)?;
+    audit::archival(&mut tx, &a.id, MODULE, key, true, reason, &old).await?;
+    repo::restore(&mut tx, key).await?;
+    let row = get_donor(&mut tx, key).await?;
+    tx.commit().await?;
+    Ok(row)
+}
+pub async fn deleted(tx: &mut Tx<'_>) -> Result<Vec<audit::DeletedRecord>> {
+    repo::deleted(tx).await
 }

@@ -159,6 +159,15 @@ pub struct PatientHit {
     pub village_id: String,
     pub blood_group: String,
     pub lifecycle_status: String,
+    pub updated_at: String,
+    /// "Village (Sub-area), Tehsil, District"
+    pub area: String,
+    pub free_medicines: bool,
+    pub free_lab_tests: bool,
+    pub blood_transfusion_support: bool,
+    pub financial_assistance: bool,
+    /// Next open transfusion due date. Null without transfusions view access.
+    pub next_due: Option<String>,
 }
 #[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]

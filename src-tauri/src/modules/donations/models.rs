@@ -15,6 +15,9 @@ pub struct FinancialDonor {
     pub pledge_paisa: i64,
     pub pledge_start: Option<String>,
     pub pledge_end: Option<String>,
+    pub district_id: Option<String>,
+    pub tehsil_id: Option<String>,
+    pub village_id: Option<String>,
 }
 #[derive(serde::Serialize, serde::Deserialize, ts_rs::TS, Clone)]
 #[serde(deny_unknown_fields)]
@@ -29,6 +32,16 @@ pub struct FinancialDonorInput {
     pub pledge_paisa: i64,
     pub pledge_start: Option<String>,
     pub pledge_end: Option<String>,
+    /// Optional AJK placement for local donors. City and country remain for diaspora donors.
+    #[serde(default)]
+    #[ts(optional, type = "string | null")]
+    pub district_id: Option<String>,
+    #[serde(default)]
+    #[ts(optional, type = "string | null")]
+    pub tehsil_id: Option<String>,
+    #[serde(default)]
+    #[ts(optional, type = "string | null")]
+    pub village_id: Option<String>,
 }
 #[derive(serde::Serialize, serde::Deserialize, ts_rs::TS, Clone, sqlx::FromRow)]
 #[serde(deny_unknown_fields)]

@@ -64,7 +64,7 @@ pub async fn rows(tx: &mut Tx<'_>, a: &auth::Actor, f: &Filters) -> Result<Vec<A
                             patient_id: None,
                             due_on: Some(b.expires_on.clone()),
                             bucket: if days < 0 { "expired" } else { "expiring" }.into(),
-                            summary: format!("{} • {} • {} left", m.name, b.batch_no, b.remaining),
+                            summary: format!("{}, batch {}: {} left", m.name, b.batch_no, b.remaining),
                             updated_at: b.updated_at.clone(),
                             contacts: vec![],
                         })
@@ -79,7 +79,7 @@ pub async fn rows(tx: &mut Tx<'_>, a: &auth::Actor, f: &Filters) -> Result<Vec<A
                         patient_id: None,
                         due_on: None,
                         bucket: "low".into(),
-                        summary: format!("{} • {} available", m.name, count),
+                        summary: format!("{}: {} available", m.name, count),
                         updated_at: m.updated_at,
                         contacts: vec![],
                     })

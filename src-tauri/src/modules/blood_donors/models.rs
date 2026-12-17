@@ -32,6 +32,11 @@ pub struct BloodDonorInput {
     pub gender: String,
     pub status: String,
     pub reason: Option<String>,
+    /// Optional most recent donation before registration. Recorded as a donation history entry,
+    /// which sets the next eligible date to 90 days later.
+    #[serde(default)]
+    #[ts(optional, type = "string | null")]
+    pub last_donation_date: Option<String>,
 }
 #[derive(serde::Serialize, serde::Deserialize, ts_rs::TS, Clone, sqlx::FromRow)]
 #[serde(deny_unknown_fields)]
