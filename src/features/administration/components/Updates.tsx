@@ -120,6 +120,9 @@ export function Updates() {
   return (
     <section className="panel mt-5 p-5">
       <h2>Software updates</h2>
+      {window.__CLINIC__?.review && (
+        <p>Thalas Review only. Updates keep your test records on this computer.</p>
+      )}
       {result && <p>Installed version {result.current}.</p>}
       {state.phase === "checking" && <p role="status">Checking for updates…</p>}
       {state.phase === "offline" && (
@@ -182,7 +185,9 @@ export function UpdateNotice() {
     [open, setOpen] = useState(false);
   useEffect(() => {
     if (!desktop() || !checkAtStartup()) return;
-    const quiet = () => void checkForUpdate(true);
+    const quiet = () => {
+      if (checkAtStartup()) void checkForUpdate(true);
+    };
     const first = setTimeout(quiet, 5000);
     const timer = setInterval(quiet, SIX_HOURS);
     window.addEventListener("online", quiet);

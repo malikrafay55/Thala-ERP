@@ -175,10 +175,10 @@ tauri::async_runtime::block_on(async{let _freeze=state.backup.gate.write().await
     }
 }
 
-/// Updates are offered only by the standard licensed release build. Review,
-/// preview, development and smoke runs never contact the release feed.
+/// Each installed edition has its own feed and signing key.
+/// Debug builds and smoke runs never contact the release feed.
 fn updates_enabled() -> bool {
-    !REVIEW && !cfg!(debug_assertions) && !std::env::args().any(|a| a == "--smoke-test")
+    !cfg!(debug_assertions) && !std::env::args().any(|a| a == "--smoke-test")
 }
 
 /// The update found by the last check. Installing always uses this exact

@@ -19,7 +19,7 @@ Versions 0.1.2 and earlier have no updater key, so they cannot verify a release.
   4. Writes a verified local safety backup and records the approval in the audit log. The safety backup appears in the backup list with the operation `safety` and is kept outside the daily rotation.
   5. Starts the installer in passive mode, which shows a progress bar, replaces the program files and reopens Thalas. The database, media and backups are in the user's app data folder and are not touched.
 - **Offline computers.** A computer that never connects keeps working normally. It can still be updated by installing the new setup file from the Releases page by hand.
-- **Editions.** Thalas Review and development or preview builds never check for or install updates.
+- **Editions.** Thalas Review uses its own isolated signing key and `latest-review.json` feed (never crossing over with the licensed standard edition). Development, preview, and `--smoke-test` runs never check for or install updates.
 
 ## Cutting a release
 
@@ -52,6 +52,8 @@ Set these once under the repository's Settings, Secrets and variables, Actions.
 | --- | --- | --- | --- |
 | `TAURI_SIGNING_PRIVATE_KEY` | Secret | Yes | Contents of the updater private key file |
 | `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Secret | Yes | Password for that key |
+| `REVIEW_SIGNING_PRIVATE_KEY` | Secret | Yes | Contents of the isolated Thalas Review updater private key file |
+| `REVIEW_SIGNING_PRIVATE_KEY_PASSWORD` | Secret | Yes | Password for the Review updater key |
 | `THALAS_LICENSE_PUBLIC` | Variable | Yes | License verification public key, 32 bytes in hex. Without it a build opens in read-only emergency mode, so the release workflow refuses to run. Use the same value as every earlier licensed build. |
 | `THALAS_STATUS_PUBLIC` | Variable | No | License status public key, 32 bytes in hex |
 | `THALAS_HEARTBEAT` | Variable | No | HTTPS Worker endpoint ending in `/heartbeat` |
@@ -76,7 +78,7 @@ The standard configuration produces signed updater artifacts, so a local `tauri 
 npm run tauri -- build --ci --bundles nsis,msi --config src-tauri/tauri.unsigned.conf.json
 ```
 
-The Review edition never produces updater artifacts.
+Review release builds sign against `src-tauri/tauri.review.conf.json` (using the separate Review updater key) and publish `latest-review.json`.
 
 ## Checking an update on Windows
 
