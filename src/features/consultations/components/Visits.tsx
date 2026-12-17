@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { checkupStatus, labelOf } from "../../../shared/ui/vocab";
 import {
   Drawer,
   field,
@@ -28,17 +29,21 @@ export function VisitLog({
       {p.consultations?.map((r) => (
         <div key={r.id} className="event">
           <strong>
-            {r.scheduled_on} · {r.status} · {r.doctor} · {r.facility}
+            {r.scheduled_on}: {labelOf(checkupStatus, r.status)} with {r.doctor},{" "}
+            {r.facility}
           </strong>
           <p>{r.purpose}</p>
           {r.completed_on && (
             <>
               <p>
-                Seen {r.completed_on} · {r.weight_kg ?? "—"} kg ·{" "}
-                {r.height_cm ?? "—"} cm · Follow-up {r.follow_up_on ?? "—"}
+                Seen {r.completed_on}. Weight {r.weight_kg ?? "not recorded"}
+                {r.weight_kg != null ? " kg" : ""}, height{" "}
+                {r.height_cm ?? "not recorded"}
+                {r.height_cm != null ? " cm" : ""}. Follow-up{" "}
+                {r.follow_up_on ?? "not set"}.
               </p>
-              <p>Instructions · {r.instructions}</p>
-              <p>Treatment · {r.treatment}</p>
+              <p>Instructions: {r.instructions}</p>
+              <p>Treatment: {r.treatment}</p>
               {!!r.media_ids.length && <p>Prescription in Documents</p>}
             </>
           )}
@@ -88,7 +93,7 @@ export function Visits({ p, add, close, saved }: Props) {
       {(row || add) && (
         <Drawer
           title={
-            row ? "Update visit · " + row.scheduled_on : "External checkup"
+            row ? "Update Visit of " + row.scheduled_on : "External Checkup"
           }
           close={reset}
           purpose={done ? "prescription" : undefined}
@@ -128,7 +133,7 @@ export function Visits({ p, add, close, saved }: Props) {
           }}
         >
           <label>
-            Status
+            Checkup Status
             <select
               name="status"
               value={status}
@@ -140,7 +145,9 @@ export function Visits({ p, add, close, saved }: Props) {
                   : ["completed", "missed", "rescheduled"]
                 : ["scheduled", "completed"]
               ).map((x) => (
-                <option key={x}>{x}</option>
+                <option key={x} value={x}>
+                  {labelOf(checkupStatus, x)}
+                </option>
               ))}
             </select>
           </label>

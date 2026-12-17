@@ -135,7 +135,7 @@ let api = thalas::router(state, host, origin);
                 "main",
                 tauri::WebviewUrl::App("index.html".into()),
             )
-            .title(if REVIEW {"Thalas Review • Synthetic data only"} else {"Thalas • NGO Operations"})
+            .title(if REVIEW {"Thalas Review - Synthetic data only"} else {"Thalas - NGO Operations"})
             .inner_size(1180., 760.)
             .initialization_script(init)
             .on_navigation(move |url| url.origin().ascii_serialization() == origin);

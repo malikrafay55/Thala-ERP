@@ -147,7 +147,7 @@ export function Drawer({
               </label>
               {docs.map((d, i) => (
                 <div key={d.id}>
-                  File {i + 1} · {d.mime} · {Math.ceil(d.bytes / 1024)} KB{" "}
+                  File {i + 1}: {d.mime}, {Math.ceil(d.bytes / 1024)} KB{" "}
                   <Button
                     type="button"
                     variant="ghost"
@@ -214,7 +214,7 @@ export function Trend({
         {coords.map(([x, y], i) => (
           <g key={i}>
             <circle cx={x} cy={y} r="3.5" fill="#08766c">
-              <title>{data[i].join(" · ")}</title>
+              <title>{data[i].join(", ")}</title>
             </circle>
             {(i === 0 || i === coords.length - 1) && (
               <text x={x} y={y - 8} textAnchor="middle" fontSize="11">

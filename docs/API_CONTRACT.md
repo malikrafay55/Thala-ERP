@@ -27,7 +27,7 @@ Job = {id:UUID,status:queued|running|verified|failed,error_code?:string}
 
 Each row is method, path, required grant, input and result. Unspecified input is empty. V/E/F mean view/edit/full_void inclusive in ascending order. S means super_admin only. A means authenticated. Public routes expose no private records. Super Admin bypasses grants only. Manager defaults to edit on modules 1–15 and none on administration. Users inherit a template on creation, missing grants deny. Only Super Admin can change grants. Protect last administrator. All read projections require corresponding source V for optional sections, omit forbidden sections including print, search counts and aggregates. Demand grants include minimum operational child and donor summaries, donor contact requires blood_donors.V. Emergency allows authorized reads and session/license recovery only, denies exports, print generation and business mutations. Enforce on server and hide controls.
 
-Resource R(path,grant,Type) expands to GET path V → Type[], GET path/{id} V → Type, POST path E TypeInput → Type, PATCH path/{id} E partial TypeInput → Type. A trailing minus omits PATCH. List paths only accept documented filters. All single-record writes return the refreshed named record unless specified. No DELETE. POST path/{id}/retire E {reason} → Type soft-retires only R masters marked *. Reject retirement with open dependencies. No generic retirement of events.
+Resource R(path,grant,Type) expands to GET path V → Type[], GET path/{id} V → Type, POST path E TypeInput → Type, PATCH path/{id} E partial TypeInput → Type. A trailing minus omits PATCH. List paths only accept documented filters. All single-record writes return the refreshed named record unless specified. DELETE exists only for the safe-delete (archive) routes of children, blood donors and NGO donors listed below; it soft-deletes and never removes a row. No other DELETE. POST path/{id}/retire E {reason} → Type soft-retires only R masters marked *. Reject retirement with open dependencies. No generic retirement of events.
 
 Type names are PascalCase singulars of SQL draft tables (Support = patient_support_history, Consultation = doctor_consultations, Aid = patient_financial_assistance, Batch = medicine_stock_batches, Issue = medicine_issuances, Voucher = accounting_vouchers, Attendance = staff_attendance). Wire fields match those columns exactly with RecordMeta, SQL nullable → nullable, enum checks → literal unions, integer flags → boolean. Omit deleted_at, password_hash, session secrets, storage keys, machine identifiers and internal job details. UserInput adds password on create. Inputs omit RecordMeta, server codes, generated columns, role grants, derived balances, donor dates, actor fields, approval fields and nested parent IDs bound by path. Status fields with dedicated actions are create-only. Never accept posting source IDs on manual vouchers. Attachment-bearing inputs accept media_ids as additional UUID array. LabReportInput accepts optional values:LabReportValueInput[]. Embedded children omit owner FK. Responses include authorized media IDs and nested values. SupportInput excludes server sequence. Event corrections require reason and preserve prior values in audit. Do not expose unlisted SQL tables as routes.
 
@@ -48,6 +48,7 @@ R(/users, S, User)   all methods S, password changes via reset only
 POST /users/{id}/reset-password S {new_password} → User
 PUT /users/{id}/permissions S Record<Module,Level> → effective matrix
 GET /audit-logs administration.V ?module,record_id,created_by,action → AuditLog[]
+GET /admin/deleted-records administration.V → DeletedRecord[]
 POST /media owner.E multipart(file,purpose,owner_kind) → {id,mime,bytes}
 GET /media/{id} owner.V → inline image or PDF bytes
 GET /backup/status A → {local_at,cloud_at,pending,local_color,cloud_color}
@@ -78,6 +79,8 @@ GET /patients/{id} profile.V → Profile
 GET /patients/{id}/timeline profile.V → {date,kind,id,summary}[]
 GET /patients/{id}/documents profile.V → {id,purpose,mime,created_at}[]
 POST /patients/{id}/documents registration.E {media_ids} → linked IDs
+DELETE /patients/{id} registration.F + If-Match {reason} → Archived
+POST /patients/{id}/restore S + If-Match {reason} → Patient
 POST /patients/{id}/lifecycle registration.E {lifecycle_status,status_date,status_note} → Patient
 GET /patients/{id}/support profile.V → Support[]
 POST /patients/{id}/support registration.E SupportInput → Support
@@ -110,9 +113,13 @@ Add sibling reuses Intake with existing family ID. Family edits use explicit PAT
 R(/districts, locations, District)*
 R(/tehsils, locations, Tehsil)*
 R(/villages, locations, Village)*
-GET /locations/counts locations.V → {id,children,by_support,donors}[]
+GET /locations/counts locations.V → {id,children,by_support,donors,financial_donors}[]
+GET /locations/map-summary locations.V → MapSummary
+POST /locations/villages/merge S {source_village_id,target_village_id,reason} → MergeResult
 R(/blood-donors, blood_donors, BloodDonor)
 POST /blood-donors/{id}/status blood_donors.E {status,reason} → BloodDonor
+DELETE /blood-donors/{id} blood_donors.F + If-Match {reason} → Archived
+POST /blood-donors/{id}/restore S + If-Match {reason} → BloodDonor
 R(/blood-donations, blood_donors, BloodDonation)-
 GET /demand demand.V → DemandRow[]
 GET /demand/{group}/children demand.V → {patient,due_on,last_hb,bags,estimated,arrangement_status,transfusion_id,assigned_donor_id}[]
@@ -125,6 +132,12 @@ GET /dashboard dashboard.V ?month → {active,by_support,overdue,transfusions,de
 GET /reports/{key} dashboard.V + key.V ?month,format → Report or CSV
 ```
 
+Districts, tehsils and villages are wire type Location {id,name,district_id,tehsil_id,sub_area,RecordMeta}; districts and tehsils list by sort_order then name (Kotli first, Outside AJK last) and are pre-seeded by migration 004. Village sub_area is an optional Union Council / Post Office / Mohalla qualifier; PlaceInput accepts sub_area (null clears). Active villages are unique on (tehsil_id, trimmed case-insensitive name, trimmed case-insensitive sub_area); a clash returns 409 DUPLICATE_PLACE so the client can offer the existing village or a qualified new one. Clients label villages "Name (Sub-area)" and show the hierarchy "Village · Tehsil, District". Merge requires both villages active in the same tehsil (422 RULE_VIOLATION otherwise), moves every patient, blood donor and NGO donor reference to the target in one transaction, writes an UPDATE audit row per moved record and a MERGE row on the source, retires the source (deleted_at, merged_into) and returns MergeResult {target,patients,blood_donors,financial_donors}.
+
+MapSummary = {as_of,districts,tehsils,villages:AreaSummary[],outside_ajk_summary:OutsideSummary}. AreaSummary = {id,name,parent_id,sub_area,sort_order,outside_ajk,active_children,children_by_support,blood_donors_total,blood_donors_eligible_today,upcoming_blood_demand_30d,financial_donors_count,total_donations_pkr}. OutsideSummary = {active_children,blood_donors_total,financial_donors_count,total_donations_pkr,by_country:{country,financial_donors,total_donations_pkr}[]}. Every metric counts active (not soft-deleted) records only and is null when the caller lacks the source grant: children need registration.V, blood donors blood_donors.V, demand demand.V, NGO donors and totals donations.V. upcoming_blood_demand_30d counts open (not completed) transfusions due on or before today+30, overdue ones included, for active children. total_donations_pkr is whole rupees of non-voided cash and bank donations (in-kind excluded). The outside summary covers the Outside AJK district plus NGO donors with no AJK placement, grouped by country.
+
+Safe delete: DELETE requires a non-empty reason (400 otherwise) and full_void on the owning module (registration, blood_donors, donations) or Super Admin; restore is Super Admin only. Both are business mutations, so emergency mode denies them, and both write the record's audit row (SOFT_DELETE or RESTORE with the record snapshot) in the same transaction. Archived = {id,kind:patient|blood_donor|financial_donor,deleted_at}. DeletedRecord = {id,kind,name,detail,area,deleted_at,deleted_by,reason,updated_at}; each kind appears only with its source V grant. Archiving a child releases its open demand assignments. Soft-deleted children leave patient lists, search, alerts, demand, dashboard KPIs, reports and the map; soft-deleted blood donors leave donor lists, demand counts and the map; soft-deleted NGO donors leave the donor directory and the map while posted donations and vouchers stay intact and show the donor as "Archived Donor". FinancialDonor gains optional district_id, tehsil_id and village_id alongside city and country.
+
 Donor filters blood_group and eligible_today. Board accepts area, supported_only, window=7|14|30|custom, from/to, bucket and arrangement_status. Encode plus as %2B. Assignment ID is open transfusion ID. Require blood_donors.V to assign. Forward transitions only, release to pending with reason if unavailable. Alert queues transfusion, consultation, lab, stock. Buckets overdue/today/next_7 and inventory low/expiring/expired. Stock source uses batch or medicine ID and has no parent actions. Require source V for all queues. Finance KPIs require accounting.V and donations.V.
 
 Report = {title,columns:string[],rows:(string|number|null)[][],totals:Record<string,number>}. Keys and extra grants are area, blood-groups, deserving-families (registration), monthly-transfusions (transfusions), monthly-checkups (consultations), dispensed and stock (medicines), assistance (aid), utilization, income-expense, categories and ledger (accounting). Financial filters account_id, fund, category_id. CSV UTF-8 with spreadsheet formula escaping. Use same filtered rows for A4.
@@ -133,6 +146,8 @@ Report = {title,columns:string[],rows:(string|number|null)[][],totals:Record<str
 
 ```text
 R(/financial-donors, donations, FinancialDonor)
+DELETE /financial-donors/{id} donations.F + If-Match {reason} → Archived
+POST /financial-donors/{id}/restore S + If-Match {reason} → FinancialDonor
 R(/donations, donations, Donation)-
 GET /pledges/overdue donations.V ?month → {donor_id,due_paisa,paid_paisa}[]
 GET /financial-donors/{id}/statement donations.V ?year → {donations,totals_by_fund}

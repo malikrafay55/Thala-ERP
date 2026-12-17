@@ -91,7 +91,11 @@ pub fn router() -> Router<App> {
         .route("/financial-donors", axum::routing::get(donors))
         .route("/financial-donors/{id}", axum::routing::get(donor))
         .route("/financial-donors", axum::routing::post(add_donor))
-        .route("/financial-donors/{id}", axum::routing::patch(edit_donor))
+        .route(
+            "/financial-donors/{id}",
+            axum::routing::patch(edit_donor).delete(archive),
+        )
+        .route("/financial-donors/{id}/restore", axum::routing::post(restore))
         .route("/donations", axum::routing::get(donations))
         .route("/donations/{id}", axum::routing::get(donation))
         .route("/donations", axum::routing::post(add_donation))
@@ -100,4 +104,21 @@ pub fn router() -> Router<App> {
             "/financial-donors/{id}/statement",
             axum::routing::get(statement),
         )
+}
+async fn archive(
+    State(s): State<App>,
+    h: HeaderMap,
+    axum::extract::Path(key): axum::extract::Path<String>,
+    Json(v): Json<crate::core::audit::ArchiveInput>,
+) -> Result<axum::response::Response> {
+    Ok(ok(service::archive(&s, &h, &key, &v.reason).await?).into_response())
+}
+async fn restore(
+    State(s): State<App>,
+    h: HeaderMap,
+    axum::extract::Path(key): axum::extract::Path<String>,
+    Json(v): Json<crate::core::audit::ArchiveInput>,
+) -> Result<axum::response::Response> {
+    let row: FinancialDonor = service::restore(&s, &h, &key, &v.reason).await?;
+    record(&row, &row.updated_at, None)
 }

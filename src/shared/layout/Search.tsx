@@ -61,7 +61,12 @@ export function Search({ allowed }: { allowed: boolean }) {
                 setQ("");
               }}
             >
-              {x.reg_no} · {x.full_name} · {x.father_name}
+              <strong className="block">
+                {x.full_name} ({x.reg_no})
+              </strong>
+              <small className="block text-slate-600">
+                Father {x.father_name}. {x.area}
+              </small>
             </button>
           ))}
         </span>

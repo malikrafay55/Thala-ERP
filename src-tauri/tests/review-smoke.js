@@ -7,30 +7,42 @@
       await new Promise(resolve => setTimeout(resolve, 80));
     }
   }
-  const button = name => until(() => Array.from(document.querySelectorAll("button:enabled"))
+  const enabled = () => Array.from(document.querySelectorAll("button:enabled"));
+  const button = name => until(() => enabled()
     .find(b => (b.getAttribute("aria-label") || b.textContent.trim()) === name));
   const click = async name => (await button(name)).click();
+  // Area map rows are buttons whose label sits in .bar-label next to the count.
+  const area = async name => (await until(() => enabled()
+    .find(b => b.querySelector(".bar-label")?.firstChild?.textContent.trim() === name))).click();
+  // Controlled React inputs need the native setter plus an input event.
+  const type = (input, value) => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  };
   await button("Create account");
   if (!window.__CLINIC__?.review) return;
-  document.querySelector('[name="username"]').value = "review-test";
-  document.querySelector('[name="password"]').value = crypto.randomUUID();
+  type(document.querySelector('[name="username"]'), "review-test");
+  type(document.querySelector('[name="password"]'), crypto.randomUUID());
   await click("Create account");
-  await click("Add Districts");
-  (await until(() => document.querySelector('[name="value"]'))).value = "Sample district";
-  await click("Save");
-  await until(() => document.body.innerText.includes("Sample district"));
-  await click("Patient Care");
-  await button("Register child");
-  await click("Blood Bank & Alerts");
-  await click("Blood donors");
+  await button("Register Child");
+  await click("AJK Area Map");
+  await area("Kotli");
+  await area("Kotli");
+  await click("Add village");
+  type(await until(() => document.querySelector("dialog input")), "Sample village");
+  (await until(() => Array.from(document.querySelectorAll("dialog button:enabled"))
+    .find(b => b.textContent.trim() === "Add village"))).click();
+  await until(() => Array.from(document.querySelectorAll(".villages strong"))
+    .some(s => s.textContent === "Sample village"));
+  await click("Blood Donors");
   await button("Add blood donor");
-  await click("NGO Finance & HR");
+  await click("Payment Setup");
   await button("Add account");
-  await click("Cash book");
+  await click("Cash Book");
   await button("Add expense");
-  await click("Donations");
+  await click("Financial Donors");
   await button("Add donor");
-  await click("Staff");
+  await click("Staff Directory");
   await button("Add staff");
   document.title = "setup-ready";
 })();
