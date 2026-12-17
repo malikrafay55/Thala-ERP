@@ -9,6 +9,7 @@ import { useEffect, useState } from "react";
 import {
   Brand,
   Login,
+  UpdateNotice,
   Admin,
   logout,
   changePassword,
@@ -116,6 +117,7 @@ const [stock, inventory] = useState(false);
         signOut={() => void logout().finally(clear)}
         password={() => edit(true)}
       >
+        {session.user.role === "super_admin" && <UpdateNotice />}
         {window.__CLINIC__?.review && (
           <p className="panel p-3 mb-3" role="status">
             <strong>Thalas Review</strong> · Synthetic data only. Records stay in this separate test workspace.

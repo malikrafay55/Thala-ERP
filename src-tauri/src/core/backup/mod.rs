@@ -264,6 +264,15 @@ pub async fn daily(s: &App, closing: bool) -> Result<()> {
     }
     Ok(())
 }
+/// Writes a verified local snapshot outside the daily rotation. Used right
+/// before a desktop update replaces the program files.
+pub async fn safety(s: &App, actor: &str) -> Result<Job> {
+    let folder = s.backup.folder()?;
+    let _lock = s.backup.serial.lock().await;
+    let job = enqueue(s, actor, "local", "safety", None).await?;
+    snapshot(s, &job, folder, "local").await?;
+    list(s, Some(&job.id)).await?.pop().ok_or(INTERNAL)
+}
 pub async fn resume(s: &App) -> Result<()> {
     for j in list(s, None).await? {
         if matches!(j.status.as_str(), "queued" | "running") {

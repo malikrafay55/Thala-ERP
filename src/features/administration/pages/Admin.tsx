@@ -1,4 +1,5 @@
 import { Recovery } from "../components/Recovery";
+import { Updates } from "../components/Updates";
 import { useEmergency } from "../../../shared/ui/License";
 import { useState, useEffect } from "react";
 import {
@@ -73,7 +74,10 @@ export function Admin({ self, write }: { self: User; write: boolean }) {
       </div>
       {error && <p role="alert">{error}</p>}
       {tab === "recovery" ? (
-        <Recovery admin={superUser} write={write} />
+        <>
+          <Recovery admin={superUser} write={write} />
+          {superUser && <Updates />}
+        </>
       ) : tab === "users" ? (
         <>
           <form

@@ -30,6 +30,8 @@ let token = "";
 export function authorize(value: string) {
   token = value;
 }
+/** Current session token, for the desktop update command only. */
+export const bearer = () => token;
 export async function request<T>(
   path: string,
   method = "GET",

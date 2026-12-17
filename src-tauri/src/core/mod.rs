@@ -14,3 +14,4 @@ pub fn id() -> String {
 pub type Tx<'a> = sqlx::Transaction<'a, sqlx::Sqlite>;
 pub mod backup;
 pub mod licensing;
+pub mod update;
