@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Verification gate (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 120
+    env:
+      # Vendored OpenSSL must be configured with Strawberry Perl, not the Perl shipped with Git.
+      OPENSSL_SRC_PERL: C:\Strawberry\perl\bin\perl.exe
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install JavaScript dependencies
+        run: npm ci
+
+      - name: Frontend build
+        run: npm run build
+
+      - name: Rust tests
+        run: cargo test --locked
+
+      - name: License signer tests
+        run: cargo test --locked -p license-gen
+
+      - name: Clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Type check and binding drift
+        run: npm run typecheck
+
+      - name: Synthetic backend for the browser workflow
+        run: cargo build --locked --example qa
+
+      - name: Browser workflow
+        env:
+          TEST_INTAKE: "1"
+        run: node tests/e2e/foundation.mjs
