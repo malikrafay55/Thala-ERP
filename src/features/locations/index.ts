@@ -1,1 +1,1 @@
-export { Locations } from "./pages/Locations";
+export { AreaMap } from "./pages/AreaMap";

@@ -12,20 +12,29 @@ import { Print } from "../print/Print";
 import { badges, Details, History } from "./Details";
 import { Gallery } from "./Gallery";
 import { Editor, type Mode } from "./Editor";
+import { Trash2 } from "lucide-react";
+import { ArchiveDialog } from "../../../shared/components/ArchiveDialog";
+import { archive } from "../api";
+import { GroupBadge, LifecycleBadge } from "../../../shared/ui/Badges";
 export function File({
   initial,
   edit,
+  remove,
   start,
   select,
+  removed,
 }: {
   initial: Profile;
   edit: boolean;
+  remove: boolean;
   start: (family?: string) => void;
   select: (v: string) => void;
+  removed: () => void;
 }) {
   const [p, set] = useState(initial),
     [tab, choose] = useState("Overview"),
-    [mode, open] = useState<Mode>();
+    [mode, open] = useState<Mode>(),
+    [deleting, setDeleting] = useState(false);
   const [add, quick] = useState(false);
   const props = {
     p,
@@ -46,9 +55,6 @@ export function File({
     );
   return (
     <>
-      <Button variant="ghost" onClick={() => select("")}>
-        ← Recent registrations
-      </Button>
       <section className="panel summary p-5">
         <div className="flex flex-wrap gap-4 items-center">
           {photo?.url ? (
@@ -58,27 +64,43 @@ export function File({
               alt="Child photo"
             />
           ) : (
-            <div className="avatar">{c.full_name.slice(0, 1)}</div>
+            <div className="avatar" aria-hidden>
+              {c.full_name.slice(0, 1)}
+            </div>
           )}
-          <div className="flex-1">
-            <p className="kicker">
-              {c.reg_no} · {c.lifecycle_status.replaceAll("_", " ")}
-            </p>
-            <h1>
-              {c.full_name} · {c.blood_group}
-            </h1>
+          <div className="flex-1 min-w-0">
+            <div className="identity-line">
+              <span className="reg">{c.reg_no}</span>
+              <LifecycleBadge status={c.lifecycle_status} />
+              <GroupBadge group={c.blood_group} />
+            </div>
+            <h1>{c.full_name}</h1>
             <p>
-              {Math.floor(p.age_months / 12)} years {p.age_months % 12} months ·{" "}
-              {c.phone}
+              {Math.floor(p.age_months / 12)} years {p.age_months % 12} months, {c.phone}
+              <br />
+              {p.area}
             </p>
           </div>
-          <p>
-            Last Hb · {p.last_hb ?? "—"}
-            <br />
-            Next transfusion · {p.next_due ?? "—"}
-            <br />
-            Next visit · {p.next_checkup ?? "—"}
-          </p>
+          <dl className="vitals">
+            <div>
+              <dt>Last Hb</dt>
+              <dd>{p.last_hb ?? "—"}</dd>
+            </div>
+            <div>
+              <dt>Next transfusion</dt>
+              <dd>{p.next_due ?? "—"}</dd>
+            </div>
+            <div>
+              <dt>Next visit</dt>
+              <dd>{p.next_checkup ?? "—"}</dd>
+            </div>
+          </dl>
+          {remove && (
+            <Button variant="subtleDanger" onClick={() => setDeleting(true)}>
+              <Trash2 size={15} aria-hidden />
+              Delete
+            </Button>
+          )}
         </div>
         {photo?.error && <p role="alert">{photo.error}</p>}
         <div className="flex flex-wrap gap-2 mt-3">
@@ -183,7 +205,8 @@ export function File({
               {c.address}, {p.area}
             </p>
             <p>
-              Status since {c.status_date} · {c.status_note}
+              Status since {c.status_date}
+              {c.status_note ? `: ${c.status_note}` : ""}
             </p>
             <h3 className="mt-5">Linked siblings</h3>
             {p.siblings.map((r) => (
@@ -197,7 +220,7 @@ export function File({
             <h3 className="mt-5">Activity</h3>
             {p.activity.map((x, i) => (
               <div className="event" key={i}>
-                {x.date} · {x.event} · {x.actor}
+                {x.date}: {x.event} by {x.actor}
               </div>
             ))}
             <h3 className="mt-5">Support history</h3>
@@ -222,6 +245,17 @@ export function File({
           )
         )}
       </section>
+      {deleting && (
+        <ArchiveDialog
+          title="Delete child record"
+          subject={`${c.full_name} (${c.reg_no})`}
+          close={() => setDeleting(false)}
+          confirm={async (reason) => {
+            await archive(c.id, c.updated_at, reason);
+            removed();
+          }}
+        />
+      )}
       <Print
         blood={!!p.transfusions}
         id={c.id}

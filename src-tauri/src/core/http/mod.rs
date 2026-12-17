@@ -412,3 +412,15 @@ pub struct OutputRequest {
     pub from: Option<String>,
     pub to: Option<String>,
 }
+/// PATCH field that distinguishes "omitted" (keep the stored value) from null (clear it).
+#[derive(Default, Debug, Clone, PartialEq)]
+pub enum Patch<T> {
+    #[default]
+    Keep,
+    Set(Option<T>),
+}
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Patch<T> {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        Option::<T>::deserialize(d).map(Patch::Set)
+    }
+}

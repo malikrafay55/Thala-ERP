@@ -57,3 +57,10 @@ pub fn check(m: &Matrix, module: &str, edit: bool) -> Result<()> {
         _ => Err(DENIED),
     }
 }
+/// Archiving (soft delete) needs the module's full_void level. Super Admin always holds it.
+pub fn check_void(m: &Matrix, module: &str) -> Result<()> {
+    match m.get(module).map(String::as_str) {
+        Some("full_void") => Ok(()),
+        _ => Err(DENIED),
+    }
+}

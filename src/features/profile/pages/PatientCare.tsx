@@ -1,69 +1,236 @@
 import { File } from "../components/File";
 import { useEffect, useState } from "react";
+import { Eye, Trash2, UserPlus } from "lucide-react";
 import type { Profile, PatientHit } from "../types";
-import { profile, search } from "../api";
+import { archive, directory, profile } from "../api";
 import { Button } from "../../../shared/ui/button";
+import { ArchiveDialog } from "../../../shared/components/ArchiveDialog";
+import { useEmergency } from "../../../shared/ui/License";
+import { GroupBadge, LifecycleBadge } from "../../../shared/ui/Badges";
+
+const packages: [keyof PatientHit, string][] = [
+  ["free_medicines", "Medicines"],
+  ["free_lab_tests", "Lab Tests"],
+  ["blood_transfusion_support", "Transfusion"],
+  ["financial_assistance", "Financial Aid"],
+];
+
+/** Patients: the directory (landing screen) or one child's unified profile. */
 export function PatientCare({
   id,
   select,
   edit,
+  remove,
   start,
+  title,
 }: {
   id: string;
   select: (v: string) => void;
   edit: boolean;
+  /** Full void on registration or Super Admin: may delete (archive) a child. */
+  remove: boolean;
   start: (family?: string) => void;
+  title: (t: string) => void;
 }) {
-  const [p, set] = useState<Profile>(),
-    [rows, list] = useState<PatientHit[]>([]),
+  const emergency = useEmergency(),
+    [p, set] = useState<Profile>(),
+    [rows, list] = useState<PatientHit[]>(),
+    [next, setNext] = useState<string | null>(null),
+    [q, setQ] = useState(""),
     [error, fail] = useState(""),
-    [tab, choose] = useState("Overview");
+    [notice, tell] = useState(""),
+    [target, setTarget] = useState<PatientHit>(),
+    [tick, refresh] = useState(0);
   useEffect(() => {
+    if (!id) return;
     let active = true;
     set(undefined);
     fail("");
-    choose("Overview");
-    if (id)
-      profile(id)
-        .then((r) => {
-          if (active) set(r.data);
-        })
-        .catch((e) => fail(e.message));
-    else
-      search("")
-        .then((r) => {
-          if (active) list(r.data);
-        })
-        .catch((e) => fail(e.message));
+    profile(id)
+      .then((r) => {
+        if (!active) return;
+        set(r.data);
+        title(`${r.data.patient.full_name} (${r.data.patient.reg_no})`);
+      })
+      .catch((e) => active && fail(e.message));
     return () => {
       active = false;
     };
   }, [id]);
-  if (error) return <p role="alert">{error}</p>;
-  if (!id)
-    return (
-      <>
-        <p className="kicker">PATIENT CARE</p>
-        <div className="flex justify-between flex-wrap">
-          <h1>Recent registrations</h1>
-          {edit && <Button onClick={() => start()}>Register child</Button>}
-        </div>
-        <div className="panel mt-6">
-          {!rows.length && <p className="p-6">No children registered yet.</p>}
-          {rows.map((r) => (
-            <button
-              key={r.id}
-              className="line w-full hover:bg-teal-50"
-              onClick={() => select(r.id)}
-            >
-              <strong>{r.reg_no}</strong>
-              <span>{r.full_name}</span>
-              {r.blood_group}
-            </button>
-          ))}
-        </div>
-      </>
+  useEffect(() => {
+    if (id) return;
+    let active = true;
+    const timer = setTimeout(
+      () =>
+        directory(q.trim())
+          .then((r) => {
+            if (!active) return;
+            list(r.data);
+            setNext(r.meta.next_cursor);
+          })
+          .catch((e) => active && fail(e.message)),
+      q ? 250 : 0,
     );
-  if (!p) return <p>Loading profile…</p>;
-  return <File initial={p} edit={edit} start={start} select={select} />;
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [id, q, tick]);
+  if (error) return <p role="alert">{error}</p>;
+  if (id) {
+    if (!p) return <p>Loading profile…</p>;
+    return (
+      <File
+        initial={p}
+        edit={edit}
+        remove={remove && !emergency}
+        start={start}
+        select={select}
+        removed={() => select("")}
+      />
+    );
+  }
+  return (
+    <>
+      <div className="page-head">
+        <div>
+          <h1>Patients</h1>
+          <p>Every registered child. Search by registration number, name, father, phone or village.</p>
+        </div>
+        {edit && !emergency && (
+          <Button onClick={() => start()}>
+            <UserPlus size={17} aria-hidden />
+            Register Child
+          </Button>
+        )}
+      </div>
+      <div className="toolbar">
+        <label className="grow">
+          Search patients
+          <input
+            type="search"
+            value={q}
+            placeholder="REG-2026-0001, child, father, phone or village"
+            onChange={(e) => setQ(e.target.value)}
+          />
+        </label>
+      </div>
+      {notice && (
+        <p className="notice" role="status">
+          {notice}
+        </p>
+      )}
+      {rows && !rows.length && (
+        <div className="panel empty-state">
+          <h3>{q ? "No matching children" : "No children registered yet"}</h3>
+          <p>
+            {q
+              ? "Check the spelling or search by registration number or phone."
+              : "Registered children appear here with their area, status and next transfusion."}
+          </p>
+          {edit && !q && !emergency && <Button onClick={() => start()}>Register Child</Button>}
+        </div>
+      )}
+      {!!rows?.length && (
+        <div className="panel table-wrap">
+          <table className="data patients">
+            <thead>
+              <tr>
+                <th scope="col">Reg #</th>
+                <th scope="col">Name</th>
+                <th scope="col">Blood Group</th>
+                <th scope="col">Village / Tehsil</th>
+                <th scope="col">Status</th>
+                <th scope="col">Support</th>
+                <th scope="col">Next Transfusion</th>
+                <th scope="col">
+                  <span className="sr-only">Actions</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.id}>
+                  <td className="nowrap">
+                    <button className="link" onClick={() => select(r.id)}>
+                      {r.reg_no}
+                    </button>
+                  </td>
+                  <td>
+                    <strong>{r.full_name}</strong>
+                    <small className="block">Father {r.father_name}</small>
+                  </td>
+                  <td>
+                    <GroupBadge group={r.blood_group} />
+                  </td>
+                  <td>{r.area}</td>
+                  <td>
+                    <LifecycleBadge status={r.lifecycle_status} />
+                  </td>
+                  <td>
+                    <div className="pills">
+                      {packages
+                        .filter(([k]) => r[k] === true)
+                        .map(([k, label]) => (
+                          <span className="pill" key={k}>
+                            {label}
+                          </span>
+                        ))}
+                    </div>
+                  </td>
+                  <td className="nowrap">{r.next_due ?? "—"}</td>
+                  <td className="actions">
+                    <Button variant="outline" onClick={() => select(r.id)}>
+                      <Eye size={15} aria-hidden />
+                      View
+                    </Button>
+                    {remove && !emergency && (
+                      <Button
+                        variant="subtleDanger"
+                        aria-label={"Delete " + r.full_name}
+                        onClick={() => setTarget(r)}
+                      >
+                        <Trash2 size={15} aria-hidden />
+                        Delete
+                      </Button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {next && (
+            <div className="p-4">
+              <Button
+                variant="outline"
+                onClick={() =>
+                  directory(q.trim(), next)
+                    .then((r) => {
+                      list((prev) => [...(prev ?? []), ...r.data]);
+                      setNext(r.meta.next_cursor);
+                    })
+                    .catch((e) => fail(e.message))
+                }
+              >
+                Load more
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
+      {target && (
+        <ArchiveDialog
+          title="Delete child record"
+          subject={`${target.full_name} (${target.reg_no})`}
+          close={() => setTarget(undefined)}
+          confirm={async (reason) => {
+            await archive(target.id, target.updated_at, reason);
+            tell(`${target.full_name} (${target.reg_no}) was deleted. A Super Admin can restore it from Deleted Records.`);
+            setTarget(undefined);
+            refresh((n) => n + 1);
+          }}
+        />
+      )}
+    </>
+  );
 }

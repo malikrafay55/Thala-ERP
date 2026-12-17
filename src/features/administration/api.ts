@@ -1,5 +1,6 @@
 import { request, authorize, all } from "../../shared/api/client";
 import type { User, Login, NewUser, Account, Session, AuditLog } from "./types";
+import type { DeletedRecord } from "../../shared/api/generated";
 export const setupNeeded = () => request<boolean>("/setup");
 export async function login(credentials: Login, setup: boolean) {
   if (setup) await createUser({ ...credentials, role: "super_admin" }, true);
@@ -28,4 +29,18 @@ export const resetPassword = (u: User, new_password: string) =>
     "POST",
     { new_password },
     u.updated_at,
+  );
+export const deletedRecords = () =>
+  request<DeletedRecord[]>("/admin/deleted-records");
+const restorePath: Record<string, string> = {
+  patient: "/patients/",
+  blood_donor: "/blood-donors/",
+  financial_donor: "/financial-donors/",
+};
+export const restoreRecord = (r: DeletedRecord) =>
+  request(
+    restorePath[r.kind] + r.id + "/restore",
+    "POST",
+    { reason: "Restored from Deleted Records" },
+    r.updated_at,
   );

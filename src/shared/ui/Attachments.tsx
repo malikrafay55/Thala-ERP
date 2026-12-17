@@ -2,6 +2,7 @@ import { useEffect, useState, useRef } from "react";
 import { request, media } from "../api/client";
 import type { Document as Doc } from "../api/generated";
 import { Button } from "./button";
+import { Camera } from "lucide-react";
 
 export function useMedia(id?: string) {
   const [state, set] = useState<{ id: string; url?: string; error?: string }>();
@@ -106,75 +107,83 @@ export function Attachments({
       setBusy(false);
     }
   }
-  return (
-    <fieldset disabled={busy} className="col-span-full">
-      <div className="grid gap-3 sm:grid-cols-2">
-        {["photo", "b_form", "identity", "referral"].map((x, i) => (
-          <label key={x}>
-            {
-              [
-                "Child photo",
-                "B-Form scan",
-                "Identity document",
-                "Referral letter",
-              ][i]
-            }
-            <input
-              type="file"
-              accept={
-                i
-                  ? "image/png,image/jpeg,application/pdf"
-                  : "image/png,image/jpeg"
-              }
-              onChange={(e) => {
-                const f = e.target.files?.[0];
-                if (f) void upload(x, f);
-                e.target.value = "";
-              }}
-            />
-          </label>
-        ))}
-      </div>
-      <Button
-        className="mt-3"
-        type="button"
-        variant="outline"
-        onClick={async () => {
-          if (camera) {
-            setCamera(undefined);
-            return;
-          }
-          try {
-            const stream = await navigator.mediaDevices.getUserMedia({
-              video: true,
-              audio: false,
-            });
-            if (alive.current) setCamera(stream);
-            else stream.getTracks().forEach((t) => t.stop());
-          } catch {
-            fail("Camera unavailable. Check permissions or select a photo.");
-          }
+  const photo = ids.find((x) => x.purpose === "photo"),
+    preview = useMedia(photo?.id);
+  const file = (x: string, label: string, accept: string) => (
+    <label key={x}>
+      {label}
+      <input
+        type="file"
+        accept={accept}
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) void upload(x, f);
+          e.target.value = "";
         }}
-      >
-        {camera ? "Close camera" : "Use webcam"}
-      </Button>
-      {camera && (
-        <>
-          <video
-            className="max-w-full w-64"
-            ref={video}
-            muted
-            autoPlay
-            playsInline
-          />
-          <Button type="button" onClick={() => upload("photo")}>
-            Capture photo
+      />
+    </label>
+  );
+  return (
+    <fieldset disabled={busy} className="col-span-full attachments">
+      <div className="photo-row">
+        <div className="thumb" aria-live="polite">
+          {preview?.url ? (
+            <img src={preview.url} alt="Child photo preview" />
+          ) : (
+            <span>No photo</span>
+          )}
+        </div>
+        <div className="photo-controls">
+          {file("photo", "Child Photo", "image/png,image/jpeg")}
+          <Button
+            type="button"
+            variant="outline"
+            onClick={async () => {
+              if (camera) {
+                setCamera(undefined);
+                return;
+              }
+              try {
+                const stream = await navigator.mediaDevices.getUserMedia({
+                  video: true,
+                  audio: false,
+                });
+                if (alive.current) setCamera(stream);
+                else stream.getTracks().forEach((t) => t.stop());
+              } catch {
+                fail("Camera unavailable. Check permissions or select a photo.");
+              }
+            }}
+          >
+            <Camera size={16} aria-hidden />
+            {camera ? "Close camera" : "Use webcam"}
           </Button>
-        </>
-      )}
+        </div>
+        {camera && (
+          <div className="camera">
+            <video className="max-w-full w-64" ref={video} muted autoPlay playsInline />
+            <Button type="button" onClick={() => upload("photo")}>
+              Capture photo
+            </Button>
+          </div>
+        )}
+      </div>
+      <div className="grid gap-3 sm:grid-cols-3 mt-4">
+        {file("b_form", "B-Form / CRC Scan", "image/png,image/jpeg,application/pdf")}
+        {file("identity", "Identity Document", "image/png,image/jpeg,application/pdf")}
+        {file("referral", "Referral Letter", "image/png,image/jpeg,application/pdf")}
+      </div>
       {ids.map((doc) => (
         <div className="line" key={doc.id}>
-          {doc.purpose.replace("_", " ")} · {Math.ceil(doc.bytes / 1024)} KB
+          {
+            {
+              photo: "Child photo",
+              b_form: "B-Form / CRC scan",
+              identity: "Identity document",
+              referral: "Referral letter",
+            }[doc.purpose] ?? doc.purpose
+          }
+          , {Math.ceil(doc.bytes / 1024)} KB
           <Button
             type="button"
             variant="ghost"

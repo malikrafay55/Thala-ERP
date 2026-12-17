@@ -16,8 +16,12 @@ export type Diagnostics = { version: string, health: string, backup_status: Back
 export type License = { mode: string, renewal_on: string | null, grace_remaining_days: number, modules: Array<string>, organization: string, logo_url: string | null, activated: boolean, };
 export type BackupStatus = { local_at: string | null, cloud_at: string | null, pending: number, local_color: string, cloud_color: string, cloud_configured: boolean, sync_configured: boolean, secondary: boolean, };
 export type Job = { id: string, target: string, operation: string, status: string, created_at: string, updated_at: string, created_by: string, finished_at: string | null, error_code: string | null, retries: number, };
-export type FinancialDonor = { id: string, created_at: string, updated_at: string, created_by: string, name: string, phone: string | null, email: string | null, city: string | null, country: string | null, kind: string, pledge_paisa: number, pledge_start: string | null, pledge_end: string | null, };
-export type FinancialDonorInput = { name: string, phone: string | null, email: string | null, city: string | null, country: string | null, kind: string, pledge_paisa: number, pledge_start: string | null, pledge_end: string | null, };
+export type FinancialDonor = { id: string, created_at: string, updated_at: string, created_by: string, name: string, phone: string | null, email: string | null, city: string | null, country: string | null, kind: string, pledge_paisa: number, pledge_start: string | null, pledge_end: string | null, district_id: string | null, tehsil_id: string | null, village_id: string | null, };
+export type FinancialDonorInput = { name: string, phone: string | null, email: string | null, city: string | null, country: string | null, kind: string, pledge_paisa: number, pledge_start: string | null, pledge_end: string | null, 
+/**
+ * Optional AJK placement for local donors. City and country remain for diaspora donors.
+ */
+district_id?: string | null, tehsil_id?: string | null, village_id?: string | null, };
 export type Donation = { id: string, created_at: string, updated_at: string, created_by: string, donor_id: string, received_on: string, amount_paisa: number, fund: string, method: string, account_id: string | null, reference: string | null, notes: string | null, receipt_no: string, donor: string, voided: boolean, };
 export type DonationInput = { donor_id: string, received_on: string, amount_paisa: number, fund: string, method: string, account_id: string | null, reference: string | null, notes: string | null, };
 export type Pledge = { donor_id: string, name: string, due_paisa: number, paid_paisa: number, };
@@ -38,7 +42,12 @@ export type VoucherVoid = { id: string, created_at: string, updated_at: string, 
 export type VoidInput = { reason: string, };
 export type Balance = { account_id: string, account: string, fund: string, balance_paisa: number, };
 export type BloodDonor = { id: string, created_at: string, updated_at: string, created_by: string, name: string, blood_group: string, phone: string, village_id: string, dob: string, gender: string, last_donation_date: string | null, next_eligible_date: string | null, status: string, reason: string | null, district_id: string, tehsil_id: string, area: string, reserved: string | null, ready: boolean, };
-export type BloodDonorInput = { name: string, blood_group: string, phone: string, village_id: string, dob: string, gender: string, status: string, reason: string | null, };
+export type BloodDonorInput = { name: string, blood_group: string, phone: string, village_id: string, dob: string, gender: string, status: string, reason: string | null, 
+/**
+ * Optional most recent donation before registration. Recorded as a donation history entry,
+ * which sets the next eligible date to 90 days later.
+ */
+last_donation_date?: string | null, };
 export type BloodDonation = { id: string, created_at: string, updated_at: string, created_by: string, donor_id: string, donated_on: string, facility: string | null, transfusion_id: string | null, notes: string | null, };
 export type BloodDonationInput = { donor_id: string, donated_on: string, facility: string | null, transfusion_id: string | null, notes: string | null, };
 export type Deferral = { status: string, reason: string, };
@@ -96,7 +105,15 @@ export type Support = { actor: string | null, id: string, created_by: string, cr
 export type FamilyLink = { id: string, };
 export type FamilyChoice = FamilyLink | FamilyInput;
 export type Intake = { patient: PatientInput, family: FamilyChoice, support: SupportInput, confirm_duplicate: boolean | null, media_ids: Array<string>, };
-export type PatientHit = { id: string, reg_no: string, full_name: string, father_name: string, village_id: string, blood_group: string, lifecycle_status: string, };
+export type PatientHit = { id: string, reg_no: string, full_name: string, father_name: string, village_id: string, blood_group: string, lifecycle_status: string, updated_at: string, 
+/**
+ * "Village (Sub-area), Tehsil, District"
+ */
+area: string, free_medicines: boolean, free_lab_tests: boolean, blood_transfusion_support: boolean, financial_assistance: boolean, 
+/**
+ * Next open transfusion due date. Null without transfusions view access.
+ */
+next_due: string | null, };
 export type Lifecycle = { lifecycle_status: string, status_date: string, status_note: string | null, };
 export type Profile = { issues: Array<Issue> | null, assistance: Array<Aid> | null, transfusions: Array<Transfusion> | null, consultations: Array<Consultation> | null, reports: Array<LabReport> | null, orders: Array<LabOrder> | null, categories: Array<LabTestType>, metrics: Array<LabMetric>, last_hb: number | null, next_due: string | null, next_checkup: string | null, editable: Array<string>, donor_access: boolean, patient: Patient, documents: Array<Document>, history: Array<Support>, activity: Array<Activity>, area: string, family: Family | null, siblings: Array<PatientHit>, support: Support | null, age_months: number, warnings: Array<string>, };
 export type Document = { id: string, purpose: string, mime: string, created_at: string, bytes: number, };
@@ -112,6 +129,35 @@ export type User = { id: string, username: string, role: string, active: boolean
 export type Account = { user: User, permissions: { [key in string]?: string }, };
 export type Session = { token: string, user: User, permissions: { [key in string]?: string }, expires_at: string, mode: string, };
 export type AuditLog = { id: string, created_at: string, created_by: string, module: string, action: string, record_id: string, reason: string | null, trace_id: string, };
-export type Location = { id: string, name: string, district_id: string | null, tehsil_id: string | null, created_at: string, updated_at: string, created_by: string, };
-export type PlaceInput = { name: string | null, district_id: string | null, tehsil_id: string | null, reason: string | null, };
-export type Counts = { id: string, children: number | null, donors: number | null, by_support: { [key in string]?: number } | null, };
+export type Location = { id: string, name: string, district_id: string | null, tehsil_id: string | null, 
+/**
+ * Union Council / Post Office / Mohalla qualifier. Villages only.
+ */
+sub_area: string | null, created_at: string, updated_at: string, created_by: string, };
+export type PlaceInput = { name: string | null, district_id: string | null, tehsil_id: string | null, 
+/**
+ * Villages only. Omitted keeps the current value on rename; null or blank clears it.
+ */
+sub_area?: string | null, reason: string | null, };
+export type Counts = { id: string, children: number | null, donors: number | null, financial_donors: number | null, by_support: { [key in string]?: number } | null, };
+export type MergeInput = { source_village_id: string, target_village_id: string, reason: string, };
+export type MergeResult = { target: Location, patients: number, blood_donors: number, financial_donors: number, };
+export type AreaSummary = { id: string, name: string, parent_id: string | null, sub_area: string | null, sort_order: bigint, outside_ajk: boolean, active_children: number | null, children_by_support: { [key in string]?: number } | null, blood_donors_total: number | null, blood_donors_eligible_today: number | null, upcoming_blood_demand_30d: number | null, financial_donors_count: number | null, 
+/**
+ * Whole rupees, non-voided cash and bank donations only.
+ */
+total_donations_pkr: number | null, };
+export type CountryTotal = { country: string, financial_donors: number, total_donations_pkr: number, };
+export type OutsideSummary = { active_children: number | null, blood_donors_total: number | null, financial_donors_count: number | null, total_donations_pkr: number | null, by_country: Array<CountryTotal> | null, };
+export type MapSummary = { as_of: string, districts: Array<AreaSummary>, tehsils: Array<AreaSummary>, villages: Array<AreaSummary>, outside_ajk_summary: OutsideSummary, };
+export type ArchiveInput = { reason: string, };
+export type Archived = { id: string, kind: string, deleted_at: string, };
+export type DeletedRecord = { id: string, 
+/**
+ * patient, blood_donor or financial_donor
+ */
+kind: string, name: string, 
+/**
+ * Registration number, blood group or donor type, depending on kind.
+ */
+detail: string, area: string | null, deleted_at: string, deleted_by: string | null, reason: string | null, updated_at: string, };

@@ -15,6 +15,22 @@ import {
 } from "../../../shared/ui/Operations";
 import { empty } from "../../../shared/ui/Operations";
 import type { AlertRow } from "../../../shared/api/generated";
+import { supportPackages } from "../../../shared/ui/vocab";
+const queueTitles: Record<string, string> = {
+  transfusion: "Transfusions",
+  consultation: "Consultations",
+  lab: "Lab Tests",
+  stock: "Medicine Stock",
+};
+/** Bucket headers and their accent: red needs action now, amber soon, teal is on the horizon. */
+const bucketTitles: Record<string, [title: string, tone: string]> = {
+  overdue: ["Overdue", "red"],
+  today: ["Due Today", "amber"],
+  next_7: ["Next 7 Days", "teal"],
+  expired: ["Expired", "red"],
+  low: ["Low Stock", "amber"],
+  expiring: ["Expiring Soon", "teal"],
+};
 export function Queues({ p }: { p: Access }) {
   const available = (
     [
@@ -35,15 +51,17 @@ export function Queues({ p }: { p: Access }) {
   const source = available.find(([x]) => x === queue)?.[1];
   return (
     <>
-      <h1>Alerts & reminders</h1>
-      <div className="flex flex-wrap items-end gap-2 my-3">
+      <h1>Alerts & Reminders</h1>
+      <div className="flex flex-wrap items-end gap-2 my-3" role="tablist" aria-label="Alert queues">
         {available.map(([q]) => (
           <Button
             key={q}
+            role="tab"
+            aria-selected={queue === q}
             variant={queue === q ? "default" : "outline"}
             onClick={() => select(q)}
           >
-            {q}
+            {queueTitles[q]}
           </Button>
         ))}
       </div>
@@ -53,12 +71,7 @@ export function Queues({ p }: { p: Access }) {
           <Select
             label="Support"
             name="support"
-            items={[
-              "free_medicines",
-              "free_lab_tests",
-              "blood_transfusion_support",
-              "financial_assistance",
-            ]}
+            items={supportPackages}
             value={support}
             change={filter}
             blank="All children"
@@ -67,20 +80,20 @@ export function Queues({ p }: { p: Access }) {
       )}
       {error}
       {(queue === "stock"
-        ? ["low", "expired", "expiring"]
+        ? ["expired", "low", "expiring"]
         : ["overdue", "today", "next_7"]
       ).map((k) => (
-        <section className="panel my-3 p-4" key={k}>
+        <section className={"panel my-3 p-4 bucket bucket-" + bucketTitles[k][1]} key={k}>
           <h3>
-            {k.replace("_", " ")} · {rows.filter((x) => x.bucket === k).length}
+            {bucketTitles[k][0]}{" "}
+            <span className="count">({rows.filter((x) => x.bucket === k).length})</span>
           </h3>
           {rows
             .filter((x) => x.bucket === k)
             .map((x) => (
               <div className="event" key={x.source.id}>
-                <strong>
-                  {x.summary} · {x.due_on}
-                </strong>
+                <strong>{x.summary}</strong>
+                {x.due_on && <p>Due {x.due_on}</p>}
                 {x.patient_id && (
                   <>
                     <div className="flex gap-2 flex-wrap">
@@ -111,7 +124,7 @@ export function Queues({ p }: { p: Access }) {
                     </div>
                     {x.contacts.map((r) => (
                       <p key={r.id}>
-                        Contacted {new Date(r.contacted_at).toLocaleString()} ·{" "}
+                        Contacted {new Date(r.contacted_at).toLocaleString()}:{" "}
                         {r.notes}
                       </p>
                     ))}

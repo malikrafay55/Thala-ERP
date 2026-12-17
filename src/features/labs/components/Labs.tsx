@@ -35,29 +35,30 @@ export function LabLog({
     <>
       {p.orders?.map((o) => (
         <p key={o.id}>
-          {category(o.test_type_id)} · Due {o.due_on} ·{" "}
-          {o.report_id ? "received" : "open"}
+          {category(o.test_type_id)} due {o.due_on} ({o.report_id ? "received" : "open"})
         </p>
       ))}
       {p.reports?.map((r) => (
         <div key={r.id} className="event">
           <strong>
-            {r.test_date} · {category(r.test_type_id)} · {r.lab_name}
+            {r.test_date}: {category(r.test_type_id)} at {r.lab_name}
           </strong>
           <p>
-            {r.notes} · {r.media_ids.length} files
+            {r.notes ? r.notes + ". " : ""}
+            {r.media_ids.length} {r.media_ids.length === 1 ? "file" : "files"}
           </p>
           {r.values.map((v) => (
             <p key={v.metric_id}>
-              {metricName(p.metrics.find((m) => m.id === v.metric_id))} ·{" "}
-              {v.value}{" "}
+              {metricName(p.metrics.find((m) => m.id === v.metric_id))}:{" "}
+              {v.value}
               {v.reference_source &&
-                " · " +
+                " (reference " +
                   v.reference_low +
                   "–" +
                   v.reference_high +
-                  " · " +
-                  v.reference_source}
+                  ", " +
+                  v.reference_source +
+                  ")"}
             </p>
           ))}
           {controls?.(r)}
@@ -296,8 +297,15 @@ export function Labs({
         >
           {!row && mode !== "Add category" && (
             <label>
-              Category
-              <select value={type} onChange={(e) => choose(e.target.value)}>
+              Lab Category
+              <select
+                required
+                value={type ?? ""}
+                onChange={(e) => choose(e.target.value)}
+              >
+                <option value="" disabled>
+                  {p.categories.length ? "Select a category" : "Add a category first"}
+                </option>
                 {p.categories.map((c) => (
                   <option value={c.id} key={c.id}>
                     {c.name}

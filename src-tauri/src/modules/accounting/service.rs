@@ -434,10 +434,17 @@ pub async fn summary(
             .or_default() += x.amount_paisa
     }
     for b in repo::balances(tx, &format!("{}-31", f.period()?)).await? {
-        *totals.entry(format!("{} balance", b.fund)).or_default() += b.balance_paisa
+        *totals.entry(format!("{} Balance", title_case(&b.fund))).or_default() += b.balance_paisa
     }
     Ok(totals
         .into_iter()
         .map(|(k, v)| (format!("{k} (PKR)"), v as f64 / 100.))
         .collect())
+}
+/// "zakat" -> "Zakat" for dashboard KPI titles.
+fn title_case(fund: &str) -> String {
+    let mut c = fund.chars();
+    c.next()
+        .map(|f| f.to_uppercase().chain(c).collect())
+        .unwrap_or_default()
 }

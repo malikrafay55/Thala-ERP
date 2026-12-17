@@ -100,19 +100,20 @@ async fn setup_login_grants_revocation_and_location_integrity() {
     let t = manager
         .post("tehsils", json!({"name":"T","district_id":d["id"]}), 201)
         .await;
-    manager
+    let v = manager
         .post("villages", json!({"name":"V","tehsil_id":t["id"]}), 201)
         .await;
     assert_eq!(manager.get("villages", 200).await[0]["name"], "V");
-    assert_eq!(
-        manager
-            .get("locations/counts", 200)
-            .await
-            .as_array()
-            .unwrap()
-            .len(),
-        3
-    );
+    let counts = manager.get("locations/counts", 200).await;
+    let counted: Vec<&str> = counts
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x["id"].as_str().unwrap())
+        .collect();
+    for created in [&d, &t, &v] {
+        assert!(counted.contains(&created["id"].as_str().unwrap()));
+    }
     let path = format!("districts/{}/retire", d["id"].as_str().unwrap());
     manager
         .send(
@@ -179,9 +180,12 @@ async fn setup_login_grants_revocation_and_location_integrity() {
             .len(),
         3
     );
+    let before = c.get("districts", 200).await.as_array().unwrap().len();
     sqlx::query("CREATE TRIGGER deny_audit BEFORE INSERT ON audit_logs BEGIN SELECT RAISE(ABORT,'test'); END").execute(&db).await.unwrap();
     c.post("districts", json!({"name":"Rollback"}), 500).await;
-    assert_eq!(c.get("districts", 200).await.as_array().unwrap().len(), 1);
+    let after = c.get("districts", 200).await;
+    assert_eq!(after.as_array().unwrap().len(), before);
+    assert!(after.as_array().unwrap().iter().all(|x| x["name"] != "Rollback"));
 }
 #[tokio::test]
 async fn reject_untrusted_origin_host_and_bootstrap() {
@@ -1308,7 +1312,7 @@ async fn m4_replay_snapshots_and_filtered_lists() {
 impl Client {
     async fn donor(&self, p: &str, g: &str) -> Value {
         let v = &self.get(&format!("patients/{p}"), 200).await["patient"]["village_id"];
-        self.post("blood-donors",json!({"name":"Synthetic donor","village_id":v,"blood_group":g,"phone":"00000000000","gender":"demo","dob":"1990-01-01","status":"eligible"}),201).await
+        self.post("blood-donors",json!({"name":"Synthetic donor","village_id":v,"blood_group":g,"phone":"00000000000","gender":"male","dob":"1990-01-01","status":"eligible"}),201).await
     }
     async fn reserve(&self, key: &str, rev: &str, d: &str) -> u16 {
         let req = Request::builder()
@@ -1909,7 +1913,8 @@ async fn m7_recovery_cross_key_tamper_journal_and_revoke() {
         db_key: "ab".repeat(32),
         recovery: rand::random(),
     };
-    let actor: String = sqlx::query_scalar("SELECT id FROM users LIMIT 1")
+    // The hidden system user (migration 003) owns seed data; media belongs to the signed-in admin.
+    let actor: String = sqlx::query_scalar("SELECT id FROM users WHERE active=1 LIMIT 1")
         .fetch_one(&pool)
         .await
         .unwrap();

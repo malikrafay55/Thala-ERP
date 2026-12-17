@@ -48,11 +48,13 @@ pub fn router() -> Router<App> {
         .route("/users/{id}/permissions", put(permissions))
         .route("/users/{id}/reset-password", post(reset))
         .route("/audit-logs", get(audit))
+        .route("/admin/deleted-records", get(deleted_records))
 }
 async fn needed(State(s): State<App>) -> Result<Json<Envelope<bool>>> {
     Ok(ok(!sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS(SELECT 1 FROM users)",
+        "SELECT EXISTS(SELECT 1 FROM users WHERE id<>?)",
     )
+    .bind(crate::core::SYSTEM_ACTOR)
     .fetch_one(&s.db)
     .await?))
 }
@@ -156,6 +158,30 @@ async fn audit(
     let a = auth::actor(&mut tx, &h, &s).await?;
     rbac::check(&a.grants, "administration", false)?;
     Ok(page(repo::audit(&mut tx, &f).await?, &f))
+}
+/// Archived children, blood donors and NGO donors, newest first. Needs administration view;
+/// each section also needs its source module's view grant.
+async fn deleted_records(
+    State(s): State<App>,
+    h: HeaderMap,
+) -> Result<Json<Envelope<Vec<crate::core::audit::DeletedRecord>>>> {
+    use crate::modules::{blood_donors, donations, registration};
+    let mut tx = s.db.begin().await?;
+    let a = auth::actor(&mut tx, &h, &s).await?;
+    rbac::check(&a.grants, "administration", false)?;
+    let can = |m| rbac::check(&a.grants, m, false).is_ok();
+    let mut rows = vec![];
+    if can("registration") {
+        rows.extend(registration::service::deleted(&mut tx).await?);
+    }
+    if can("blood_donors") {
+        rows.extend(blood_donors::service::deleted(&mut tx).await?);
+    }
+    if can("donations") {
+        rows.extend(donations::service::deleted(&mut tx).await?);
+    }
+    rows.sort_by(|x, y| y.deleted_at.cmp(&x.deleted_at).then(x.id.cmp(&y.id)));
+    Ok(ok(rows))
 }
 use crate::core::{
     backup::{BackupStatus, Job},

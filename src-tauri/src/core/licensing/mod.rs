@@ -267,9 +267,9 @@ impl Policy {
                 .unwrap_or_else(|| rbac::MODULES.map(String::from).to_vec()),
             organization: g.map(|x| x.organization.clone()).unwrap_or_else(|| {
                 if demo {
-                    "Thalas • NGO Operations".into()
+                    "Thalas NGO Operations".into()
                 } else {
-                    "Thalas • Activation required".into()
+                    "Thalas: Activation required".into()
                 }
             }),
             logo_url: g.map(|_| "/branding/logo".into()),

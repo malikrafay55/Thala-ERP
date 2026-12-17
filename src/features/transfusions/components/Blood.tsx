@@ -1,4 +1,5 @@
 import { useRows, Select } from "../../../shared/ui/Operations";
+import { labelOf, reactions } from "../../../shared/ui/vocab";
 import type { BloodDonor } from "../../../shared/api/generated";
 import { useState } from "react";
 import {
@@ -24,35 +25,36 @@ export function BloodLog({ p }: { p: Profile }) {
       {p.transfusions?.map((r) => (
         <div className="event" key={r.id}>
           <strong>
-            {r.performed_on ?? "Due " + r.due_on} · {r.facility} ·{" "}
+            {r.performed_on ?? "Due " + r.due_on} at {r.facility}:{" "}
             {r.performed_on
               ? "Completed"
-              : "Arrangement · " + r.arrangement_status.replaceAll("_", " ")}
+              : "arrangement " + r.arrangement_status.replaceAll("_", " ")}
           </strong>
-          {r.assigned_donor_id && <p>Planned donor · {r.assigned_donor_id}</p>}
+          {r.assigned_donor_id && <p>Planned donor: {r.assigned_donor_id}</p>}
           {r.performed_on && (
             <>
               <p>
                 {r.due_on && (
                   <>
-                    Arrangement at completion ·{" "}
+                    Arrangement at completion:{" "}
                     {r.arrangement_status.replaceAll("_", " ")}
                     <br />
                   </>
                 )}
-                Planned {r.due_on ?? "—"} · Hb {r.pre_hb} · {r.transfused_group}{" "}
-                · {r.quantity} {r.unit} · Reaction {r.reaction}{" "}
-                {r.reaction_notes}
+                Planned {r.due_on ?? "unscheduled"}. Pre-transfusion Hb {r.pre_hb},{" "}
+                {r.transfused_group}, {r.quantity} {r.unit}. Reaction:{" "}
+                {r.reaction ? labelOf(reactions, r.reaction) : "not recorded"}
+                {r.reaction_notes ? ", " + r.reaction_notes : ""}
               </p>
-              {r.actual_donor_id && <p>Actual donor · {r.actual_donor_id}</p>}
+              {r.actual_donor_id && <p>Actual donor: {r.actual_donor_id}</p>}
               {r.mismatch_reason && (
-                <p>Group difference acknowledged · {r.mismatch_reason}</p>
+                <p>Group difference acknowledged: {r.mismatch_reason}</p>
               )}
               <p>Next due at recording {r.next_due_on ?? "unscheduled"}</p>
             </>
           )}
           {!!r.media_ids.length && (
-            <p>Documents · {r.media_ids.length} slip / receipt files</p>
+            <p>Documents: {r.media_ids.length} slip / receipt files</p>
           )}
         </div>
       ))}
@@ -86,7 +88,7 @@ export function Blood({ p, add, close, saved }: Props) {
           if (!manual) setDue(data.next_due_on ?? "");
           setHint(
             data.interval_days
-              ? "Previous interval · " +
+              ? "Previous interval: " +
                   data.interval_days +
                   " days. Suggested " +
                   data.next_due_on
@@ -264,21 +266,24 @@ export function Blood({ p, add, close, saved }: Props) {
                       (d) =>
                         [
                           d.id,
-                          d.name + " · " + d.blood_group + " · " + d.area,
+                          d.name + " (" + d.blood_group + "), " + d.area,
                         ] as [string, string],
                     )}
                   />
                 </>
               )}
               <label>
-                Reaction
-                <select name="reaction">
-                  {["none", "mild", "severe"].map((x) => (
-                    <option key={x}>{x}</option>
+                Transfusion Reaction
+                <select name="reaction" defaultValue="none">
+                  <option value="">Not recorded</option>
+                  {reactions.map(([v, text]) => (
+                    <option key={v} value={v}>
+                      {text}
+                    </option>
                   ))}
                 </select>
               </label>
-              {field("reaction_notes", "Reaction notes", "text", true)}
+              {field("reaction_notes", "Reaction Notes", "text", true)}
               <p>{hint}</p>
               <label>
                 Next due (editable, optional)

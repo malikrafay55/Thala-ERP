@@ -2,7 +2,6 @@ import { Mode } from "./shared/ui/License";
 import type { License, Account } from "./shared/api/generated";
 import { request } from "./shared/api/client";
 import { Inventory } from "./features/medicines";
-import { Finance } from "./shared/layout/Finance";
 import { PatientCare } from "./features/profile";
 import { Registration } from "./features/registration";
 import { useEffect, useState } from "react";
@@ -11,39 +10,55 @@ import {
   Login,
   UpdateNotice,
   Admin,
+  DeletedRecords,
   logout,
   changePassword,
   type Session,
 } from "./features/administration";
-import { Planning } from "./shared/layout/Planning";
-import { Shell } from "./shared/layout/Shell";
+import { Shell, type Crumb } from "./shared/layout/Shell";
+import { allowedGroups, landing, locate, type Screen } from "./shared/layout/navigation";
 import { Button } from "./shared/ui/button";
 import { authorize } from "./shared/api/client";
+import { can, edit as canEdit } from "./shared/ui/Operations";
+import { Dashboard } from "./features/dashboard";
+import { Queues } from "./features/alerts";
+import { Board } from "./features/demand";
+import { Donors } from "./features/blood_donors";
+import { AreaMap } from "./features/locations";
+import { Ledger, PaymentSetup } from "./features/accounting";
+import { Giving } from "./features/donations";
+import { Team, AttendanceGrid, Payroll } from "./features/hr";
+
+type Place = {
+  screen?: Screen;
+  /** Open patient profile on the Patients screen. */
+  patient?: string;
+  /** Family to link when registering a sibling. */
+  family?: string;
+  /** Profile to return to when a sibling registration is cancelled. */
+  from?: string;
+};
+
 export default function App() {
-  const [setupNotice,showNotice]=useState(false)
-const [stock, inventory] = useState(false);
-  const [patient, select] = useState(""),
-    [registration, start] = useState<string>();
+  const [setupNotice, showNotice] = useState(false);
+  const [session, set] = useState<Session>(),
+    [place, go] = useState<Place>({}),
+    [title, setTitle] = useState(""),
+    [password, edit] = useState(false),
+    [error, fail] = useState("");
   useEffect(() => {
     function open(e: Event) {
-      inventory(false);
-      select((e as CustomEvent<string>).detail);
-      start(undefined);
-      go(0);
+      setTitle("");
+      go({ screen: "patients", patient: (e as CustomEvent<string>).detail });
     }
     window.addEventListener("open-patient", open);
     return () => window.removeEventListener("open-patient", open);
   }, []);
-  const [session, set] = useState<Session>(),
-    [current, go] = useState(1),
-    [password, edit] = useState(false),
-    [error, fail] = useState("");
   function clear() {
-    inventory(false);
     authorize("");
     set(undefined);
-    select("");
-    start(undefined);
+    go({});
+    setTitle("");
     edit(false);
     fail("");
   }
@@ -71,7 +86,6 @@ const [stock, inventory] = useState(false);
           JSON.stringify(a.permissions) !== JSON.stringify(session.permissions))
       ) {
         edit(false);
-        start(undefined);
         set({ ...session, mode: l.mode, permissions: a.permissions });
       }
     };
@@ -87,20 +101,137 @@ const [stock, inventory] = useState(false);
   if (!session)
     return (
       <Login
-        onLogin={(s,created) => {showNotice(created);
+        onLogin={(s, created) => {
+          showNotice(created);
           set(s);
-          go(
-            s.permissions.locations !== "none"
-              ? 1
-              : s.permissions.administration !== "none"
-                ? 3
-                : 0,
-          );
+          go({});
         }}
       />
     );
-  const can = (k: string) =>
-    !!session.permissions[k] && session.permissions[k] !== "none";
+  const p = session.permissions,
+    access = { permissions: p, role: session.user.role },
+    groups = allowedGroups(access),
+    allowed = groups.flatMap((g) => g.items.map((i) => i.id)),
+    screen =
+      place.screen && allowed.includes(place.screen)
+        ? place.screen
+        : landing(access),
+    found = screen ? locate(screen) : undefined,
+    superAdmin = session.user.role === "super_admin",
+    emergency = session.mode === "emergency";
+  const navigate = (s: Screen) => {
+    setTitle("");
+    go({ screen: s });
+  };
+  const trail: Crumb[] = found
+    ? [
+        { label: found.group.name },
+        {
+          label: found.item.label,
+          go: () => navigate(found.item.id),
+        },
+      ]
+    : [];
+  let back: Crumb | undefined;
+  if (screen === "patients" && place.patient) {
+    trail.push({ label: title || "Patient profile" });
+    back = { label: "Patients", go: () => navigate("patients") };
+  } else if (screen === "register" && place.family !== undefined && place.from) {
+    trail.push({ label: "Add sibling" });
+    back = {
+      label: "Back to profile",
+      go: () => go({ screen: "patients", patient: place.from }),
+    };
+  }
+  const openPatient = (id: string) => {
+    setTitle("");
+    go(id ? { screen: "patients", patient: id } : { screen: "patients" });
+  };
+  const register = (family?: string, from?: string) =>
+    go({ screen: "register", family: family ?? "", from });
+  function page() {
+    switch (screen) {
+      case "patients":
+        return (
+          <PatientCare
+            key={place.patient ?? ""}
+            id={place.patient ?? ""}
+            select={openPatient}
+            edit={canEdit(p, "registration")}
+            remove={superAdmin || p.registration === "full_void"}
+            start={(family) => register(family, place.patient)}
+            title={setTitle}
+          />
+        );
+      case "register":
+        return (
+          <Registration
+            key={place.family ?? ""}
+            family={place.family ?? ""}
+            locations={can(p, "locations")}
+            addVillages={canEdit(p, "locations")}
+            finish={(id) =>
+              id
+                ? openPatient(id)
+                : place.from
+                  ? openPatient(place.from)
+                  : navigate("patients")
+            }
+          />
+        );
+      case "medicines":
+        return <Inventory edit={canEdit(p, "medicines")} />;
+      case "dashboard":
+        return <Dashboard p={p} />;
+      case "alerts":
+        return <Queues p={p} />;
+      case "demand":
+        return <Board p={p} />;
+      case "blood_donors":
+        return <Donors p={p} superAdmin={superAdmin} />;
+      case "area_map":
+        return <AreaMap p={p} superAdmin={superAdmin} />;
+      case "cash_book":
+        return <Ledger p={p} />;
+      case "financial_donors":
+        return (
+          <Giving
+            write={canEdit(p, "donations")}
+            remove={superAdmin || p.donations === "full_void"}
+            locations={can(p, "locations")}
+            addVillages={canEdit(p, "locations")}
+          />
+        );
+      case "staff":
+        return <Team write={canEdit(p, "hr")} />;
+      case "attendance":
+        return <AttendanceGrid write={canEdit(p, "hr")} />;
+      case "payroll":
+        return <Payroll write={canEdit(p, "hr")} />;
+      case "payment_setup":
+        return <PaymentSetup edit={canEdit(p, "accounting")} />;
+      case "users":
+      case "backups":
+      case "audit":
+        return (
+          <Admin
+            key={screen}
+            self={session!.user}
+            write={canEdit(p, "administration")}
+            view={screen === "backups" ? "recovery" : screen}
+          />
+        );
+      case "deleted":
+        return <DeletedRecords superAdmin={superAdmin} />;
+      default:
+        return (
+          <section className="panel p-8">
+            <h1>No workspaces available</h1>
+            <p>This account has no permissions yet. Ask your administrator for access.</p>
+          </section>
+        );
+    }
+  }
   return (
     <Mode.Provider value={session.mode}>
       <Shell
@@ -108,102 +239,65 @@ const [stock, inventory] = useState(false);
         brand={<Brand />}
         username={session.user.username}
         role={session.user.role}
-        allowed={can}
-        current={current}
-        navigate={(i) => {
-          inventory(false);
-          go(i);
-        }}
+        groups={groups}
+        current={screen}
+        navigate={navigate}
+        trail={trail}
+        back={back}
+        search={can(p, "profile")}
         signOut={() => void logout().finally(clear)}
         password={() => edit(true)}
       >
         {session.user.role === "super_admin" && <UpdateNotice />}
         {window.__CLINIC__?.review && (
-          <p className="panel p-3 mb-3" role="status">
-            <strong>Thalas Review</strong> · Synthetic data only. Records stay in this separate test workspace.
-            {current === 1 && setupNotice && " Start by adding a district, tehsil and village under Locations."}
+          <p className="notice" role="status">
+            <strong>Thalas Review:</strong> synthetic data only. Records stay in this separate
+            test workspace.
           </p>
         )}
-        {setupNotice && !window.__CLINIC__?.review && session.mode === "active" && session.user.role === "super_admin" && <p className="panel p-3">Print and secure your recovery key under Administration → Backups & license. <Button variant="ghost" onClick={()=>showNotice(false)}>Dismiss</Button></p>}
+        {setupNotice &&
+          !window.__CLINIC__?.review &&
+          session.mode === "active" &&
+          superAdmin && (
+            <p className="notice">
+              Print and secure your recovery key under Administration → Backups & License.{" "}
+              <Button variant="ghost" onClick={() => showNotice(false)}>
+                Dismiss
+              </Button>
+            </p>
+          )}
         {session.mode !== "active" && (
-          <p className="panel p-3 mb-3" role="status">
-            {session.mode === "emergency"
-              ? window.__CLINIC__?.licenseConfigured === false
-                ? "Read-only emergency mode · This build has no activation key. Open Thalas Review to enter synthetic test data. For live use, contact your provider."
-                : session.user.role === "super_admin"
-                  ? "Read-only emergency mode · Data entry is locked. Open Administration → Backups & license to restore access."
-                  : "Read-only emergency mode · Contact your administrator for license recovery."
-              : "License renewal due"}
-          </p>
-        )}
-        {current === 0 && registration === undefined && can("medicines") && (
-          <Button
-            className="mb-3"
-            variant="outline"
-            onClick={() => inventory(!stock)}
+          <div
+            className={"license-banner " + (emergency ? "emergency" : "renewal")}
+            role="status"
           >
-            {stock ? "Back to patient care" : "Medicine stock"}
-          </Button>
+            <div>
+              <strong>
+                {emergency ? "Read-only emergency mode" : "License renewal due"}
+              </strong>
+              <span>
+                {emergency
+                  ? window.__CLINIC__?.licenseConfigured === false
+                    ? "This build has no activation key. Open Thalas Review to enter synthetic test data. For live use, contact your provider."
+                    : superAdmin
+                      ? "Data entry is locked until the license is activated. Records stay readable."
+                      : "Data entry is locked. Contact your administrator for license recovery."
+                  : "Renew soon to keep data entry available."}
+              </span>
+            </div>
+            {superAdmin &&
+              window.__CLINIC__?.licenseConfigured !== false &&
+              allowed.includes("backups") && (
+                <Button
+                  variant={emergency ? "danger" : "outline"}
+                  onClick={() => navigate("backups")}
+                >
+                  Activate license
+                </Button>
+              )}
+          </div>
         )}
-        {current === 0 && stock && can("medicines") ? (
-          <Inventory
-            edit={["edit", "full_void"].includes(
-              session.permissions.medicines ?? "",
-            )}
-          />
-        ) : current === 2 ? (
-          <Finance p={session.permissions} />
-        ) : current === 0 &&
-          registration !== undefined &&
-          ["edit", "full_void"].includes(
-            session.permissions.registration ?? "",
-          ) ? (
-          <Registration
-            family={registration}
-            finish={(id) => {
-              select(id);
-              start(undefined);
-            }}
-          />
-        ) : current === 0 && can("profile") ? (
-          <PatientCare
-            key={patient}
-            id={patient}
-            select={select}
-            edit={["edit", "full_void"].includes(
-              session.permissions.registration ?? "",
-            )}
-            start={(family) => start(family ?? "")}
-          />
-        ) : current === 0 &&
-          ["edit", "full_void"].includes(
-            session.permissions.registration ?? "",
-          ) ? (
-          <Button onClick={() => start("")}>Register child</Button>
-        ) : current === 1 ? (
-          <Planning p={session.permissions} />
-        ) : current === 3 && can("administration") ? (
-          <Admin
-            self={session.user}
-            write={["edit", "full_void"].includes(
-              session.permissions.administration ?? "",
-            )}
-          />
-        ) : (
-          <section className="panel p-8">
-            <h1>
-              {
-                [
-                  "Patient Care",
-                  "Blood Bank & Alerts",
-                  "NGO Finance & HR",
-                  "Administration",
-                ][current]
-              }
-            </h1>
-            <p>No tools available for this account in the foundation build.</p>
-          </section>
-        )}
+        {page()}
         {password && (
           <div className="overlay">
             <form
