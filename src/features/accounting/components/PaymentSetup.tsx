@@ -60,13 +60,14 @@ export function PaymentSetup({ edit }: { edit: boolean }) {
   }
   return (
     <>
-      <h1>Payment setup</h1>
+      <h1>Payment Setup</h1>
       <div className="panel my-4 p-5">
         {accounts.error || categories.error}
         <h2>Accounts</h2>
         {accounts.rows.map((a) => (
           <div className="event" key={a.id}>
-            {a.name} · {a.kind === "bank" ? "Bank / wallet" : "Cash"}{" "}
+            <strong>{a.name}</strong>{" "}
+            <span className="muted">{a.kind === "bank" ? "Bank / wallet" : "Cash in hand"}</span>{" "}
             {controls(a, false)}
           </div>
         ))}
@@ -76,8 +77,14 @@ export function PaymentSetup({ edit }: { edit: boolean }) {
         <h2 className="mt-5">Expense categories</h2>
         {categories.rows.map((c) => (
           <div className="event" key={c.id}>
-            {c.name} · {c.classification} · Zakat{" "}
-            {c.zakat_allowed ? "allowed" : "blocked"} {controls(c, true)}
+            <strong>{c.name}</strong>{" "}
+            <span className="muted">
+              {c.classification === "patient" ? "Patient expense" : "Administrative"}
+            </span>{" "}
+            <span className={"pill " + (c.zakat_allowed ? "pill-ok" : "pill-blocked")}>
+              {c.zakat_allowed ? "Zakat allowed" : "Zakat blocked"}
+            </span>{" "}
+            {controls(c, true)}
           </div>
         ))}
         {edit && (
@@ -132,20 +139,7 @@ export function PaymentSetup({ edit }: { edit: boolean }) {
                 false,
                 cat?.name,
               )}
-              <Select
-                label="Classification"
-                name="classification"
-                initial={cat?.classification}
-                items={["administrative", "patient"]}
-              />
-              <label>
-                <input
-                  name="allowed"
-                  type="checkbox"
-                  defaultChecked={cat?.zakat_allowed}
-                />{" "}
-                Allow Zakat for eligible patient expenses
-              </label>
+              <CategoryPolicy category={cat} />
             </>
           ) : (
             <>
@@ -167,9 +161,45 @@ export function PaymentSetup({ edit }: { edit: boolean }) {
               />
             </>
           )}
-          {old && field("reason", "Reason for change")}
+          {old && field("reason", "Reason for Change")}
         </Drawer>
       )}
+    </>
+  );
+}
+
+/** Classification decides Zakat: administrative categories can never allow it. */
+function CategoryPolicy({ category }: { category?: ExpenseCategory }) {
+  const [kind, setKind] = useState(category?.classification ?? "administrative"),
+    [allowed, setAllowed] = useState(!!category?.zakat_allowed);
+  const admin = kind === "administrative";
+  return (
+    <>
+      <label>
+        Classification
+        <select
+          name="classification"
+          value={kind}
+          onChange={(e) => {
+            setKind(e.target.value);
+            if (e.target.value === "administrative") setAllowed(false);
+          }}
+        >
+          <option value="administrative">Administrative</option>
+          <option value="patient">Patient expense</option>
+        </select>
+      </label>
+      <label className="check">
+        <input
+          name="allowed"
+          type="checkbox"
+          checked={allowed && !admin}
+          disabled={admin}
+          onChange={(e) => setAllowed(e.target.checked)}
+        />
+        Allow Zakat for eligible patient expenses
+      </label>
+      {admin && <small className="hint">Zakat cannot fund administrative expenses.</small>}
     </>
   );
 }

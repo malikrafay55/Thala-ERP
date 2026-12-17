@@ -92,7 +92,7 @@ pub fn csv(r: &Report) -> String {
 }
 pub fn printed(sections: Vec<Report>, text: Option<String>) -> PrintData {
     PrintData {
-        branding: "Thalas • NGO Operations".into(),
+        branding: "Thalas NGO Operations".into(),
         as_of: reg::today().to_string(),
         sections,
         text,
@@ -108,11 +108,11 @@ pub async fn output(s: &App, h: &HeaderMap, template: &str, r: OutputRequest) ->
             let x = giving::donation(s, h, r.id.as_deref().ok_or(INVALID)?).await?;
             let title = format!(
                 "{}Donation receipt {}",
-                if x.voided { "VOID • " } else { "" },
+                if x.voided { "VOID: " } else { "" },
                 x.receipt_no
             );
             let text = format!(
-                "{} • {title} • {} • {} • {} • PKR {}",
+                "{}\n{title}\nReceived {}, {} fund, {}\nPKR {}",
                 s.policy.summary().organization,
                 x.received_on,
                 x.fund,
@@ -138,7 +138,7 @@ pub async fn output(s: &App, h: &HeaderMap, template: &str, r: OutputRequest) ->
         "statement" if r.format == "a4" => {
             let x = giving::statement(s, h, r.id.as_deref().ok_or(INVALID)?, f).await?;
             let mut report = table(
-                format!("{} • {} • Annual donations", x.donor, x.year),
+                format!("{}: Annual donations {}", x.donor, x.year),
                 "Received|Receipt|Method|Fund|PKR|Status",
                 x.donations
                     .into_iter()
@@ -172,7 +172,7 @@ pub async fn output(s: &App, h: &HeaderMap, template: &str, r: OutputRequest) ->
             let total: i64 = items.iter().map(|x| x.net_paisa).sum();
             let mut report = table(
                 format!(
-                    "{} • {} • {} • PKR",
+                    "{}, {} ({}), PKR",
                     if slip { "Salary slip" } else { "Payroll" },
                     run.month,
                     if run.voided {
@@ -207,14 +207,14 @@ pub async fn output(s: &App, h: &HeaderMap, template: &str, r: OutputRequest) ->
             f.arrangement_status = None;
             let rows = board::board(s, h, f).await?;
             let mut text = format!(
-                "Weekly blood requirement • {} through {} (including overdue)\n",
+                "Weekly blood requirement: {} through {} (including overdue)\n",
                 reg::today(),
                 reg::today() + chrono::Duration::days(7)
             );
             let mut lines = vec![];
             for x in rows {
                 text.push_str(&format!(
-                    "{} • {} bags remaining, {} ready\n",
+                    "{}: {} bags remaining, {} ready\n",
                     x.group, x.remaining_bags, x.ready
                 ));
                 lines.push(vec![
@@ -339,7 +339,7 @@ async fn financial(tx: &mut Tx<'_>, a: &auth::Actor, key: &str, f: &Filters) -> 
     };
     let mut r = table(
         format!(
-            "{} • {} • PKR",
+            "{}, {}, PKR",
             if key == "utilization" {
                 "Zakat utilization"
             } else {

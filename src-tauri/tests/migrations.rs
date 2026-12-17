@@ -140,7 +140,7 @@ async fn upgrade_preserves_verified_media_and_blocks_missing_bytes() {
             .fetch_one(&pool)
             .await
             .unwrap(),
-        2
+        sqlx::migrate!().iter().count() as i64
     );
     pool.close().await;
 }

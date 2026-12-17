@@ -14,21 +14,40 @@ import {
   Select,
 } from "../../../shared/ui/Operations";
 import { empty } from "../../../shared/ui/Operations";
+import { labelOf, type Choice } from "../../../shared/ui/vocab";
+const arrangementStatus: Choice[] = [
+  ["pending", "Pending"],
+  ["donor_committed", "Donor Committed"],
+  ["blood_arranged", "Blood Arranged"],
+];
 import type {
   DemandRow,
   DemandChild,
   BloodDonor,
 } from "../../../shared/api/generated";
+/** First group with active or upcoming demand, so the board opens where the work is. */
+export function busiest(rows: DemandRow[]) {
+  const due = (r: DemandRow) =>
+    r.overdue + r.today_to_7 + r.day_8_to_14 + r.day_15_to_30;
+  return (
+    rows.find((r) => due(r) > 0)?.group ??
+    rows.find((r) => r.active > 0)?.group ??
+    rows[0]?.group ??
+    "A+"
+  );
+}
 export function Grid({
   rows,
   choose,
+  selected,
 }: {
   rows: DemandRow[];
   choose?: (v: string) => void;
+  selected?: string;
 }) {
   return (
     <div className="overflow-auto panel my-3">
-      <table className="w-full text-sm text-left">
+      <table className="data demand-grid">
         <thead>
           <tr>
             {[
@@ -53,10 +72,18 @@ export function Grid({
         </thead>
         <tbody>
           {rows.map((r) => (
-            <tr key={r.group}>
+            <tr
+              key={r.group}
+              className={r.group === selected ? "selected" : undefined}
+              aria-selected={choose ? r.group === selected : undefined}
+            >
               <td className="p-2">
                 {choose ? (
-                  <Button variant="outline" onClick={() => choose(r.group)}>
+                  <Button
+                    variant={r.group === selected ? "default" : "outline"}
+                    aria-pressed={r.group === selected}
+                    onClick={() => choose(r.group)}
+                  >
                     {r.group}
                   </Button>
                 ) : (
@@ -79,7 +106,7 @@ export function Grid({
                   {n}
                 </td>
               ))}
-              <td>
+              <td className="p-2">
                 <span className={"badge " + (r.shortage ? "warning" : "")}>
                   {r.shortage ? "Shortage" : "Covered"}
                 </span>
@@ -97,7 +124,7 @@ export function Board({ p }: { p: Access }) {
     [from, a] = useState(today),
     [to, b] = useState(today),
     [support, toggle] = useState(false),
-    [group, pick] = useState("A+"),
+    [picked, pick] = useState(""),
     [id, choose] = useState(""),
     [error, fail] = useState(""),
     [release, ask] = useState<DemandChild>(),
@@ -111,9 +138,12 @@ export function Board({ p }: { p: Access }) {
     bucket,
     arrangement_status: status,
   };
-  const base = "/demand/" + encodeURIComponent(group),
-    grid = useRows<DemandRow>("/demand" + query(f)),
-    kids = useRows<DemandChild>(base + "/children" + query(f)),
+  const grid = useRows<DemandRow>("/demand" + query(f)),
+    group = picked || busiest(grid.rows),
+    base = "/demand/" + encodeURIComponent(group),
+    kids = useRows<DemandChild>(
+      grid.rows.length ? base + "/children" + query(f) : "",
+    ),
     child = kids.rows.find((x) => x.patient_id === id) ?? kids.rows[0];
   const directory = useRows<BloodDonor>(
     can(p, "blood_donors") ? "/blood-donors" : "",
@@ -150,12 +180,17 @@ export function Board({ p }: { p: Access }) {
   }
   return (
     <>
-      <h1>Blood demand</h1>
+      <h1>Blood Demand</h1>
       <div className="flex flex-wrap gap-2 items-end">
         <Select
-          label="Window (days)"
+          label="Window"
           name="window"
-          items={["7", "14", "30", "custom"]}
+          items={[
+            ["7", "Next 7 days"],
+            ["14", "Next 14 days"],
+            ["30", "Next 30 days"],
+            ["custom", "Custom dates"],
+          ]}
           value={window}
           change={win}
         />
@@ -180,7 +215,7 @@ export function Board({ p }: { p: Access }) {
           </>
         )}
         {can(p, "locations") && <Area value={area} change={set} />}
-        <label>
+        <label className="check">
           <input
             type="checkbox"
             checked={support}
@@ -207,19 +242,19 @@ export function Board({ p }: { p: Access }) {
         />
       </div>
       {grid.error}
-      <Grid rows={grid.rows} choose={pick} />
+      <Grid rows={grid.rows} choose={pick} selected={group} />
       <div className="flex flex-wrap gap-3 items-end">
-        <h2>{group} arrangements</h2>
+        <h2>{group} Arrangements</h2>
         <Select
           name="bucket"
           label="Due"
           blank="Selected window"
           items={[
-            "overdue",
-            "today_to_7",
-            "day_8_to_14",
-            "day_15_to_30",
-            "unscheduled",
+            ["overdue", "Overdue"],
+            ["today_to_7", "Today to 7 days"],
+            ["day_8_to_14", "8 to 14 days"],
+            ["day_15_to_30", "15 to 30 days"],
+            ["unscheduled", "Unscheduled"],
           ]}
           value={bucket}
           change={filter}
@@ -230,7 +265,7 @@ export function Board({ p }: { p: Access }) {
           blank="All"
           value={status}
           change={select}
-          items={["pending", "donor_committed", "blood_arranged"]}
+          items={arrangementStatus}
         />
       </div>
       {error && <p role="alert">{error}</p>}
@@ -238,27 +273,29 @@ export function Board({ p }: { p: Access }) {
         <section className="panel p-4">
           <h3>Children</h3>
           {kids.error}
-          {!child && <p>No matches</p>}
+          {!child && (
+            <p className="empty-state">No children in this group need blood in the selected window.</p>
+          )}
           {kids.rows.map((x) => (
             <div className="event" key={x.patient_id}>
               <Button
                 variant={x === child ? "default" : "outline"}
                 onClick={() => choose(x.patient_id)}
               >
-                {x.reg_no} · {x.name}
+                {x.name} ({x.reg_no})
               </Button>
+              <p>{x.area}</p>
               <p>
-                {x.area} · {x.due_on ?? "Unscheduled"} · Hb {x.last_hb ?? "—"} ·{" "}
-                {x.bags} bags {x.estimated ? "(estimated)" : ""}
+                Due {x.due_on ?? "unscheduled"}, Hb {x.last_hb ?? "not recorded"},{" "}
+                {x.bags} {x.bags === 1 ? "bag" : "bags"}
+                {x.estimated ? " (estimated)" : ""}
               </p>
-              <strong>{x.arrangement_status.replaceAll("_", " ")}</strong>
+              <strong>{labelOf(arrangementStatus, x.arrangement_status)}</strong>
               {x.assigned_donor_id && (
                 <p>
-                  Assigned ·{" "}
-                  {
-                    directory.rows.find((d) => d.id === x.assigned_donor_id)
-                      ?.name
-                  }
+                  Assigned to{" "}
+                  {directory.rows.find((d) => d.id === x.assigned_donor_id)
+                    ?.name ?? "a donor"}
                 </p>
               )}
               {edit(p, "demand") && x.arrangement_status !== "pending" && (
@@ -277,29 +314,30 @@ export function Board({ p }: { p: Access }) {
           ))}
         </section>
         <section className="panel p-4">
-          <h3>Available donors {child && "near " + child.name}</h3>
+          <h3>Available Donors{child && " for " + child.name}</h3>
           {pool.error}
           {pool.rows.map((x) => (
             <div className="event" key={x.id}>
-              <strong>
-                {x.name} · {x.phone}
-              </strong>
+              <strong>{x.name}</strong>
+              <p>{x.phone}</p>
               <p>{x.area}</p>
-              {edit(p, "demand") &&
-                child?.transfusion_id &&
-                child.arrangement_status === "pending" && (
-                  <Button
-                    onClick={() => arrange(child, "donor_committed", x.id)}
-                  >
-                    Assign to child
-                  </Button>
-                )}
-              <Output
-                template="donor-request"
-                text
-                id={x.id}
-                label="Copy WhatsApp request"
-              />
+              <div className="actions">
+                {edit(p, "demand") &&
+                  child?.transfusion_id &&
+                  child.arrangement_status === "pending" && (
+                    <Button
+                      onClick={() => arrange(child, "donor_committed", x.id)}
+                    >
+                      Assign to child
+                    </Button>
+                  )}
+                <Output
+                  template="donor-request"
+                  text
+                  id={x.id}
+                  label="Copy WhatsApp request"
+                />
+              </div>
             </div>
           ))}
         </section>

@@ -13,7 +13,8 @@ import type {
 import { request } from "../../../shared/api/client";
 import { inventory } from "../api";
 type Item = Medicine & Stock;
-const label = (m: Medicine) => [m.name, m.strength, m.unit].join(" · ");
+const label = (m: Medicine) =>
+  [m.name, m.strength].filter(Boolean).join(" ") + (m.unit ? " (" + m.unit + ")" : "");
 const source = (s: string) =>
   s === "in_kind"
     ? "Donated in-kind"
@@ -172,7 +173,7 @@ export function Inventory({ edit }: { edit: boolean }) {
       {shown?.length === 0 && <p>No matching items.</p>}
       {shown?.map((m) => (
         <div key={m.id} className="event">
-          <strong>{label(m)}</strong> · Available {m.remaining} · Threshold{" "}
+          <strong>{label(m)}</strong>: {m.remaining} available, threshold{" "}
           {m.low_threshold}{" "}
           <span
             className={m.low ? "badge bg-amber-100! text-amber-950!" : "badge"}
@@ -181,10 +182,10 @@ export function Inventory({ edit }: { edit: boolean }) {
           </span>
           {m.batches.map((b) => (
             <p key={b.id}>
-              Batch {b.batch_no} · {source(b.source)} · Received {b.received_on}{" "}
-              · {b.remaining} of {b.received} left · Expires {b.expires_on}{" "}
+              Batch {b.batch_no} ({source(b.source)}), received {b.received_on},{" "}
+              {b.remaining} of {b.received} left, expires {b.expires_on}{" "}
               {m.expired_ids.includes(b.id) ? (
-                <span className="badge warning">Expired · excluded</span>
+                <span className="badge warning">Expired, excluded</span>
               ) : m.expiring_ids.includes(b.id) ? (
                 <span className="badge bg-amber-100! text-amber-950!">
                   Expires within 60 days
@@ -279,14 +280,14 @@ export function IssueLog({ p }: { p: Profile }) {
       {p.issues?.map((r) => (
         <div className="event" key={r.id}>
           <strong>
-            {r.issued_on} · {r.name} · {r.strength}
+            {r.issued_on}: {r.name} {r.strength}
           </strong>
           <p>
-            {r.quantity} {r.unit} · Batch {r.batch_no} · {r.dosage} ·{" "}
+            {r.quantity} {r.unit} from batch {r.batch_no}, {r.dosage} for{" "}
             {r.duration_days} days
           </p>
           <p>
-            {source(r.funding)} · Issued by {r.issuer}
+            {source(r.funding)}, issued by {r.issuer}
           </p>
         </div>
       ))}
@@ -351,7 +352,7 @@ function Line({
           {!batch && <option value="">No usable stock</option>}
           {options.map((x) => (
             <option key={x.id} value={x.id}>
-              {x.batch_no} · {source(x.source)} · {x.remaining} left · Exp{" "}
+              {x.batch_no} ({source(x.source)}), {x.remaining} left, expires{" "}
               {x.expires_on}
             </option>
           ))}

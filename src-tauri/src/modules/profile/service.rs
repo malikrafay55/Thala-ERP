@@ -15,6 +15,14 @@ pub async fn access<'a>(s: &'a App, h: &HeaderMap) -> Result<(Tx<'a>, auth::Acto
     rbac::check(&a.grants, "profile", false)?;
     Ok((tx, a))
 }
+/// Clears directory fields the caller may not view: transfusion dates need transfusions.V.
+pub fn redact(a: &auth::Actor, rows: &mut [crate::modules::registration::models::PatientHit]) {
+    if rbac::check(&a.grants, "transfusions", false).is_err() {
+        for r in rows {
+            r.next_due = None;
+        }
+    }
+}
 pub fn age(dob: NaiveDate, on: NaiveDate) -> i32 {
     (on.year() - dob.year()) * 12 + on.month() as i32
         - dob.month() as i32
@@ -29,6 +37,7 @@ pub async fn profile(s: &App, h: &HeaderMap, uid: &str) -> Result<Profile> {
         None
     };
     let mut siblings = hits(&mut tx, "", Some(&p.family_id), u32::MAX, 0).await?;
+    redact(&a, &mut siblings);
     siblings.retain(|x| x.id != uid);
     let on = today();
     let history = history(&mut tx, uid).await?;
@@ -81,7 +90,7 @@ pub async fn profile(s: &App, h: &HeaderMap, uid: &str) -> Result<Profile> {
                 event(
                     day,
                     format!(
-                        "Transfusion • {}",
+                        "Transfusion: {}",
                         x.facility.as_deref().unwrap_or_default()
                     ),
                     &x.created_by,
@@ -104,7 +113,7 @@ pub async fn profile(s: &App, h: &HeaderMap, uid: &str) -> Result<Profile> {
             }
             event(
                 x.completed_on.as_ref().unwrap_or(&x.scheduled_on),
-                format!("Checkup • {} • {}", x.doctor, x.status),
+                format!("Checkup with {} ({})", x.doctor, x.status),
                 &x.created_by,
             )
         }
@@ -122,7 +131,7 @@ pub async fn profile(s: &App, h: &HeaderMap, uid: &str) -> Result<Profile> {
             ids.extend(x.media_ids.iter().cloned());
             event(
                 &x.test_date,
-                format!("Report • {}", x.lab_name),
+                format!("Lab report: {}", x.lab_name),
                 &x.created_by,
             )
         }
@@ -147,7 +156,7 @@ pub async fn profile(s: &App, h: &HeaderMap, uid: &str) -> Result<Profile> {
         for x in &rows {
             event(
                 &x.issued_on,
-                format!("Medicine • {} × {}", x.name, x.quantity),
+                format!("Medicine: {} × {}", x.name, x.quantity),
                 &x.issued_by,
             )
         }
@@ -161,7 +170,7 @@ pub async fn profile(s: &App, h: &HeaderMap, uid: &str) -> Result<Profile> {
             ids.extend(x.media_ids.iter().cloned());
             event(
                 &x.paid_on,
-                format!("Assistance • {}", x.kind),
+                format!("Assistance: {}", x.kind),
                 &x.created_by,
             )
         }

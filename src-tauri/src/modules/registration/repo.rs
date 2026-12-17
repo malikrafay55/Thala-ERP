@@ -68,7 +68,8 @@ pub async fn hits(
     } else {
         super::service::digits(q)
     };
-    Ok(sqlx::query_as("SELECT p.id,p.reg_no,p.full_name,f.father_name,p.village_id,p.blood_group,p.lifecycle_status FROM patients p JOIN families f ON p.family_id=f.id WHERE p.deleted_at IS NULL AND f.deleted_at IS NULL AND p.family_id=coalesce(?1,p.family_id) AND (instr(lower(p.reg_no),?2)>0 OR instr(lower(p.full_name),?2)>0 OR instr(lower(f.father_name),?2)>0 OR (?3!='' AND (instr(p.phone,?3)>0 OR instr(p.secondary_phone,?3)>0))) ORDER BY p.reg_no DESC LIMIT ?4 OFFSET ?5").bind(family).bind(q.trim().to_lowercase()).bind(phone).bind(limit).bind(offset).fetch_all(&mut **tx).await?)
+    use crate::modules::locations::models::AREA_LABEL;
+    Ok(sqlx::query_as(&format!("SELECT p.id,p.reg_no,p.full_name,f.father_name,p.village_id,p.blood_group,p.lifecycle_status,p.updated_at,{AREA_LABEL} area,coalesce(s.free_medicines,0) free_medicines,coalesce(s.free_lab_tests,0) free_lab_tests,coalesce(s.blood_transfusion_support,0) blood_transfusion_support,coalesce(s.financial_assistance,0) financial_assistance,(SELECT min(due_on) FROM transfusions r WHERE r.patient_id=p.id AND r.performed_on IS NULL AND r.deleted_at IS NULL) next_due FROM patients p JOIN families f ON p.family_id=f.id JOIN villages v ON v.id=p.village_id JOIN tehsils t ON t.id=v.tehsil_id JOIN districts d ON d.id=t.district_id LEFT JOIN patient_support_history s ON s.id=(SELECT id FROM patient_support_history WHERE patient_id=p.id AND effective_on<=date('now','+5 hours') ORDER BY effective_on DESC,sequence_no DESC LIMIT 1) WHERE p.deleted_at IS NULL AND f.deleted_at IS NULL AND p.family_id=coalesce(?1,p.family_id) AND (instr(lower(p.reg_no),?2)>0 OR instr(lower(p.full_name),?2)>0 OR instr(lower(f.father_name),?2)>0 OR (?3!='' AND (instr(p.phone,?3)>0 OR instr(p.secondary_phone,?3)>0)) OR instr(lower(v.name),?2)>0 OR instr(lower(coalesce(v.sub_area,'')),?2)>0) ORDER BY p.reg_no DESC LIMIT ?4 OFFSET ?5")).bind(family).bind(q.trim().to_lowercase()).bind(phone).bind(limit).bind(offset).fetch_all(&mut **tx).await?)
 }
 
 pub async fn save_media(
@@ -182,4 +183,31 @@ pub async fn bind_doc(
 ) -> Result<()> {
     if sqlx::query(&format!("UPDATE media SET {}=?,updated_at=? WHERE id=? AND created_by=? AND patient_id IS NULL AND report_id IS NULL AND consultation_id IS NULL AND transfusion_id IS NULL AND voucher_id IS NULL AND aid_id IS NULL AND staff_id IS NULL AND deleted_at IS NULL",column(module)?)).bind(key).bind(now()).bind(doc).bind(actor).execute(&mut **tx).await?.rows_affected()!=1{return Err(DENIED)}
     Ok(())
+}
+
+pub async fn archive(tx: &mut Tx<'_>, uid: &str, actor: &str, reason: &str, stamp: &str) -> Result<()> {
+    let r = sqlx::query("UPDATE patients SET deleted_at=?1,updated_at=?1,deleted_by=?2,delete_reason=?3 WHERE id=?4 AND deleted_at IS NULL")
+        .bind(stamp).bind(actor).bind(reason).bind(uid)
+        .execute(&mut **tx).await?;
+    if r.rows_affected() != 1 {
+        return Err(MISSING);
+    }
+    Ok(())
+}
+pub async fn archived(tx: &mut Tx<'_>, uid: &str) -> Result<Patient> {
+    Ok(
+        sqlx::query_as("SELECT * FROM patients WHERE id=? AND deleted_at IS NOT NULL")
+            .bind(uid)
+            .fetch_one(&mut **tx)
+            .await?,
+    )
+}
+pub async fn restore(tx: &mut Tx<'_>, uid: &str) -> Result<Patient> {
+    Ok(sqlx::query_as("UPDATE patients SET deleted_at=NULL,deleted_by=NULL,delete_reason=NULL,updated_at=? WHERE id=? AND deleted_at IS NOT NULL RETURNING *")
+        .bind(now()).bind(uid).fetch_one(&mut **tx).await?)
+}
+pub async fn deleted(tx: &mut Tx<'_>) -> Result<Vec<crate::core::audit::DeletedRecord>> {
+    use crate::modules::locations::models::AREA_LABEL;
+    Ok(sqlx::query_as(&format!("SELECT p.id,'patient' kind,p.full_name name,p.reg_no||', group '||p.blood_group detail,{AREA_LABEL} area,p.deleted_at,u.username deleted_by,p.delete_reason reason,p.updated_at FROM patients p LEFT JOIN users u ON u.id=p.deleted_by LEFT JOIN villages v ON v.id=p.village_id LEFT JOIN tehsils t ON t.id=v.tehsil_id LEFT JOIN districts d ON d.id=t.district_id WHERE p.deleted_at IS NOT NULL ORDER BY p.deleted_at DESC,p.id"))
+        .fetch_all(&mut **tx).await?)
 }

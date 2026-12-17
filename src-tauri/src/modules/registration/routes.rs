@@ -13,7 +13,11 @@ use axum::{
 pub fn router() -> Router<App> {
     Router::new()
         .route("/patients", post(add))
-        .route("/patients/{id}", axum::routing::patch(correct))
+        .route(
+            "/patients/{id}",
+            axum::routing::patch(correct).delete(archive),
+        )
+        .route("/patients/{id}/restore", post(restore))
         .route(
             "/media",
             post(upload).layer(axum::extract::DefaultBodyLimit::max(17 * 1024 * 1024)),
@@ -131,4 +135,21 @@ async fn correct(
     Json(v): Json<serde_json::Value>,
 ) -> Result<Json<Envelope<Patient>>> {
     Ok(ok(service::correct(&s, &h, &id, v).await?))
+}
+
+async fn archive(
+    State(s): State<App>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+    Json(v): Json<crate::core::audit::ArchiveInput>,
+) -> Result<Json<Envelope<crate::core::audit::Archived>>> {
+    Ok(ok(service::archive(&s, &h, &id, &v.reason).await?))
+}
+async fn restore(
+    State(s): State<App>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+    Json(v): Json<crate::core::audit::ArchiveInput>,
+) -> Result<Json<Envelope<Patient>>> {
+    Ok(ok(service::restore(&s, &h, &id, &v.reason).await?))
 }

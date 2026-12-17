@@ -45,7 +45,8 @@ pub async fn create(s: &App, h: &HeaderMap, input: NewUser, setup: bool) -> Resu
     let uid = http::key(h)?;
     let mut tx = s.db.begin_with("BEGIN IMMEDIATE").await?;
     let actor = if setup {
-        let n: i64 = sqlx::query_scalar("SELECT count(*) FROM users")
+        let n: i64 = sqlx::query_scalar("SELECT count(*) FROM users WHERE id<>?")
+            .bind(crate::core::SYSTEM_ACTOR)
             .fetch_one(&mut *tx)
             .await?;
         if n != 0

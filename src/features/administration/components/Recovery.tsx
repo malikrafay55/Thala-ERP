@@ -12,6 +12,7 @@ import type {
   Activation,
 } from "../../../shared/api/generated";
 import { Button } from "../../../shared/ui/button";
+import { Copy } from "lucide-react";
 import { field, val } from "../../../shared/ui/Care";
 import { Seal, useEmergency } from "../../../shared/ui/License";
 export function Recovery({ admin, write }: { admin: boolean; write: boolean }) {
@@ -90,14 +91,35 @@ export function Recovery({ admin, write }: { admin: boolean; write: boolean }) {
             : "This copy cannot verify a license. Ask your provider for a configured build or use Thalas Review for testing."}</p>
         </div>
       ) : <div className="panel p-4">
-        <h2>License · {info?.mode}</h2>
+        <h2>License: {info?.mode?.replaceAll("_", " ")}</h2>
         <p>
-          {info?.organization} · {info?.grace_remaining_days} days offline
-          remaining · Renewal {info?.renewal_on ?? "—"}
+          {info?.organization}. {info?.grace_remaining_days} days offline
+          remaining. {info?.renewal_on ? "Renewal on " + info.renewal_on + "." : "No renewal date set."}
         </p>
         {admin && (
           <>
-            <p className="select-all break-all">Activation request · {code}</p>
+            <div className="request-code" id="activation">
+              <label htmlFor="activation-code">Activation request code</label>
+              <div>
+                <code id="activation-code" className="select-all break-all">
+                  {code || "—"}
+                </code>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={!code}
+                  onClick={() =>
+                    void navigator.clipboard
+                      .writeText(code)
+                      .then(() => tell("Request code copied. Send it to your provider."))
+                      .catch(() => tell("Copy failed. Select the code and copy it manually."))
+                  }
+                >
+                  <Copy size={15} aria-hidden />
+                  Copy Request Code
+                </Button>
+              </div>
+            </div>
             <label>
               Import signed license
               <input
@@ -133,7 +155,7 @@ export function Recovery({ admin, write }: { admin: boolean; write: boolean }) {
         <div className="panel p-4">
           <h2>Encrypted backups</h2>
           <p>
-            {status?.secondary ? "Selected local folder" : "App data folder"} ·
+            {status?.secondary ? "Selected local folder." : "App data folder."}{" "}
             Keep the objects folder with each .thalas archive.
           </p>
           {[
@@ -308,10 +330,10 @@ export function Recovery({ admin, write }: { admin: boolean; write: boolean }) {
           )}
           {jobs.map((j) => (
             <p className="event" key={j.id}>
-              {new Date(j.created_at).toLocaleString()} · {j.target} ·{" "}
-              {j.operation} · {j.status}{" "}
-              {j.error_code ? " · Check destination or archive" : ""}{" "}
-              {j.retries ? " · Retries " + j.retries : ""}
+              {new Date(j.created_at).toLocaleString()}: {j.target}, {j.operation},{" "}
+              {j.status}
+              {j.error_code ? ". Check destination or archive" : ""}
+              {j.retries ? ". Retries " + j.retries : ""}
             </p>
           ))}
         </div>
@@ -349,7 +371,7 @@ export function Recovery({ admin, write }: { admin: boolean; write: boolean }) {
           ) : (
             <>
               <p>
-                {health?.version} · {health?.health} · Pending backups{" "}
+                Version {health?.version}, {health?.health}. Pending backups:{" "}
                 {health?.backup_status.pending}
               </p>
               <Button

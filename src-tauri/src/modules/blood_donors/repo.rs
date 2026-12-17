@@ -2,7 +2,8 @@ use super::models::*;
 use crate::core::now;
 use crate::core::{error::*, Tx};
 pub async fn rows(tx: &mut Tx<'_>, key: Option<&str>, on: &str) -> Result<Vec<BloodDonor>> {
-    Ok(sqlx::query_as("SELECT b.*,t.district_id,v.tehsil_id,v.name||', '||t.name||', '||d.name area,r.id reserved,(b.status='eligible' AND (b.next_eligible_date IS NULL OR b.next_eligible_date<=?1)) ready FROM blood_donors b JOIN villages v ON b.village_id=v.id JOIN tehsils t ON v.tehsil_id=t.id JOIN districts d ON t.district_id=d.id LEFT JOIN transfusions r ON r.assigned_donor_id=b.id AND r.performed_on IS NULL AND r.deleted_at IS NULL WHERE b.deleted_at IS NULL AND (?2 IS NULL OR b.id=?2) ORDER BY b.created_at DESC,b.id").bind(on).bind(key).fetch_all(&mut **tx).await?)
+    use crate::modules::locations::models::AREA_LABEL;
+    Ok(sqlx::query_as(&format!("SELECT b.*,t.district_id,v.tehsil_id,{AREA_LABEL} area,r.id reserved,(b.status='eligible' AND (b.next_eligible_date IS NULL OR b.next_eligible_date<=?1)) ready FROM blood_donors b JOIN villages v ON b.village_id=v.id JOIN tehsils t ON v.tehsil_id=t.id JOIN districts d ON t.district_id=d.id LEFT JOIN transfusions r ON r.assigned_donor_id=b.id AND r.performed_on IS NULL AND r.deleted_at IS NULL WHERE b.deleted_at IS NULL AND (?2 IS NULL OR b.id=?2) ORDER BY b.created_at DESC,b.id")).bind(on).bind(key).fetch_all(&mut **tx).await?)
 }
 pub async fn save(tx: &mut Tx<'_>, actor: &str, key: &str, v: &BloodDonorInput) -> Result<()> {
     if !sqlx::query_scalar::<_, bool>(
@@ -27,4 +28,37 @@ pub async fn log(tx: &mut Tx<'_>, actor: &str, key: &str, v: &BloodDonationInput
     sqlx::query("INSERT INTO blood_donations(id,created_by,created_at,updated_at,donor_id,donated_on,facility,transfusion_id,notes) VALUES(?1,?2,?3,?3,?4,?5,?6,?7,?8)").bind(key).bind(actor).bind(now()).bind(&v.donor_id).bind(&v.donated_on).bind(&v.facility).bind(&v.transfusion_id).bind(&v.notes).execute(&mut **tx).await?;
     sqlx::query("UPDATE blood_donors SET updated_at=?,last_donation_date=(SELECT max(donated_on) FROM blood_donations WHERE donor_id=? AND deleted_at IS NULL) WHERE id=?").bind(now()).bind(&v.donor_id).bind(&v.donor_id).execute(&mut **tx).await?;
     Ok(())
+}
+pub async fn archive(tx: &mut Tx<'_>, key: &str, actor: &str, reason: &str, stamp: &str) -> Result<()> {
+    let r = sqlx::query("UPDATE blood_donors SET deleted_at=?1,updated_at=?1,deleted_by=?2,delete_reason=?3 WHERE id=?4 AND deleted_at IS NULL")
+        .bind(stamp).bind(actor).bind(reason).bind(key)
+        .execute(&mut **tx).await?;
+    if r.rows_affected() != 1 {
+        return Err(MISSING);
+    }
+    Ok(())
+}
+#[derive(sqlx::FromRow, serde::Serialize)]
+pub struct ArchivedDonor {
+    pub id: String,
+    pub name: String,
+    pub blood_group: String,
+    pub phone: String,
+    pub village_id: String,
+    pub status: String,
+    pub updated_at: String,
+}
+pub async fn archived(tx: &mut Tx<'_>, key: &str) -> Result<ArchivedDonor> {
+    Ok(sqlx::query_as("SELECT id,name,blood_group,phone,village_id,status,updated_at FROM blood_donors WHERE id=? AND deleted_at IS NOT NULL")
+        .bind(key).fetch_one(&mut **tx).await?)
+}
+pub async fn restore(tx: &mut Tx<'_>, key: &str) -> Result<()> {
+    sqlx::query("UPDATE blood_donors SET deleted_at=NULL,deleted_by=NULL,delete_reason=NULL,updated_at=? WHERE id=? AND deleted_at IS NOT NULL")
+        .bind(now()).bind(key).execute(&mut **tx).await?;
+    Ok(())
+}
+pub async fn deleted(tx: &mut Tx<'_>) -> Result<Vec<crate::core::audit::DeletedRecord>> {
+    use crate::modules::locations::models::AREA_LABEL;
+    Ok(sqlx::query_as(&format!("SELECT b.id,'blood_donor' kind,b.name,'Group '||b.blood_group||', '||b.phone detail,{AREA_LABEL} area,b.deleted_at,u.username deleted_by,b.delete_reason reason,b.updated_at FROM blood_donors b LEFT JOIN users u ON u.id=b.deleted_by LEFT JOIN villages v ON v.id=b.village_id LEFT JOIN tehsils t ON t.id=v.tehsil_id LEFT JOIN districts d ON d.id=t.district_id WHERE b.deleted_at IS NOT NULL ORDER BY b.deleted_at DESC,b.id"))
+        .fetch_all(&mut **tx).await?)
 }

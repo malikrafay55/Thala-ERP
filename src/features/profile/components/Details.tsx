@@ -67,7 +67,7 @@ export function History({ items }: { items: Support[] }) {
       {items.map((s) => (
         <article className="event" key={s.id}>
           <strong>
-            {s.effective_on} · {badges(s).join(", ") || "No entitlements"}
+            {s.effective_on}: {badges(s).join(", ") || "No entitlements"}
           </strong>
           <p>
             {s.reason} {s.notes}

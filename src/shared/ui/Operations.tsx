@@ -157,7 +157,7 @@ export function Table({ r }: { r: Report }) {
       </table>
       {Object.entries(r.totals).map(([k, v]) => (
         <strong key={k}>
-          {k} · {v}{" "}
+          {k}: {v}{" "}
         </strong>
       ))}
     </div>
@@ -221,7 +221,7 @@ export function Output({
             <article className="paper">
               <header>
                 <Seal />
-                {result.branding} · {result.as_of}
+                {result.branding}, {result.as_of}
               </header>
               {result.sections.map((r, i) => (
                 <Table key={i} r={r} />

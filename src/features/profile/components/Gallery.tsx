@@ -13,7 +13,7 @@ export function Gallery({ docs }: { docs: Doc[] }) {
         <div className="line" key={d.id}>
           <strong>{d.purpose.replace("_", " ")}</strong>
           <span>
-            {new Date(d.created_at).toLocaleDateString()} · {d.mime} ·{" "}
+            {new Date(d.created_at).toLocaleDateString()}, {d.mime},{" "}
             {Math.ceil(d.bytes / 1024)} KB
           </span>
           <Button

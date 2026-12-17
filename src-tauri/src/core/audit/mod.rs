@@ -87,3 +87,52 @@ pub async fn created_record(
     sqlx::query("INSERT INTO audit_logs(id,created_at,updated_at,created_by,module,record_id,action,trace_id,changes_json) VALUES(?1,?2,?2,?3,?4,?5,'CREATE',?6,?7)").bind(id()).bind(now()).bind(actor).bind(module).bind(key).bind(super::id()).bind(snapshot).execute(&mut **tx).await?;
     Ok(())
 }
+/// Archive or restore entry with a snapshot of the record before the change.
+pub async fn archival<T: serde::Serialize>(
+    tx: &mut Tx<'_>,
+    actor: &str,
+    module: &str,
+    record: &str,
+    restore: bool,
+    reason: &str,
+    previous: &T,
+) -> Result<()> {
+    if reason.trim().is_empty() {
+        return Err(super::error::INVALID);
+    }
+    let before = serde_json::to_string(previous).map_err(|_| super::error::INTERNAL)?;
+    sqlx::query("INSERT INTO audit_logs(id,created_at,updated_at,created_by,module,record_id,action,reason,trace_id,changes_json) VALUES(?1,?2,?2,?3,?4,?5,?6,?7,?8,?9)")
+        .bind(id()).bind(now()).bind(actor).bind(module).bind(record)
+        .bind(if restore { "RESTORE" } else { "SOFT_DELETE" })
+        .bind(reason.trim()).bind(id()).bind(before)
+        .execute(&mut **tx).await?;
+    Ok(())
+}
+/// Body of every archive (soft delete) and restore request.
+#[derive(serde::Deserialize, ts_rs::TS)]
+#[serde(deny_unknown_fields)]
+pub struct ArchiveInput {
+    pub reason: String,
+}
+/// Result of archiving a child or donor.
+#[derive(serde::Serialize, ts_rs::TS)]
+pub struct Archived {
+    pub id: String,
+    pub kind: String,
+    pub deleted_at: String,
+}
+/// One soft-deleted child or donor as listed in Administration → Deleted Records.
+#[derive(serde::Serialize, ts_rs::TS, sqlx::FromRow)]
+pub struct DeletedRecord {
+    pub id: String,
+    /// patient, blood_donor or financial_donor
+    pub kind: String,
+    pub name: String,
+    /// Registration number, blood group or donor type, depending on kind.
+    pub detail: String,
+    pub area: Option<String>,
+    pub deleted_at: String,
+    pub deleted_by: Option<String>,
+    pub reason: Option<String>,
+    pub updated_at: String,
+}

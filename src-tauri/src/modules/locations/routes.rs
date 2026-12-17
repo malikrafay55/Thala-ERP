@@ -13,12 +13,24 @@ use axum::{
 pub fn router() -> Router<App> {
     Router::new()
         .route("/locations/counts", get(counts))
+        .route("/locations/map-summary", get(map_summary))
+        .route("/locations/villages/merge", post(merge))
         .route("/{table}", get(list).post(add))
         .route("/{table}/{id}", get(one).patch(edit))
         .route("/{table}/{id}/retire", post(retire))
 }
 async fn counts(State(s): State<App>, h: HeaderMap) -> Result<Json<Envelope<Vec<Counts>>>> {
     Ok(ok(service::counts(&s, &h).await?))
+}
+async fn map_summary(State(s): State<App>, h: HeaderMap) -> Result<Json<Envelope<MapSummary>>> {
+    Ok(ok(service::map_summary(&s, &h).await?))
+}
+async fn merge(
+    State(s): State<App>,
+    h: HeaderMap,
+    Json(m): Json<MergeInput>,
+) -> Result<Json<Envelope<MergeResult>>> {
+    Ok(ok(service::merge(&s, &h, m).await?))
 }
 async fn list(
     State(s): State<App>,

@@ -26,7 +26,7 @@ fn validate_family(f: &mut FamilyInput) -> Result<()> {
         || f.income_paisa < 0
         || !(0..=f.members).contains(&f.earners)
         || !(0..=f.members).contains(&f.affected_children)
-        || !matches!(f.housing.as_str(), "owned" | "rented")
+        || !matches!(f.housing.as_str(), "owned" | "rented" | "shared")
         || !matches!(
             f.tier.as_str(),
             "zakat_eligible" | "partial" | "self_sustaining"
@@ -313,8 +313,34 @@ pub async fn download(s: &App, h: &HeaderMap, id: &str) -> Result<(String, Vec<u
     Ok((mime, data))
 }
 
+/// Lower-cases a value from a fixed vocabulary; blank becomes None.
+pub fn choice(v: &mut Option<String>, allowed: &[&str]) -> Result<()> {
+    if let Some(x) = v {
+        let t = x.trim().to_lowercase();
+        if t.is_empty() {
+            *v = None;
+        } else if allowed.contains(&t.as_str()) {
+            *x = t;
+        } else {
+            return Err(INVALID);
+        }
+    }
+    Ok(())
+}
+pub const GENDERS: [&str; 3] = ["male", "female", "other"];
+pub fn gender(v: &mut String) -> Result<()> {
+    let mut g = Some(v.clone());
+    choice(&mut g, &GENDERS)?;
+    *v = g.ok_or(INVALID)?;
+    Ok(())
+}
 async fn validate_patient(tx: &mut Tx<'_>, p: &mut PatientInput) -> Result<()> {
     validate_status(&p.lifecycle_status, &p.status_date, &p.dob)?;
+    gender(&mut p.gender)?;
+    for v in [&mut p.hep_b, &mut p.hep_c, &mut p.hiv] {
+        choice(v, &["unknown", "negative", "positive"])?;
+    }
+    choice(&mut p.splenectomy, &["no", "yes", "unknown"])?;
     p.full_name = p.full_name.split_whitespace().collect::<Vec<_>>().join(" ");
     p.phone = digits(&p.phone);
     p.secondary_phone = p.secondary_phone.as_deref().map(digits);
@@ -448,4 +474,41 @@ pub fn event_date(value: &str, dob: &str, actual: bool) -> Result<chrono::NaiveD
         return Err(INVALID);
     }
     Ok(d)
+}
+
+/// Archives (soft deletes) a child. Needs full_void on registration. Open transfusion
+/// commitments are released so the assigned donors return to the ready pool.
+pub async fn archive(s: &App, h: &HeaderMap, uid: &str, reason: &str) -> Result<audit::Archived> {
+    let (mut tx, a) = access(s, h, true).await?;
+    rbac::check_void(&a.grants, "registration")?;
+    let p = patient(&mut tx, uid).await?;
+    http::revision(h, &p.updated_at)?;
+    if reason.trim().is_empty() {
+        return Err(INVALID);
+    }
+    crate::modules::demand::service::release(&mut tx, &a.id, uid, true).await?;
+    let stamp = now();
+    repo::archive(&mut tx, uid, &a.id, reason.trim(), &stamp).await?;
+    audit::archival(&mut tx, &a.id, "registration", uid, false, reason, &p).await?;
+    tx.commit().await?;
+    Ok(audit::Archived {
+        id: uid.into(),
+        kind: "patient".into(),
+        deleted_at: stamp,
+    })
+}
+/// Restores an archived child. Super Admin only.
+pub async fn restore(s: &App, h: &HeaderMap, uid: &str, reason: &str) -> Result<Patient> {
+    let (mut tx, a) = access(s, h, true).await?;
+    a.require_admin()?;
+    let p = repo::archived(&mut tx, uid).await?;
+    http::revision(h, &p.updated_at)?;
+    audit::archival(&mut tx, &a.id, "registration", uid, true, reason, &p).await?;
+    let row = repo::restore(&mut tx, uid).await?;
+    tx.commit().await?;
+    Ok(row)
+}
+/// Archived children for Administration → Deleted Records.
+pub async fn deleted(tx: &mut Tx<'_>) -> Result<Vec<audit::DeletedRecord>> {
+    repo::deleted(tx).await
 }

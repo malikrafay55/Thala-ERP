@@ -92,7 +92,7 @@ export function Ledger({ p }: { p: Access }) {
           )
           .map((x) => (
             <div key={x.account_id + x.fund} className="panel p-3">
-              {x.account} · {x.fund}
+              {x.account}, {x.fund} fund
               <h2>{money(x.balance_paisa)}</h2>
             </div>
           ))}
@@ -101,15 +101,16 @@ export function Ledger({ p }: { p: Access }) {
       {list.rows.map((x) => (
         <div className="event" key={x.id}>
           <strong>
-            {x.voucher_no} · {x.kind} · {money(x.amount_paisa)}
+            {x.voucher_no}: {x.kind}, {money(x.amount_paisa)}
           </strong>{" "}
-          · {x.posted_on} · {x.account ?? "In kind"} · {x.fund} · {x.category}{" "}
+          on {x.posted_on}, {x.account ?? "In kind"}, {x.fund} fund
+          {x.category ? ", " + x.category : ""}{" "}
           {x.payee} {x.notes}{" "}
           {x.donation_id ? "Donation" : x.aid_id ? "Patient aid" : ""}
           {x.void_reason ? (
             <strong>
               {" "}
-              · Voided · {x.void_reason} · {x.voided_at}
+              Voided: {x.void_reason} ({x.voided_at})
             </strong>
           ) : (
             p.accounting === "full_void" && (
@@ -164,7 +165,7 @@ export function Ledger({ p }: { p: Access }) {
             name="category_id"
             items={categories.rows.map(
               (x) =>
-                [x.id, x.name + (x.zakat_allowed ? "" : " · No Zakat")] as [
+                [x.id, x.name + (x.zakat_allowed ? "" : " (No Zakat)")] as [
                   string,
                   string,
                 ],
@@ -175,7 +176,7 @@ export function Ledger({ p }: { p: Access }) {
       )}
       {item && (
         <Drawer
-          title={"Void " + item.voucher_no + " · " + money(item.amount_paisa)}
+          title={"Void " + item.voucher_no + ", " + money(item.amount_paisa)}
           close={() => select(undefined)}
           save={async (f) => {
             await request(

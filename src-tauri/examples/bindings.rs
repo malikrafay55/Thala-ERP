@@ -135,6 +135,15 @@ fn main() {
         Location::decl(),
         PlaceInput::decl(),
         Counts::decl(),
+        MergeInput::decl(),
+        MergeResult::decl(),
+        AreaSummary::decl(),
+        CountryTotal::decl(),
+        OutsideSummary::decl(),
+        MapSummary::decl(),
+        thalas::core::audit::ArchiveInput::decl(),
+        thalas::core::audit::Archived::decl(),
+        thalas::core::audit::DeletedRecord::decl(),
     ] {
         println!("export {d}")
     }

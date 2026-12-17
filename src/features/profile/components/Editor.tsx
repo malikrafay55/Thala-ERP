@@ -1,35 +1,42 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import type {
-  Location,
   Profile,
   Document as Doc,
   SupportInput,
-  Lifecycle,
   FamilyInput,
 } from "../../../shared/api/generated";
-import { request, all } from "../../../shared/api/client";
+import { request } from "../../../shared/api/client";
 import { Attachments } from "../../../shared/ui/Attachments";
 import { Button } from "../../../shared/ui/button";
-import { details, label } from "./Details";
 import { values } from "../../registration";
+import { ChoiceField, DiagnosisField, Field, diagnosis } from "../../../shared/ui/Fields";
+import {
+  LocationCascader,
+  noRegion,
+  type Region,
+} from "../../../shared/components/LocationCascader";
+import {
+  bloodGroups,
+  fatherStatus,
+  genders,
+  housing,
+  lifecycles,
+  screening,
+  splenectomy,
+  supportPackages,
+  tiers,
+} from "../../../shared/ui/vocab";
 export type Mode = "family" | "support" | "lifecycle" | "documents" | "child";
 const titles = {
-  family: "Edit shared household",
-  support: "Update support status",
-  lifecycle: "Change lifecycle",
-  documents: "Add documents",
-  child: "Edit child details",
+  family: "Edit Shared Household",
+  support: "Update Support Status",
+  lifecycle: "Change Lifecycle Status",
+  documents: "Add Documents",
+  child: "Edit Child Details",
 };
-const options: Record<string, string[]> = {
-  blood_group: "A+ A- B+ B- AB+ AB- O+ O-".split(" "),
-  gender: ["female", "male", "other"],
-  lifecycle_status: ["active", "transferred", "completed_bmt", "deceased"],
-  tier: ["partial", "zakat_eligible", "self_sustaining"],
-  housing: ["owned", "rented"],
-  father_alive: ["alive", "deceased"],
-};
-for (const k of ["hep_b", "hep_c", "hiv"])
-  options[k] = ["unknown", "negative", "positive"];
+const today = () => new Date(Date.now() + 18000000).toISOString().slice(0, 10);
+const text = (d: FormData, k: string) => String(d.get(k) ?? "").trim() || null;
+
 export function Editor({
   mode,
   p,
@@ -41,63 +48,17 @@ export function Editor({
   close: () => void;
   saved: () => Promise<void>;
 }) {
-  const [busy, wait] = useState(false),
+  const c = p.patient,
+    fam = p.family,
+    [busy, wait] = useState(false),
     [progress, pending] = useState(false),
     [error, fail] = useState(""),
-    [docs, change] = useState<Doc[]>([]);
-  const [areas, load] = useState<{ key: string; name: string }[]>([]);
-  useEffect(() => {
-    if (mode !== "child") return;
-    Promise.all(
-      ["districts", "tehsils", "villages"].map((k) => all<Location>("/" + k)),
-    )
-      .then(([d, t, v]) => {
-        load(
-          v.map((x) => {
-            const parent = t.find((y) => y.id === x.tehsil_id);
-            return {
-              key: x.id,
-              name: [
-                d.find((y) => y.id === parent?.district_id)?.name,
-                parent?.name,
-                x.name,
-              ].join(" / "),
-            };
-          }),
-        );
-      })
-      .catch(() => load([]));
-  }, [mode]);
-  const c = p.patient,
-    today = new Date(Date.now() + 18000000).toISOString().slice(0, 10);
-  const life: Lifecycle = {
-    lifecycle_status: c.lifecycle_status,
-    status_note: "",
-    status_date: today,
-  };
-  const support: SupportInput = {
-    free_lab_tests: !!p.support?.free_lab_tests,
-    free_medicines: !!p.support?.free_medicines,
-    financial_assistance: !!p.support?.financial_assistance,
-    blood_transfusion_support: !!p.support?.blood_transfusion_support,
-    monthly_stipend_pkr: p.support?.monthly_stipend_pkr ?? null,
-    effective_on: today,
-    reason: "",
-    notes: null,
-  };
-  const fields =
-    mode === "family"
-      ? details(p.family!).filter(([k]) => k !== "family_code")
-      : mode === "support"
-        ? details(support)
-        : mode === "lifecycle"
-          ? details(life)
-          : mode === "child"
-            ? [...details(c).filter(([k]) => !(k in life)), ["reason", ""]]
-            : [];
+    [docs, change] = useState<Doc[]>([]),
+    [area, setArea] = useState<Region>({ ...noRegion, village_id: c.village_id }),
+    [aid, setAid] = useState(!!p.support?.financial_assistance);
   return (
     <form
-      className="panel p-5 my-4"
+      className="panel form-section my-4"
       onSubmit={async (e) => {
         e.preventDefault();
         if (progress || busy) return;
@@ -107,34 +68,49 @@ export function Editor({
         wait(true);
         fail("");
         try {
-          if (mode === "family" && p.family)
-            await request<FamilyInput>(
-              "/families/" + p.family.id,
-              "PATCH",
-              family,
-              p.family.updated_at,
-            );
+          if (mode === "family" && fam)
+            await request<FamilyInput>("/families/" + fam.id, "PATCH", family, fam.updated_at);
           else if (mode === "child")
             await request(
               root,
               "PATCH",
               {
-                ...Object.fromEntries(
-                  fields.map(([k]) => [k, data.get(k) || null]),
-                ),
-                village_id: data.get("village_id") ?? c.village_id,
+                full_name: text(data, "full_name"),
+                dob: text(data, "dob"),
+                gender: text(data, "gender"),
+                blood_group: text(data, "blood_group"),
+                b_form: text(data, "b_form"),
+                village_id: area.village_id || c.village_id,
+                address: text(data, "address"),
+                phone: text(data, "phone"),
+                secondary_phone: text(data, "secondary_phone"),
+                diagnosis: diagnosis(data),
+                diagnosed_on: text(data, "diagnosed_on"),
+                diagnosis_center: text(data, "diagnosis_center"),
+                previous_treatments: text(data, "previous_treatments"),
+                allergies: text(data, "allergies"),
+                hep_b: text(data, "hep_b"),
+                hep_c: text(data, "hep_c"),
+                hiv: text(data, "hiv"),
+                splenectomy: text(data, "splenectomy"),
+                clinical_notes: text(data, "clinical_notes"),
+                reason: text(data, "reason"),
               },
               c.updated_at,
             );
+          else if (mode === "documents")
+            await request(root + "/documents", "POST", { media_ids: docs.map((d) => d.id) }, c.updated_at);
+          else if (mode === "support")
+            await request(root + "/support", "POST", support satisfies SupportInput, c.updated_at);
           else
             await request(
-              root + "/" + mode,
+              root + "/lifecycle",
               "POST",
-              mode === "documents"
-                ? { media_ids: docs.map((d) => d.id) }
-                : mode === "support"
-                  ? support
-                  : Object.fromEntries(data.entries()),
+              {
+                lifecycle_status: text(data, "lifecycle_status"),
+                status_date: text(data, "status_date"),
+                status_note: text(data, "status_note"),
+              },
               c.updated_at,
             );
           await saved();
@@ -145,95 +121,112 @@ export function Editor({
         }
       }}
     >
-      <h3>{titles[mode]}</h3>
+      <h2>{titles[mode]}</h2>
       {mode === "family" && (
-        <p>Changes apply to every child linked to {p.family?.family_code}.</p>
+        <p>Changes apply to every child linked to {fam?.family_code}.</p>
       )}
       {mode === "documents" ? (
         <Attachments ids={docs} change={change} pending={pending} />
       ) : (
-        <div className="matrix">
-          {mode === "child" && areas.length > 0 && (
-            <label>
-              District / Tehsil / Village
-              <select name="village_id" defaultValue={c.village_id}>
-                {areas.map((a) => (
-                  <option key={a.key} value={a.key}>
-                    {a.name}
-                  </option>
-                ))}
-              </select>
-            </label>
+        <div className="form-grid">
+          {mode === "child" && (
+            <>
+              <Field name="full_name" label="Full Name" required value={c.full_name} />
+              <Field name="dob" label="Date of Birth" type="date" required value={c.dob} max={today()} />
+              <ChoiceField name="gender" label="Gender" items={genders} value={c.gender.toLowerCase()} />
+              <ChoiceField name="blood_group" label="Blood Group" items={bloodGroups} value={c.blood_group} />
+              <Field name="b_form" label="B-Form / CRC" value={c.b_form} />
+              <LocationCascader value={area} change={setArea} />
+              <Field name="address" label="Address" required value={c.address} className="wide" />
+              <Field name="phone" label="Phone" type="tel" required value={c.phone} />
+              <Field name="secondary_phone" label="Secondary Phone" type="tel" value={c.secondary_phone} />
+              <DiagnosisField value={c.diagnosis} />
+              <Field name="diagnosed_on" label="Diagnosis Date" type="date" value={c.diagnosed_on} max={today()} />
+              <Field name="diagnosis_center" label="Diagnosis Centre" value={c.diagnosis_center} />
+              <Field name="previous_treatments" label="Previous Treatments" value={c.previous_treatments} />
+              <Field name="allergies" label="Allergies" value={c.allergies} />
+              <ChoiceField name="splenectomy" label="Splenectomy" items={splenectomy} value={c.splenectomy ?? "unknown"} />
+              <ChoiceField name="hep_b" label="Hep B" items={screening} value={c.hep_b ?? "unknown"} />
+              <ChoiceField name="hep_c" label="Hep C" items={screening} value={c.hep_c ?? "unknown"} />
+              <ChoiceField name="hiv" label="HIV" items={screening} value={c.hiv ?? "unknown"} />
+              <Field name="clinical_notes" label="Clinical Notes" value={c.clinical_notes} className="wide" />
+              <Field name="reason" label="Reason for Change" required className="wide" />
+            </>
           )}
-          {fields.map(([k, v]) => {
-            const name = k === "income_paisa" ? "income_pkr" : k;
-            const type =
-              typeof v === "boolean"
-                ? "checkbox"
-                : typeof v === "number" || k === "monthly_stipend_pkr"
-                  ? "number"
-                  : [
-                        "dob",
-                        "status_date",
-                        "diagnosed_on",
-                        "effective_on",
-                      ].includes(k)
-                    ? "date"
-                    : "text";
-            return (
-              <label key={k}>
-                {label(k)}
-                {options[k] ? (
-                  <select
-                    name={name}
-                    defaultValue={
-                      k === "father_alive"
-                        ? v
-                          ? "alive"
-                          : "deceased"
-                        : (v ?? "unknown")
-                    }
-                  >
-                    {options[k].map((x) => (
-                      <option value={x} key={x}>
-                        {x.replaceAll("_", " ")}
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  <input
-                    name={name}
-                    required={[
-                      "reason",
-                      "effective_on",
-                      "status_date",
-                      "dob",
-                      "full_name",
-                      "diagnosis",
-                      "phone",
-                      "address",
-                      "father_name",
-                      "members",
-                      "earners",
-                      "affected_children",
-                      "income_paisa",
-                    ].includes(k)}
-                    type={type}
-                    defaultChecked={type === "checkbox" ? v : undefined}
-                    defaultValue={
-                      type === "checkbox"
-                        ? undefined
-                        : k === "income_paisa"
-                          ? v / 100
-                          : (v ?? "")
-                    }
-                    min={type === "number" ? 0 : undefined}
-                    step={k === "income_paisa" ? "0.01" : undefined}
-                  />
-                )}
-              </label>
-            );
-          })}
+          {mode === "family" && fam && (
+            <>
+              <Field name="father_name" label="Father Name" required value={fam.father_name} />
+              <ChoiceField
+                name="father_alive"
+                label="Father Status"
+                items={fatherStatus}
+                value={fam.father_alive ? "alive" : "deceased"}
+              />
+              <Field name="father_cnic" label="Father CNIC" value={fam.father_cnic} />
+              <Field name="occupation" label="Father Occupation" value={fam.occupation} />
+              <Field name="work_details" label="Work Details" value={fam.work_details} />
+              <Field name="mother_name" label="Mother Name" value={fam.mother_name} />
+              <Field name="mother_occupation" label="Mother Occupation" value={fam.mother_occupation} />
+              <Field
+                name="income_pkr"
+                label="Monthly Income (PKR)"
+                type="number"
+                required
+                min={0}
+                step="0.01"
+                value={fam.income_paisa / 100}
+              />
+              <Field name="members" label="Household Members" type="number" required min={1} value={fam.members} />
+              <Field name="earners" label="Earning Members" type="number" required min={0} value={fam.earners} />
+              <Field
+                name="affected_children"
+                label="Affected Children"
+                type="number"
+                required
+                min={0}
+                value={fam.affected_children}
+              />
+              <ChoiceField name="housing" label="Housing" items={housing} value={fam.housing} />
+              <ChoiceField name="tier" label="Financial Tier" items={tiers} value={fam.tier} />
+              <Field name="verification_notes" label="Verification Notes" value={fam.verification_notes} className="wide" />
+            </>
+          )}
+          {mode === "support" && (
+            <>
+              <fieldset className="support-strip col-span-full">
+                <legend>Support package</legend>
+                {supportPackages.map(([k, label]) => (
+                  <label key={k} className="check">
+                    <input
+                      type="checkbox"
+                      name={k}
+                      defaultChecked={!!p.support?.[k as keyof typeof p.support]}
+                      onChange={k === "financial_assistance" ? (e) => setAid(e.target.checked) : undefined}
+                    />
+                    {label}
+                  </label>
+                ))}
+              </fieldset>
+              <Field
+                name="monthly_stipend_pkr"
+                label="Monthly Stipend (PKR)"
+                type="number"
+                min={0}
+                disabled={!aid}
+                value={p.support?.monthly_stipend_pkr}
+              />
+              <Field name="effective_on" label="Effective From" type="date" required value={today()} />
+              <Field name="reason" label="Reason" required />
+              <Field name="notes" label="Notes" />
+            </>
+          )}
+          {mode === "lifecycle" && (
+            <>
+              <ChoiceField name="lifecycle_status" label="Lifecycle Status" items={lifecycles} value={c.lifecycle_status} />
+              <Field name="status_date" label="Status Date" type="date" required value={today()} max={today()} />
+              <Field name="status_note" label="Status Note" className="wide" />
+            </>
+          )}
         </div>
       )}
       {error && <p role="alert">{error}</p>}
@@ -241,10 +234,8 @@ export function Editor({
         <Button type="button" variant="outline" disabled={busy} onClick={close}>
           Cancel
         </Button>
-        <Button
-          disabled={busy || progress || (mode === "documents" && !docs.length)}
-        >
-          Save changes
+        <Button disabled={busy || progress || (mode === "documents" && !docs.length)}>
+          Save Changes
         </Button>
       </footer>
     </form>

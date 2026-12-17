@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { Button } from "../../../shared/ui/button";
+import { ChoiceField } from "../../../shared/ui/Fields";
+import { labelOf, staffStatus } from "../../../shared/ui/vocab";
 import { Drawer, field, today, val } from "../../../shared/ui/Care";
 import { request, all } from "../../../shared/api/client";
 import {
@@ -42,22 +44,29 @@ export function Team({ write }: Props) {
     [q, search] = useState("");
   return (
     <>
-      <h1>Staff directory</h1>
-      <label>
-        Search staff
-        <input value={q} onChange={(e) => search(e.target.value)} />
-      </label>
+      <h1>Staff Directory</h1>
+      <div className="toolbar">
+        <label className="grow">
+          Search staff
+          <input
+            type="search"
+            value={q}
+            placeholder="Name, phone or staff code"
+            onChange={(e) => search(e.target.value)}
+          />
+        </label>
+        {write && (
+          <Button
+            onClick={() => {
+              select(undefined);
+              set(true);
+            }}
+          >
+            Add staff
+          </Button>
+        )}
+      </div>
       {list.error}
-      {write && (
-        <Button
-          onClick={() => {
-            select(undefined);
-            set(true);
-          }}
-        >
-          Add staff
-        </Button>
-      )}
       {list.rows
         .filter((x) =>
           [x.name, x.phone, x.staff_code]
@@ -69,10 +78,13 @@ export function Team({ write }: Props) {
           <div className="event" key={x.id}>
             <Photo id={x.media_ids.at(-1)} />
             <strong>
-              {x.staff_code} · {x.name}
+              {x.staff_code} {x.name}
             </strong>{" "}
-            · {x.designation} · {x.status} · Joined {x.joined_on} ·{" "}
-            {money(x.base_paisa)} · {x.phone} · {x.address} · CNIC {x.cnic}{" "}
+            <span className={"status status-" + x.status}>{labelOf(staffStatus, x.status)}</span>
+            <br />
+            {x.designation}, joined {x.joined_on}, {money(x.base_paisa)} per month
+            <br />
+            {x.phone}, {x.address}, CNIC {x.cnic}{" "}
             {write && (
               <Button
                 variant="outline"
@@ -127,11 +139,11 @@ export function Team({ write }: Props) {
             false,
             old?.joined_on ?? today(),
           )}
-          <Select
-            label="Status"
+          <ChoiceField
+            label="Staff Status"
             name="status"
-            items={["active", "resigned"]}
-            initial={old?.status}
+            items={staffStatus}
+            value={old?.status ?? "active"}
           />
           {amount("base", "Monthly salary", old?.base_paisa)}
           {old && field("reason", "Reason for edit")}
@@ -162,52 +174,60 @@ export function AttendanceGrid({ write }: Props) {
   );
   return (
     <>
-      <h1>Monthly attendance</h1>
-      <label>
-        Month
-        <input
-          type="month"
-          max={today().slice(0, 7)}
-          value={month}
-          disabled={!!Object.keys(entries).length || busy}
-          onChange={(e) => {
-            choose(e.target.value);
-            tell("");
-          }}
-        />
-      </label>
+      <h1>Monthly Attendance</h1>
+      <div className="toolbar">
+        <label className="w-56">
+          Month
+          <input
+            type="month"
+            max={today().slice(0, 7)}
+            value={month}
+            disabled={!!Object.keys(entries).length || busy}
+            onChange={(e) => {
+              choose(e.target.value);
+              tell("");
+            }}
+          />
+        </label>
+        <p className="legend-text">
+          P Present, A Absent, PL Paid leave, H Half day
+        </p>
+      </div>
       {list.error || staff.error}
-      <p>P · Present / A · Absent / PL · Paid leave / H · Half day</p>
-      <div className="overflow-auto max-w-full my-4">
-        <table>
+      <div className="attendance-wrap" role="region" aria-label="Attendance grid" tabIndex={0}>
+        <table className="attendance">
           <thead>
             <tr>
-              <th>Staff</th>
+              <th scope="col" className="staff-col">
+                Staff
+              </th>
               {dates.map((x) => (
-                <th key={x}>{x.slice(-2)}</th>
+                <th scope="col" key={x} className="day">
+                  {x.slice(-2)}
+                </th>
               ))}
             </tr>
           </thead>
           <tbody>
             {staff.rows.map((x) => (
               <tr key={x.id}>
-                <th className="sticky left-0 bg-white">
-                  {x.name} · {x.status}
+                <th scope="row" className="staff-col">
+                  {x.name}
+                  <small>{labelOf(staffStatus, x.status)}</small>
                 </th>
                 {dates.map((work_date) => {
                   const k = x.id + work_date,
                     original = marked.get(k);
                   return (
-                    <td key={k}>
+                    <td key={k} className="day">
                       <select
                         aria-label={x.name + " " + work_date}
-                        className="min-w-16"
                         disabled={
                           !write ||
                           busy ||
                           work_date > today() ||
                           work_date < x.joined_on ||
-                          (x.status !== "active" && !original)
+                          (x.status === "resigned" && !original)
                         }
                         value={entries[k]?.status ?? original ?? ""}
                         onChange={(e) => {
@@ -235,8 +255,11 @@ export function AttendanceGrid({ write }: Props) {
           </tbody>
         </table>
       </div>
+      {!staff.rows.length && (
+        <p className="muted mt-3">No staff yet. Add staff in the Staff Directory to mark attendance.</p>
+      )}
       {write && (
-        <>
+        <div className="actions mt-4">
           <Button
             disabled={busy || !Object.keys(entries).length}
             onClick={async () => {
@@ -261,7 +284,7 @@ export function AttendanceGrid({ write }: Props) {
           <Button variant="outline" disabled={busy} onClick={() => change({})}>
             Discard changes
           </Button>
-        </>
+        </div>
       )}
       <span role="status">{message}</span>
     </>
@@ -298,14 +321,14 @@ export function Payroll({ write }: Props) {
               (x) =>
                 [
                   x.id,
-                  x.month + " · " + (x.voided ? "Posting voided" : x.status),
+                  x.month + " (" + (x.voided ? "posting voided" : x.status) + ")",
                 ] as [string, string],
             )}
             value={run.id}
             change={select}
           />
           <h2>
-            {run.month} · {run.voided ? "Posting voided" : run.status} · Net{" "}
+            {run.month} ({run.voided ? "posting voided" : run.status}), Net{" "}
             {money(items.rows.reduce((n, x) => n + x.net_paisa, 0))}
           </h2>
           <Output
@@ -315,9 +338,9 @@ export function Payroll({ write }: Props) {
           />
           {items.rows.map((x) => (
             <div className="event" key={x.id}>
-              {x.staff_code} · {x.name} · Base {money(x.base_paisa)} + allowance{" "}
+              {x.name} ({x.staff_code}): Base {money(x.base_paisa)} + allowance{" "}
               {money(x.allowance_paisa)} − deduction {money(x.deduction_paisa)}{" "}
-              − advance {money(x.advance_paisa)} · Net {money(x.net_paisa)}{" "}
+              − advance {money(x.advance_paisa)} = Net {money(x.net_paisa)}{" "}
               {draft && <Button onClick={() => set(x)}>Adjust salary</Button>}
               <Output template="salary-slip" id={x.id} label="Salary slip" />
             </div>
@@ -352,14 +375,14 @@ export function Payroll({ write }: Props) {
             items={accounts.rows.map(opt)}
           />
           <p>
-            Copies active staff salaries. Adjust leave or advances before
-            approval.
+            Copies salaries of staff who are active or on leave. Adjust leave or
+            advances before approval.
           </p>
         </Drawer>
       )}
       {item && (
         <Drawer
-          title={"Adjust salary · " + item.name}
+          title={"Adjust Salary for " + item.name}
           close={() => set(undefined)}
           save={async (f) => {
             await request(

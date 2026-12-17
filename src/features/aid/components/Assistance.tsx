@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { assistanceTypes, fundTypes, paymentMethods } from "../../../shared/ui/vocab";
 import { Drawer, field, today, val, type Props } from "../../../shared/ui/Care";
 import { request } from "../../../shared/api/client";
 import type {
@@ -6,32 +7,24 @@ import type {
   AidInput,
   PaymentAccount,
 } from "../../../shared/api/generated";
-const types: Record<string, string> = {
-  stipend: "Monthly stipend",
-  travel: "Travel / transport aid",
-  reimbursement: "External test / transfusion reimbursement",
-  emergency: "Emergency medical aid",
-  ration_other: "Ration / other",
-};
-const methods: Record<string, string> = {
-  cash: "Cash",
-  bank_transfer: "Bank transfer",
-  jazzcash: "JazzCash",
-  easypaisa: "EasyPaisa",
-};
+const types: Record<string, string> = Object.fromEntries(assistanceTypes);
+/** Assistance is paid out in cash or by transfer; cheques and in-kind are donation-only. */
+const methods: Record<string, string> = Object.fromEntries(
+  paymentMethods.filter(([v]) => ["cash", "bank_transfer", "jazzcash", "easypaisa"].includes(v)),
+);
 export function AidLog({ p }: { p: Profile }) {
   return (
     <>
       {p.assistance?.map((x) => (
         <div key={x.id} className="event">
           <strong>
-            {x.paid_on} · {types[x.kind]} · PKR{" "}
+            {x.paid_on}: {types[x.kind]}, PKR{" "}
             {Math.floor(x.amount_paisa / 100).toLocaleString("en-US")}.
             {String(x.amount_paisa % 100).padStart(2, "0")}
           </strong>
           <p>
-            {x.fund === "zakat" ? "Zakat" : "General Fund"} ·{" "}
-            {methods[x.method]} · {x.recipient}
+            {x.fund === "zakat" ? "Zakat" : "General"} fund, paid by{" "}
+            {methods[x.method]} to {x.recipient}
           </p>
           <p>
             {x.auto_post
@@ -39,7 +32,7 @@ export function AidLog({ p }: { p: Profile }) {
                 ? "Posting voided"
                 : "Posted " + (x.voucher_no ?? "to accounting")
               : "Auto-post off"}
-            {x.media_ids.length ? " · Signed receipt in Documents" : ""}
+            {x.media_ids.length ? ". Signed receipt in Documents" : ""}
           </p>
           <p>{x.notes}</p>
         </div>
@@ -97,7 +90,7 @@ export function Assistance({ p, add, close, saved }: Props) {
         >
           {field("paid_on", "Paid on", "date", false, today())}
           <label>
-            Assistance type
+            Assistance Type
             <select name="kind">
               {Object.entries(types).map(([k, t]) => (
                 <option key={k} value={k}>
@@ -116,14 +109,19 @@ export function Assistance({ p, add, close, saved }: Props) {
             />
           </label>
           <label>
-            Fund
-            <select name="fund">
-              <option value="general">General Fund</option>
-              <option value="zakat">Zakat</option>
+            Fund Type
+            <select name="fund" defaultValue="general">
+              {fundTypes
+                .filter(([v]) => v !== "sadaqah")
+                .map(([v, text]) => (
+                  <option key={v} value={v}>
+                    {text}
+                  </option>
+                ))}
             </select>
           </label>
           <label>
-            Payment method
+            Payment Method
             <select
               name="method"
               value={method}

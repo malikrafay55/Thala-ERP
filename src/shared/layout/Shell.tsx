@@ -1,38 +1,23 @@
 import { useEmergency } from "../ui/License";
-import {
-  HeartPulse,
-  Droplets,
-  Wallet,
-  Settings,
-  Menu,
-  LogOut,
-  KeyRound,
-} from "lucide-react";
+import { Menu, LogOut, KeyRound, ChevronLeft } from "lucide-react";
 import { useState } from "react";
 import { Search } from "./Search";
 import { BackupIndicator } from "./BackupIndicator";
 import { Button } from "../ui/button";
-const sections = [
-  [
-    "Patient Care",
-    HeartPulse,
-    "registration profile transfusions labs consultations medicines aid",
-  ],
-  [
-    "Blood Bank & Alerts",
-    Droplets,
-    "demand blood_donors alerts locations dashboard",
-  ],
-  ["NGO Finance & HR", Wallet, "donations accounting hr"],
-  ["Administration", Settings, "administration"],
-] as const;
+import type { Group, Screen } from "./navigation";
+
+export type Crumb = { label: string; go?: () => void };
+
 export function Shell({
   brand,
   username,
   role,
-  allowed,
+  groups,
   current,
   navigate,
+  trail,
+  back,
+  search,
   signOut,
   password,
   children,
@@ -40,9 +25,14 @@ export function Shell({
   brand: React.ReactNode;
   username: string;
   role: string;
-  allowed: (k: string) => boolean;
-  current: number;
-  navigate: (i: number) => void;
+  groups: Group[];
+  current?: Screen;
+  navigate: (s: Screen) => void;
+  /** Breadcrumb trail, workspace first. */
+  trail: Crumb[];
+  /** Contextual back action on detail and form screens. */
+  back?: Crumb;
+  search: boolean;
   signOut: () => void;
   password: () => void;
   children: React.ReactNode;
@@ -52,24 +42,31 @@ export function Shell({
     <div className="shell">
       <aside className={open ? "open" : ""}>
         {brand}
-        <nav>
-          <p>WORKSPACES</p>
-          {sections.map(
-            ([name, Icon, keys], i) =>
-              keys.split(" ").some(allowed) && (
-                <button
-                  className={current === i ? "active" : ""}
-                  onClick={() => {
-                    navigate(i);
-                    setOpen(false);
-                  }}
-                  key={name}
-                >
-                  <Icon size={18} />
-                  {name}
-                </button>
-              ),
-          )}
+        <nav aria-label="Workspaces">
+          {groups.map(({ name, icon: Icon, items }) => (
+            <section key={name} className="nav-group">
+              <h2>
+                <Icon size={17} aria-hidden />
+                {name}
+              </h2>
+              <ul>
+                {items.map((i) => (
+                  <li key={i.id}>
+                    <button
+                      aria-current={current === i.id ? "page" : undefined}
+                      className={current === i.id ? "active" : ""}
+                      onClick={() => {
+                        navigate(i.id);
+                        setOpen(false);
+                      }}
+                    >
+                      {i.label}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ))}
         </nav>
         <section className="identity">
           <strong>{username}</strong>
@@ -97,16 +94,43 @@ export function Shell({
         <header className="bar">
           <Button
             variant="ghost"
-            aria-label="Workspaces"
+            aria-label="Open navigation"
             className="menu"
             onClick={() => setOpen(true)}
           >
             <Menu size={19} />
           </Button>
-          <Search allowed={allowed("profile")} />
+          <Search allowed={search} />
           <BackupIndicator />
         </header>
-        <main>{children}</main>
+        <main>
+          {(trail.length > 0 || back) && (
+            <div className="wayfinding">
+              {back && (
+                <Button variant="outline" className="back" onClick={back.go}>
+                  <ChevronLeft size={16} aria-hidden />
+                  {back.label}
+                </Button>
+              )}
+              <nav aria-label="Breadcrumb" className="crumbs">
+                <ol>
+                  {trail.map((c, i) => (
+                    <li key={i}>
+                      {c.go && i < trail.length - 1 ? (
+                        <button onClick={c.go}>{c.label}</button>
+                      ) : (
+                        <span aria-current={i === trail.length - 1 ? "page" : undefined}>
+                          {c.label}
+                        </span>
+                      )}
+                    </li>
+                  ))}
+                </ol>
+              </nav>
+            </div>
+          )}
+          {children}
+        </main>
       </section>
     </div>
   );

@@ -95,7 +95,7 @@ fn validate(v: &StaffInput) -> Result<()> {
         .any(|s| s.trim().is_empty())
         || v.cnic.len() != 13
         || !v.cnic.bytes().all(|b| b.is_ascii_digit())
-        || !matches!(v.status.as_str(), "active" | "resigned")
+        || !matches!(v.status.as_str(), "active" | "on_leave" | "resigned")
         || !(0..=1_000_000_000_000).contains(&v.base_paisa)
         || v.media_ids.len() > 1
     {
@@ -195,7 +195,7 @@ pub async fn add_run(s: &App, h: &HeaderMap, v: PayrollRunInput) -> Result<Payro
     for m in repo::directory(&mut tx, None)
         .await?
         .iter()
-        .filter(|x| x.status == "active" && x.joined_on[..7] <= v.month[..])
+        .filter(|x| x.status != "resigned" && x.joined_on[..7] <= v.month[..])
     {
         let item = repo::snapshot(&mut tx, &a.id, &key, m).await?;
         audit::log(

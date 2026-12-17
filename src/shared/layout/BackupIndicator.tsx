@@ -54,17 +54,17 @@ export function BackupIndicator() {
     <div className="backups">
       <span>
         <HardDrive size={15} />
-        Local · {status(data?.local_color, data?.local_at)}
+        Local: {status(data?.local_color, data?.local_at)}
       </span>
       <span>
         <Cloud size={15} />
-        Cloud ·{" "}
+        Cloud:{" "}
         {status(
           data?.cloud_color,
           data?.cloud_at,
           data?.cloud_configured || data?.sync_configured,
         )}
-        {data?.pending ? " · " + data.pending + " pending" : ""}
+        {data?.pending ? ", " + data.pending + " pending" : ""}
       </span>
     </div>
   );
