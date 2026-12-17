@@ -16,7 +16,7 @@ export async function finance({
     });
     await click("Close preview");
   }
-  await click("NGO Finance & HR");
+  await click("Payment Setup");
   await click("Add category");
   await fill("category_name", "Synthetic office");
   await saveRecord();
@@ -34,25 +34,27 @@ export async function finance({
   await saveRecord();
   await page.getByText(/Synthetic revised/).waitFor({ state: "hidden" });
   console.log("PASS category create, edit and retirement");
-  await click("Donations");
+  await click("Financial Donors");
   await click("Add donor");
   await fill("name", "Synthetic donor");
   await choose("kind", "monthly");
   await fill("pledge", "500");
   await fill("pledge_start", "2024-01-01");
   await saveRecord();
-  await page.getByText(/Shortfall PKR/).waitFor();
+  await page.getByText(/shortfall PKR/).waitFor();
   await click("Record donation");
   await fill("amount", "7700.55");
+  // The receiving account has no silent default; pick the first one.
+  await choose("account_id", { index: 1 });
   await saveRecord();
   await pdf("A4 receipt", "receipt", "7700.55");
   await pdf("Annual statement", "statement", "Annual donations");
-  await click("Cash book");
-  await page.getByText(/income · PKR 7700.55/).waitFor();
+  await click("Cash Book");
+  await page.getByText(/income, PKR 7700.55/).waitFor();
   await click("Add expense");
   await fill("payee", "Test office");
   await fill("amount", "100");
-  await choose("category_id", { label: "Rent · No Zakat" });
+  await choose("category_id", { label: "Rent (No Zakat)" });
   await choose("fund", "zakat");
   await uploadClinical();
   await click("Save record");
@@ -68,8 +70,8 @@ export async function finance({
     .click();
   await fill("reason", "Demo duplicate");
   await saveRecord();
-  await page.getByText(/Voided · Demo duplicate/).waitFor();
-  await click("Staff");
+  await page.getByText(/Voided: Demo duplicate/).waitFor();
+  await click("Staff Directory");
   await click("Add staff");
   for (const [k, v] of Object.entries({
     name: "Synthetic staff",
@@ -105,12 +107,11 @@ export async function finance({
   await click("Approve and post payroll");
   await page.locator("dialog input[type=checkbox]").check();
   await saveRecord();
-  await page.getByText(/approved · Net/).waitFor();
+  await page.getByText(/\(approved\), Net/).waitFor();
   await pdf("Salary slip", "salary", "5200.00");
-  await click("Cash book");
-  await page.getByText(/expense · PKR 5200.00/).waitFor();
+  await click("Cash Book");
+  await page.getByText(/expense, PKR 5200.00/).waitFor();
   await page.screenshot({ path: ".tools/m6-ledger.png", fullPage: true });
-  await click("Blood Bank & Alerts");
   await click("Dashboard");
   await page.locator("[name=report]").selectOption("income-expense");
   await page

@@ -5,12 +5,18 @@ export const QA_PUBLIC = publicKey
   .export({ format: "der", type: "spki" })
   .subarray(-32)
   .toString("hex");
-export async function controls({ page, click, fill, button, credentials }) {
-  await click("Administration");
-  await click("Backups & license");
+export async function controls({
+  page,
+  click,
+  fill,
+  button,
+  credentials,
+  openArea,
+}) {
+  await click("Backups & License");
   await click("Back up to local");
   await page
-    .getByText(/local · manual · verified/)
+    .getByText(/local, manual, verified/)
     .first()
     .waitFor();
   await fill("password", "example-only-222");
@@ -55,47 +61,79 @@ export async function controls({ page, click, fill, button, credentials }) {
         signature: sign(null, Buffer.from(payload), privateKey).toString("hex"),
       }),
     );
-    await page
-      .locator('input[accept=".lic"]')
-      .setInputFiles({
-        name: "test.lic",
-        mimeType: "application/octet-stream",
-        buffer: bytes,
-      });
+    await page.locator('input[accept=".lic"]').setInputFiles({
+      name: "test.lic",
+      mimeType: "application/octet-stream",
+      buffer: bytes,
+    });
     await button("Sign in").waitFor();
     await credentials("demo-admin");
     await click("Sign in");
-    await page
-      .getByRole("button", { name: "Administration", exact: true })
-      .waitFor();
+    await button("Users & Permissions").waitFor();
   }
   await activate(46 * 86400);
-  await page.getByText(/Read-only emergency mode/).waitFor();
-  assert.equal(await button("Add Districts").count(), 0);
-  await click("Blood donors");
+  await page
+    .getByText(/Read-only emergency mode/)
+    .first()
+    .waitFor();
+  // Users & Permissions stays listed for Super Admin in emergency mode.
+  await button("Users & Permissions").waitFor();
+  await openArea("Kotli", "Kotli");
+  await page
+    .locator(".villages")
+    .getByText("Demo Village", { exact: true })
+    .waitFor();
+  assert.equal(await button("Add village").count(), 0);
+  assert.equal(
+    await page
+      .getByRole("button", { name: /^Merge duplicate village/ })
+      .count(),
+    0,
+  );
+  await click("Blood Donors");
   assert.equal(await button("Add blood donor").count(), 0);
-  await click("NGO Finance & HR");
+  await click("Payment Setup");
   assert.equal(await button("Add account").count(), 0);
-  await click("Cash book");
+  await click("Cash Book");
   assert.equal(await button("Add expense").count(), 0);
-  await click("Donations");
+  await click("Financial Donors");
   assert.equal(await button("Add donor").count(), 0);
-  await page.evaluate(() => { window.__CLINIC__.licenseConfigured = false; });
-  await click("Administration");
+  await click("Deleted Records");
+  assert.equal(
+    await page
+      .locator("main button:enabled")
+      .filter({ hasText: "Restore" })
+      .count(),
+    0,
+  );
+  await page.evaluate(() => {
+    window.__CLINIC__.licenseConfigured = false;
+  });
+  await click("Backups & License");
   await page.getByText("Activation unavailable").waitFor();
   assert.equal(await page.locator('input[accept=".lic"]').count(), 0);
-  await page.evaluate(() => { window.__CLINIC__.licenseConfigured = true; });
-  await click("Patient Care");
-  assert.equal(await button("Register child").count(), 0);
+  await page.evaluate(() => {
+    window.__CLINIC__.licenseConfigured = true;
+  });
+  await click("Patients");
+  // The Register Child CTA on Patients is hidden; only the sidebar link remains.
+  assert.equal(
+    await page
+      .locator("main")
+      .getByRole("button", { name: "Register Child", exact: true })
+      .count(),
+    0,
+  );
   await page
-    .locator("main button")
+    .locator("main tbody tr")
     .filter({ hasText: /Synthetic/ })
     .first()
+    .getByRole("button", { name: "View" })
     .click();
   await button("Overview").waitFor();
   assert.equal(await button("Complete file").count(), 0);
   assert.equal(await button("+ Financial Aid").count(), 0);
-  assert.match(await page.locator("main h1").first().innerText(), /B\+/);
+  assert.match(await page.locator(".summary").first().innerText(), /B\+/);
   const host = await page.evaluate(() => window.__CLINIC__.url);
   for (const [path, method] of [
     ["patients", "POST"],
@@ -111,20 +149,26 @@ export async function controls({ page, click, fill, button, credentials }) {
     assert.equal(r.status(), 403);
     assert.equal((await r.json()).error.code, "EMERGENCY_MODE");
   }
-  await click("Administration");
+  await click("Backups & License");
   await activate(0);
-  await button("Add Districts").waitFor();
-  await click("Blood donors");
+  await openArea("Kotli", "Kotli");
+  await button("Add village").waitFor();
+  await click("Blood Donors");
   await button("Add blood donor").waitFor();
-  await click("Patient Care");
-  await button("Register child").waitFor();
-  await click("NGO Finance & HR");
+  await click("Patients");
+  await page
+    .locator("main")
+    .getByRole("button", { name: "Register Child", exact: true })
+    .waitFor();
+  await click("Payment Setup");
   await button("Add account").waitFor();
-  await click("Cash book");
+  await click("Cash Book");
   await button("Add expense").waitFor();
-  await click("Donations");
+  await click("Financial Donors");
   await button("Add donor").waitFor();
-  console.log("PASS entry controls locked in emergency and restored after signed activation");
+  console.log(
+    "PASS entry controls locked in emergency and restored after signed activation",
+  );
   await click("A4 receipt");
   await page
     .locator(".paper header")
