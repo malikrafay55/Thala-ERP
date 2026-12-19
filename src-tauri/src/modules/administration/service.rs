@@ -159,7 +159,7 @@ pub async fn login(s: &App, input: Login) -> Result<Session> {
     let mut tx = s.db.begin_with("BEGIN IMMEDIATE").await?;
     let user = repo::user(&mut tx, &uid).await?;
     let sid = id();
-    let exp = chrono::Utc::now() + chrono::Duration::minutes(30);
+    let exp = chrono::Utc::now() + chrono::Duration::hours(12);
     let expires_at = exp.to_rfc3339_opts(chrono::SecondsFormat::Micros, true);
     let r=sqlx::query("INSERT INTO sessions(id,created_at,updated_at,created_by,user_id,expires_at) SELECT ?1,?2,?2,id,id,?3 FROM users WHERE id=?4 AND password_hash=?5 AND active=1").bind(&sid).bind(now()).bind(&expires_at).bind(&uid).bind(hash).execute(&mut *tx).await?;
     if r.rows_affected() != 1 {
@@ -480,5 +480,34 @@ pub async fn diagnostics(s: &App, h: &HeaderMap) -> Result<Diagnostics> {
         version: env!("CARGO_PKG_VERSION").into(),
         health: "online".into(),
         backup_status: backup::status(s).await?,
+    })
+}
+
+pub async fn refresh(s: &App, h: &HeaderMap) -> Result<Session> {
+    let mut tx = s.db.begin_with("BEGIN IMMEDIATE").await?;
+    let a = auth::actor(&mut tx, h, s).await?;
+    let user = repo::user(&mut tx, &a.id).await?;
+    let exp = chrono::Utc::now() + chrono::Duration::hours(12);
+    let expires_at = exp.to_rfc3339_opts(chrono::SecondsFormat::Micros, true);
+    repo::extend_session(&mut tx, &a.sid, &expires_at, &now()).await?;
+    log(&mut tx, &a.id, "auth", &a.sid, "UPDATE", None).await?;
+    let token = auth::token(&a.id, &a.sid, exp.timestamp(), &s.key)?;
+    tx.commit().await?;
+    Ok(Session {
+        token,
+        user,
+        permissions: a.grants,
+        expires_at,
+        mode: s.policy.summary().mode,
+    })
+}
+
+pub async fn current(s: &App, h: &HeaderMap) -> Result<CurrentAccount> {
+    let mut tx = s.db.begin().await?;
+    let a = auth::actor(&mut tx, h, s).await?;
+    Ok(CurrentAccount {
+        user: repo::user(&mut tx, &a.id).await?,
+        permissions: a.grants,
+        license: s.policy.summary(),
     })
 }

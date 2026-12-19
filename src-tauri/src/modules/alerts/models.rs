@@ -8,6 +8,7 @@ pub struct AlertSource {
 #[serde(deny_unknown_fields)]
 pub struct AlertRow {
     pub source: AlertSource,
+    pub medicine_id: Option<String>,
     pub due_on: Option<String>,
     pub bucket: String,
     pub summary: String,
@@ -40,4 +41,24 @@ pub struct Reschedule {
     pub source: AlertSource,
     pub due_on: String,
     pub reason: String,
+}
+
+#[derive(serde::Serialize, ts_rs::TS, Default)]
+pub struct AlertSummary {
+    pub critical_count: u32,
+    pub warning_count: u32,
+    pub upcoming_count: u32,
+    pub total_count: u32,
+    pub transfusions: u32,
+    pub consultations: u32,
+    pub lab_tests: u32,
+    pub medicine_stock: u32,
+    pub preview: Vec<AlertPreview>,
+}
+#[derive(serde::Serialize, ts_rs::TS)]
+pub struct AlertPreview {
+    pub title: String,
+    pub queue: String,
+    pub severity: String,
+    pub target: String,
 }

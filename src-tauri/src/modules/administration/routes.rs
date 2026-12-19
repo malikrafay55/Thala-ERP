@@ -40,6 +40,7 @@ pub fn router() -> Router<App> {
         .route("/license/import", post(import_license))
         .route("/setup", get(needed).post(setup))
         .route("/auth/login", post(login))
+        .route("/auth/refresh", post(refresh))
         .route("/auth/me", get(me))
         .route("/auth/logout", post(logout))
         .route("/auth/password", post(password))
@@ -71,13 +72,11 @@ async fn create(State(s): State<App>, h: HeaderMap, Json(i): Json<NewUser>) -> R
 async fn login(State(s): State<App>, Json(i): Json<Login>) -> Result<Json<Envelope<Session>>> {
     Ok(ok(service::login(&s, i).await?))
 }
-async fn me(State(s): State<App>, h: HeaderMap) -> Result<Json<Envelope<Account>>> {
-    let mut tx = s.db.begin().await?;
-    let a = auth::actor(&mut tx, &h, &s).await?;
-    Ok(ok(Account {
-        user: repo::user(&mut tx, &a.id).await?,
-        permissions: a.grants,
-    }))
+async fn refresh(State(s): State<App>, h: HeaderMap) -> Result<Json<Envelope<Session>>> {
+    Ok(ok(service::refresh(&s, &h).await?))
+}
+async fn me(State(s): State<App>, h: HeaderMap) -> Result<Json<Envelope<CurrentAccount>>> {
+    Ok(ok(service::current(&s, &h).await?))
 }
 async fn logout(State(s): State<App>, h: HeaderMap) -> Result<Json<Envelope<Value>>> {
     let mut tx = s.db.begin_with("BEGIN IMMEDIATE").await?;

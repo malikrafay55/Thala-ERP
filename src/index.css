@@ -213,7 +213,7 @@ textarea,
   position: sticky;
   top: 0;
   height: 100dvh;
-  overflow: auto;
+  overflow: hidden;
   z-index: 5;
 }
 .shell .brand {
@@ -1878,3 +1878,46 @@ table.attendance .staff-col small {
     display: none !important;
   }
 }
+
+.shell > aside > * { flex-shrink: 0; }
+.shell > aside nav { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+input.upload-control::file-selector-button { background: #e0f2ee; color: #13554a; border: 0; padding: .5rem .75rem; border-radius: .5rem; cursor: pointer; }
+input.upload-control { color: transparent; }
+
+.metrics,.recovery-grid{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));margin:18px 0;align-items:stretch}
+.recovery-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,405px),1fr));align-items:start}
+.recovery-grid input{max-width:22rem}
+.metrics>*{text-align:left;padding:16px;border:1px solid #c6dcd7;background:#edf9f5;border-radius:14px;color:#15554b}
+.metrics strong{display:block;font-size:1.25rem;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.metrics button:first-child{background:#fff2ef;color:#982d29}
+.metrics button:nth-child(2){background:#fff6dc;color:#854500}
+.metrics button:last-child{background:#104b49;color:white}
+.metrics [aria-pressed=true]{outline:2px solid #14776d;outline-offset:2px}
+.scroll-table{overflow:auto;margin:16px 0;background:white;border:1px solid #d9e6e4;border-radius:12px;max-width:100%}
+.scroll-table table{width:100%;font-variant-numeric:tabular-nums;text-align:left;border-collapse:collapse}
+.scroll-table :is(th,td){padding:12px;border-bottom:1px solid #e3edec}
+.scroll-table thead,.scroll-table tfoot{background:#edf5f4;font-weight:700}
+.matrix :is(td,th):not(:first-child){text-align:right;white-space:nowrap}
+.muted{color:#687c80}
+.income,.upcoming{color:#046644}
+.expense,.critical{color:#aa2525}
+.transfer_in,.transfer_out{color:#1550a2}
+.alert-count{border-radius:20px;padding:2px 7px;background:#ffcf77;color:#533000;margin-left:5px}
+.alert-count.critical{background:#ae2525;color:white}
+
+.alert-row{border-left:4px solid #26847f;padding:12px;scroll-margin-top:100px;display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.alert-row.red{border-color:#bd3832}.alert-row.amber{border-color:#d48b17}
+.alert-row strong{flex:1 1 240px}
+.alert-row:focus{outline:2px solid #116e66}
+.alert-menu{max-height:70vh;overflow:auto}
+@media(max-width:760px){.alert-menu{position:fixed;right:12px;top:76px;max-width:94vw}}
+
+.metrics.inventory button:first-child{background:#eff7f6;color:#185652}
+.metrics.inventory button:nth-child(3){background:#fff7de;color:#7a4600}
+.metrics.inventory button:last-child{background:#ffefee;color:#8b2222}
+.scroll-table .badge:is(.income,.healthy,.zakat){background:#def6ed;color:#09573b}
+.scroll-table .badge:is(.expense,.critical){background:#ffe5e3;color:#972727}
+.scroll-table .badge:is(.transfer_in,.transfer_out,.general){background:#e4efff;color:#17498b}
+.scroll-table .badge.watch{background:#fff0ca;color:#804200}
+.scroll-table td:last-child{text-align:right}
+.scroll-table tfoot{border-top:2px solid #b8d4ce}

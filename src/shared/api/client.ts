@@ -1,11 +1,17 @@
 import type { Envelope } from "./generated";
 declare global {
   interface Window {
-    __CLINIC__?: { url: string; setup: string; review?: boolean; licenseConfigured?: boolean };
+    __CLINIC__?: {
+      url: string;
+      setup: string;
+      review?: boolean;
+      licenseConfigured?: boolean;
+    };
   }
 }
 const messages: Record<string, string> = {
   EMERGENCY_MODE: "Read-only emergency mode. Contact your administrator.",
+  INSUFFICIENT_BALANCE: "Insufficient balance in this account and fund.",
   NOT_CONFIGURED: "Service is not configured.",
   OFFLINE: "Unable to connect. Try again when online.",
   CANCELLED: "Selection cancelled.",
@@ -59,8 +65,13 @@ export async function request<T>(
   const body = await r.json().catch(() => null);
   if (body?.error?.code === "EMERGENCY_MODE")
     window.dispatchEvent(new Event("policy"));
-  if (r.status === 401 && token && path !== "/backup/recovery") {
-    token = "";
+  if (
+    r.status === 401 &&
+    token &&
+    path !== "/backup/recovery" &&
+    path !== "/auth/login" &&
+    headers.Authorization === "Bearer " + token
+  ) {
     window.dispatchEvent(new Event("signed-out"));
   }
 
@@ -68,6 +79,8 @@ export async function request<T>(
     throw Error(
       messages[body?.error?.code] ?? "Unable to complete the request.",
     );
+  if (method !== "GET" && !path.startsWith("/auth/"))
+    window.dispatchEvent(new Event("records-changed"));
   return body;
 }
 export async function all<T>(path: string) {
@@ -101,6 +114,7 @@ export async function csv(path: string, name: string) {
     headers: { Authorization: "Bearer " + token },
     cache: "no-store",
   });
+  if (response.status === 401) window.dispatchEvent(new Event("signed-out"));
   if (!response.ok) throw Error("Report unavailable.");
   const url = URL.createObjectURL(await response.blob());
   const a = document.createElement("a");

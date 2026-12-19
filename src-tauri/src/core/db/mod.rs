@@ -93,13 +93,23 @@ pub async fn memory() -> Result<SqlitePool> {
     Ok(pool)
 }
 pub async fn inspect(path: &Path, key: &str) -> Result<Vec<super::storage::Stored>> {
+    inspect_schema(path, key, false).await
+}
+pub(crate) async fn inspect_archive(path: &Path, key: &str) -> Result<Vec<super::storage::Stored>> {
+    inspect_schema(path, key, true).await
+}
+async fn inspect_schema(
+    path: &Path,
+    key: &str,
+    archive: bool,
+) -> Result<Vec<super::storage::Stored>> {
     let pool = SqlitePoolOptions::new()
         .max_connections(1)
         .connect_with(options(path, key)?.read_only(true))
         .await?;
     let result=async{
 let rows:Vec<(i64,Vec<u8>,bool)>=sqlx::query_as("SELECT version,checksum,success FROM _sqlx_migrations ORDER BY version").fetch_all(&pool).await?;
-if rows.len()!=MIGRATIONS.iter().count()||rows.iter().zip(MIGRATIONS.iter()).any(|((v,c,s),m)|!*s||*v!=m.version||*c!=m.checksum.as_ref()){return Err("schema".into())}
+if !(rows.len()==MIGRATIONS.iter().count() || (archive && rows.len()==4)) ||rows.iter().zip(MIGRATIONS.iter()).any(|((v,c,s),m)|!*s||*v!=m.version||*c!=m.checksum.as_ref()){return Err("schema".into())}
 let check:String=sqlx::query_scalar("PRAGMA integrity_check").fetch_one(&pool).await?;
 if check!="ok"||sqlx::query("PRAGMA foreign_key_check").fetch_optional(&pool).await?.is_some(){return Err("integrity".into())}
 Ok(sqlx::query_as("SELECT * FROM media WHERE patient_id IS NOT NULL OR report_id IS NOT NULL OR consultation_id IS NOT NULL OR transfusion_id IS NOT NULL OR aid_id IS NOT NULL OR voucher_id IS NOT NULL OR staff_id IS NOT NULL ORDER BY id").fetch_all(&pool).await?)

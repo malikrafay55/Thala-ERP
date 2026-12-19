@@ -2,6 +2,13 @@ use thalas::core::db;
 
 #[tokio::test]
 async fn review_012_keeps_login_family_location_and_attachment_on_upgrade_and_reopen() {
+    upgrade_review(false).await;
+}
+#[tokio::test]
+async fn review_013_keeps_login_family_location_and_attachment_on_upgrade_and_reopen() {
+    upgrade_review(true).await;
+}
+async fn upgrade_review(from_013: bool) {
     use sqlx::{migrate::Migrate, sqlite::SqliteConnectOptions, Connection, SqliteConnection};
     use thalas::core::{
         id,
@@ -41,6 +48,11 @@ async fn review_012_keeps_login_family_location_and_attachment_on_upgrade_and_re
         .unwrap();
     fs.commit(actor, &obj).unwrap();
     sqlx::query("INSERT INTO media(id,created_at,updated_at,created_by,relative_key,sha256,mime,bytes,purpose,patient_id) VALUES(?,'t','t',?,?,?,?,?,'identity',?)").bind(obj.id.to_string()).bind(&user).bind(format!("{actor}/{}.media",obj.id)).bind(&obj.sha256).bind(&obj.mime).bind(obj.bytes as i64).bind(&p).execute(&mut conn).await.unwrap();
+    if from_013 {
+        for migration in sqlx::migrate!().iter().skip(2).take(2) {
+            conn.apply(migration).await.unwrap();
+        }
+    }
     conn.close().await.unwrap();
     for _ in 0..2 {
         let pool = db::open(&path, &key).await.unwrap();
@@ -252,4 +264,31 @@ async fn interrupted_migration_blocks_open_and_verified_snapshot_recovers() {
         42
     );
     recovered.close().await;
+}
+
+#[tokio::test]
+async fn upgrade_013_in_memory() {
+    use sqlx::migrate::Migrate;
+    use sqlx::Connection;
+    let mut db = sqlx::SqliteConnection::connect("sqlite::memory:")
+        .await
+        .unwrap();
+    db.ensure_migrations_table().await.unwrap();
+    let migrations = sqlx::migrate!();
+    for m in migrations.iter().take(4) {
+        db.apply(m).await.unwrap();
+    }
+    let before = sqlx::query_scalar::<_, String>("SELECT name FROM districts ORDER BY id")
+        .fetch_all(&mut db)
+        .await
+        .unwrap();
+    assert!(!before.is_empty());
+    migrations.run(&mut db).await.unwrap();
+    assert_eq!(
+        before,
+        sqlx::query_scalar::<_, String>("SELECT name FROM districts ORDER BY id")
+            .fetch_all(&mut db)
+            .await
+            .unwrap()
+    );
 }

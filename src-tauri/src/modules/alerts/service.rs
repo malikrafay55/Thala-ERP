@@ -25,6 +25,14 @@ fn queue(k: &str) -> &str {
     }
 }
 pub async fn rows(tx: &mut Tx<'_>, a: &auth::Actor, f: &Filters) -> Result<Vec<AlertRow>> {
+    collect(tx, a, f, true).await
+}
+async fn collect(
+    tx: &mut Tx<'_>,
+    a: &auth::Actor,
+    f: &Filters,
+    history: bool,
+) -> Result<Vec<AlertRow>> {
     let today = reg::today();
     let mut rows = vec![];
     for q in ["transfusion", "consultation", "lab", "stock"] {
@@ -42,6 +50,13 @@ pub async fn rows(tx: &mut Tx<'_>, a: &auth::Actor, f: &Filters) -> Result<Vec<A
             let batches = meds::stock_batches(tx, a, None).await?;
             for m in catalog {
                 let mut count = 0i64;
+                let name = if m.strength.trim().eq_ignore_ascii_case("N/A")
+                    || m.strength.trim().is_empty()
+                {
+                    m.name.clone()
+                } else {
+                    format!("{} {}", m.name, m.strength)
+                };
                 for b in batches
                     .iter()
                     .filter(|b| b.medicine_id == m.id && b.remaining > 0)
@@ -57,6 +72,7 @@ pub async fn rows(tx: &mut Tx<'_>, a: &auth::Actor, f: &Filters) -> Result<Vec<A
                     }
                     if days <= 60 {
                         rows.push(AlertRow {
+                            medicine_id: Some(m.id.clone()),
                             source: AlertSource {
                                 kind: "batch".into(),
                                 id: b.id.clone(),
@@ -64,7 +80,10 @@ pub async fn rows(tx: &mut Tx<'_>, a: &auth::Actor, f: &Filters) -> Result<Vec<A
                             patient_id: None,
                             due_on: Some(b.expires_on.clone()),
                             bucket: if days < 0 { "expired" } else { "expiring" }.into(),
-                            summary: format!("{}, batch {}: {} left", m.name, b.batch_no, b.remaining),
+                            summary: format!(
+                                "{}, batch {}: {} left",
+                                name, b.batch_no, b.remaining
+                            ),
                             updated_at: b.updated_at.clone(),
                             contacts: vec![],
                         })
@@ -72,6 +91,7 @@ pub async fn rows(tx: &mut Tx<'_>, a: &auth::Actor, f: &Filters) -> Result<Vec<A
                 }
                 if count <= i64::from(m.low_threshold) {
                     rows.push(AlertRow {
+                        medicine_id: Some(m.id.clone()),
                         source: AlertSource {
                             kind: "medicine".into(),
                             id: m.id,
@@ -79,7 +99,10 @@ pub async fn rows(tx: &mut Tx<'_>, a: &auth::Actor, f: &Filters) -> Result<Vec<A
                         patient_id: None,
                         due_on: None,
                         bucket: "low".into(),
-                        summary: format!("{}: {} available", m.name, count),
+                        summary: format!(
+                            "{name}: {count} available / {} threshold",
+                            m.low_threshold
+                        ),
                         updated_at: m.updated_at,
                         contacts: vec![],
                     })
@@ -105,8 +128,13 @@ pub async fn rows(tx: &mut Tx<'_>, a: &auth::Actor, f: &Filters) -> Result<Vec<A
             if days > 7 {
                 continue;
             }
-            let contacts = repo::contacts(tx, &x.id).await?;
+            let contacts = if history {
+                repo::contacts(tx, &x.id).await?
+            } else {
+                vec![]
+            };
             rows.push(AlertRow {
+                medicine_id: None,
                 source: AlertSource {
                     kind: if q == "lab" { "lab_order" } else { q }.into(),
                     id: x.id,
@@ -207,5 +235,61 @@ pub async fn reschedule(s: &App, h: &HeaderMap, v: Reschedule) -> Result<serde_j
         }
     };
     tx.commit().await?;
+    Ok(result)
+}
+
+pub async fn summary(s: &App, h: &HeaderMap) -> Result<AlertSummary> {
+    let (mut tx, a) = auth::access(s, h, MODULE, false).await?;
+    let mut rows = collect(&mut tx, &a, &Filters::default(), false).await?;
+    let mut result = AlertSummary::default();
+    let rank = |r: &AlertRow| match r.bucket.as_str() {
+        "overdue" | "expired" => 0,
+        "today" | "low" => 1,
+        _ => 2,
+    };
+    rows.sort_by_key(|r| (rank(r), r.due_on.clone()));
+    for r in rows {
+        let severity = match rank(&r) {
+            0 => {
+                result.critical_count += 1;
+                "critical"
+            }
+            1 => {
+                result.warning_count += 1;
+                "warning"
+            }
+            _ => {
+                result.upcoming_count += 1;
+                "upcoming"
+            }
+        };
+        let queue = match r.source.kind.as_str() {
+            "transfusion" => {
+                result.transfusions += 1;
+                "transfusion"
+            }
+            "consultation" => {
+                result.consultations += 1;
+                "consultation"
+            }
+            "lab_order" => {
+                result.lab_tests += 1;
+                "lab"
+            }
+            _ => {
+                result.medicine_stock += 1;
+                "stock"
+            }
+        };
+        result.total_count += 1;
+        if result.preview.len() < 5 {
+            result.preview.push(AlertPreview {
+                title: r.summary,
+                queue: queue.into(),
+                severity: severity.into(),
+                target: format!("alerts/{queue}/{}", r.source.id),
+            })
+        }
+    }
     Ok(result)
 }

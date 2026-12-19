@@ -457,15 +457,27 @@ pub async fn recover(ctx: &Config) -> Fallible<()> {
     let result: Fallible<()> = async {
         db::inspect(&pending.join("clinic.db"), &ctx.db_key).await?;
         for name in FILES {
-            if root.join(name).exists() {
-                journal_move(root.join(name), journal.join(name))?
-            } else {
-                fs::File::create_new(journal.join(format!("{name}.absent")))?.sync_all()?;
+            // SQLite can remove its sidecars during connection shutdown.
+            // Determine absence from the move itself, avoiding an exists/rename race.
+            match journal_move(root.join(name), journal.join(name)) {
+                Ok(()) => {}
+                Err(e)
+                    if e.kind() == std::io::ErrorKind::NotFound
+                        && !root.join(name).try_exists()? =>
+                {
+                    fs::File::create_new(journal.join(format!("{name}.absent")))?.sync_all()?;
+                }
+                Err(e) => return Err(e.into()),
             }
         }
         for name in FILES {
-            if pending.join(name).exists() {
-                journal_move(pending.join(name), root.join(name))?
+            match journal_move(pending.join(name), root.join(name)) {
+                Ok(()) => {}
+                Err(e)
+                    if e.kind() == std::io::ErrorKind::NotFound
+                        && matches!(name, "clinic.db-wal" | "clinic.db-shm")
+                        && !pending.join(name).try_exists()? => {}
+                Err(e) => return Err(e.into()),
             }
         }
         let pool = db::open(&root.join("clinic.db"), &ctx.db_key).await?;

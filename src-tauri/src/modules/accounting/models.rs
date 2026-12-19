@@ -117,3 +117,14 @@ pub struct Balance {
     #[ts(type = "number")]
     pub balance_paisa: i64,
 }
+
+#[derive(serde::Serialize, serde::Deserialize, ts_rs::TS)]
+#[serde(deny_unknown_fields)]
+pub struct TransferInput {
+    pub transfer_date: String,
+    pub from_account_id: String,
+    pub to_account_id: String,
+    pub fund_type: String,
+    pub amount_pkr: String,
+    pub notes: Option<String>,
+}

@@ -143,3 +143,10 @@ pub struct Diagnostics {
     pub health: String,
     pub backup_status: crate::core::backup::BackupStatus,
 }
+
+#[derive(Serialize,TS)]
+pub struct CurrentAccount {
+    pub user: User,
+    pub permissions: Matrix,
+    pub license: crate::core::licensing::License,
+}

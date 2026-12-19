@@ -1,3 +1,4 @@
+import { FileUploadInput } from "./FileUploadInput";
 import { useState, useRef, useEffect, type ReactNode } from "react";
 import type { Profile, Document as Doc } from "../api/generated";
 import { request } from "../api/client";
@@ -56,7 +57,7 @@ export function Drawer({
   const ref = useRef<HTMLDialogElement>(null),
     [busy, set] = useState(false),
     [error, fail] = useState(""),
-    [docs, list] = useState<Doc[]>([]);
+    [docs, list] = useState<(Doc & { filename?: string })[]>([]);
   useEffect(() => {
     ref.current?.showModal();
   }, []);
@@ -105,8 +106,7 @@ export function Drawer({
                         : purpose === "bill"
                           ? "Bill or receipt"
                           : "Prescription"}
-                <input
-                  type="file"
+                <FileUploadInput
                   multiple={purpose !== "staff_photo"}
                   disabled={purpose === "staff_photo" && !!docs.length}
                   accept={
@@ -139,7 +139,10 @@ export function Drawer({
                         data.set("purpose", purpose);
                         data.set("file", file, "upload");
                         const r = await request<Doc>("/media", "POST", data);
-                        list((prev) => [...prev, r.data]);
+                        list((prev) => [
+                          ...prev,
+                          { ...r.data, filename: file.name },
+                        ]);
                       }
                     });
                   }}
@@ -147,7 +150,8 @@ export function Drawer({
               </label>
               {docs.map((d, i) => (
                 <div key={d.id}>
-                  File {i + 1}: {d.mime}, {Math.ceil(d.bytes / 1024)} KB{" "}
+                  {d.filename ?? "File " + (i + 1)}: {d.mime},{" "}
+                  {Math.ceil(d.bytes / 1024)} KB{" "}
                   <Button
                     type="button"
                     variant="ghost"

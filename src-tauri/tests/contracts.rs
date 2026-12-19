@@ -185,7 +185,11 @@ async fn setup_login_grants_revocation_and_location_integrity() {
     c.post("districts", json!({"name":"Rollback"}), 500).await;
     let after = c.get("districts", 200).await;
     assert_eq!(after.as_array().unwrap().len(), before);
-    assert!(after.as_array().unwrap().iter().all(|x| x["name"] != "Rollback"));
+    assert!(after
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|x| x["name"] != "Rollback"));
 }
 #[tokio::test]
 async fn reject_untrusted_origin_host_and_bootstrap() {
@@ -1481,7 +1485,7 @@ async fn m5_wal_assignment_and_windows() {
 }
 #[tokio::test]
 async fn m5_alerts_reports_and_permissions() {
-    let (c, _dir, p, _) = Client::fixture().await;
+    let (c, _dir, p, db) = Client::fixture().await;
     let cat = &c.get("lab-test-types", 200).await[0]["id"];
     c.post(
         "lab-orders",
@@ -1500,6 +1504,30 @@ async fn m5_alerts_reports_and_permissions() {
     c.receive(&m, 60, 1, "purchased").await;
     let alerts = c.get("alerts", 200).await;
     assert_eq!(alerts.as_array().unwrap().len(), 5);
+    let summary = c.get("alerts/summary", 200).await;
+    for (k, n) in [
+        ("critical_count", 1),
+        ("warning_count", 2),
+        ("upcoming_count", 2),
+        ("total_count", 5),
+        ("medicine_stock", 2),
+        ("lab_tests", 1),
+        ("transfusions", 1),
+        ("consultations", 1),
+    ] {
+        assert_eq!(summary[k], n)
+    }
+    sqlx::query("UPDATE patients SET deleted_at=updated_at WHERE id=?")
+        .bind(&p)
+        .execute(&db)
+        .await
+        .unwrap();
+    assert_eq!(c.get("alerts/summary", 200).await["total_count"], 2);
+    sqlx::query("UPDATE patients SET deleted_at=NULL WHERE id=?")
+        .bind(&p)
+        .execute(&db)
+        .await
+        .unwrap();
     for x in &alerts.as_array().unwrap()[..3] {
         c.send(
             "POST",
@@ -1579,6 +1607,8 @@ async fn m5_alerts_reports_and_permissions() {
     .await;
     assert_eq!(c.get("demand", 200).await[0]["active"], 0);
     assert_eq!(c.get("alerts", 200).await.as_array().unwrap().len(), 2);
+    assert_eq!(c.get("alerts/summary", 200).await["total_count"], 2);
+    assert_eq!(limited.get("alerts/summary", 200).await["total_count"], 0);
 }
 
 fn by<'a>(rows: &'a Value, k: &str, v: &str) -> &'a Value {
@@ -2069,4 +2099,68 @@ async fn m7_consent_and_denied_actions() {
     )
     .await;
     c.get("support/diagnostics", 403).await;
+}
+
+#[tokio::test]
+async fn transfers_preserve_funds() {
+    let (c, _dir, _, db) = Client::fixture().await;
+    let bank = c
+        .post(
+            "accounts",
+            json!({"kind":"bank","name":"Transfer bank"}),
+            201,
+        )
+        .await;
+    let cash = &c
+        .get("payment-accounts", 200)
+        .await
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["kind"] == "cash_in_hand")
+        .unwrap()
+        .clone();
+    let d = c
+        .post(
+            "financial-donors",
+            json!({"kind":"one_time","name":"Synthetic","pledge_paisa":0}),
+            201,
+        )
+        .await;
+    c.post("donations",json!({"donor_id":key(&d),"fund":"general","amount_paisa":5000,"account_id":key(cash),"method":"cash","received_on":"2024-02-29"}),201).await;
+    let path = "accounting/transfers";
+    let mut body = json!({"transfer_date":"2024-02-29","from_account_id":key(cash),"to_account_id":key(&bank),"fund_type":"general","amount_pkr":"30.01"});
+    let before = c.get("balances", 200).await;
+    let limited = c.restricted(&[("accounting", "none")]).await;
+    limited.post(path, body.clone(), 403).await;
+    let row = c.post(path, body.clone(), 201).await;
+    c.post(path, body.clone(), 422).await;
+    body["to_account_id"] = key(cash).into();
+    c.post(path, body, 400).await;
+    let balances = c.get("balances", 200).await;
+    let amounts: Vec<i64> = balances
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|b| b["balance_paisa"].as_i64())
+        .collect();
+    assert!(amounts.contains(&3001) && amounts.contains(&1999));
+    assert_eq!(amounts.iter().sum::<i64>(), 5000);
+    c.send(
+        "POST",
+        &format!("vouchers/{}/void", key(&row)),
+        json!({"reason":"Correction"}),
+        rev(&row),
+        200,
+    )
+    .await;
+    assert_eq!(before, c.get("balances", 200).await);
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM audit_logs WHERE record_id=?")
+            .bind(key(&row))
+            .fetch_one(&db)
+            .await
+            .unwrap(),
+        2
+    );
 }

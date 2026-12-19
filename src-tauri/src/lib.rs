@@ -104,6 +104,7 @@ pub fn router(s: App, host: String, origin: &'static str) -> Router {
                                     path,
                                     "/api/v1/setup"
                                         | "/api/v1/auth/login"
+                                        | "/api/v1/auth/refresh"
                                         | "/api/v1/auth/logout"
                                         | "/api/v1/license/import"
                                         | "/api/v1/license/refresh"
