@@ -218,7 +218,7 @@ pub async fn stage(
         Ok(m)
     })
     .await??;
-    let rows = db::inspect(&dbfile, &m.db_key).await?;
+    let rows = db::inspect_archive(&dbfile, &m.db_key).await?;
     if rows.len() != m.objects.len() {
         return Err("manifest".into());
     }
@@ -235,6 +235,8 @@ pub async fn stage(
     })
     .await??;
     db::prepare_restore(&dbfile, &m.db_key, &ctx.db_key).await?;
+    // Only migrate the verified disposable copy, after all objects are restored.
+    db::open(&dbfile, &ctx.db_key).await?.close().await;
     db::inspect(&dbfile, &ctx.db_key).await?;
     Ok(dir)
 }

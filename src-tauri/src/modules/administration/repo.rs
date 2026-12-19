@@ -22,3 +22,9 @@ pub async fn password(db: &sqlx::SqlitePool, key: &str) -> Result<String> {
     .fetch_one(db)
     .await?)
 }
+
+pub async fn extend_session(tx: &mut Tx<'_>, sid: &str, expiry: &str, updated: &str) -> Result<()> {
+    sqlx::query("UPDATE sessions SET expires_at=?, updated_at=? WHERE id=? AND revoked_at IS NULL AND deleted_at IS NULL")
+        .bind(expiry).bind(updated).bind(sid).execute(&mut **tx).await?;
+    Ok(())
+}

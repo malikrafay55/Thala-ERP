@@ -386,7 +386,14 @@ pub async fn void_voucher(s: &App, h: &HeaderMap, key: &str, v: VoidInput) -> Re
     if old.void_reason.is_some() {
         return Err(CONFLICT);
     }
-    let row = repo::reverse(&mut tx, &a.id, key, v.reason.trim()).await?;
+    let row = if old.kind.starts_with("transfer_") {
+        if !a.admin {
+            return Err(DENIED);
+        }
+        repo::reverse_transfer(&mut tx, &a.id, key, v.reason.trim()).await?
+    } else {
+        repo::reverse(&mut tx, &a.id, key, v.reason.trim()).await?
+    };
     audit::log(&mut tx, &a.id, MODULE, key, "VOID", Some(&row.reason)).await?;
     tx.commit().await?;
     Ok(row)
@@ -408,7 +415,8 @@ pub async fn financial(tx: &mut Tx<'_>, a: &auth::Actor, f: &Filters) -> Result<
     let month = f.period()?;
     let mut rows = repo::ledger(tx, None).await?;
     rows.retain(|x| {
-        x.void_reason.is_none()
+        !x.kind.starts_with("transfer_")
+            && x.void_reason.is_none()
             && x.kind != "noncash"
             && x.posted_on.starts_with(&month)
             && within(x, f)
@@ -434,7 +442,9 @@ pub async fn summary(
             .or_default() += x.amount_paisa
     }
     for b in repo::balances(tx, &format!("{}-31", f.period()?)).await? {
-        *totals.entry(format!("{} Balance", title_case(&b.fund))).or_default() += b.balance_paisa
+        *totals
+            .entry(format!("{} Balance", title_case(&b.fund)))
+            .or_default() += b.balance_paisa
     }
     Ok(totals
         .into_iter()
@@ -447,4 +457,44 @@ fn title_case(fund: &str) -> String {
     c.next()
         .map(|f| f.to_uppercase().chain(c).collect())
         .unwrap_or_default()
+}
+
+pub async fn transfer(s: &App, h: &HeaderMap, v: TransferInput) -> Result<Voucher> {
+    let (mut tx, a) = auth::access(s, h, MODULE, true).await?;
+    let key = http::key(h)?;
+    if let Some(row) = audit::original(&mut tx, &a.id, &key, "transfer", &v).await? {
+        return Ok(row);
+    }
+    reg::event_date(&v.transfer_date, "1900-01-01", true)?;
+    fund(&v.fund_type)?;
+    let (whole, fraction) = v.amount_pkr.split_once('.').unwrap_or((&v.amount_pkr, ""));
+    if whole.is_empty()
+        || fraction.len() > 2
+        || !whole
+            .bytes()
+            .chain(fraction.bytes())
+            .all(|c| c.is_ascii_digit())
+        || v.from_account_id == v.to_account_id
+    {
+        return Err(INVALID);
+    }
+    let amount = format!("{whole}{fraction:0<2}")
+        .parse::<i64>()
+        .map_err(|_| INVALID)?;
+    positive(amount)?;
+    active_account(&mut tx, &v.from_account_id).await?;
+    active_account(&mut tx, &v.to_account_id).await?;
+    for date in [&v.transfer_date, &reg::today().to_string()] {
+        if !repo::balances(&mut tx, date).await?.iter().any(|b| {
+            b.account_id == v.from_account_id && b.fund == v.fund_type && b.balance_paisa >= amount
+        }) {
+            return Err(Error(422, "INSUFFICIENT_BALANCE"));
+        }
+    }
+    let n = number(&mut tx, &a.id, "TRF", &v.transfer_date).await?;
+    repo::transfer(&mut tx, &a.id, &key, &n, &v, amount).await?;
+    let row = get_voucher(&mut tx, &key).await?;
+    audit::created_record(&mut tx, &a.id, MODULE, &key, "transfer", &v, &row).await?;
+    tx.commit().await?;
+    Ok(row)
 }

@@ -17,6 +17,10 @@ export async function finance({
     await click("Close preview");
   }
   await click("Payment Setup");
+  await click("Add account");
+  await fill("account_name", "ZZ Synthetic bank");
+  await choose("kind", "bank");
+  await saveRecord();
   await click("Add category");
   await fill("category_name", "Synthetic office");
   await saveRecord();
@@ -45,12 +49,36 @@ export async function finance({
   await click("Record donation");
   await fill("amount", "7700.55");
   // The receiving account has no silent default; pick the first one.
-  await choose("account_id", { index: 1 });
+  const [source] = await choose("account_id", { index: 1 });
   await saveRecord();
-  await pdf("A4 receipt", "receipt", "7700.55");
+  await pdf("A4 receipt", "receipt", "7,700.55");
   await pdf("Annual statement", "statement", "Annual donations");
   await click("Cash Book");
-  await page.getByText(/income, PKR 7700.55/).waitFor();
+  await page
+    .locator("td.income")
+    .filter({ hasText: /PKR 7,700\.55/ })
+    .waitFor();
+  await click("Transfer between accounts");
+  await choose("from_account_id", source);
+  await choose("to_account_id", { label: "ZZ Synthetic bank" });
+  await choose("fund_type", "general");
+  await fill("amount", "23.45");
+  await saveRecord();
+  await page.locator("td.transfer_in").filter({ hasText: "23.45" }).waitFor();
+  await page.locator("td.transfer_out").filter({ hasText: "23.45" }).waitFor();
+  await page
+    .locator("tr")
+    .filter({ has: page.locator("td.transfer_out") })
+    .getByRole("button", { name: "Void" })
+    .click();
+  await fill("reason", "Synthetic reversal");
+  await saveRecord();
+  await page
+    .locator("tr.line-through")
+    .filter({ hasText: "Synthetic reversal" })
+    .nth(1)
+    .waitFor();
+  console.log("PASS paired same-fund transfer and reversal");
   await click("Add expense");
   await fill("payee", "Test office");
   await fill("amount", "100");
@@ -64,7 +92,7 @@ export async function finance({
   await click("Bill 1");
   await page.locator('iframe[title="Attached bill"]').waitFor();
   await page
-    .locator(".event")
+    .locator(".scroll-table tbody tr")
     .filter({ hasText: "Test office" })
     .getByRole("button", { name: "Void" })
     .click();
@@ -101,24 +129,27 @@ export async function finance({
   await fill("advance", "300");
   await saveRecord();
   await page
-    .getByText(/Net PKR 5200.00/)
+    .getByText(/Net PKR 5,200.00/)
     .first()
     .waitFor();
   await click("Approve and post payroll");
   await page.locator("dialog input[type=checkbox]").check();
   await saveRecord();
   await page.getByText(/\(approved\), Net/).waitFor();
-  await pdf("Salary slip", "salary", "5200.00");
+  await pdf("Salary slip", "salary", "5,200.00");
   await click("Cash Book");
-  await page.getByText(/expense, PKR 5200.00/).waitFor();
+  await page
+    .locator("td.expense")
+    .filter({ hasText: /PKR 5,200\.00/ })
+    .waitFor();
   await page.screenshot({ path: ".tools/m6-ledger.png", fullPage: true });
   await click("Dashboard");
   await page.locator("[name=report]").selectOption("income-expense");
   await page
-    .getByText(/2500.55/)
+    .getByText(/2,500.55/)
     .first()
     .waitFor();
-  await pdf("A4 report", "summary", "2500.55");
+  await pdf("A4 report", "summary", "2,500.55");
   console.log(
     "PASS M6 pledge arrears, donation, receipt, statement, restricted expense, bill, void, staff photo, attendance, salary adjustment, approval, slip, ledger and financial dashboard",
   );

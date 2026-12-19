@@ -30,10 +30,11 @@ import type {
   LedgerAccount,
   VoucherInput,
 } from "../../../shared/api/generated";
-export function Ledger({ p }: { p: Access }) {
+export function Ledger({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
   const [date, set] = useState(today()),
     [fund, choose] = useState(""),
     [account_id, account] = useState(""),
+    [transfer, move] = useState(false),
     [add, open] = useState(false),
     [item, select] = useState<Voucher>(),
     [bill, show] = useState("");
@@ -48,11 +49,70 @@ export function Ledger({ p }: { p: Access }) {
     list.refresh();
     balances.refresh();
     open(false);
+    move(false);
     select(undefined);
   }
+  const sum = (id?: string, f?: string) =>
+    balances.rows
+      .filter((b) => (!id || b.account_id === id) && (!f || b.fund === f))
+      .reduce((n, b) => n + b.balance_paisa, 0);
+  const columns = ["general", "sadaqah", "zakat", undefined];
+  const cells = (id?: string) =>
+    columns.map((f) => {
+      const n = sum(id, f);
+      return (
+        <td className={n ? "" : "muted"} key={f ?? "all"}>
+          {money(n)}
+        </td>
+      );
+    });
+  const options: [string, string][] = funds.map((x) => [
+    x,
+    x[0].toUpperCase() + x.slice(1),
+  ]);
   return (
     <>
-      <h1>Cash book</h1>
+      <h1>Cash Book</h1>
+      <div className="metrics">
+        {[undefined, "zakat", "sadaqah", "general"].map((f, i) => (
+          <div key={i}>
+            {
+              ["Total Available", "Zakat Fund", "Sadaqah Fund", "General Fund"][
+                i
+              ]
+            }
+            <strong>{money(sum(undefined, f))}</strong>
+            {i === 1 && <small>Eligible patient care only</small>}
+          </div>
+        ))}
+      </div>
+      <div className="scroll-table matrix">
+        <table>
+          <thead>
+            <tr>
+              <th>Account</th>
+              <th>General</th>
+              <th>Sadaqah</th>
+              <th>Zakat</th>
+              <th>Account Total</th>
+            </tr>
+          </thead>
+          <tbody>
+            {accounts.rows.map((a) => (
+              <tr key={a.id}>
+                <th>{a.name}</th>
+                {cells(a.id)}
+              </tr>
+            ))}
+          </tbody>
+          <tfoot>
+            <tr>
+              <th>Fund Totals</th>
+              {cells()}
+            </tr>
+          </tfoot>
+        </table>
+      </div>
       <div className="flex gap-3 items-end flex-wrap">
         <label>
           As of
@@ -73,65 +133,131 @@ export function Ledger({ p }: { p: Access }) {
         <Select
           label="Filter fund"
           name="fund_filter"
-          items={funds}
+          items={options}
           blank="All funds"
           value={fund}
           change={choose}
         />
         {edit(p, "accounting") && (
-          <Button onClick={() => open(true)}>Add expense</Button>
+          <>
+            <Button onClick={() => open(true)}>Add expense</Button>
+            <Button variant="outline" onClick={() => move(true)}>
+              Transfer between accounts
+            </Button>
+          </>
         )}
       </div>
       {list.error || balances.error || accounts.error || categories.error}
-      <div className="flex flex-wrap gap-3 my-4">
-        {balances.rows
-          .filter(
-            (x) =>
-              (!fund || x.fund === fund) &&
-              (!account_id || x.account_id === account_id),
-          )
-          .map((x) => (
-            <div key={x.account_id + x.fund} className="panel p-3">
-              {x.account}, {x.fund} fund
-              <h2>{money(x.balance_paisa)}</h2>
-            </div>
-          ))}
-      </div>
-      <h2>Voucher history</h2>
-      {list.rows.map((x) => (
-        <div className="event" key={x.id}>
-          <strong>
-            {x.voucher_no}: {x.kind}, {money(x.amount_paisa)}
-          </strong>{" "}
-          on {x.posted_on}, {x.account ?? "In kind"}, {x.fund} fund
-          {x.category ? ", " + x.category : ""}{" "}
-          {x.payee} {x.notes}{" "}
-          {x.donation_id ? "Donation" : x.aid_id ? "Patient aid" : ""}
-          {x.void_reason ? (
-            <strong>
-              {" "}
-              Voided: {x.void_reason} ({x.voided_at})
-            </strong>
-          ) : (
-            p.accounting === "full_void" && (
-              <Button variant="outline" onClick={() => select(x)}>
-                Void
-              </Button>
-            )
-          )}
-          {x.media_ids.map((id, i) => (
-            <div key={id}>
-              <Button
-                variant="outline"
-                onClick={() => show(id === bill ? "" : id)}
+      {transfer && (
+        <Drawer
+          title="Transfer between accounts"
+          close={() => move(false)}
+          save={async (f) => {
+            await post("/accounting/transfers", f, {
+              transfer_date: val(f, "transfer_date"),
+              from_account_id: val(f, "from_account_id"),
+              to_account_id: val(f, "to_account_id"),
+              fund_type: val(f, "fund_type"),
+              amount_pkr: val(f, "amount"),
+              notes: val(f, "notes") || null,
+            });
+            refresh();
+          }}
+        >
+          {field("transfer_date", "Transfer date", "date", false, today())}
+          <Select
+            label="From account"
+            name="from_account_id"
+            items={accounts.rows.map(opt)}
+          />
+          <Select
+            label="To account"
+            name="to_account_id"
+            items={accounts.rows.map(opt)}
+          />
+          <Select label="Fund" name="fund_type" items={options} />
+          {amount("amount", "Transfer")}
+          {field("notes", "Notes", "text", true)}
+        </Drawer>
+      )}
+      <h2>Voucher History</h2>
+      <div className="scroll-table">
+        <table>
+          <thead>
+            <tr>
+              {[
+                "Date",
+                "Voucher #",
+                "Type",
+                "Party & Description",
+                "Account",
+                "Fund",
+                "Amount",
+                "Actions",
+              ].map((h) => (
+                <th key={h}>{h}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {list.rows.map((x) => (
+              <tr
+                key={x.id}
+                className={x.void_reason ? "line-through muted" : ""}
               >
-                Bill {i + 1}
-              </Button>
-              {bill === id && <Photo bill id={id} />}
-            </div>
-          ))}
-        </div>
-      ))}
+                <td>{x.posted_on}</td>
+                <td className="font-mono">{x.voucher_no}</td>
+                <td>
+                  <span className={"badge capitalize " + x.kind}>
+                    {x.kind.split("_")[0]}
+                  </span>
+                </td>
+                <td>
+                  {[x.payee, x.category, x.notes].filter(Boolean).join(" · ")}
+                </td>
+                <td>{x.account ?? "In kind"}</td>
+                <td>
+                  <span className={"badge capitalize " + x.fund}>{x.fund}</span>
+                </td>
+                <td className={"text-right whitespace-nowrap " + x.kind}>
+                  {["expense", "transfer_out"].includes(x.kind)
+                    ? "− "
+                    : x.kind === "noncash"
+                      ? ""
+                      : "+ "}
+                  {money(x.amount_paisa)}
+                </td>
+                <td>
+                  {x.void_reason ? (
+                    <strong>
+                      {" "}
+                      Voided: {x.void_reason} ({x.voided_at})
+                    </strong>
+                  ) : (
+                    p.accounting === "full_void" &&
+                    (!x.kind.startsWith("transfer_") || superAdmin) && (
+                      <Button variant="outline" onClick={() => select(x)}>
+                        Void
+                      </Button>
+                    )
+                  )}
+                  {x.media_ids.map((id, i) => (
+                    <div key={id}>
+                      <Button
+                        variant="outline"
+                        onClick={() => show(id === bill ? "" : id)}
+                      >
+                        Bill {i + 1}
+                      </Button>
+                      {bill === id && <Photo bill id={id} />}
+                    </div>
+                  ))}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
       {add && (
         <Drawer
           title="Add expense"
@@ -159,7 +285,7 @@ export function Ledger({ p }: { p: Access }) {
             name="account_id"
             items={accounts.rows.map(opt)}
           />
-          <Select label="Fund" name="fund" items={funds} />
+          <Select label="Fund" name="fund" items={options} />
           <Select
             label="Category"
             name="category_id"

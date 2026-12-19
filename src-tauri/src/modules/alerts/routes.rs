@@ -34,7 +34,12 @@ async fn reschedule(
 }
 pub fn router() -> Router<App> {
     Router::new()
+        .route("/alerts/summary", axum::routing::get(summary))
         .route("/alerts", axum::routing::get(list))
         .route("/alerts/contact", axum::routing::post(contact))
         .route("/alerts/reschedule", axum::routing::post(reschedule))
+}
+
+async fn summary(State(s): State<App>, h: HeaderMap) -> Result<Json<Envelope<AlertSummary>>> {
+    Ok(ok(service::summary(&s, &h).await?))
 }

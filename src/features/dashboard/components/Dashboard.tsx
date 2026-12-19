@@ -1,3 +1,4 @@
+import { money } from "../../../shared/ui/Finance";
 import { useEmergency } from "../../../shared/ui/License";
 import { useEffect, useState } from "react";
 import { Button } from "../../../shared/ui/button";
@@ -113,7 +114,10 @@ export function Dashboard({ p }: { p: Access }) {
         ["Transfusions This Month", data.transfusions],
         ...Object.keys(supportTitles)
           .filter((k) => data.by_support?.[k] != null)
-          .map((k): [string, number] => [supportTitles[k], data.by_support?.[k] ?? 0]),
+          .map((k): [string, number] => [
+            supportTitles[k],
+            data.by_support?.[k] ?? 0,
+          ]),
       ]
     : [];
   const financialKpis = Object.entries(data?.finance ?? {}).map(
@@ -167,7 +171,7 @@ export function Dashboard({ p }: { p: Access }) {
                   <div key={name} className="panel kpi">
                     <span>{name}</span>
                     <strong className={v < 0 ? "negative" : undefined}>
-                      {v.toLocaleString("en-PK", { maximumFractionDigits: 2 })}
+                      {money(Math.round(v * 100))}
                     </strong>
                   </div>
                 ))}
@@ -188,7 +192,10 @@ export function Dashboard({ p }: { p: Access }) {
             <Select
               name="report"
               label="Report"
-              items={items.map((k): [string, string] => [k, reportTitles[k] ?? k])}
+              items={items.map((k): [string, string] => [
+                k,
+                reportTitles[k] ?? k,
+              ])}
               value={key}
               change={choose}
             />

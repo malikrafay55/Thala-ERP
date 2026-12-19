@@ -212,3 +212,15 @@ async fn failed_snapshot_reopens_the_api_and_blocks_install() {
     let (code, _) = call(&f.router, "", &f.admin, "GET", "auth/me", Value::Null).await;
     assert_eq!(code, 200);
 }
+
+#[tokio::test]
+async fn refresh_requires_an_active_session() {
+    let f = fixture(true).await;
+    let (code, _) = call(&f.router, "", "", "POST", "auth/refresh", Value::Null).await;
+    assert_eq!(code, 401);
+    let (code, v) = call(&f.router, "", &f.admin, "POST", "auth/refresh", Value::Null).await;
+    assert_eq!(code, 200);
+    let token = v["data"]["token"].as_str().unwrap();
+    let (code, _) = call(&f.router, "", token, "GET", "auth/me", Value::Null).await;
+    assert_eq!(code, 200);
+}

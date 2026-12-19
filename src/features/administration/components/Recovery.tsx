@@ -1,4 +1,4 @@
-import {createPortal} from "react-dom"
+import { createPortal } from "react-dom";
 import { useEffect, useState } from "react";
 import { request } from "../../../shared/api/client";
 import type {
@@ -29,7 +29,8 @@ export function Recovery({ admin, write }: { admin: boolean; write: boolean }) {
     [latest, last] = useState("");
   const emergency = useEmergency();
   const review = window.__CLINIC__?.review;
-  const unconfigured = emergency && window.__CLINIC__?.licenseConfigured === false;
+  const unconfigured =
+    emergency && window.__CLINIC__?.licenseConfigured === false;
   async function run(task: () => Promise<void>) {
     wait(true);
     tell("");
@@ -86,105 +87,144 @@ export function Recovery({ admin, write }: { admin: boolean; write: boolean }) {
       {review || unconfigured ? (
         <div className="panel p-4">
           <h2>{review ? "Thalas Review" : "Activation unavailable"}</h2>
-          <p>{review
-            ? "No activation is needed. Use synthetic data and test backups only."
-            : "This copy cannot verify a license. Ask your provider for a configured build or use Thalas Review for testing."}</p>
-        </div>
-      ) : <div className="panel p-4">
-        <h2>License: {info?.mode?.replaceAll("_", " ")}</h2>
-        <p>
-          {info?.organization}. {info?.grace_remaining_days} days offline
-          remaining. {info?.renewal_on ? "Renewal on " + info.renewal_on + "." : "No renewal date set."}
-        </p>
-        {admin && (
-          <>
-            <div className="request-code" id="activation">
-              <label htmlFor="activation-code">Activation request code</label>
-              <div>
-                <code id="activation-code" className="select-all break-all">
-                  {code || "—"}
-                </code>
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={!code}
-                  onClick={() =>
-                    void navigator.clipboard
-                      .writeText(code)
-                      .then(() => tell("Request code copied. Send it to your provider."))
-                      .catch(() => tell("Copy failed. Select the code and copy it manually."))
-                  }
-                >
-                  <Copy size={15} aria-hidden />
-                  Copy Request Code
-                </Button>
-              </div>
-            </div>
-            <label>
-              Import signed license
-              <input
-                type="file"
-                accept=".lic"
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  e.target.value = "";
-                  if (file)
-                    void run(async () => {
-                      const form = new FormData();
-                      form.set("license", file);
-                      await request("/license/import", "POST", form);
-                      location.reload();
-                    });
-                }}
-              />
-            </label>
-            <Button
-              onClick={() =>
-                run(async () => {
-                  await request("/license/refresh", "POST");
-                  location.reload();
-                })
-              }
-            >
-              Refresh license
-            </Button>
-          </>
-        )}
-      </div>}
-      {!emergency && write && (
-        <div className="panel p-4">
-          <h2>Encrypted backups</h2>
           <p>
-            {status?.secondary ? "Selected local folder." : "App data folder."}{" "}
-            Keep the objects folder with each .thalas archive.
+            {review
+              ? "No activation is needed. Use synthetic data and test backups only."
+              : "This copy cannot verify a license. Ask your provider for a configured build or use Thalas Review for testing."}
           </p>
-          {[
-            "local",
-            "usb",
-            ...(status?.cloud_configured ? ["cloud"] : []),
-            ...(status?.sync_configured ? ["sync_folder"] : []),
-          ].map((target) => (
-            <Button
-              key={target}
-              onClick={() =>
-                run(async () => {
-                  const r = await request<Job>("/backups", "POST", {
-                    target,
-                    selection_token:
-                      target === "usb" ? await pick(target) : null,
-                  });
-                  last(r.data.id);
-                  tell("Backup queued");
-                })
-              }
-            >
-              Back up to {target.replace("_", " ")}
-            </Button>
-          ))}
+        </div>
+      ) : (
+        <div className="panel p-4">
+          <h2>License: {info?.mode?.replaceAll("_", " ")}</h2>
+          <p>
+            {info?.organization}. {info?.grace_remaining_days} days offline
+            remaining.{" "}
+            {info?.renewal_on
+              ? "Renewal on " + info.renewal_on + "."
+              : "No renewal date set."}
+          </p>
           {admin && (
             <>
+              <div className="request-code" id="activation">
+                <label htmlFor="activation-code">Activation request code</label>
+                <div>
+                  <code id="activation-code" className="select-all break-all">
+                    {code || "—"}
+                  </code>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={!code}
+                    onClick={() =>
+                      void navigator.clipboard
+                        .writeText(code)
+                        .then(() =>
+                          tell(
+                            "Request code copied. Send it to your provider.",
+                          ),
+                        )
+                        .catch(() =>
+                          tell(
+                            "Copy failed. Select the code and copy it manually.",
+                          ),
+                        )
+                    }
+                  >
+                    <Copy size={15} aria-hidden />
+                    Copy Request Code
+                  </Button>
+                </div>
+              </div>
+              <label>
+                Import signed license
+                <input
+                  type="file"
+                  accept=".lic"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = "";
+                    if (file)
+                      void run(async () => {
+                        const form = new FormData();
+                        form.set("license", file);
+                        await request("/license/import", "POST", form);
+                        location.reload();
+                      });
+                  }}
+                />
+              </label>
+              <Button
+                onClick={() =>
+                  run(async () => {
+                    await request("/license/refresh", "POST");
+                    location.reload();
+                  })
+                }
+              >
+                Refresh license
+              </Button>
+            </>
+          )}
+        </div>
+      )}
+      {!emergency && write && (
+        <div className="recovery-grid">
+          <section className="panel p-4">
+            <h2>Encrypted backups</h2>
+            <p>
+              Last local backup ·{" "}
+              {status?.local_at
+                ? new Date(status.local_at).toLocaleString()
+                : "None"}
+              <br />
+              Last cloud backup ·{" "}
+              {status?.cloud_at
+                ? new Date(status.cloud_at).toLocaleString()
+                : "None"}
+            </p>
+            <p>
+              {status?.secondary
+                ? "Selected local folder."
+                : "App data folder."}{" "}
+              Keep the objects folder with each .thalas archive.
+            </p>
+            <div className="flex flex-wrap gap-3 my-4">
+              {[
+                "local",
+                "usb",
+                ...(status?.cloud_configured ? ["cloud"] : []),
+                ...(status?.sync_configured ? ["sync_folder"] : []),
+              ].map((target) => (
+                <Button
+                  key={target}
+                  onClick={() =>
+                    run(async () => {
+                      const r = await request<Job>("/backups", "POST", {
+                        target,
+                        selection_token:
+                          target === "usb" ? await pick(target) : null,
+                      });
+                      last(r.data.id);
+                      tell("Backup queued");
+                    })
+                  }
+                >
+                  ↓ Back up to{" "}
+                  {target === "usb"
+                    ? "USB"
+                    : target === "local"
+                      ? "Local"
+                      : target.replace("_", " ")}
+                </Button>
+              ))}
+            </div>
+            {admin && (
               <details>
                 <summary>Backup destinations</summary>
+                <p>
+                  USB folder chosen at backup time · Cloud R2{" "}
+                  {status?.cloud_configured ? "connected" : "not configured"}
+                </p>
                 {["local", "sync_folder"].map((target) => (
                   <Button
                     key={target}
@@ -240,102 +280,137 @@ export function Recovery({ admin, write }: { admin: boolean; write: boolean }) {
                   </Button>
                 ))}
               </details>
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const f = new FormData(e.currentTarget);
-                  e.currentTarget.reset();
-                  void run(async () =>
-                    sheet(
-                      (
-                        await request<RecoverySheet>(
-                          "/backup/recovery",
-                          "POST",
-                          { password: val(f, "password") },
-                        )
-                      ).data.recovery_key,
-                    ),
-                  );
-                }}
-              >
-                {field(
-                  "password",
-                  "Confirm password to print recovery key",
-                  "password",
-                )}
-                <Button>Recovery sheet</Button>
-              </form>
-              {paper && createPortal(
-                <div className="preview">
-                  <div className="print:hidden">
-                    <Button onClick={() => window.print()}>
-                      Print recovery key
-                    </Button>
-                    <Button onClick={() => sheet("")}>Close sheet</Button>
-                  </div>
-                  <article className="paper">
-                    <header>
-                      <Seal />
-                      {info?.organization}
-                    </header>
-                    <h2>Backup recovery key</h2>
-                    <p className="break-all font-mono">{paper}</p>Keep this
-                    sheet locked away separately from your backups. Anyone with
-                    this key and the archive can read its contents.
-                  </article>
-                </div>,document.querySelector("main")!
-              )}
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const f = new FormData(e.currentTarget);
-                  e.currentTarget.reset();
-                  void run(async () => {
-                    verify("");
-                    const j = await request<Job>("/restores/verify", "POST", {
-                      recovery_key: val(f, "key"),
-                      selection_token: await pick("restore"),
-                    });
-                    verify(j.data.id);
-                    last(j.data.id);
-                  });
-                }}
-              >
-                {field("key", "Recovery key for restore", "password")}
-                <Button>Choose archive and verify</Button>
-              </form>
-              {selected && (
+            )}
+            <h3>Recent Backups</h3>
+            <div className="scroll-table">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Date & Time</th>
+                    <th>Destination</th>
+                    <th>Operation</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {jobs.map((j) => (
+                    <tr key={j.id}>
+                      <td>{new Date(j.created_at).toLocaleString()}</td>
+                      <td>{j.target}</td>
+                      <td>{j.operation}</td>
+                      <td>
+                        <span className="badge capitalize">{j.status}</span>
+                        {j.error_code && " Check destination or archive"}
+                        {j.retries > 0 && " Retries " + j.retries}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+          {admin && (
+            <div className="grid gap-4">
+              <section className="panel p-4">
+                <h2>Encryption Recovery Key</h2>
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
+                    const f = new FormData(e.currentTarget);
+                    e.currentTarget.reset();
+                    void run(async () =>
+                      sheet(
+                        (
+                          await request<RecoverySheet>(
+                            "/backup/recovery",
+                            "POST",
+                            { password: val(f, "password") },
+                          )
+                        ).data.recovery_key,
+                      ),
+                    );
+                  }}
+                >
+                  {field(
+                    "password",
+                    "Confirm password to print recovery key",
+                    "password",
+                  )}
+                  <Button>Print Recovery Sheet</Button>
+                </form>
+                {paper &&
+                  createPortal(
+                    <div className="preview">
+                      <div className="print:hidden">
+                        <Button onClick={() => window.print()}>
+                          Print recovery key
+                        </Button>
+                        <Button onClick={() => sheet("")}>Close sheet</Button>
+                      </div>
+                      <article className="paper">
+                        <header>
+                          <Seal />
+                          {info?.organization}
+                        </header>
+                        <h2>Backup recovery key</h2>
+                        <p className="break-all font-mono">{paper}</p>Keep this
+                        sheet locked away separately from your backups. Anyone
+                        with this key and the archive can read its contents.
+                      </article>
+                    </div>,
+                    document.querySelector("main")!,
+                  )}
+              </section>
+              <section className="panel p-4">
+                <h2>Restore from Backup — Super Admin Only</h2>
+                <p className="notice">
+                  After verification, applying a restore replaces the current
+                  database and media.
+                </p>
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const f = new FormData(e.currentTarget);
+                    e.currentTarget.reset();
                     void run(async () => {
-                      await request(
-                        "/restores/" + selected.id + "/apply",
-                        "POST",
-                        { confirmation: true },
-                        selected.updated_at,
-                      );
-                      tell("Restarting after safety backup");
+                      verify("");
+                      const j = await request<Job>("/restores/verify", "POST", {
+                        recovery_key: val(f, "key"),
+                        selection_token: await pick("restore"),
+                      });
+                      verify(j.data.id);
+                      last(j.data.id);
                     });
                   }}
                 >
-                  <label>
-                    <input type="checkbox" required /> Replace this database and
-                    media with the verified copy and restart.
-                  </label>
-                  <Button variant="danger">Apply restore</Button>
+                  {field("key", "Recovery key for restore", "password")}
+                  <Button>Choose archive and verify</Button>
                 </form>
-              )}
-            </>
+                {selected && (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void run(async () => {
+                        await request(
+                          "/restores/" + selected.id + "/apply",
+                          "POST",
+                          { confirmation: true },
+                          selected.updated_at,
+                        );
+                        tell("Restarting after safety backup");
+                      });
+                    }}
+                  >
+                    <label>
+                      <input type="checkbox" required /> Replace this database
+                      and media with the verified copy and restart.
+                    </label>
+                    <Button variant="danger">Apply restore</Button>
+                  </form>
+                )}
+              </section>
+            </div>
           )}
-          {jobs.map((j) => (
-            <p className="event" key={j.id}>
-              {new Date(j.created_at).toLocaleString()}: {j.target}, {j.operation},{" "}
-              {j.status}
-              {j.error_code ? ". Check destination or archive" : ""}
-              {j.retries ? ". Retries " + j.retries : ""}
-            </p>
-          ))}
         </div>
       )}
       {!emergency && admin && (

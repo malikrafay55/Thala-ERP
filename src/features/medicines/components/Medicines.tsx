@@ -14,7 +14,9 @@ import { request } from "../../../shared/api/client";
 import { inventory } from "../api";
 type Item = Medicine & Stock;
 const label = (m: Medicine) =>
-  [m.name, m.strength].filter(Boolean).join(" ") + (m.unit ? " (" + m.unit + ")" : "");
+  [m.name, m.strength.trim().toUpperCase() === "N/A" ? "" : m.strength]
+    .filter(Boolean)
+    .join(" ") + (m.unit ? " (" + m.unit + ")" : "");
 const source = (s: string) =>
   s === "in_kind"
     ? "Donated in-kind"
@@ -65,12 +67,26 @@ function useItems() {
   }, [version]);
   return { rows, error, refresh: () => bump((n) => n + 1) };
 }
-export function Inventory({ edit }: { edit: boolean }) {
+export function Inventory({
+  edit,
+  receive,
+}: {
+  edit: boolean;
+  receive?: string;
+}) {
   const { rows, error, refresh } = useItems(),
     [mode, open] = useState(""),
     [current, choose] = useState<Item>(),
     [q, search] = useState(""),
     [filter, select] = useState("all");
+  const [pending, clear] = useState(receive);
+  useEffect(() => {
+    const item = rows?.find((m) => m.id === pending);
+    if (edit && item) {
+      start("Receive stock", item);
+      clear(undefined);
+    }
+  }, [rows, pending, edit]);
   function start(action: string, item?: Item) {
     choose(item);
     open(action);
@@ -140,9 +156,32 @@ export function Inventory({ edit }: { edit: boolean }) {
   return (
     <section className="panel p-5 my-4">
       <h2>Medicine & consumable stock</h2>
+      <div className="metrics inventory">
+        {[
+          "Catalog Items",
+          "Low Stock",
+          "Expiring ≤ 60 Days",
+          "Expired Batches",
+        ].map((x, i) => (
+          <button
+            key={x}
+            onClick={() => select(["all", "low", "expiring", "expired"][i])}
+          >
+            {x}
+            <strong>
+              {[
+                rows?.length,
+                rows?.filter((m) => m.low).length,
+                rows?.flatMap((m) => m.expiring_ids).length,
+                rows?.flatMap((m) => m.expired_ids).length,
+              ][i] ?? 0}
+            </strong>
+          </button>
+        ))}
+      </div>
       <div className="flex flex-wrap gap-2 items-end my-3">
         <label>
-          Find an item or batch
+          Find medicine, strength or batch
           <input value={q} onChange={(e) => search(e.target.value)} />
         </label>
         <label>
@@ -171,49 +210,142 @@ export function Inventory({ edit }: { edit: boolean }) {
       </div>
       {error && <p role="alert">{error}</p>}
       {shown?.length === 0 && <p>No matching items.</p>}
-      {shown?.map((m) => (
-        <div key={m.id} className="event">
-          <strong>{label(m)}</strong>: {m.remaining} available, threshold{" "}
-          {m.low_threshold}{" "}
-          <span
-            className={m.low ? "badge bg-amber-100! text-amber-950!" : "badge"}
-          >
-            {m.low ? "Low stock" : "In stock"}
-          </span>
-          {m.batches.map((b) => (
-            <p key={b.id}>
-              Batch {b.batch_no} ({source(b.source)}), received {b.received_on},{" "}
-              {b.remaining} of {b.received} left, expires {b.expires_on}{" "}
-              {m.expired_ids.includes(b.id) ? (
-                <span className="badge warning">Expired, excluded</span>
-              ) : m.expiring_ids.includes(b.id) ? (
-                <span className="badge bg-amber-100! text-amber-950!">
-                  Expires within 60 days
-                </span>
-              ) : null}
-            </p>
-          ))}
-          {edit && (
-            <>
-              <Button variant="ghost" onClick={() => start("Edit item", m)}>
-                Edit item
-              </Button>
-              {!m.batches.some((b) => b.remaining) && (
-                <Button variant="ghost" onClick={() => start("Retire item", m)}>
-                  Retire item
-                </Button>
-              )}
-            </>
-          )}
-        </div>
-      ))}
+      <div className="scroll-table">
+        <table>
+          <thead>
+            <tr>
+              {[
+                "Medicine / Consumable",
+                "Available vs. Threshold",
+                "Next Expiry & Batches",
+                "Status",
+                "Actions",
+              ].map((h) => (
+                <th key={h}>{h}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {shown?.map((m) => {
+              const active = m.batches
+                .filter((b) => b.remaining > 0)
+                .sort((a, b) => a.expires_on.localeCompare(b.expires_on));
+              const next = active[0]?.expires_on;
+              const days = (Date.parse(next) - Date.parse(today())) / 86400000;
+              return (
+                <tr key={m.id}>
+                  <td>
+                    <strong>{m.name}</strong>{" "}
+                    {m.strength.trim() &&
+                      m.strength.trim().toUpperCase() !== "N/A" && (
+                        <span className="badge">{m.strength}</span>
+                      )}
+                    <br />
+                    {m.unit}
+                  </td>
+                  <td>
+                    <b>{m.remaining}</b> / {m.low_threshold} threshold
+                    <progress
+                      className="block"
+                      style={{
+                        accentColor: !m.remaining
+                          ? "#b91c1c"
+                          : m.low
+                            ? "#d97706"
+                            : "#047857",
+                      }}
+                      value={m.remaining}
+                      max={Math.max(1, m.remaining, m.low_threshold * 2)}
+                    />
+                  </td>
+                  <td>
+                    {next ?? "—"}{" "}
+                    {days <= 60 && (
+                      <span className="badge">
+                        {days < 0 ? "Expired" : "Expires in " + days + "d"}
+                      </span>
+                    )}
+                    <details>
+                      <summary>
+                        {active.length} active · {m.batches.length} batches
+                      </summary>
+                      {m.batches.map((b) => (
+                        <p key={b.id}>
+                          Batch {b.batch_no} ({source(b.source)}), received{" "}
+                          {b.received_on}, {b.remaining} of {b.received} left,
+                          expires {b.expires_on}{" "}
+                          {m.expired_ids.includes(b.id) ? (
+                            <span className="badge warning">
+                              Expired, excluded
+                            </span>
+                          ) : m.expiring_ids.includes(b.id) ? (
+                            <span className="badge bg-amber-100! text-amber-950!">
+                              Expires within 60 days
+                            </span>
+                          ) : null}
+                        </p>
+                      ))}
+                    </details>
+                  </td>
+                  <td>
+                    <span
+                      className={
+                        "badge " +
+                        (!m.remaining
+                          ? "critical"
+                          : m.low || m.expiring_ids.length
+                            ? "watch"
+                            : "healthy")
+                      }
+                    >
+                      {!m.remaining
+                        ? "Out of Stock"
+                        : m.low
+                          ? "Low Stock"
+                          : m.expiring_ids.length
+                            ? "Expiring Soon"
+                            : "In Stock"}
+                    </span>
+                  </td>
+                  <td>
+                    {edit && (
+                      <>
+                        <Button
+                          variant="outline"
+                          onClick={() => start("Receive stock", m)}
+                        >
+                          + Receive
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          onClick={() => start("Edit item", m)}
+                        >
+                          Edit item
+                        </Button>
+                        {!m.batches.some((b) => b.remaining) && (
+                          <Button
+                            variant="ghost"
+                            onClick={() => start("Retire item", m)}
+                          >
+                            Retire item
+                          </Button>
+                        )}
+                      </>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
       {mode && (
         <Drawer title={mode} close={() => open("")} save={save}>
           {mode === "Receive stock" ? (
             <>
               <label>
                 Catalog item
-                <select name="medicine_id" required>
+                <select name="medicine_id" defaultValue={current?.id} required>
                   {rows?.map((m) => (
                     <option key={m.id} value={m.id}>
                       {label(m)}

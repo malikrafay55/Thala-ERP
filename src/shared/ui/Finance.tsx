@@ -3,7 +3,13 @@ import { val } from "./Care";
 import { request } from "../api/client";
 export const funds = ["general", "zakat", "sadaqah"];
 export function money(n: number) {
-  return "PKR " + (n / 100).toFixed(2);
+  return (
+    "PKR " +
+    (n / 100).toLocaleString("en-US", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })
+  );
 }
 export function amount(name: string, label: string, n?: number) {
   return (

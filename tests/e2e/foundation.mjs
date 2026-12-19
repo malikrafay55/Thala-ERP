@@ -98,6 +98,46 @@ try {
       await page.getByRole("heading", { name: new RegExp(name) }).waitFor();
     };
     await click("Register Child");
+    await fill("full_name", "Draft example");
+    await page.locator("[name=diagnosis_preset]").selectOption("Other");
+    await fill("diagnosis_other", "Synthetic draft diagnosis");
+    page.once("dialog", (d) => d.accept());
+    await page.reload();
+    await page
+      .locator("aside")
+      .getByRole("button", { name: "Register Child" })
+      .click();
+    await page.getByText(/Unsaved registration draft restored/).waitFor();
+    assert.equal(
+      await page.locator("[name=full_name]").inputValue(),
+      "Draft example",
+    );
+    await page.route(
+      "**/api/v1/auth/me",
+      (r) =>
+        r.fulfill({
+          status: 401,
+          json: { error: { code: "UNAUTHENTICATED" } },
+        }),
+      { times: 1 },
+    );
+    await page.evaluate(() => window.dispatchEvent(new Event("policy")));
+    await page
+      .locator('dialog input[name="password"]')
+      .fill("example-only-222");
+    await click("Continue");
+    await page
+      .locator('dialog input[name="password"]')
+      .waitFor({ state: "hidden" });
+    assert.equal(
+      await page.locator("[name=full_name]").inputValue(),
+      "Draft example",
+    );
+    assert.equal(
+      await page.locator("[name=diagnosis_other]").inputValue(),
+      "Synthetic draft diagnosis",
+    );
+    await click("Discard draft");
     async function register(name, sibling) {
       await fill("full_name", name);
       await fill("dob", "2018-05-10");
@@ -118,6 +158,7 @@ try {
           () => document.querySelector("video")?.videoWidth > 0,
         );
         await click("Capture photo");
+        await page.locator('.thumb img[src^="blob:"]').waitFor();
         await button("Remove").waitFor();
         await page
           .locator("input[type=file]")
@@ -201,7 +242,13 @@ try {
     );
     await page.pdf({ path: ".tools/m5-weekly.pdf", preferCSSPageSize: true });
     await click("Close preview");
+    await click("Alert preview");
+    await click("Open Alerts Dashboard →");
+    await page
+      .getByRole("tab", { name: /All Alerts/, selected: true })
+      .waitFor();
     await click("Alerts & Reminders");
+    await page.getByRole("tab", { name: /Transfusions/ }).click();
     await click("Parent contacted");
     await fill("notes", "Demo call");
     await click("Save record");
@@ -215,7 +262,7 @@ try {
     await click("Save record");
     await page
       .locator(".bucket h3")
-      .filter({ hasText: "Next 7 Days" })
+      .filter({ hasText: "Upcoming" })
       .getByText("(1)")
       .waitFor();
     await click("Dashboard");
@@ -405,11 +452,17 @@ try {
       );
       await page.locator("[name=source]").selectOption(source);
       await saveRecord();
+      await page
+        .getByText(new RegExp("Batch " + batch))
+        .waitFor({ state: "attached" });
+      const batches = page.locator(".scroll-table details").first();
+      if (!(await batches.evaluate((d) => d.open)))
+        await batches.locator("summary").click();
       await page.getByText(new RegExp("Batch " + batch)).waitFor();
     }
     assert.equal(
       await page
-        .locator(".event .badge")
+        .locator(".scroll-table .badge")
         .filter({ hasText: "Expires within 60 days" })
         .count(),
       1,
@@ -436,9 +489,10 @@ try {
       .waitFor();
     await click("Medicine Stock");
     await page
-      .locator(".event .badge")
-      .filter({ hasText: "Low stock" })
+      .locator(".scroll-table .badge")
+      .filter({ hasText: "Low Stock" })
       .waitFor();
+    await page.locator(".scroll-table details summary").first().click();
     await page.getByText(/Batch DEMO-60.*0 of 2 left/).waitFor();
     await openChild("Synthetic Two");
     await click("+ Medicine");
@@ -588,7 +642,10 @@ try {
       .waitFor();
     await archive("Test donor entered twice");
     await click("Cash Book");
-    await page.getByText(/income, PKR 7700.55/).waitFor();
+    await page
+      .locator("td.income")
+      .filter({ hasText: /PKR 7,700\.55/ })
+      .waitFor();
     await click("Deleted Records");
     const deleted = page.locator("main tbody tr");
     await deleted.filter({ hasText: "Duplicate test registration" }).waitFor();
@@ -641,8 +698,11 @@ try {
   await button("Save permissions").waitFor({ state: "hidden" });
   await credentials("backup-manager");
   await click("Add user");
-  await page.locator(".line").filter({ hasText: "backup-manager" })
-    .getByRole("button", { name: "Permissions", exact: true }).click();
+  await page
+    .locator(".line")
+    .filter({ hasText: "backup-manager" })
+    .getByRole("button", { name: "Permissions", exact: true })
+    .click();
   await page
     .locator(".matrix label")
     .filter({ hasText: /^administration/i })
@@ -660,9 +720,14 @@ try {
   await page.getByRole("heading", { name: "Patients" }).waitFor();
   await click("Backups & License");
   await page.getByRole("heading", { name: "Backups & License" }).waitFor();
-  assert.equal(await page.getByRole("heading", { name: "Software updates" }).count(), 0);
+  assert.equal(
+    await page.getByRole("heading", { name: "Software updates" }).count(),
+    0,
+  );
   assert.equal(await button("Review update").count(), 0);
-  console.log("PASS sidebar shows updates only to Super Admin, even with manager backup access");
+  console.log(
+    "PASS sidebar shows updates only to Super Admin, even with manager backup access",
+  );
   await click("Sign out");
   await credentials("demo-manager");
   await click("Sign in");
@@ -710,7 +775,10 @@ try {
       0,
     );
     await click("Cash Book");
-    await page.getByText(/income, PKR 7700.55/).waitFor();
+    await page
+      .locator("td.income")
+      .filter({ hasText: /PKR 7,700\.55/ })
+      .waitFor();
     for (const label of [
       "Void",
       "Payroll",

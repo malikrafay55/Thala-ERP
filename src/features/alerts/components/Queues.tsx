@@ -1,3 +1,11 @@
+import {
+  AlertTriangle,
+  Clock,
+  CalendarDays,
+  Bell,
+  Package,
+  HeartPulse,
+} from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button } from "../../../shared/ui/button";
 import { Drawer, field, today, val } from "../../../shared/ui/Care";
@@ -31,7 +39,7 @@ const bucketTitles: Record<string, [title: string, tone: string]> = {
   low: ["Low Stock", "amber"],
   expiring: ["Expiring Soon", "teal"],
 };
-export function Queues({ p }: { p: Access }) {
+export function Queues({ p, target }: { p: Access; target?: string }) {
   const available = (
     [
       ["transfusion", "transfusions"],
@@ -40,19 +48,74 @@ export function Queues({ p }: { p: Access }) {
       ["stock", "medicines"],
     ] as const
   ).filter(([, m]) => can(p, m));
-  const [queue, select] = useState<string>(available[0]?.[0] ?? ""),
+  const [queue, select] = useState<string>(""),
     [area, set] = useState(empty),
     [support, filter] = useState(""),
     [row, choose] = useState<AlertRow>(),
     [mode, open] = useState("");
   const { rows, error, refresh } = useRows<AlertRow>(
-    "/alerts" + query({ queue, ...area, support }),
+    "/alerts" + query({ ...area, support }),
   );
-  const source = available.find(([x]) => x === queue)?.[1];
+  const [severity, pick] = useState(3);
+  useEffect(() => {
+    if (target && rows.length) {
+      const el = document.getElementById(target);
+      el?.focus();
+      el?.scrollIntoView({ block: "center" });
+    }
+  }, [target, rows]);
+  const icons = [AlertTriangle, Clock, CalendarDays, Bell];
+  const levels = [
+    ["overdue", "expired"],
+    ["today", "low"],
+    ["next_7", "expiring"],
+  ];
+  const titles = [
+    "Critical / Overdue & Expired",
+    "Due Today / Low Stock",
+    "Upcoming (7d) / Expiring (60d)",
+    "Total Active Alerts",
+  ];
+  const kind = (x: AlertRow) =>
+    x.patient_id
+      ? x.source.kind === "lab_order"
+        ? "lab"
+        : x.source.kind
+      : "stock";
+  const filtered = rows.filter((x) => !queue || kind(x) === queue);
+  const source = (x: AlertRow) =>
+    available.find(([q]) => q === kind(x))?.[1] ?? "";
   return (
     <>
       <h1>Alerts & Reminders</h1>
-      <div className="flex flex-wrap items-end gap-2 my-3" role="tablist" aria-label="Alert queues">
+      <div className="metrics">
+        {titles.map((t, i) => (
+          <button key={t} aria-pressed={severity === i} onClick={() => pick(i)}>
+            {icons.map((Icon, n) =>
+              i === n ? <Icon key={n} size={19} /> : null,
+            )}
+            {t}
+            <strong>
+              {i === 3
+                ? filtered.length
+                : filtered.filter((x) => levels[i].includes(x.bucket)).length}
+            </strong>
+          </button>
+        ))}
+      </div>
+      <div
+        className="flex flex-wrap items-end gap-2 my-3"
+        role="tablist"
+        aria-label="Alert queues"
+      >
+        <Button
+          role="tab"
+          aria-selected={!queue}
+          variant={queue ? "outline" : "default"}
+          onClick={() => select("")}
+        >
+          All Alerts ({rows.length})
+        </Button>
         {available.map(([q]) => (
           <Button
             key={q}
@@ -61,7 +124,7 @@ export function Queues({ p }: { p: Access }) {
             variant={queue === q ? "default" : "outline"}
             onClick={() => select(q)}
           >
-            {queueTitles[q]}
+            {queueTitles[q]} ({rows.filter((x) => kind(x) === q).length})
           </Button>
         ))}
       </div>
@@ -79,61 +142,127 @@ export function Queues({ p }: { p: Access }) {
         </div>
       )}
       {error}
-      {(queue === "stock"
-        ? ["expired", "low", "expiring"]
-        : ["overdue", "today", "next_7"]
-      ).map((k) => (
-        <section className={"panel my-3 p-4 bucket bucket-" + bucketTitles[k][1]} key={k}>
-          <h3>
-            {bucketTitles[k][0]}{" "}
-            <span className="count">({rows.filter((x) => x.bucket === k).length})</span>
-          </h3>
-          {rows
-            .filter((x) => x.bucket === k)
-            .map((x) => (
-              <div className="event" key={x.source.id}>
-                <strong>{x.summary}</strong>
-                {x.due_on && <p>Due {x.due_on}</p>}
-                {x.patient_id && (
-                  <>
-                    <div className="flex gap-2 flex-wrap">
-                      {edit(p, "alerts") &&
-                        ["contact", "reschedule"].map((m) =>
-                          m === "contact" || (source && edit(p, source)) ? (
-                            <Button
-                              variant="outline"
-                              key={m}
-                              onClick={() => {
-                                choose(x);
-                                open(m);
-                              }}
-                            >
-                              {m === "contact"
-                                ? "Parent contacted"
-                                : "Reschedule"}
-                            </Button>
-                          ) : null,
-                        )}
-                      <Output
-                        template="reminder"
-                        label="Copy reminder"
-                        id={x.source.id}
-                        filters={{ queue }}
-                        text
-                      />
-                    </div>
-                    {x.contacts.map((r) => (
-                      <p key={r.id}>
-                        Contacted {new Date(r.contacted_at).toLocaleString()}:{" "}
-                        {r.notes}
-                      </p>
-                    ))}
-                  </>
-                )}
-              </div>
-            ))}
-        </section>
-      ))}
+      {levels.map((level, i) =>
+        severity !== 3 && severity !== i ? null : (
+          <section
+            className={
+              "panel my-3 p-4 bucket bucket-" + bucketTitles[level[0]][1]
+            }
+            key={i}
+          >
+            <h3>
+              {titles[i]}{" "}
+              <span>
+                ({filtered.filter((x) => level.includes(x.bucket)).length})
+              </span>
+            </h3>
+            {!filtered.some((x) => level.includes(x.bucket)) && (
+              <small>All clear — 0 items</small>
+            )}
+            {filtered
+              .filter((x) => level.includes(x.bucket))
+              .map((x) => (
+                <div
+                  tabIndex={-1}
+                  id={"alerts/" + kind(x) + "/" + x.source.id}
+                  className={"event alert-row " + bucketTitles[x.bucket][1]}
+                  key={x.source.id}
+                >
+                  {x.patient_id ? (
+                    <HeartPulse size={18} />
+                  ) : (
+                    <Package size={18} />
+                  )}
+                  <span className="badge">
+                    {bucketTitles[x.bucket][0]}{" "}
+                    {x.due_on && x.bucket !== "today"
+                      ? Math.abs(
+                          (Date.parse(x.due_on) - Date.parse(today())) /
+                            86400000,
+                        ) + "d"
+                      : ""}
+                  </span>{" "}
+                  {queueTitles[kind(x)]} · <strong>{x.summary}</strong>
+                  {x.due_on && <p>Due {x.due_on}</p>}
+                  {!x.patient_id && (
+                    <>
+                      <Button
+                        variant="outline"
+                        onClick={() =>
+                          window.dispatchEvent(new CustomEvent("open-stock"))
+                        }
+                      >
+                        View Stock
+                      </Button>
+                      {edit(p, "medicines") && (
+                        <Button
+                          onClick={() =>
+                            window.dispatchEvent(
+                              new CustomEvent("open-stock", {
+                                detail: x.medicine_id,
+                              }),
+                            )
+                          }
+                        >
+                          Receive Stock
+                        </Button>
+                      )}
+                    </>
+                  )}
+                  {x.patient_id && can(p, "profile") && (
+                    <Button
+                      onClick={() =>
+                        window.dispatchEvent(
+                          new CustomEvent("open-patient", {
+                            detail: x.patient_id,
+                          }),
+                        )
+                      }
+                    >
+                      Open Profile
+                    </Button>
+                  )}
+                  {x.patient_id && (
+                    <>
+                      <div className="flex gap-2 flex-wrap">
+                        {edit(p, "alerts") &&
+                          ["contact", "reschedule"].map((m) =>
+                            m === "contact" || edit(p, source(x)) ? (
+                              <Button
+                                variant="outline"
+                                key={m}
+                                onClick={() => {
+                                  choose(x);
+                                  open(m);
+                                }}
+                              >
+                                {m === "contact"
+                                  ? "Parent contacted"
+                                  : "Reschedule"}
+                              </Button>
+                            ) : null,
+                          )}
+                        <Output
+                          template="reminder"
+                          label="Copy WhatsApp"
+                          id={x.source.id}
+                          filters={{ queue: kind(x) }}
+                          text
+                        />
+                      </div>
+                      {x.contacts.map((r) => (
+                        <p key={r.id}>
+                          Contacted {new Date(r.contacted_at).toLocaleString()}:{" "}
+                          {r.notes}
+                        </p>
+                      ))}
+                    </>
+                  )}
+                </div>
+              ))}
+          </section>
+        ),
+      )}
       {row && (
         <Drawer
           title={row.summary}

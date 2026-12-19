@@ -113,6 +113,7 @@ async fn retire_expense_categories(
 }
 pub fn router() -> Router<App> {
     Router::new()
+        .route("/accounting/transfers", axum::routing::post(transfer))
         .route("/vouchers", axum::routing::get(vouchers))
         .route("/vouchers/{id}", axum::routing::get(voucher))
         .route("/vouchers", axum::routing::post(add_voucher))
@@ -188,4 +189,17 @@ async fn balances(
 ) -> Result<axum::response::Response> {
     let row: Vec<Balance> = service::balances(&s, &h, v).await?;
     Ok(ok(row).into_response())
+}
+
+async fn transfer(
+    State(s): State<App>,
+    h: HeaderMap,
+    Json(v): Json<TransferInput>,
+) -> Result<axum::response::Response> {
+    let row = service::transfer(&s, &h, v).await?;
+    record(
+        &row,
+        &row.updated_at,
+        Some(format!("/api/v1/vouchers/{}", row.id)),
+    )
 }

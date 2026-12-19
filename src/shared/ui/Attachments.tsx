@@ -1,3 +1,4 @@
+import { FileUploadInput } from "./FileUploadInput";
 import { useEffect, useState, useRef } from "react";
 import { request, media } from "../api/client";
 import type { Document as Doc } from "../api/generated";
@@ -59,6 +60,15 @@ export function Attachments({
   const [camera, setCamera] = useState<MediaStream>(),
     [error, fail] = useState(""),
     [busy, setBusy] = useState(false);
+  const [local, setLocal] = useState<{ blob: Blob; id?: string }>();
+  const [url, setUrl] = useState("");
+  useEffect(() => {
+    if (!local) return;
+    const next = URL.createObjectURL(local.blob);
+    setUrl(next);
+    return () => URL.revokeObjectURL(next);
+  }, [local]);
+  const names = useRef(new Map<string, string>());
   const video = useRef<HTMLVideoElement>(null),
     alive = useRef(true);
   useEffect(
@@ -91,16 +101,20 @@ export function Attachments({
           image.close();
         }
       } else blob = file;
+      if (purpose === "photo") setLocal({ blob });
       const data = new FormData();
       data.set("purpose", purpose);
       data.set("owner_kind", "patient");
       data.set("file", blob, "upload");
       const r = await request<Doc>("/media", "POST", data);
+      names.current.set(r.data.id, file?.name ?? "Camera photo.jpg");
+      if (purpose === "photo") setLocal({ blob, id: r.data.id });
       change([
         ...ids.filter((x) => purpose !== "photo" || x.purpose !== "photo"),
         r.data,
       ]);
     } catch (e) {
+      if (purpose === "photo") setLocal(undefined);
       fail((e as Error).message);
     } finally {
       pending(false);
@@ -108,12 +122,15 @@ export function Attachments({
     }
   }
   const photo = ids.find((x) => x.purpose === "photo"),
-    preview = useMedia(photo?.id);
+    preview = useMedia(local ? undefined : photo?.id);
+  useEffect(() => {
+    if (local?.id && photo?.id !== local.id) setLocal(undefined);
+  }, [local, photo?.id]);
+  const source = local ? url : preview?.url;
   const file = (x: string, label: string, accept: string) => (
     <label key={x}>
       {label}
-      <input
-        type="file"
+      <FileUploadInput
         accept={accept}
         onChange={(e) => {
           const f = e.target.files?.[0];
@@ -127,8 +144,8 @@ export function Attachments({
     <fieldset disabled={busy} className="col-span-full attachments">
       <div className="photo-row">
         <div className="thumb" aria-live="polite">
-          {preview?.url ? (
-            <img src={preview.url} alt="Child photo preview" />
+          {source ? (
+            <img src={source} alt="Child photo preview" />
           ) : (
             <span>No photo</span>
           )}
@@ -151,7 +168,9 @@ export function Attachments({
                 if (alive.current) setCamera(stream);
                 else stream.getTracks().forEach((t) => t.stop());
               } catch {
-                fail("Camera unavailable. Check permissions or select a photo.");
+                fail(
+                  "Camera unavailable. Check permissions or select a photo.",
+                );
               }
             }}
           >
@@ -161,7 +180,13 @@ export function Attachments({
         </div>
         {camera && (
           <div className="camera">
-            <video className="max-w-full w-64" ref={video} muted autoPlay playsInline />
+            <video
+              className="max-w-full w-64"
+              ref={video}
+              muted
+              autoPlay
+              playsInline
+            />
             <Button type="button" onClick={() => upload("photo")}>
               Capture photo
             </Button>
@@ -169,21 +194,31 @@ export function Attachments({
         )}
       </div>
       <div className="grid gap-3 sm:grid-cols-3 mt-4">
-        {file("b_form", "B-Form / CRC Scan", "image/png,image/jpeg,application/pdf")}
-        {file("identity", "Identity Document", "image/png,image/jpeg,application/pdf")}
-        {file("referral", "Referral Letter", "image/png,image/jpeg,application/pdf")}
+        {file(
+          "b_form",
+          "B-Form / CRC Scan",
+          "image/png,image/jpeg,application/pdf",
+        )}
+        {file(
+          "identity",
+          "Identity Document",
+          "image/png,image/jpeg,application/pdf",
+        )}
+        {file(
+          "referral",
+          "Referral Letter",
+          "image/png,image/jpeg,application/pdf",
+        )}
       </div>
       {ids.map((doc) => (
         <div className="line" key={doc.id}>
-          {
-            {
-              photo: "Child photo",
-              b_form: "B-Form / CRC scan",
-              identity: "Identity document",
-              referral: "Referral letter",
-            }[doc.purpose] ?? doc.purpose
-          }
-          , {Math.ceil(doc.bytes / 1024)} KB
+          {{
+            photo: "Child photo",
+            b_form: "B-Form / CRC scan",
+            identity: "Identity document",
+            referral: "Referral letter",
+          }[doc.purpose] ?? doc.purpose}
+          {names.current.get(doc.id)} · {Math.ceil(doc.bytes / 1024)} KB
           <Button
             type="button"
             variant="ghost"

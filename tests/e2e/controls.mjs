@@ -14,13 +14,14 @@ export async function controls({
   openArea,
 }) {
   await click("Backups & License");
-  await click("Back up to local");
+  await click("↓ Back up to Local");
   await page
-    .getByText(/local, manual, verified/)
+    .locator("tr")
+    .filter({ hasText: /localmanualverified/i })
     .first()
     .waitFor();
   await fill("password", "example-only-222");
-  await click("Recovery sheet");
+  await click("Print Recovery Sheet");
   await button("Close sheet").waitFor();
   assert.equal(
     await page.locator(".paper .font-mono").evaluate((x) => x.innerText.length),
@@ -61,14 +62,13 @@ export async function controls({
         signature: sign(null, Buffer.from(payload), privateKey).toString("hex"),
       }),
     );
+    const reloaded = page.waitForEvent("domcontentloaded");
     await page.locator('input[accept=".lic"]').setInputFiles({
       name: "test.lic",
       mimeType: "application/octet-stream",
       buffer: bytes,
     });
-    await button("Sign in").waitFor();
-    await credentials("demo-admin");
-    await click("Sign in");
+    await reloaded;
     await button("Users & Permissions").waitFor();
   }
   await activate(46 * 86400);

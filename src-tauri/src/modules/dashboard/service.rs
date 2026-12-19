@@ -270,7 +270,18 @@ fn pkr(n: i64) -> String {
     format!(
         "{}{}.{:02}",
         if n < 0 { "-" } else { "" },
-        n.unsigned_abs() / 100,
+        (n.unsigned_abs() / 100)
+            .to_string()
+            .chars()
+            .rev()
+            .enumerate()
+            .fold(String::new(), |mut out, (i, c)| {
+                if i > 0 && i % 3 == 0 {
+                    out.insert(0, ',');
+                }
+                out.insert(0, c);
+                out
+            }),
         n.unsigned_abs() % 100
     )
 }
