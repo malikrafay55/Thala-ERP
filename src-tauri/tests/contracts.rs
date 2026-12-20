@@ -543,6 +543,32 @@ fn rev(r: &Value) -> &str {
     r["updated_at"].as_str().unwrap()
 }
 #[tokio::test]
+async fn clinical_supersession() {
+    let (c, _dir, p, db) = Client::fixture().await;
+    for day in ["2024-02-09", "2024-02-10", "2024-02-11"] {
+        if day == "2024-02-10" {
+            c.post("transfusions", json!({"patient_id":p,"due_on":day}), 201)
+                .await;
+        }
+        c.post("consultations", json!({"patient_id":p,"scheduled_on":day,"status":"scheduled","doctor":"Demo","facility":"Centre","purpose":"Test"}), 201).await;
+    }
+    c.post("transfusions",json!({"patient_id":p,"performed_on":"2024-02-10","facility":"Demo","transfused_group":"A+","pre_hb":8,"quantity":1,"unit":"units","reaction":"none","next_due_on":"2024-02-11"}),201).await;
+    c.post("consultations",json!({"patient_id":p,"scheduled_on":"2024-02-10","completed_on":"2024-02-10","status":"completed","doctor":"Demo","facility":"Centre","purpose":"Test"}),201).await;
+    for path in ["transfusions", "consultations"] {
+        assert_eq!(c.get(path, 200).await.as_array().unwrap().len(), 2);
+    }
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM audit_logs WHERE reason='Superseded by completion'"
+        )
+        .fetch_one(&db)
+        .await
+        .unwrap(),
+        3
+    );
+}
+
+#[tokio::test]
 async fn clinical_transfusions() {
     let (c, _dir, p, db) = Client::fixture().await;
     let url = format!("patients/{p}");
@@ -652,6 +678,38 @@ async fn visits_and_followups() {
     assert_eq!(growth[1]["height_cm"], 111.0);
 }
 #[tokio::test]
+async fn lab_defaults_and_metric_lifecycle() {
+    let (c, _dir, _, db) = Client::fixture().await;
+    sqlx::raw_sql(include_str!("../migrations/008_lab_defaults.sql"))
+        .execute(&db)
+        .await
+        .unwrap();
+    let rows = c.get("lab-metrics?limit=100", 200).await;
+    let metrics = rows.as_array().unwrap();
+    assert_eq!(metrics.len(), 22);
+    let hb = metrics.iter().find(|m| m["name"] == "Hb").unwrap();
+    assert_eq!(hb["unit"], "g/dL");
+    let path = format!("lab-metrics/{}", key(hb));
+    let changed = c
+        .send(
+            "PATCH",
+            &path,
+            json!({"name":"Hemoglobin","reason":"Synthetic test"}),
+            rev(hb),
+            200,
+        )
+        .await;
+    c.send(
+        "POST",
+        &format!("{path}/retire"),
+        json!({"reason":"Synthetic test"}),
+        rev(&changed),
+        200,
+    )
+    .await;
+    c.get(&path, 404).await;
+}
+#[tokio::test]
 async fn hybrid_labs_and_denials() {
     let (c, _dir, p, _db) = Client::fixture().await;
     let cat = &c.get("lab-test-types", 200).await[0]["id"];
@@ -742,6 +800,13 @@ async fn hybrid_labs_and_denials() {
     let incompatible = c.post("lab-reports", input, 201).await;
     c.get(&format!("{url}{},{}", ids[0], key(&incompatible)), 400)
         .await;
+    let metric_path = format!("lab-metrics/{}",key(&m));
+    let new_metric = c.send("PATCH", &metric_path, json!({"unit":"updated","reason":"Version test"}),rev(&m),200).await;
+    assert_ne!(m["id"], new_metric["id"]);
+    c.get(&metric_path,404).await;
+    let original = c.get(&format!("{url}{},{}",ids[0],ids[1]),200).await;
+    assert_eq!(original[0]["unit"],"demo");
+    assert_eq!(original[0]["flag"],"high");
     let user = c
         .post(
             "users",
@@ -1764,6 +1829,15 @@ async fn m6_expenses_categories_and_linked_aid() {
 async fn m6_attendance_and_payroll_rollback() {
     let (c, _dir, _, db) = Client::fixture().await;
     let m=c.post("staff",json!({"name":"Demo staff","phone":"000","cnic":"0000000000000","designation":"Demo","address":"Test","joined_on":"2024-02-01","base_paisa":100000,"status":"active"}),201).await;
+    assert_eq!(m["staff_code"], "STF-0001");
+    let other=c.post("staff",json!({"name":"Former staff","phone":"000","cnic":"0000000000001","designation":"Demo","address":"Test","joined_on":"2023-02-01","base_paisa":100000,"status":"resigned"}),201).await;
+    assert_eq!(other["staff_code"], "STF-0002");
+    let audit = c.get("audit-logs?q=STF-0001", 200).await;
+    assert_eq!(audit[0]["record_label"], "Demo staff (STF-0001)");
+    assert!(audit[0]["actor_label"]
+        .as_str()
+        .unwrap()
+        .contains("Super Admin"));
     let mut mark = json!({"staff_id":key(&m),"work_date":"2024-02-29","status":"present"});
     let mut bad = mark.clone();
     bad["work_date"] = "2024-03-01".into();
@@ -1829,6 +1903,15 @@ async fn m6_attendance_and_payroll_rollback() {
     c.send("PATCH", &url, change, rev(&row), 409).await;
     let voucher = &c.get("vouchers", 200).await[0];
     assert_eq!(voucher["amount_paisa"], 99600);
+    c.send(
+        "POST",
+        &format!("vouchers/{}/void", key(voucher)),
+        json!({"reason":"Linked payroll"}),
+        rev(voucher),
+        409,
+    )
+    .await;
+    assert!(c.get("vouchers", 200).await[0]["void_reason"].is_null());
     assert_eq!(voucher["fund"], "general");
     assert_eq!(voucher["category"], "Salaries");
     assert_eq!(

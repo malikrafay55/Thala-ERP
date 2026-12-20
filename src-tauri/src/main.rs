@@ -86,6 +86,8 @@ tauri::async_runtime::block_on(backup::recover(&config)).map_err(|_|std::io::Err
 let settings=if smoke||isolated{Default::default()}else{keyring::Entry::new(service,"backup-settings")?.get_password().ok().and_then(|x|serde_json::from_str(&x).ok()).unwrap_or_default()};
 let db=tauri::async_runtime::block_on(db::open(&path,&key)).map_err(|e|std::io::Error::other(e.to_string()))?;
 let mut state=App::new(db,LocalFsStorage(dir.join("media")));
+#[cfg(debug_assertions)]
+if smoke && REVIEW { state.qa_csv_dir=Some(dir.clone()); }
 let handle=app.handle().clone();
 let mut runtime=backup::Runtime::configured(config,settings,Some(Arc::new(move||handle.restart())));
 if !isolated{runtime.vault=service.into();}
@@ -142,7 +144,7 @@ let api = thalas::router(state, host, origin);
             .on_navigation(move |url| url.origin().ascii_serialization() == origin);
             if smoke {
                 window=window.visible(false).data_directory(dir.join("webview"))
-                .initialization_script(if REVIEW { include_str!("../tests/review-smoke.js") } else { "setInterval(()=>{if(document.querySelector('form button:enabled')?.innerText.includes('Create account'))document.title='setup-ready'},250)" })
+                .initialization_script(if REVIEW && cfg!(debug_assertions) { concat!("window.__CSV_SMOKE__=true;",include_str!("../tests/review-smoke.js")) } else if REVIEW {include_str!("../tests/review-smoke.js")} else { "setInterval(()=>{if(document.querySelector('form button:enabled')?.innerText.includes('Create account'))document.title='setup-ready'},250)" })
                 .on_document_title_changed(move |w,title|{if title=="setup-ready"{signal.store(true,std::sync::atomic::Ordering::SeqCst);println!("PASS WebView2 setup connected");let _=w.close();}});
                 std::thread::spawn(||{std::thread::sleep(std::time::Duration::from_secs(45));std::process::exit(2);});
             }

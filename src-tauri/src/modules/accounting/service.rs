@@ -383,7 +383,7 @@ pub async fn void_voucher(s: &App, h: &HeaderMap, key: &str, v: VoidInput) -> Re
     if v.reason.trim().is_empty() {
         return Err(INVALID);
     }
-    if old.void_reason.is_some() {
+    if old.payroll_id.is_some() || old.void_reason.is_some() {
         return Err(CONFLICT);
     }
     let row = if old.kind.starts_with("transfer_") {

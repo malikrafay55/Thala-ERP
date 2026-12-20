@@ -15,6 +15,14 @@ async fn main() {
             .unwrap(),
         thalas::core::storage::LocalFsStorage(root.join("media")),
     );
+    #[cfg(debug_assertions)]
+    if std::env::var_os("TEST_NATIVE_CSV").is_none() {
+        s.qa_csv_dir = Some(
+            std::env::var_os("QA_CSV_DIR")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|| root.clone()),
+        );
+    }
     s.backup = Arc::new(Runtime::configured(
         Config {
             root,

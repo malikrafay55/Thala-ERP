@@ -72,9 +72,80 @@ pub async fn report(s: &App, h: &HeaderMap, key: &str, f: &Filters) -> Result<Re
     rbac::check(&a.grants, module, false)?;
     repo::report(&mut tx, key, f).await
 }
+async fn csv_destination(_s: &App, name: String) -> Result<std::path::PathBuf> {
+    #[cfg(debug_assertions)]
+    if let Some(dir) = &_s.qa_csv_dir {
+        return Ok(dir.join(name));
+    }
+    let file = rfd::AsyncFileDialog::new()
+        .add_filter("CSV", &["csv"])
+        .set_file_name(name)
+        .save_file()
+        .await
+        .ok_or(Error(400, "CANCELLED"))?;
+    let path = file.path();
+    if !path
+        .extension()
+        .is_some_and(|x| x.eq_ignore_ascii_case("csv"))
+    {
+        return Err(INVALID);
+    }
+    Ok(path.to_owned())
+}
+async fn log_export(s: &App, h: &HeaderMap, module: &str) -> Result<()> {
+    let (mut tx, a) = auth::access(s, h, module, false).await?;
+    audit::log(
+        &mut tx,
+        &a.id,
+        module,
+        &http::key(h)?,
+        "CREATE",
+        Some("CSV export requested"),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+pub async fn save_table(s: &App, h: &HeaderMap, module: &str, r: Report) -> Result<String> {
+    if r.title.is_empty()
+        || r.title.len() > 60
+        || !r
+            .title
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'-')
+        || r.columns.is_empty()
+        || r.rows.iter().any(|row| row.len() != r.columns.len())
+    {
+        return Err(INVALID);
+    }
+    drop(auth::access(s, h, module, false).await?);
+    let path = &csv_destination(s, format!("{}.csv", r.title)).await?;
+    log_export(s, h, module).await?;
+    storage::write_csv(path, csv(&r).as_bytes()).map_err(|_| Error(500, "CSV_WRITE"))?;
+    Ok(path
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned())
+}
+pub async fn save_csv(s: &App, h: &HeaderMap, key: &str, f: &Filters) -> Result<String> {
+    if f.format.as_deref() != Some("csv") {
+        return Err(INVALID);
+    }
+    report(s, h, key, f).await?;
+    let path = &csv_destination(s, format!("{key}-{}.csv", f.period()?)).await?;
+    let data = csv(&report(s, h, key, f).await?);
+    log_export(s, h, MODULE).await?;
+    storage::write_csv(path, data.as_bytes()).map_err(|_| Error(500, "CSV_WRITE"))?;
+    Ok(path
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned())
+}
 pub fn csv(r: &Report) -> String {
     let quote = |v: &String| {
-        let guard = if v.trim_start().starts_with(['=', '+', '-', '@'])
+        let guard = if v.trim_start().starts_with(['=', '+', '-', '@', '\''])
             || v.starts_with(['\t', '\r', '\n'])
         {
             "'"
@@ -169,6 +240,11 @@ pub async fn output(s: &App, h: &HeaderMap, template: &str, r: OutputRequest) ->
         "payroll-sheet" | "salary-slip" if r.format == "a4" => {
             let slip = template == "salary-slip";
             let (run, items) = payroll::sheet(s, h, r.id.as_deref().ok_or(INVALID)?, slip).await?;
+            let member = if slip {
+                Some(payroll::member(s, h, &items.first().ok_or(MISSING)?.staff_id).await?)
+            } else {
+                None
+            };
             let total: i64 = items.iter().map(|x| x.net_paisa).sum();
             let mut report = table(
                 format!(
@@ -197,6 +273,17 @@ pub async fn output(s: &App, h: &HeaderMap, template: &str, r: OutputRequest) ->
                     })
                     .collect(),
             );
+            if let Some(m) = member {
+                let c = m.cnic;
+                let cnic = if c.len() == 13 && c.is_ascii() {
+                    format!("{}-{}-{}", &c[..5], &c[5..12], &c[12..])
+                } else {
+                    c
+                };
+                report
+                    .title
+                    .push_str(&format!(" · {} · CNIC {}", m.designation, cnic));
+            }
             report.totals.insert("Net pay".into(), total as f64 / 100.);
             Ok(printed(vec![report], None))
         }
@@ -368,4 +455,18 @@ async fn financial(tx: &mut Tx<'_>, a: &auth::Actor, key: &str, f: &Filters) -> 
             .insert("Net".into(), (income - expense) as f64 / 100.);
     }
     Ok(r)
+}
+
+#[test]
+fn spreadsheet_export_quotes_fields_and_guards_formulas() {
+    let report = Report {
+        title: "Synthetic".into(),
+        columns: vec!["Name".into(), "Value".into()],
+        rows: vec![vec!["A, \"B\"".into(), " =1+1".into()]],
+        totals: Default::default(),
+    };
+    assert_eq!(
+        csv(&report),
+        "\u{feff}\"Name\",\"Value\"\r\n\"A, \"\"B\"\"\",\"' =1+1\"\r\n"
+    );
 }

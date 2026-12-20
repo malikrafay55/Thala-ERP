@@ -16,8 +16,8 @@ export const save = (u: User, permissions: Account["permissions"]) =>
   request("/users/" + u.id + "/permissions", "PUT", permissions, u.updated_at);
 export const toggle = (u: User) =>
   request("/users/" + u.id, "PATCH", { active: !u.active }, u.updated_at);
-export const audit = (cursor = "0") =>
-  request<AuditLog[]>("/audit-logs?cursor=" + cursor);
+export const audit = (cursor = "0", filters = "") =>
+  request<AuditLog[]>("/audit-logs?cursor=" + cursor + filters);
 export const logout = () => request("/auth/logout", "POST");
 export const changePassword = (
   current_password: string,

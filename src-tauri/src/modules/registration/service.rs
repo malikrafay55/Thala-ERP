@@ -203,6 +203,7 @@ pub async fn upload(
     h: &HeaderMap,
     purpose: String,
     mime: String,
+    name: Option<String>,
     data: Vec<u8>,
 ) -> Result<Document> {
     let module = owner(&purpose)?.0;
@@ -229,7 +230,11 @@ pub async fn upload(
     .await
     .map_err(|_| INTERNAL)??;
     let (mut tx, a) = auth::access(s, h, module, true).await?;
-    let row = repo::save_media(&mut tx, &obj, &purpose).await?;
+    let name = name
+        .as_deref()
+        .and_then(|n| n.rsplit(['/', '\\']).next())
+        .filter(|n| !n.is_empty() && n.len() <= 255 && !n.chars().any(char::is_control));
+    let row = repo::save_media(&mut tx, &obj, &purpose, name).await?;
     audit::log(
         &mut tx,
         &a.id,

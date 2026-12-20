@@ -142,6 +142,19 @@ async fn save(
         old.and_then(|x| x.assigned_donor_id.as_deref()),
     )
     .await?;
+    if let Some(day) = &v.performed_on {
+        for prior in repo::supersede(tx, &v.patient_id, day).await? {
+            audit::log(
+                tx,
+                &a.id,
+                MODULE,
+                &prior,
+                "STATUS_CHANGE",
+                Some("Superseded by completion"),
+            )
+            .await?;
+        }
+    }
     reg::clinical_link(tx, MODULE, key, a, &v.media_ids).await?;
     if let Some(next) = &v.next_due_on {
         if old.is_some_and(|x| x.performed_on.is_some()) {

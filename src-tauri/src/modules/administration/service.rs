@@ -127,6 +127,7 @@ pub async fn create(s: &App, h: &HeaderMap, input: NewUser, setup: bool) -> Resu
                 .await?;
             }
         }
+        super::super::labs::service::seed_defaults(&mut tx).await?;
     }
     let user = repo::user(&mut tx, &uid).await?;
     tx.commit().await?;

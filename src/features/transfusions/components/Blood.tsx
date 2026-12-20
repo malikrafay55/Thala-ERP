@@ -25,7 +25,7 @@ export function BloodLog({ p }: { p: Profile }) {
       {p.transfusions?.map((r) => (
         <div className="event" key={r.id}>
           <strong>
-            {r.performed_on ?? "Due " + r.due_on} at {r.facility}:{" "}
+            {r.performed_on ?? "Due " + r.due_on}{r.facility ? " at "+r.facility+": " : " — "}
             {r.performed_on
               ? "Completed"
               : "arrangement " + r.arrangement_status.replaceAll("_", " ")}

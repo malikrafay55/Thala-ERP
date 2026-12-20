@@ -86,7 +86,7 @@ export type Consultation = { id: string, created_at: string, updated_at: string,
 export type ConsultationInput = { patient_id: string, scheduled_on: string, status: string, doctor: string, facility: string, purpose: string, completed_on: string | null, weight_kg: number | null, height_cm: number | null, instructions: string | null, treatment: string | null, follow_up_on: string | null, media_ids: Array<string>, };
 export type LabTestType = { id: string, created_at: string, updated_at: string, created_by: string, name: string, };
 export type LabTestTypeInput = { name: string, };
-export type LabMetric = { id: string, created_at: string, updated_at: string, created_by: string, test_type_id: string, name: string, unit: string, };
+export type LabMetric = { deleted_at: string | null, id: string, created_at: string, updated_at: string, created_by: string, test_type_id: string, name: string, unit: string, };
 export type LabMetricInput = { test_type_id: string, name: string, unit: string, };
 export type LabOrder = { id: string, created_at: string, updated_at: string, created_by: string, patient_id: string, test_type_id: string, due_on: string, report_id: string | null, };
 export type LabOrderInput = { patient_id: string, test_type_id: string, due_on: string, };
@@ -119,10 +119,10 @@ area: string, free_medicines: boolean, free_lab_tests: boolean, blood_transfusio
 next_due: string | null, };
 export type Lifecycle = { lifecycle_status: string, status_date: string, status_note: string | null, };
 export type Profile = { issues: Array<Issue> | null, assistance: Array<Aid> | null, transfusions: Array<Transfusion> | null, consultations: Array<Consultation> | null, reports: Array<LabReport> | null, orders: Array<LabOrder> | null, categories: Array<LabTestType>, metrics: Array<LabMetric>, last_hb: number | null, next_due: string | null, next_checkup: string | null, editable: Array<string>, donor_access: boolean, patient: Patient, documents: Array<Document>, history: Array<Support>, activity: Array<Activity>, area: string, family: Family | null, siblings: Array<PatientHit>, support: Support | null, age_months: number, warnings: Array<string>, };
-export type Document = { id: string, purpose: string, mime: string, created_at: string, bytes: number, };
+export type Document = { original_name: string | null, id: string, purpose: string, mime: string, created_at: string, bytes: number, };
 export type Links = { media_ids: Array<string>, };
 export type Activity = { date: string, event: string, actor: string, };
-export type Output = { branding: string, as_of: string, sections: Profile, };
+export type Output = { father_name: string | null, father_cnic: string | null, branding: string, as_of: string, sections: Profile, };
 export type Envelope<T> = { data: T, meta: Meta, };
 export type Login = { username: string, password: string, };
 export type NewUser = { username: string, password: string, role: string, };
@@ -132,7 +132,7 @@ export type User = { id: string, username: string, role: string, active: boolean
 export type Account = { user: User, permissions: { [key in string]?: string }, };
 export type CurrentAccount = { user: User, permissions: { [key in string]?: string }, license: License, };
 export type Session = { token: string, user: User, permissions: { [key in string]?: string }, expires_at: string, mode: string, };
-export type AuditLog = { id: string, created_at: string, created_by: string, module: string, action: string, record_id: string, reason: string | null, trace_id: string, };
+export type AuditLog = { actor_label: string, record_label: string, id: string, created_at: string, created_by: string, module: string, action: string, record_id: string, reason: string | null, trace_id: string, };
 export type Location = { id: string, name: string, district_id: string | null, tehsil_id: string | null, 
 /**
  * Union Council / Post Office / Mohalla qualifier. Villages only.

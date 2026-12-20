@@ -14,6 +14,8 @@ use core::{
 use std::sync::{Arc, Mutex};
 #[derive(Clone)]
 pub struct App {
+    #[cfg(debug_assertions)]
+    pub qa_csv_dir: Option<std::path::PathBuf>,
     pub policy: Arc<core::licensing::Policy>,
     pub backup: Arc<core::backup::Runtime>,
     pub db: sqlx::SqlitePool,
@@ -25,6 +27,8 @@ pub struct App {
 impl App {
     pub fn new(db: sqlx::SqlitePool, storage: LocalFsStorage) -> Self {
         Self {
+            #[cfg(debug_assertions)]
+            qa_csv_dir: None,
             policy: Arc::new(core::licensing::Policy::demo()),
             backup: Default::default(),
             db,

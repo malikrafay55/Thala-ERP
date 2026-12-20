@@ -52,6 +52,8 @@ pub struct Session {
 }
 #[derive(Serialize, TS, sqlx::FromRow)]
 pub struct AuditLog {
+    pub actor_label: String,
+    pub record_label: String,
     pub id: String,
     pub created_at: String,
     pub created_by: String,
@@ -144,7 +146,7 @@ pub struct Diagnostics {
     pub backup_status: crate::core::backup::BackupStatus,
 }
 
-#[derive(Serialize,TS)]
+#[derive(Serialize, TS)]
 pub struct CurrentAccount {
     pub user: User,
     pub permissions: Matrix,

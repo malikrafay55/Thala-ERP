@@ -42,7 +42,7 @@ pub async fn add_member(s: &App, h: &HeaderMap, v: StaffInput) -> Result<Staff> 
         return Ok(row);
     }
     validate(&v)?;
-    let code = ledger::number(&mut tx, &a.id, "STF", &v.joined_on).await?;
+    let code = repo::next_code(&mut tx).await?;
     repo::insert(&mut tx, &key, &a.id, &v, &code).await?;
     reg::clinical_link(&mut tx, MODULE, &key, &a, &v.media_ids).await?;
     let row = get_member(&mut tx, &key).await?;

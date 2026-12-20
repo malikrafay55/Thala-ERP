@@ -17,7 +17,7 @@ import {
 } from "../../../shared/ui/Operations";
 import { Grid } from "../../demand";
 import { Table } from "../../../shared/ui/Operations";
-import { csv } from "../../../shared/api/client";
+
 import type { Overview, Report } from "../../../shared/api/generated";
 import type {
   LedgerAccount,
@@ -69,6 +69,7 @@ export function Dashboard({ p }: { p: Access }) {
     [key, choose] = useState(items[0]),
     [data, set] = useState<Overview>(),
     [report, show] = useState<Report>(),
+    [saved, setSaved] = useState(""),
     [error, fail] = useState("");
   const [fund, changeFund] = useState(""),
     [account_id, changeAccount] = useState(""),
@@ -121,7 +122,7 @@ export function Dashboard({ p }: { p: Access }) {
       ]
     : [];
   const financialKpis = Object.entries(data?.finance ?? {}).map(
-    ([k, v]): [string, number] => [k, v ?? 0],
+    ([k, v]): [string, number] => [["Donations","Expenses"].includes(k)&&month ? k+" ("+new Date(month+"-01T12:00:00").toLocaleDateString("en-GB",{month:"short",year:"numeric"})+")":k, v ?? 0],
   );
   return (
     <>
@@ -136,6 +137,7 @@ export function Dashboard({ p }: { p: Access }) {
           />
         </label>
       </div>
+      {saved && <p role="status">Saved {saved}</p>}
       {error && <p role="alert">{error}</p>}
       {data && (
         <>
@@ -237,12 +239,13 @@ export function Dashboard({ p }: { p: Access }) {
               label="A4 report"
             />
             <Button
-              onClick={() =>
-                csv(
-                  "/reports/" + key + query({ ...params, format: "csv" }),
-                  key + "-" + month + ".csv",
-                ).catch((e) => fail(e.message))
-              }
+              onClick={() => {
+                setSaved("");
+                fail("");
+                request<string>("/reports/" + key + "/save" + query({ ...params, format: "csv" }), "POST")
+                  .then(r => setSaved(r.data))
+                  .catch(e => fail(e.message));
+              }}
             >
               Download CSV
             </Button>
@@ -250,7 +253,7 @@ export function Dashboard({ p }: { p: Access }) {
           {report && (
             <>
               <Table r={report} />
-              {["area", "blood-groups", "stock", "dispensed"].includes(key) &&
+              {["blood-groups", "stock", "dispensed"].includes(key) &&
                 report.rows.map((r, i) => {
                   const idx = key === "stock" ? 3 : r.length - 1;
                   return (

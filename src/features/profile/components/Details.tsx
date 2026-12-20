@@ -30,6 +30,7 @@ export const details = (obj: object) =>
         "extra_data",
       ].includes(k),
   );
+export const formatCnic=(n?:string|null)=>n?.replace(/^(\d{5})(\d{7})(\d)$/,"$1-$2-$3")??"—"
 export function Details({ record }: { record: object }) {
   return (
     <dl className="details">
@@ -43,7 +44,7 @@ export function Details({ record }: { record: object }) {
                 ? v
                   ? "Yes"
                   : "No"
-                : String(v ?? "—").replaceAll("_", " ")}
+                : k==="father_cnic"?formatCnic(v):["gender","lifecycle_status","hep_b","hep_c","hiv","splenectomy","housing","tier"].includes(k)?String(v??"—").replaceAll("_"," ").replace(/\b\w/g,c=>c.toUpperCase()):String(v??"—")}
           </dd>
         </div>
       ))}

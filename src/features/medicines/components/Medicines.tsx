@@ -427,10 +427,12 @@ export function IssueLog({ p }: { p: Profile }) {
   );
 }
 function Line({
+  remove,
   rows,
   item,
   i,
 }: {
+  remove?: import("react").ReactNode;
   rows: Item[];
   item?: IssueInput;
   i: number;
@@ -448,7 +450,7 @@ function Line({
   return (
     <div className="grid gap-3 border-t pt-3">
       {item ? (
-        <strong>{m ? label(m) : "Original item retired or unavailable"}</strong>
+        <div className="flex justify-between items-center gap-3"><strong>{m ? label(m) : "Original item retired or unavailable"}</strong>{remove}</div>
       ) : (
         <label>
           Catalog item
@@ -610,17 +612,16 @@ export function Medicines({ p, add, close, saved }: Props) {
           ) : (
             list.map((x, i) => (
               <div key={x?.lineId ?? "new"}>
-                {preview && (
+                <Line rows={rows} item={x} i={i} remove={preview && (
                   <Button
                     type="button"
-                    variant="ghost"
+                    variant="subtleDanger"
                     onClick={() => set(preview.filter((_, j) => j !== i))}
                     disabled={preview.length === 1}
                   >
                     Remove from repeat
                   </Button>
-                )}
-                <Line rows={rows} item={x} i={i} />
+                )} />
               </div>
             ))
           )}

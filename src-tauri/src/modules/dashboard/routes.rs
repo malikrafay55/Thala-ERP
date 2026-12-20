@@ -14,10 +14,28 @@ async fn overview(
 }
 pub fn router() -> Router<App> {
     Router::new()
+        .route("/csv/{module}", axum::routing::post(save_table))
+        .route("/reports/{key}/save", axum::routing::post(save))
         .route("/reports/{key}", get(report))
         .route("/dashboard", axum::routing::get(overview))
 }
 use axum::routing::get;
+async fn save_table(
+    State(s): State<App>,
+    h: HeaderMap,
+    axum::extract::Path(module): axum::extract::Path<String>,
+    axum::Json(r): axum::Json<Report>,
+) -> Result<impl IntoResponse> {
+    Ok(ok(service::save_table(&s, &h, &module, r).await?))
+}
+async fn save(
+    State(s): State<App>,
+    h: HeaderMap,
+    axum::extract::Path(key): axum::extract::Path<String>,
+    axum::extract::Query(f): axum::extract::Query<Filters>,
+) -> Result<impl IntoResponse> {
+    Ok(ok(service::save_csv(&s, &h, &key, &f).await?))
+}
 async fn report(
     State(s): State<App>,
     h: HeaderMap,

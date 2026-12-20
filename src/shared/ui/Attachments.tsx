@@ -105,7 +105,7 @@ export function Attachments({
       const data = new FormData();
       data.set("purpose", purpose);
       data.set("owner_kind", "patient");
-      data.set("file", blob, "upload");
+      data.set("file", blob, file?.name ?? "Camera photo.jpg");
       const r = await request<Doc>("/media", "POST", data);
       names.current.set(r.data.id, file?.name ?? "Camera photo.jpg");
       if (purpose === "photo") setLocal({ blob, id: r.data.id });

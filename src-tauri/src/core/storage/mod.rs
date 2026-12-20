@@ -11,6 +11,14 @@ pub struct Object {
     pub mime: String,
     pub bytes: usize,
 }
+pub fn write_csv(path: &std::path::Path, bytes: &[u8]) -> io::Result<()> {
+    let mut temp =
+        tempfile::NamedTempFile::new_in(path.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
+    temp.write_all(bytes)?;
+    temp.as_file().sync_all()?;
+    temp.persist(path)?;
+    Ok(())
+}
 pub trait StorageService: Send + Sync {
     fn stage(&self, owner: uuid::Uuid, mime: &str, data: &[u8]) -> io::Result<Object>;
     fn commit(&self, owner: uuid::Uuid, object: &Object) -> io::Result<()>;

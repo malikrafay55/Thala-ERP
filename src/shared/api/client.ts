@@ -14,6 +14,7 @@ const messages: Record<string, string> = {
   INSUFFICIENT_BALANCE: "Insufficient balance in this account and fund.",
   NOT_CONFIGURED: "Service is not configured.",
   OFFLINE: "Unable to connect. Try again when online.",
+  CSV_WRITE: "Could not save CSV. Close the file or choose another folder.",
   CANCELLED: "Selection cancelled.",
   INSUFFICIENT_STOCK:
     "The batch is expired or has too few units. Check current stock.",
@@ -108,18 +109,4 @@ export async function media(id: string) {
   if (!res.ok)
     throw Error("The attachment is unavailable or could not be verified.");
   return res.blob();
-}
-export async function csv(path: string, name: string) {
-  const response = await fetch(window.__CLINIC__!.url + path, {
-    headers: { Authorization: "Bearer " + token },
-    cache: "no-store",
-  });
-  if (response.status === 401) window.dispatchEvent(new Event("signed-out"));
-  if (!response.ok) throw Error("Report unavailable.");
-  const url = URL.createObjectURL(await response.blob());
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = name;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 30000);
 }

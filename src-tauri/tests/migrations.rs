@@ -2,13 +2,17 @@ use thalas::core::db;
 
 #[tokio::test]
 async fn review_012_keeps_login_family_location_and_attachment_on_upgrade_and_reopen() {
-    upgrade_review(false).await;
+    upgrade_review(2).await;
 }
 #[tokio::test]
 async fn review_013_keeps_login_family_location_and_attachment_on_upgrade_and_reopen() {
-    upgrade_review(true).await;
+    upgrade_review(4).await;
 }
-async fn upgrade_review(from_013: bool) {
+#[tokio::test]
+async fn review_014_supersedes_orphans_and_keeps_snapshot() {
+    upgrade_review(5).await;
+}
+async fn upgrade_review(version: usize) {
     use sqlx::{migrate::Migrate, sqlite::SqliteConnectOptions, Connection, SqliteConnection};
     use thalas::core::{
         id,
@@ -48,14 +52,37 @@ async fn upgrade_review(from_013: bool) {
         .unwrap();
     fs.commit(actor, &obj).unwrap();
     sqlx::query("INSERT INTO media(id,created_at,updated_at,created_by,relative_key,sha256,mime,bytes,purpose,patient_id) VALUES(?,'t','t',?,?,?,?,?,'identity',?)").bind(obj.id.to_string()).bind(&user).bind(format!("{actor}/{}.media",obj.id)).bind(&obj.sha256).bind(&obj.mime).bind(obj.bytes as i64).bind(&p).execute(&mut conn).await.unwrap();
-    if from_013 {
-        for migration in sqlx::migrate!().iter().skip(2).take(2) {
+    if version > 2 {
+        for migration in sqlx::migrate!().iter().skip(2).take(version - 2) {
             conn.apply(migration).await.unwrap();
         }
+    }
+    if version == 5 {
+        for status in ["scheduled", "completed"] {
+            sqlx::query("INSERT INTO doctor_consultations(id,created_at,updated_at,created_by,patient_id,scheduled_on,status,doctor,facility,purpose,completed_on) VALUES(?1,'t','t',?2,?3,'2024-01-01',?4,'Demo','Test','Review',CASE WHEN ?4='completed' THEN '2024-01-01' END)").bind(id()).bind(&user).bind(&p).bind(status).execute(&mut conn).await.unwrap();
+        }
+        sqlx::query("INSERT INTO staff(id,created_at,updated_at,created_by,name,cnic,phone,address,designation,joined_on,status,base_paisa,staff_code) VALUES(?1,'t','t',?2,'Demo','0000000000000','000','Test','Test','2024-01-01','active',1000,'STF-2024-0001')").bind(id()).bind(&user).execute(&mut conn).await.unwrap();
     }
     conn.close().await.unwrap();
     for _ in 0..2 {
         let pool = db::open(&path, &key).await.unwrap();
+        if version == 5 {
+            assert_eq!(sqlx::query_scalar::<_,i64>("SELECT count(*) FROM doctor_consultations WHERE status='scheduled' AND deleted_at IS NOT NULL").fetch_one(&pool).await.unwrap(),1);
+            assert_eq!(
+                sqlx::query_scalar::<_, String>("SELECT staff_code FROM staff")
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap(),
+                "STF-0001"
+            );
+            assert_eq!(
+                sqlx::query_scalar::<_, i64>("SELECT count(*) FROM lab_metrics")
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap(),
+                22
+            );
+        }
         assert_eq!(fs.open(actor, &obj).unwrap(), b"%PDF-synthetic");
         let count:i64 = sqlx::query_scalar("SELECT count(*) FROM patients p JOIN users u ON u.id=p.created_by JOIN families f ON f.id=p.family_id JOIN villages v ON v.id=p.village_id JOIN tehsils t ON t.id=v.tehsil_id JOIN districts d ON d.id=t.district_id JOIN media m ON m.patient_id=p.id WHERE p.id=? AND p.reg_no='TEST-1' AND u.username='review-fixture' AND u.password_hash='fixture' AND u.active=1 AND f.id=? AND f.father_name='Test Parent' AND v.id=? AND t.id=? AND d.id=? AND m.sha256=?").bind(&p).bind(&f).bind(&v).bind(&t).bind(&d).bind(&obj.sha256).fetch_one(&pool).await.unwrap();
         assert_eq!(count, 1);

@@ -44,5 +44,21 @@
   await button("Add donor");
   await click("Staff Directory");
   await button("Add staff");
+  if (window.__CSV_SMOKE__) {
+    const desk=document.querySelector(".csv-desk");
+    desk.querySelector("summary").click();
+    const select=await until(()=>desk.querySelector("select"));
+    select.value="medicines";
+    select.dispatchEvent(new Event("change",{bubbles:true}));
+    const input=await until(()=>desk.querySelector("input[accept^='.csv']"));
+    const data=new DataTransfer();
+    data.items.add(new File(["source_ref,name,strength,unit,low_threshold\r\nsmoke,Example,100mg,tablets,1"],"sample.csv",{type:"text/csv"}));
+    input.files=data.files;
+    input.dispatchEvent(new Event("change",{bubbles:true}));
+    await click("Confirm import");
+    await until(()=>desk.innerText.includes("Import complete"));
+    await click("Download records");
+    await until(()=>desk.innerText.includes("Saved medicines.csv"));
+  }
   document.title = "setup-ready";
 })();

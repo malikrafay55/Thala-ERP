@@ -27,6 +27,7 @@ export function Admin({
     emergency = useEmergency(),
     admin = superUser && !emergency;
   const [records, setRecords] = useState<User[]>([]),
+    [filters, filter] = useState(""),
     [logs, setLogs] = useState<AuditLog[]>([]),
     [next, setNext] = useState<string | null>(null),
     tab = view,
@@ -49,13 +50,13 @@ export function Admin({
     setSelected(undefined);
   }
   async function read(cursor?: string) {
-    const r = await audit(cursor);
+    const r = await audit(cursor,filters);
     setLogs((prev) => (cursor ? [...prev, ...r.data] : r.data));
     setNext(r.meta.next_cursor);
   }
   useEffect(() => {
     if (tab !== "recovery") void run(tab === "users" ? refresh : () => read());
-  }, [tab]);
+  }, [tab,filters]);
   return (
     <>
       <h1>
@@ -223,15 +224,21 @@ export function Admin({
         </>
       ) : (
         <section className="panel">
+          <form className="toolbar" onSubmit={e=>{e.preventDefault();const q=new URLSearchParams();new FormData(e.currentTarget).forEach((v,k)=>{if(String(v).trim())q.set(k,String(v).trim())});filter("&"+q)}}>
+            <label>Module<input name="module" placeholder="hr"/></label>
+            <label>Action<select name="action"><option value="">All actions</option>{["CREATE","UPDATE","STATUS_CHANGE","VOID","RESTORE","VENDOR_SUPPORT"].map(x=><option key={x}>{x}</option>)}</select></label>
+            <label>Search<input name="q" placeholder="Actor, record or reason"/></label>
+            <Button>Apply filters</Button><Button type="reset" variant="outline" onClick={()=>filter("")}>Clear</Button>
+          </form>
           {logs.map((l) => (
             <div className="line" key={l.id}>
               <time>{new Date(l.created_at).toLocaleString()}</time>
               <b>{l.action}</b>
               <span>{l.module}</span>
               <small>
-                Actor {l.created_by}
+                Actor {l.actor_label}
                 <br />
-                Record {l.record_id} {l.reason}
+                Record {l.record_label} {l.reason}
               </small>
             </div>
           ))}

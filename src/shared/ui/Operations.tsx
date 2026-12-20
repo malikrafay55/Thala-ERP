@@ -154,10 +154,12 @@ export function Table({ r }: { r: Report }) {
             </tr>
           ))}
         </tbody>
+        {r.title==="Children by Area" && <tfoot><tr><th colSpan={3}>Total</th><th>{r.rows.reduce((sum,x)=>sum+Number(x[3]),0)}</th></tr></tfoot>}
       </table>
+      {r.title.startsWith("Salary slip") && <div className="flex justify-between mt-16 mb-4"><span className="border-t pt-2">Employee Signature</span><span className="border-t pt-2">Authorized Signature</span></div>}
       {Object.entries(r.totals).map(([k, v]) => (
         <strong key={k}>
-          {k}: {v}{" "}
+          {k==="Net pay"?"Net Pay: PKR "+(v??0).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2}):k+": "+v}{" "}
         </strong>
       ))}
     </div>

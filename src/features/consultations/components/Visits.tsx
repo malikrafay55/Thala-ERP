@@ -1,3 +1,4 @@
+import { Gallery } from "../../../shared/ui/Gallery";
 import { useState } from "react";
 import { checkupStatus, labelOf } from "../../../shared/ui/vocab";
 import {
@@ -29,8 +30,8 @@ export function VisitLog({
       {p.consultations?.map((r) => (
         <div key={r.id} className="event">
           <strong>
-            {r.scheduled_on}: {labelOf(checkupStatus, r.status)} with {r.doctor},{" "}
-            {r.facility}
+            {r.scheduled_on}: {labelOf(checkupStatus, r.status)} with {r.doctor}
+            , {r.facility}
           </strong>
           <p>{r.purpose}</p>
           {r.completed_on && (
@@ -44,7 +45,15 @@ export function VisitLog({
               </p>
               <p>Instructions: {r.instructions}</p>
               <p>Treatment: {r.treatment}</p>
-              {!!r.media_ids.length && <p>Prescription in Documents</p>}
+              {!!r.media_ids.length &&
+                (change ? (
+                  <Gallery
+                    action="View prescription"
+                    docs={p.documents.filter((d) => r.media_ids.includes(d.id))}
+                  />
+                ) : (
+                  <p>Prescription in Documents</p>
+                ))}
             </>
           )}
           {change && ["scheduled", "missed"].includes(r.status) && (
@@ -57,9 +66,13 @@ export function VisitLog({
 }
 export function Visits({ p, add, close, saved }: Props) {
   const [row, set] = useState<Consultation>(),
+    [scheduled, schedule] = useState(today()),
+    [seen, markSeen] = useState<string>(),
     [status, choose] = useState("scheduled");
   const done = status === "completed",
     reset = () => {
+      schedule(today());
+      markSeen(undefined);
       set(undefined);
       choose("scheduled");
       close();
@@ -151,14 +164,18 @@ export function Visits({ p, add, close, saved }: Props) {
               ))}
             </select>
           </label>
-          {(!row || status === "rescheduled") &&
-            field(
-              "scheduled_on",
-              row ? "Replacement date" : "Scheduled date",
-              "date",
-              false,
-              today(),
-            )}
+          {(!row || status === "rescheduled") && (
+            <label>
+              {row ? "Replacement date" : "Scheduled date"}
+              <input
+                type="date"
+                required
+                name="scheduled_on"
+                value={scheduled}
+                onChange={(e) => schedule(e.target.value)}
+              />
+            </label>
+          )}
           {row ? (
             field("reason", "Reason for update")
           ) : (
@@ -170,12 +187,28 @@ export function Visits({ p, add, close, saved }: Props) {
           )}
           {done && (
             <>
-              {field("completed_on", "Seen on", "date", false, today())}
+              <label>
+                Seen on
+                <input
+                  type="date"
+                  required
+                  name="completed_on"
+                  value={seen ?? scheduled}
+                  onChange={(e) => markSeen(e.target.value)}
+                />
+              </label>
               {field("weight_kg", "Weight (kg)", "number", true)}
               {field("height_cm", "Height (cm)", "number", true)}
               {field("instructions", "Doctor’s instructions", "text", true)}
               {field("treatment", "Prescribed treatment", "text", true)}
-              {field("follow_up_on", "Follow-up date", "date", true)}
+              <label>
+                Follow-up date
+                <input
+                  type="date"
+                  name="follow_up_on"
+                  min={seen ?? scheduled}
+                />
+              </label>
             </>
           )}
         </Drawer>

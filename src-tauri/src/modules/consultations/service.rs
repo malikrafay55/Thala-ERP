@@ -104,6 +104,19 @@ async fn save(
         return Err(INVALID);
     }
     repo::save_doctor_consultation(tx, key, &a.id, v, previous).await?;
+    if let Some(day) = &v.completed_on {
+        for prior in repo::supersede(tx, &v.patient_id, day).await? {
+            audit::log(
+                tx,
+                &a.id,
+                MODULE,
+                &prior,
+                "STATUS_CHANGE",
+                Some("Superseded by completion"),
+            )
+            .await?;
+        }
+    }
     reg::clinical_link(tx, MODULE, key, a, &v.media_ids).await?;
     if let Some(day) = next {
         reg::event_date(&day, &p.dob, false)?;
