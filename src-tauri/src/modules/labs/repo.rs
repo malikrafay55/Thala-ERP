@@ -12,8 +12,15 @@ pub async fn save_lab_test_type(
     sqlx::query("INSERT INTO lab_test_types(id,created_by,created_at,updated_at,name) VALUES(?1,?2,?3,?3,?4) ON CONFLICT(id) DO UPDATE SET updated_at=excluded.updated_at,name=excluded.name").bind(key).bind(actor).bind(now()).bind(&v.name).execute(&mut **tx).await?;
     Ok(())
 }
+pub async fn historical_metrics(tx: &mut Tx<'_>) -> Result<Vec<LabMetric>> {
+    Ok(
+        sqlx::query_as("SELECT * FROM lab_metrics ORDER BY display_order,name,id")
+            .fetch_all(&mut **tx)
+            .await?,
+    )
+}
 pub async fn lab_metrics(tx: &mut Tx<'_>, key: Option<&str>) -> Result<Vec<LabMetric>> {
-    Ok(sqlx::query_as("SELECT * FROM lab_metrics WHERE deleted_at IS NULL AND (?1 IS NULL OR id=?1) ORDER BY name,id").bind(key).fetch_all(&mut **tx).await?)
+    Ok(sqlx::query_as("SELECT * FROM lab_metrics WHERE deleted_at IS NULL AND (?1 IS NULL OR id=?1) ORDER BY display_order,name,id").bind(key).fetch_all(&mut **tx).await?)
 }
 pub async fn save_lab_metric(
     tx: &mut Tx<'_>,
@@ -91,6 +98,11 @@ pub async fn retire_lab_test_type(tx: &mut Tx<'_>, key: &str) -> Result<LabTestT
     .fetch_one(&mut **tx)
     .await?)
 }
+pub async fn copy_order(tx: &mut Tx<'_>, previous: &str, replacement: &str) -> Result<()> {
+    sqlx::query("UPDATE lab_metrics SET display_order=(SELECT display_order FROM lab_metrics WHERE id=?) WHERE id=?")
+        .bind(previous).bind(replacement).execute(&mut **tx).await?;
+    Ok(())
+}
 pub async fn used_lab_metric(tx: &mut Tx<'_>, key: &str) -> Result<bool> {
     Ok(
         sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM lab_report_values WHERE metric_id=?1)")
@@ -109,4 +121,18 @@ pub async fn retire_lab_metric(tx: &mut Tx<'_>, key: &str) -> Result<LabMetric> 
         .fetch_one(&mut **tx)
         .await?,
     )
+}
+
+pub async fn seed_defaults(tx: &mut Tx<'_>) -> Result<()> {
+    for statement in include_str!("../../../migrations/008_lab_defaults.sql")
+        .split(';')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        sqlx::query(statement)
+            .persistent(false)
+            .execute(&mut **tx)
+            .await?;
+    }
+    Ok(())
 }

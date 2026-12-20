@@ -83,7 +83,9 @@ export function File({
           </div>
           <dl className="vitals">
             <div>
-              <dt>Last Hb</dt>
+              <dt>Last Lab Hb</dt>
+              <dd>{[...(p.reports ?? [])].sort((a,b)=>b.test_date.localeCompare(a.test_date)).flatMap(r=>r.values.filter(v=>p.metrics.some(m=>m.id===v.metric_id && m.name.toLowerCase()==="hb" && m.unit==="g/dL" && p.categories.some(t=>t.id===m.test_type_id && t.name==="CBC"))))[0]?.value ?? "—"}</dd>
+            </div><div><dt>Last Pre-Tx Hb</dt>
               <dd>{p.last_hb ?? "—"}</dd>
             </div>
             <div>
@@ -109,6 +111,7 @@ export function File({
               {x}
             </span>
           ))}
+          {!p.warnings.some(x=>x.startsWith("Allergies:")) && <span className="badge muted">Allergies: None</span>}
           {p.warnings.map((x) => (
             <span className="badge warning" key={x}>
               {x}
@@ -210,7 +213,7 @@ export function File({
             </p>
             <h3 className="mt-5">Linked siblings</h3>
             {p.siblings.map((r) => (
-              <Button key={r.id} variant="ghost" onClick={() => select(r.id)}>
+              <Button key={r.id} variant="outline" className="rounded-full" onClick={() => select(r.id)}>
                 {r.full_name}
               </Button>
             ))}
@@ -229,7 +232,7 @@ export function File({
         ) : tab === "Documents" ? (
           <>
             {action("documents", "Add documents")}
-            <Gallery docs={p.documents} />
+            <Gallery profile={p} docs={p.documents} />
           </>
         ) : tab === "Medical history" ? (
           <>

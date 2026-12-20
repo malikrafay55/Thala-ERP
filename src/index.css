@@ -1620,7 +1620,7 @@ table.attendance .staff-col small {
   fill: #f1f4f4;
   stroke: #d5dfe0;
 }
-.map-canvas .area.outline {
+.map-canvas .area.district-boundary {
   fill: #e6f2ef;
   stroke: #12766d;
   stroke-width: 2;
@@ -1921,3 +1921,16 @@ input.upload-control { color: transparent; }
 .scroll-table .badge.watch{background:#fff0ca;color:#804200}
 .scroll-table td:last-child{text-align:right}
 .scroll-table tfoot{border-top:2px solid #b8d4ce}
+
+table.attendance .day, table.attendance .day select {min-width: 4rem;}
+table.attendance .day.sunday {background:#f1f5f9;}
+
+.alert-row.red .badge {background:#fee2e2;color:#991b1b}
+.alert-row.amber .badge {background:#fef3c7;color:#854d0e}
+.alert-row.teal .badge {background:#cffafe;color:#155e75}
+.kpi meter[aria-label="Overdue Alerts"]::-webkit-meter-optimum-value {background:#bc303b}
+@media print {
+  .csv-desk {display:none!important}
+  @page {size:A4; margin:0}
+  .paper {padding:12mm;box-decoration-break:clone;-webkit-box-decoration-break:clone}
+}

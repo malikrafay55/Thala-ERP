@@ -1,6 +1,6 @@
 {
   "productName": "Thalas",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "identifier": "org.thalas.desktop",
   "build": {
     "beforeDevCommand": "npm run dev",

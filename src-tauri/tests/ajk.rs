@@ -525,7 +525,7 @@ async fn soft_delete_and_restore_children_and_donors() {
     let row = find(&bin, "id", &pid).unwrap().clone();
     assert_eq!(row["reason"], "Registered twice");
     assert_eq!(row["kind"], "patient");
-    assert!(s(&row["area"]).starts_with("Archive Test, Kotli, Kotli"));
+    assert_eq!(s(&row["area"]), "Archive Test, Kotli");
     assert_ne!(row["deleted_by"], "admin");
     c.restricted(&[("administration", "none")])
         .await

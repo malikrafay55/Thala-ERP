@@ -9,8 +9,12 @@ import assert from "node:assert/strict";
 const qa =
   process.env.QA_BIN ??
   "target/debug/examples/qa" + (process.platform === "win32" ? ".exe" : "");
+import {mkdtemp,readFile,rm} from "node:fs/promises";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+const QA_CSV_DIR=await mkdtemp(join(tmpdir(),"thalas-qa-csv-"));
 const api = spawn(qa, [], {
-  env: { ...process.env, QA_PUBLIC },
+  env: { ...process.env, QA_PUBLIC, QA_CSV_DIR },
   windowsHide: true,
   stdio: ["ignore", "pipe", "inherit"],
 });
@@ -59,6 +63,62 @@ try {
   await click("Create account");
   // Lands on Patients. Districts and tehsils are pre-seeded; add a village from the area map.
   await page.getByRole("heading", { name: "Patients" }).waitFor();
+  workflows: {
+  if (process.env.TEST_NATIVE_CSV) {
+    await click("Dashboard");
+    const key=await page.locator("select[name=report]").inputValue();
+    const file="qa-native-"+Date.now()+".csv";
+    const child=spawn("powershell.exe",["-NoProfile","-File","tests/e2e/save-picker.ps1",String(api.pid),join(QA_CSV_DIR,file)],{windowsHide:true,stdio:"inherit"});
+    const done=once(child,"exit");
+    await click("Download CSV");
+    assert.equal((await done)[0],0);
+    await page.getByText("Saved "+file,{exact:true}).waitFor();
+    const data=await readFile(join(QA_CSV_DIR,file));
+    assert.equal(data.subarray(0,3).toString("hex"),"efbbbf");
+    assert(data.length>10);
+    console.log("PASS native Windows save dialog, saved filename and UTF-8 BOM",key);
+    break workflows;
+  }
+  if (process.env.TEST_ALL_CSV) {
+    const {exerciseCsv}=await import("./csv.mjs");
+    await exerciseCsv(page,QA_CSV_DIR);
+    break workflows;
+  }
+  if (process.env.TEST_CSV) {
+    await page.locator(".csv-desk summary").click();
+    const csv = page.locator(".csv-desk");
+    const upload = (text) => csv.locator("input[type=file]").setInputFiles({name:"input.csv",mimeType:"text/csv",buffer:Buffer.from(text)});
+    await csv.locator("select").selectOption("medicines");
+    const line = 'source_ref,name,strength,unit,low_threshold\r\nEX1,"Sample, A",100mg,tablets,10';
+    await upload(line.replace(/10$/,"bad"));
+    await csv.getByText(/Invalid number/).waitFor();
+    assert(await button("Confirm import").isDisabled());
+    await upload(line);
+    await click("Confirm import");
+    await csv.getByText(/Import complete/).waitFor();
+    await upload(line);
+    await csv.getByText(/Already imported/).waitFor();
+    const paths=await csv.locator("select option").evaluateAll(xs=>xs.map(x=>x.value));
+    for(const path of paths){
+      await csv.locator("select").selectOption(path);
+      for(const action of ["Download template","Download records"]){
+        const name=path+(action==="Download template"?"-template":"")+".csv";
+        await click(action);
+        await csv.getByText("Saved "+name,{exact:true}).waitFor();
+        const bytes=await readFile(join(QA_CSV_DIR,name));
+        assert.equal(bytes.subarray(0,3).toString("hex"),"efbbbf");
+        assert(bytes.toString().startsWith('\uFEFF"source_ref"'),path);
+        if(name==="medicines.csv"){
+          assert(bytes.toString().includes('"Sample, A"'));
+          await upload(bytes.toString());
+          await csv.getByText(/Already imported/).waitFor();
+        }
+      }
+    }
+    console.log("PASS CSV preview, import, retry and template/export requests",paths.length);
+
+    await page.locator(".csv-desk summary").click();
+  }
   const openArea = async (...names) => {
     await click("AJK Area Map");
     for (const n of names)
@@ -71,6 +131,9 @@ try {
         })
         .click();
   };
+  await openArea("Kotli", "Kotli");
+  await click("← Back to Kotli District");
+  await click("← Back to All AJK Districts");
   await openArea("Kotli", "Kotli");
   await click("Add village");
   await page.getByLabel("Village name").fill("Demo Village");
@@ -270,15 +333,27 @@ try {
     await click("A4 report");
     await page.locator(".paper").waitFor();
     await click("Close preview");
-    const download = page.waitForEvent("download");
-    await click("Download CSV");
-    assert.match((await download).suggestedFilename(), /\.csv$/);
+    const reports=page.locator("select[name=report]");
+    await reports.waitFor();
+    const keys=await reports.locator("option").evaluateAll(xs=>xs.map(x=>x.value));
+    assert.equal(keys.length,12);
+    for(const key of keys){
+      await reports.selectOption(key);
+      const response=page.waitForResponse(r=>r.url().includes("/reports/"+key+"/save")&&r.request().method()==="POST");
+      await click("Download CSV");
+      const saved=await response;
+      assert(saved.ok(),key);
+      const name=(await saved.json()).data;
+      assert.match(name,/^[a-z-]+-\d{4}-\d{2}\.csv$/);
+      const bytes=await readFile(join(QA_CSV_DIR,name));
+      assert.equal(bytes.subarray(0,3).toString("hex"),"efbbbf");
+    }
     console.log(
       "PASS M5 donor, deferral and manual clearance, demand assignment, arranged status, weekly A4, reminder history, rescheduling, dashboard and CSV",
     );
     await openChild("Synthetic One");
     await click("Documents");
-    await page.getByText("b form", { exact: true }).waitFor();
+    await page.getByText("B-Form", { exact: true }).waitFor();
     await click("Overview");
     await click("Add sibling");
     await register("Synthetic Two", true);
@@ -389,11 +464,8 @@ try {
     await click("Close");
     await button("View").nth(1).click();
     await page.locator('dialog iframe[src^="blob:"]').waitFor();
-    await click("Zoom in");
-    assert.equal(
-      await page.locator("dialog iframe").evaluate((e) => e.style.width),
-      "125%",
-    );
+    assert.equal(await button("Zoom in").count(),0);
+    assert.equal(await page.locator("dialog iframe").evaluate(e=>e.style.width),"100%");
     await click("Close");
     console.log(
       "PASS multi-file image and valid PDF upload, retrieval, PDF viewer and zoom control",
@@ -419,8 +491,10 @@ try {
     await saveRecord();
     await page.getByText("Height (cm)", { exact: true }).waitFor();
     await vital("Next visit", "2024-04-01");
+    await button("View prescription").first().click();
+    await click("Close");
     await click("Documents");
-    await page.getByText("prescription", { exact: true }).waitFor();
+    await page.getByText("Prescription", { exact: true }).waitFor();
     await click("Transfusions");
     console.log(
       "PASS mismatch, suggestion, manual due, upload-only, deferred readings, comparison, zoom, consultation, growth, prescription and follow-up",
@@ -551,13 +625,13 @@ try {
       "PASS aid response lost after commit, retry with original key created no duplicate",
     );
     await click("Documents");
-    await page.getByText("aid receipt", { exact: true }).waitFor();
+    await page.getByText("Aid Receipt", { exact: true }).waitFor();
     await click("Financial aid");
     await page.screenshot({ path: ".tools/m4-aid.png", fullPage: true });
     console.log(
       "PASS M4 catalog, purchased/in-kind intake, 60/61 warnings, issuance, repeat, final unit, wallet, aid posting on/off and receipt gallery",
     );
-    await page.locator("summary").click();
+    await page.getByText("Print / Save PDF",{exact:true}).click();
     for (const name of [
       "Registration slip",
       "Complete file",
@@ -771,7 +845,7 @@ try {
       assert.equal(await button(label).count(), 0);
     await click("Documents");
     assert.equal(
-      await page.getByText("aid receipt", { exact: true }).count(),
+      await page.getByText("Aid Receipt", { exact: true }).count(),
       0,
     );
     await click("Cash Book");
@@ -808,8 +882,10 @@ try {
   console.log(
     "PASS bootstrap, seeded AJK places, area map village, audit, deleted records, grant change, restricted manager, mobile, logout",
   );
+  }
 } finally {
   api.kill();
+  await rm(QA_CSV_DIR,{recursive:true,force:true});
   await browser?.close();
   await server.close();
 }

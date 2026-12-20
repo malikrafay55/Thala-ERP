@@ -171,3 +171,11 @@ Manual vouchers are expenses only. Source totals include void status without mut
 ## Output actions
 
 POST /outputs/{template} {id?,from?,to?,filters?,format:a4|text} → {branding,as_of,sections:Report[],text?}. Bind filters to same validated read contracts. ID required except weekly and report. Every template requires V on its named module and included sources. registration-slip (registration), patient-file (profile, optional date range), transfusion-log (transfusions), weekly (demand), receipt (donations), statement (donations), salary-slip and payroll-sheet (hr), report (dashboard plus report grants). Text only for weekly, donor-request (demand plus blood_donors), reminder (alerts plus source), receipt. Use minimized copy-only WhatsApp text, no automatic transmission. Render A4 via shared print CSS and locked branding. Emergency disables output routes and CSV. OS screenshots and printing outside the app cannot be guaranteed blocked.
+
+## Desktop CSV and QA additions
+
+- POST /reports/{key}/save?format=csv uses the same filters and permissions as GET /reports/{key}. It saves the authorized report through the Windows picker and returns the filename as envelope data.
+- POST /csv/{module} accepts a Report for the selected entry template or export. The title is a short alphanumeric or hyphenated filename stem. Columns and rows must have matching widths. The picker supplies the destination. Both save routes require an Idempotency-Key for audit correlation. Cancellation returns CANCELLED. Write failures return CSV_WRITE. Emergency mode blocks both routes.
+- CSV entry uses the original module creation routes, including the existing monthly attendance PUT. See [CSV workflows](CSV_AND_QA.md) for format, references and retry semantics.
+- GET /audit-logs accepts q alongside module and action. Actor and record labels supplement the original identifiers. Detailed entity resolution is limited to Super Admin.
+- Document.original_name is nullable for legacy media. LabMetric.deleted_at distinguishes historical definitions in patient profiles. Editing a used definition versions it. A registration slip includes father_name and father_cnic with registration access.

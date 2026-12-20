@@ -203,7 +203,7 @@ export function Ledger({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
             {list.rows.map((x) => (
               <tr
                 key={x.id}
-                className={x.void_reason ? "line-through muted" : ""}
+                className={x.void_reason ? "voided muted" : ""}
               >
                 <td>{x.posted_on}</td>
                 <td className="font-mono">{x.voucher_no}</td>
@@ -231,10 +231,10 @@ export function Ledger({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
                   {x.void_reason ? (
                     <strong>
                       {" "}
-                      Voided: {x.void_reason} ({x.voided_at})
+                      Voided: {x.void_reason} {x.voided_at && new Date(x.voided_at).toLocaleString()}
                     </strong>
                   ) : (
-                    p.accounting === "full_void" &&
+                    x.payroll_id ? <span>Linked to payroll · locked</span> : p.accounting === "full_void" &&
                     (!x.kind.startsWith("transfer_") || superAdmin) && (
                       <Button variant="outline" onClick={() => select(x)}>
                         Void
@@ -317,6 +317,7 @@ export function Ledger({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
           <p>
             This permanently reverses the posting and preserves its history.
           </p>
+          {item.aid_id && <p role="alert">This will also mark the linked patient financial aid payment as void.</p>}
           {field("reason", "Reason for void")}
         </Drawer>
       )}

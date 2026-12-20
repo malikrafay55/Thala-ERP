@@ -46,7 +46,10 @@ pub async fn profile(s: &App, h: &HeaderMap, uid: &str) -> Result<Profile> {
     let age_months = age(p.dob.parse().map_err(|_| INTERNAL)?, on);
     let mut warnings = vec![];
     if let Some(v) = &p.allergies {
-        if !v.trim().is_empty() {
+        if !matches!(
+            v.trim().to_ascii_lowercase().as_str(),
+            "" | "none" | "nil" | "n/a"
+        ) {
             warnings.push(format!("Allergies: {v}"))
         }
     }
@@ -89,10 +92,7 @@ pub async fn profile(s: &App, h: &HeaderMap, uid: &str) -> Result<Profile> {
                 }
                 event(
                     day,
-                    format!(
-                        "Transfusion: {}",
-                        x.facility.as_deref().unwrap_or_default()
-                    ),
+                    format!("Transfusion: {}", x.facility.as_deref().unwrap_or_default()),
                     &x.created_by,
                 )
             } else if let Some(day) = &x.due_on {
@@ -124,7 +124,7 @@ pub async fn profile(s: &App, h: &HeaderMap, uid: &str) -> Result<Profile> {
     let (mut categories, mut metrics) = (vec![], vec![]);
     let (reports, orders) = if can("labs") {
         categories = lab::lab_test_types(&mut tx, &a, None).await?;
-        metrics = lab::lab_metrics(&mut tx, &a, None).await?;
+        metrics = lab::historical_metrics(&mut tx, &a).await?;
         let reports = lab::lab_reports(&mut tx, &a, Some(uid), None).await?;
         let orders = lab::lab_orders(&mut tx, &a, Some(uid), None).await?;
         for x in &reports {
@@ -156,7 +156,13 @@ pub async fn profile(s: &App, h: &HeaderMap, uid: &str) -> Result<Profile> {
         for x in &rows {
             event(
                 &x.issued_on,
-                format!("Medicine: {} × {}", x.name, x.quantity),
+                format!(
+                    "Medicine: {} {} · {} {}",
+                    x.name.trim(),
+                    x.strength.trim(),
+                    x.quantity,
+                    x.unit
+                ),
                 &x.issued_by,
             )
         }
@@ -168,11 +174,7 @@ pub async fn profile(s: &App, h: &HeaderMap, uid: &str) -> Result<Profile> {
         let rows = crate::modules::aid::service::aid(&mut tx, &a, None, Some(uid)).await?;
         for x in &rows {
             ids.extend(x.media_ids.iter().cloned());
-            event(
-                &x.paid_on,
-                format!("Assistance: {}", x.kind),
-                &x.created_by,
-            )
+            event(&x.paid_on, format!("Assistance: {}", x.kind), &x.created_by)
         }
         Some(rows)
     } else {
@@ -224,6 +226,12 @@ pub async fn output(s: &App, h: &HeaderMap, template: &str, req: PrintRequest) -
         return Err(INVALID);
     }
     let mut p = profile(s, h, &req.id).await?;
+    let slip = p
+        .family
+        .as_ref()
+        .filter(|_| template == "registration-slip");
+    let father_name = slip.map(|f| f.father_name.clone());
+    let father_cnic = slip.and_then(|f| f.father_cnic.clone());
     match template {
         "registration-slip" => {
             if p.family.is_none() {
@@ -320,6 +328,8 @@ pub async fn output(s: &App, h: &HeaderMap, template: &str, req: PrintRequest) -
         _ => return Err(MISSING),
     }
     Ok(Output {
+        father_name,
+        father_cnic,
         branding: s.policy.summary().organization,
         as_of: today().to_string(),
         sections: p,

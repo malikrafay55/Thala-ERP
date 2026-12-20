@@ -35,12 +35,14 @@ export function field(
   );
 }
 export function Drawer({
+  submitLabel = "Save record",
   title,
   children,
   close,
   save,
   purpose,
 }: {
+  submitLabel?: string;
   title: string;
   children: ReactNode;
   close: () => void;
@@ -137,7 +139,7 @@ export function Drawer({
                           }[purpose],
                         );
                         data.set("purpose", purpose);
-                        data.set("file", file, "upload");
+                        data.set("file", file, file.name);
                         const r = await request<Doc>("/media", "POST", data);
                         list((prev) => [
                           ...prev,
@@ -154,7 +156,7 @@ export function Drawer({
                   {Math.ceil(d.bytes / 1024)} KB{" "}
                   <Button
                     type="button"
-                    variant="ghost"
+                    variant="subtleDanger"
                     onClick={() => list(docs.filter((x) => x.id !== d.id))}
                   >
                     Remove
@@ -166,7 +168,7 @@ export function Drawer({
         </fieldset>
         {error && <p role="alert">{error}</p>}
         <div className="flex gap-2">
-          <Button disabled={busy}>{busy ? "Working…" : "Save record"}</Button>
+          <Button disabled={busy}>{busy ? "Working…" : submitLabel}</Button>
           <Button
             disabled={busy}
             variant="outline"
@@ -220,7 +222,7 @@ export function Trend({
             <circle cx={x} cy={y} r="3.5" fill="#08766c">
               <title>{data[i].join(", ")}</title>
             </circle>
-            {(i === 0 || i === coords.length - 1) && (
+            {(coords.length <= 5 || i === 0 || i === coords.length - 1) && (
               <text x={x} y={y - 8} textAnchor="middle" fontSize="11">
                 {values[i]}
               </text>

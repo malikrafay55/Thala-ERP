@@ -75,16 +75,22 @@ export function Team({ write }: Props) {
             .includes(q.toLowerCase()),
         )
         .map((x) => (
-          <div className="event" key={x.id}>
+          <div className="event flex items-center gap-4" key={x.id}>
             <Photo id={x.media_ids.at(-1)} />
-            <strong>
-              {x.staff_code} {x.name}
-            </strong>{" "}
-            <span className={"status status-" + x.status}>{labelOf(staffStatus, x.status)}</span>
-            <br />
-            {x.designation}, joined {x.joined_on}, {money(x.base_paisa)} per month
-            <br />
-            {x.phone}, {x.address}, CNIC {x.cnic}{" "}
+            <div>
+              <strong>
+                <span className="reg">{x.staff_code}</span> {x.name}
+              </strong>{" "}
+              <span className={"status status-" + x.status}>
+                {labelOf(staffStatus, x.status)}
+              </span>
+              <br />
+              {x.designation}, joined {x.joined_on}, {money(x.base_paisa)} per
+              month
+              <br />
+              {x.phone.replace(/^(\d{4})(\d{7})$/, "$1-$2")}, {x.address}, CNIC{" "}
+              {x.cnic.replace(/^(\d{5})(\d{7})(\d)$/, "$1-$2-$3")}
+            </div>{" "}
             {write && (
               <Button
                 variant="outline"
@@ -189,12 +195,44 @@ export function AttendanceGrid({ write }: Props) {
             }}
           />
         </label>
+        {write && (
+          <Button
+            disabled={busy || !!list.error || !!staff.error}
+            onClick={() => {
+              const next = { ...entries };
+              for (const x of staff.rows)
+                for (const work_date of dates) {
+                  const k = x.id + work_date;
+                  if (
+                    x.status === "active" &&
+                    work_date >= x.joined_on &&
+                    work_date <= today() &&
+                    new Date(work_date).getUTCDay() !== 0 &&
+                    !marked.has(k) &&
+                    !next[k]
+                  )
+                    next[k] = { staff_id: x.id, work_date, status: "present" };
+                }
+              change(next);
+              tell(
+                "Review working days before saving. Sundays and existing marks were skipped.",
+              );
+            }}
+          >
+            Fill Working Days Present
+          </Button>
+        )}
         <p className="legend-text">
           P Present, A Absent, PL Paid leave, H Half day
         </p>
       </div>
       {list.error || staff.error}
-      <div className="attendance-wrap" role="region" aria-label="Attendance grid" tabIndex={0}>
+      <div
+        className="attendance-wrap"
+        role="region"
+        aria-label="Attendance grid"
+        tabIndex={0}
+      >
         <table className="attendance">
           <thead>
             <tr>
@@ -204,8 +242,15 @@ export function AttendanceGrid({ write }: Props) {
               {dates.map((x) => (
                 <th scope="col" key={x} className="day">
                   {x.slice(-2)}
+                  <br />
+                  {
+                    ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][
+                      new Date(x).getUTCDay()
+                    ]
+                  }
                 </th>
               ))}
+              <th>P / A / PL / H</th>
             </tr>
           </thead>
           <tbody>
@@ -219,7 +264,14 @@ export function AttendanceGrid({ write }: Props) {
                   const k = x.id + work_date,
                     original = marked.get(k);
                   return (
-                    <td key={k} className="day">
+                    <td
+                      key={k}
+                      className={
+                        new Date(work_date).getUTCDay() === 0
+                          ? "day sunday"
+                          : "day"
+                      }
+                    >
                       <select
                         aria-label={x.name + " " + work_date}
                         disabled={
@@ -250,13 +302,27 @@ export function AttendanceGrid({ write }: Props) {
                     </td>
                   );
                 })}
+                <td className="whitespace-nowrap">
+                  {["present", "absent", "paid_leave", "half_day"]
+                    .map(
+                      (s) =>
+                        dates.filter(
+                          (day) =>
+                            (entries[x.id + day]?.status ??
+                              marked.get(x.id + day)) === s,
+                        ).length,
+                    )
+                    .join(" / ")}
+                </td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
       {!staff.rows.length && (
-        <p className="muted mt-3">No staff yet. Add staff in the Staff Directory to mark attendance.</p>
+        <p className="muted mt-3">
+          No staff yet. Add staff in the Staff Directory to mark attendance.
+        </p>
       )}
       {write && (
         <div className="actions mt-4">
@@ -316,12 +382,15 @@ export function Payroll({ write }: Props) {
         <>
           <Select
             name="run"
-            label="Salary sheet"
+            label="Payroll month"
             items={list.rows.map(
               (x) =>
                 [
                   x.id,
-                  x.month + " (" + (x.voided ? "posting voided" : x.status) + ")",
+                  x.month +
+                    " (" +
+                    (x.voided ? "posting voided" : x.status) +
+                    ")",
                 ] as [string, string],
             )}
             value={run.id}
@@ -336,15 +405,55 @@ export function Payroll({ write }: Props) {
             id={run.id}
             label="A4 salary sheet"
           />
-          {items.rows.map((x) => (
-            <div className="event" key={x.id}>
-              {x.name} ({x.staff_code}): Base {money(x.base_paisa)} + allowance{" "}
-              {money(x.allowance_paisa)} − deduction {money(x.deduction_paisa)}{" "}
-              − advance {money(x.advance_paisa)} = Net {money(x.net_paisa)}{" "}
-              {draft && <Button onClick={() => set(x)}>Adjust salary</Button>}
-              <Output template="salary-slip" id={x.id} label="Salary slip" />
-            </div>
-          ))}
+          <div className="overflow-auto">
+            <table>
+              <thead>
+                <tr>
+                  {[
+                    "Staff Code",
+                    "Name",
+                    "Base",
+                    "Allowance",
+                    "Deduction",
+                    "Advance",
+                    "Net",
+                    "Actions",
+                  ].map((h) => (
+                    <th key={h}>{h}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {items.rows.map((x) => (
+                  <tr key={x.id}>
+                    <td>{x.staff_code}</td>
+                    <td>{x.name}</td>
+                    {[
+                      x.base_paisa,
+                      x.allowance_paisa,
+                      x.deduction_paisa,
+                      x.advance_paisa,
+                      x.net_paisa,
+                    ].map((v, i) => (
+                      <td className="whitespace-nowrap" key={i}>
+                        {money(v)}
+                      </td>
+                    ))}
+                    <td>
+                      {draft && (
+                        <Button onClick={() => set(x)}>Adjust salary</Button>
+                      )}
+                      <Output
+                        template="salary-slip"
+                        id={x.id}
+                        label="Salary slip"
+                      />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
           {draft && (
             <Button
               disabled={!items.rows.length}
@@ -406,6 +515,7 @@ export function Payroll({ write }: Props) {
       {mode === "approve" && run && (
         <Drawer
           title="Approve and post payroll"
+          submitLabel="Approve & Post Payroll"
           close={() => open("")}
           save={async () => {
             await request(
@@ -417,10 +527,11 @@ export function Payroll({ write }: Props) {
             refresh();
           }}
         >
-          <label>
-            <input type="checkbox" required /> Confirm {run.month} will be
-            frozen and {money(items.rows.reduce((n, x) => n + x.net_paisa, 0))}{" "}
-            charged to General on {today()} from{" "}
+          <label className="flex! gap-2 items-center">
+            <input className="w-auto!" type="checkbox" required /> Confirm{" "}
+            {run.month} will be frozen and{" "}
+            {money(items.rows.reduce((n, x) => n + x.net_paisa, 0))} charged to
+            General on {today()} from{" "}
             {accounts.rows.find((x) => x.id === run.account_id)?.name}.
           </label>
         </Drawer>

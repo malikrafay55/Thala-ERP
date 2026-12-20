@@ -7,7 +7,7 @@ pub const VILLAGE_LABEL: &str = "v.name||coalesce(' ('||nullif(trim(v.sub_area),
 /// SQL expression for the full hierarchy, "Village (Sub-area), Tehsil, District".
 /// Expects villages `v`, tehsils `t` and districts `d`.
 pub const AREA_LABEL: &str =
-    "v.name||coalesce(' ('||nullif(trim(v.sub_area),'')||')','')||', '||t.name||', '||d.name";
+    "v.name||coalesce(' ('||nullif(trim(v.sub_area),'')||')','')||', '||t.name||CASE WHEN lower(trim(t.name))=lower(trim(d.name)) THEN '' ELSE ', '||d.name END";
 /// District that holds referrals and records from outside Azad Jammu & Kashmir.
 pub const OUTSIDE_AJK: &str = "Outside AJK";
 #[derive(sqlx::FromRow, Serialize, TS)]

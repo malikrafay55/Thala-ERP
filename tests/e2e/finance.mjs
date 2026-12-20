@@ -74,7 +74,7 @@ export async function finance({
   await fill("reason", "Synthetic reversal");
   await saveRecord();
   await page
-    .locator("tr.line-through")
+    .locator("tr.voided")
     .filter({ hasText: "Synthetic reversal" })
     .nth(1)
     .waitFor();
@@ -134,7 +134,7 @@ export async function finance({
     .waitFor();
   await click("Approve and post payroll");
   await page.locator("dialog input[type=checkbox]").check();
-  await saveRecord();
+  await click("Approve & Post Payroll");
   await page.getByText(/\(approved\), Net/).waitFor();
   await pdf("Salary slip", "salary", "5,200.00");
   await click("Cash Book");

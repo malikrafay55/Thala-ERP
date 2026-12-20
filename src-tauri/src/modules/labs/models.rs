@@ -22,6 +22,7 @@ pub struct LabMetricInput {
 }
 #[derive(Serialize, TS, sqlx::FromRow)]
 pub struct LabMetric {
+    pub deleted_at: Option<String>,
     pub id: String,
     pub created_at: String,
     pub updated_at: String,

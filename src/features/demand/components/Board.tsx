@@ -305,7 +305,7 @@ export function Board({ p }: { p: Access }) {
                       Blood arranged
                     </Button>
                   )}
-                  <Button variant="ghost" onClick={() => ask(x)}>
+                  <Button variant="outline" className="ml-2" onClick={() => ask(x)}>
                     Release
                   </Button>
                 </>
@@ -316,6 +316,7 @@ export function Board({ p }: { p: Access }) {
         <section className="panel p-4">
           <h3>Available Donors{child && " for " + child.name}</h3>
           {pool.error}
+          {!pool.error && !pool.rows.length && <p className="muted">No available {group} donors. All eligible donors may already be assigned.</p>}
           {pool.rows.map((x) => (
             <div className="event" key={x.id}>
               <strong>{x.name}</strong>

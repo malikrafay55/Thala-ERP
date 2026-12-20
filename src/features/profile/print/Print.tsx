@@ -9,7 +9,8 @@ import { useState } from "react";
 import { request } from "../../../shared/api/client";
 import type { Output } from "../../../shared/api/generated";
 import { Button } from "../../../shared/ui/button";
-import { badges, Details, History } from "../components/Details";
+import { documentLabel } from "../../../shared/ui/Gallery";
+import { formatCnic, badges, Details, History } from "../components/Details";
 export function Print({
   id,
   photo,
@@ -55,6 +56,14 @@ export function Print({
   }
   const p = job?.result.sections,
     c = p?.patient;
+  const dates = [
+    ...(p?.activity.map((x) => x.date) ?? []),
+    ...(p?.history.map((x) => x.effective_on) ?? []),
+    ...(p?.documents.map((x) => x.created_at.slice(0, 10)) ?? []),
+    ...(p?.transfusions?.map((x) => x.performed_on ?? x.due_on ?? "") ?? []),
+  ]
+    .filter(Boolean)
+    .sort();
   return (
     <>
       <details className="panel p-4 my-4">
@@ -135,8 +144,10 @@ export function Print({
                     </h2>
                     {!job.short && (
                       <p>
-                        History: {from || "First record"} –{" "}
-                        {to || "Latest record"}
+                        History:{" "}
+                        {dates.length
+                          ? dates[0] + " – " + dates.at(-1)
+                          : "No records in this period"}
                       </p>
                     )}
                     {photo && (
@@ -160,6 +171,13 @@ export function Print({
                         <p>
                           {c.phone}. {c.address}, {p.area}
                         </p>
+                        {job.short && (
+                          <p>
+                            Father’s Name: {job.result.father_name ?? "—"} ·
+                            CNIC: {formatCnic(job.result.father_cnic)} · B-Form:{" "}
+                            {c.b_form ?? "—"}
+                          </p>
+                        )}
                         <p>{c.diagnosis}</p>
                         <strong>
                           {badges(p.support).join(", ") ||
@@ -181,6 +199,8 @@ export function Print({
                                 <h3>Household</h3>
                                 <Details record={p.family} />
                                 <p>
+                                  <strong>Linked Siblings</strong>
+                                  <br />
                                   {p.siblings
                                     .map((x) => x.reg_no + " " + x.full_name)
                                     .join(", ")}
@@ -201,9 +221,14 @@ export function Print({
                             )}
                             {p.documents.map((x) => (
                               <p key={x.id}>
-                                {x.purpose.replaceAll("_", " ")},{" "}
+                                {x.original_name || documentLabel(x)} ·{" "}
+                                {documentLabel(x)},{" "}
                                 {new Date(x.created_at).toLocaleDateString()},{" "}
-                                {x.mime}
+                                {x.mime
+                                  .split("/")
+                                  .pop()
+                                  ?.toUpperCase()
+                                  .replace("JPEG", "JPG")}
                               </p>
                             ))}
                           </>

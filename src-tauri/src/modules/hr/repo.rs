@@ -16,7 +16,7 @@ pub async fn insert(
     v: &StaffInput,
     code: &str,
 ) -> Result<()> {
-    sqlx::query("INSERT INTO staff(id,created_at,updated_at,created_by,name,cnic,phone,address,designation,joined_on,status,base_paisa,staff_code) VALUES(?1,?2,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?)").bind(key).bind(now()).bind(actor).bind(&v.name).bind(&v.cnic).bind(&v.phone).bind(&v.address).bind(&v.designation).bind(&v.joined_on).bind(&v.status).bind(v.base_paisa).bind(code).execute(&mut **tx).await?;
+    sqlx::query("INSERT INTO staff(id,created_at,updated_at,created_by,name,cnic,phone,address,designation,joined_on,status,base_paisa,staff_code) VALUES(?1,?2,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)").bind(key).bind(now()).bind(actor).bind(&v.name).bind(&v.cnic).bind(&v.phone).bind(&v.address).bind(&v.designation).bind(&v.joined_on).bind(&v.status).bind(v.base_paisa).bind(code).execute(&mut **tx).await?;
     Ok(())
 }
 pub async fn update(tx: &mut Tx<'_>, key: &str, v: &StaffInput) -> Result<()> {
@@ -73,4 +73,12 @@ pub async fn adjust(tx: &mut Tx<'_>, old: &PayrollItem, v: &Adjustment) -> Resul
 pub async fn approve(tx: &mut Tx<'_>, key: &str, actor: &str) -> Result<()> {
     if sqlx::query("UPDATE payroll_runs SET updated_at=?1,approved_at=?1,approved_by=?2,status='approved' WHERE id=?3 AND status='draft'").bind(now()).bind(actor).bind(key).execute(&mut **tx).await?.rows_affected()!=1{return Err(CONFLICT)}
     Ok(())
+}
+
+pub async fn next_code(tx: &mut Tx<'_>) -> Result<String> {
+    Ok(
+        sqlx::query_scalar("SELECT printf('STF-%04d',count(*)+1) FROM staff")
+            .fetch_one(&mut **tx)
+            .await?,
+    )
 }

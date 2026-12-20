@@ -39,7 +39,9 @@ pub async fn report(tx: &mut Tx<'_>, key: &str, f: &crate::core::http::Filters) 
         })
         .collect::<Vec<_>>()
         .join(" ");
-    let title = if sql.contains("?1") {
+    let title = if key == "area" {
+        "Children by Area".into()
+    } else if sql.contains("?1") {
         format!("{name}, {month}")
     } else {
         name

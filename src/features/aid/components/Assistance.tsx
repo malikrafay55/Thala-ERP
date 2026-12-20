@@ -1,3 +1,4 @@
+import { Gallery } from "../../../shared/ui/Gallery";
 import { useEffect, useState } from "react";
 import { assistanceTypes, fundTypes, paymentMethods } from "../../../shared/ui/vocab";
 import { Drawer, field, today, val, type Props } from "../../../shared/ui/Care";
@@ -12,7 +13,7 @@ const types: Record<string, string> = Object.fromEntries(assistanceTypes);
 const methods: Record<string, string> = Object.fromEntries(
   paymentMethods.filter(([v]) => ["cash", "bank_transfer", "jazzcash", "easypaisa"].includes(v)),
 );
-export function AidLog({ p }: { p: Profile }) {
+export function AidLog({ p,interactive }: { p: Profile;interactive?:boolean }) {
   return (
     <>
       {p.assistance?.map((x) => (
@@ -34,7 +35,7 @@ export function AidLog({ p }: { p: Profile }) {
               : "Auto-post off"}
             {x.media_ids.length ? ". Signed receipt in Documents" : ""}
           </p>
-          <p>{x.notes}</p>
+          <p>{x.notes}</p>{interactive && !!x.media_ids.length && <Gallery action="View receipt" docs={p.documents.filter(d=>x.media_ids.includes(d.id))}/>}
         </div>
       ))}
     </>
@@ -80,7 +81,7 @@ export function Assistance({ p, add, close, saved }: Props) {
   return (
     <>
       <h2>Financial assistance</h2>
-      <AidLog p={p} />
+      <AidLog p={p} interactive />
       {add && (
         <Drawer
           title="Record financial aid"
@@ -154,7 +155,7 @@ export function Assistance({ p, add, close, saved }: Props) {
               in NGO Finance & HR.
             </p>
           )}
-          {field("recipient", "Recipient name")}
+          {field("recipient", "Recipient name","text",false,p.family?.father_name)}
           {field("notes", "Notes", "text", true)}
           <label className="flex gap-2">
             <input

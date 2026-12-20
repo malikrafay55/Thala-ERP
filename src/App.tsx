@@ -15,6 +15,7 @@ import {
   changePassword,
   type Session,
 } from "./features/administration";
+import { CsvDesk } from "./shared/ui/CsvDesk";
 import { Shell, type Crumb } from "./shared/layout/Shell";
 import {
   allowedGroups,
@@ -485,6 +486,7 @@ export default function App() {
                 )}
             </div>
           )}
+          {!emergency && <CsvDesk key={session.user.id} permissions={p} />}
           {page()}
           {password && (
             <div className="overlay">

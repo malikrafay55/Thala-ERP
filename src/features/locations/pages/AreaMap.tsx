@@ -211,6 +211,7 @@ export function AreaMap({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
             </button>
           ))}
         </div>
+        {d && <Button variant="outline" onClick={()=>{setTehsil("");if(!t)setDistrict("")}}>← Back to {t ? d.name+" District" : "All AJK Districts"}</Button>}
         <nav aria-label="Map level" className="crumbs map-crumbs">
           <ol>
             <li>
@@ -230,15 +231,15 @@ export function AreaMap({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
             {d && (
               <li>
                 {level > 2 ? (
-                  <button onClick={() => setTehsil("")}>{d.name}</button>
+                  <button onClick={() => setTehsil("")}>{d.name} District</button>
                 ) : (
-                  <span aria-current="page">{d.name}</span>
+                  <span aria-current="page">{d.name} District</span>
                 )}
               </li>
             )}
             {t && (
               <li>
-                <span aria-current="page">{t.name}</span>
+                <span aria-current="page">{t.name} Tehsil</span>
               </li>
             )}
           </ol>
@@ -269,7 +270,7 @@ export function AreaMap({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
                   <path
                     key={s.name}
                     d={s.d}
-                    className={current ? "area outline" : "area faded"}
+                    className={current ? "area district-boundary" : "area faded"}
                   />
                 );
               })}

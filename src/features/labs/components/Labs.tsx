@@ -35,7 +35,8 @@ export function LabLog({
     <>
       {p.orders?.map((o) => (
         <p key={o.id}>
-          {category(o.test_type_id)} due {o.due_on} ({o.report_id ? "received" : "open"})
+          {category(o.test_type_id)} due {o.due_on} (
+          {o.report_id ? "received" : "open"})
         </p>
       ))}
       {p.reports?.map((r) => (
@@ -74,7 +75,8 @@ export function Labs({
   saved,
   view,
 }: { view: (ids: string[]) => ReactNode } & Props) {
-  const [mode, open] = useState(""),
+  const [selected, selectMetric] = useState<LabMetric>(),
+    [mode, open] = useState(""),
     [row, set] = useState<LabReport>(),
     [type, choose] = useState(p.categories[0]?.id),
     [picked, pick] = useState<string[]>([]),
@@ -82,19 +84,31 @@ export function Labs({
     [error, fail] = useState("");
   const edit = p.editable.includes("labs"),
     patient_id = p.patient.id,
-    metrics = p.metrics.filter((m) => m.test_type_id === type);
+    metrics = p.metrics.filter((m) => m.test_type_id === type && !m.deleted_at);
   const dates =
     p.reports
       ?.filter((x) => picked.includes(x.id))
       .map((x) => x.test_date)
       .sort() ?? [];
   const reset = () => {
+    selectMetric(undefined);
     open("");
     set(undefined);
     close();
   };
   async function save(f: FormData, media_ids: string[]) {
-    if (mode === "Order test")
+    if (selected) {
+      const retire = mode === "Retire metric";
+      await request(
+        "/lab-metrics/" + selected.id + (retire ? "/retire" : ""),
+        retire ? "POST" : "PATCH",
+        {
+          reason: val(f, "reason"),
+          ...(retire ? {} : { name: val(f, "name"), unit: val(f, "unit") }),
+        },
+        selected.updated_at,
+      );
+    } else if (mode === "Order test")
       await request("/lab-orders", "POST", {
         patient_id,
         test_type_id: type,
@@ -172,6 +186,35 @@ export function Labs({
             </Button>
           ))}
         </div>
+      )}
+      {edit && (
+        <details>
+          <summary>Manage metrics</summary>
+          {p.categories.map((c) => (
+            <section key={c.id}>
+              <h3>{c.name}</h3>
+              {p.metrics
+                .filter((m) => m.test_type_id === c.id && !m.deleted_at)
+                .map((m) => (
+                  <div key={m.id} className="line">
+                    <strong>{metricName(m)}</strong>
+                    {["Edit", "Retire"].map((action) => (
+                      <Button
+                        key={action}
+                        variant="outline"
+                        onClick={() => {
+                          selectMetric(m);
+                          open(action + " metric");
+                        }}
+                      >
+                        {action}
+                      </Button>
+                    ))}
+                  </div>
+                ))}
+            </section>
+          ))}
+        </details>
       )}
       <LabLog
         p={p}
@@ -295,7 +338,7 @@ export function Labs({
           save={save}
           purpose={add ? "lab_report" : undefined}
         >
-          {!row && mode !== "Add category" && (
+          {!selected && !row && mode !== "Add category" && (
             <label>
               Lab Category
               <select
@@ -304,7 +347,9 @@ export function Labs({
                 onChange={(e) => choose(e.target.value)}
               >
                 <option value="" disabled>
-                  {p.categories.length ? "Select a category" : "Add a category first"}
+                  {p.categories.length
+                    ? "Select a category"
+                    : "Add a category first"}
                 </option>
                 {p.categories.map((c) => (
                   <option value={c.id} key={c.id}>
@@ -314,7 +359,18 @@ export function Labs({
               </select>
             </label>
           )}
-          {mode === "Order test" ? (
+          {selected ? (
+            <>
+              <strong>{metricName(selected)}</strong>
+              {mode === "Edit metric" && (
+                <>
+                  {field("name", "Metric", "text", false, selected.name)}
+                  {field("unit", "Unit", "text", false, selected.unit)}
+                </>
+              )}
+              {field("reason", "Reason")}
+            </>
+          ) : mode === "Order test" ? (
             field("due_on", "Due date", "date", false, today())
           ) : mode ? (
             <>
@@ -350,7 +406,7 @@ export function Labs({
                   </label>
                 </>
               )}
-              <details open={!!row}>
+              <details key={type} open={!!row || !!metrics.length}>
                 <summary>Optional readings</summary>
                 <p>
                   Only enter pediatric ranges confirmed applicable to this child
@@ -366,31 +422,41 @@ export function Labs({
                 {metrics.map((m) => {
                   const v = row?.values.find((x) => x.metric_id === m.id);
                   return (
-                    <div key={m.id} className="my-4">
+                    <div
+                      key={m.id}
+                      className="grid grid-cols-[1fr_auto] gap-2 items-center my-2"
+                    >
                       {field(m.id, metricName(m), "number", true, v?.value)}
-                      <div className="grid grid-cols-2 gap-2">
+                      <details
+                        open={
+                          v?.reference_low != null || v?.reference_high != null
+                        }
+                      >
+                        <summary className="text-sm">+ Range</summary>
+                        <div className="grid grid-cols-2 gap-2">
+                          {field(
+                            "low" + m.id,
+                            "Low",
+                            "number",
+                            true,
+                            v?.reference_low,
+                          )}
+                          {field(
+                            "high" + m.id,
+                            "High",
+                            "number",
+                            true,
+                            v?.reference_high,
+                          )}
+                        </div>
                         {field(
-                          "low" + m.id,
-                          "Low",
-                          "number",
+                          "src" + m.id,
+                          "Applicable range source",
+                          "text",
                           true,
-                          v?.reference_low,
+                          v?.reference_source,
                         )}
-                        {field(
-                          "high" + m.id,
-                          "High",
-                          "number",
-                          true,
-                          v?.reference_high,
-                        )}
-                      </div>
-                      {field(
-                        "src" + m.id,
-                        "Applicable range source",
-                        "text",
-                        true,
-                        v?.reference_source,
-                      )}
+                      </details>
                     </div>
                   );
                 })}

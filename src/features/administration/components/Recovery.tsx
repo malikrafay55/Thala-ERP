@@ -296,8 +296,8 @@ export function Recovery({ admin, write }: { admin: boolean; write: boolean }) {
                   {jobs.map((j) => (
                     <tr key={j.id}>
                       <td>{new Date(j.created_at).toLocaleString()}</td>
-                      <td>{j.target}</td>
-                      <td>{j.operation}</td>
+                      <td className="capitalize">{j.target.replaceAll("_"," ")}</td>
+                      <td className="capitalize">{j.operation.replaceAll("_"," ")}</td>
                       <td>
                         <span className="badge capitalize">{j.status}</span>
                         {j.error_code && " Check destination or archive"}

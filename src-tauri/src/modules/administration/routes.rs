@@ -156,7 +156,7 @@ async fn audit(
     let mut tx = s.db.begin().await?;
     let a = auth::actor(&mut tx, &h, &s).await?;
     rbac::check(&a.grants, "administration", false)?;
-    Ok(page(repo::audit(&mut tx, &f).await?, &f))
+    Ok(page(repo::audit(&mut tx, &f, a.admin).await?, &f))
 }
 /// Archived children, blood donors and NGO donors, newest first. Needs administration view;
 /// each section also needs its source module's view grant.

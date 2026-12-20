@@ -76,9 +76,10 @@ pub async fn save_media(
     tx: &mut Tx<'_>,
     obj: &crate::core::storage::Object,
     purpose: &str,
+    name: Option<&str>,
 ) -> Result<Document> {
-    Ok(sqlx::query_as("INSERT INTO media(id,created_by,created_at,updated_at,relative_key,sha256,mime,bytes,purpose) VALUES(?1,?2,?3,?3,?4,?5,?6,?7,?8) RETURNING *")
-.bind(obj.id.to_string()).bind(obj.owner.to_string()).bind(now()).bind(format!("{}/{}.media",obj.owner,obj.id)).bind(&obj.sha256).bind(&obj.mime).bind(obj.bytes as i64).bind(purpose).fetch_one(&mut **tx).await?)
+    Ok(sqlx::query_as("INSERT INTO media(id,created_by,created_at,updated_at,relative_key,sha256,mime,bytes,purpose,original_name) VALUES(?1,?2,?3,?3,?4,?5,?6,?7,?8,?9) RETURNING *")
+.bind(obj.id.to_string()).bind(obj.owner.to_string()).bind(now()).bind(format!("{}/{}.media",obj.owner,obj.id)).bind(&obj.sha256).bind(&obj.mime).bind(obj.bytes as i64).bind(purpose).bind(name).fetch_one(&mut **tx).await?)
 }
 pub async fn documents(tx: &mut Tx<'_>, patient: &str) -> Result<Vec<Document>> {
     Ok(sqlx::query_as(
@@ -185,7 +186,13 @@ pub async fn bind_doc(
     Ok(())
 }
 
-pub async fn archive(tx: &mut Tx<'_>, uid: &str, actor: &str, reason: &str, stamp: &str) -> Result<()> {
+pub async fn archive(
+    tx: &mut Tx<'_>,
+    uid: &str,
+    actor: &str,
+    reason: &str,
+    stamp: &str,
+) -> Result<()> {
     let r = sqlx::query("UPDATE patients SET deleted_at=?1,updated_at=?1,deleted_by=?2,delete_reason=?3 WHERE id=?4 AND deleted_at IS NULL")
         .bind(stamp).bind(actor).bind(reason).bind(uid)
         .execute(&mut **tx).await?;

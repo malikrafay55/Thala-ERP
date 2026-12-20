@@ -37,6 +37,10 @@ pub async fn create_lab_test_type(
     Ok(row)
 }
 
+pub async fn historical_metrics(tx: &mut Tx<'_>, a: &auth::Actor) -> Result<Vec<LabMetric>> {
+    rbac::check(&a.grants, MODULE, false)?;
+    repo::historical_metrics(tx).await
+}
 pub async fn lab_metrics(
     tx: &mut Tx<'_>,
     a: &auth::Actor,
@@ -256,7 +260,14 @@ pub async fn values(s: &App, h: &HeaderMap, key: &str, v: Values) -> Result<LabR
     let old = get_lab_report(&mut tx, &a, key).await?;
     http::revision(h, &old.updated_at)?;
     audit::change(&mut tx, &a.id, MODULE, key, &v.reason, &old).await?;
+    let catalog = historical_metrics(&mut tx, &a).await?;
     for x in &old.values {
+        if catalog
+            .iter()
+            .any(|m| m.id == x.metric_id && m.deleted_at.is_some())
+        {
+            continue;
+        }
         if !v.values.iter().any(|y| x.metric_id == y.metric_id) {
             let rid = repo::remove_value(&mut tx, key, &x.metric_id).await?;
             audit::log(
@@ -290,6 +301,7 @@ pub async fn comparison(
     let mut dates = std::collections::HashSet::new();
     let mut units = std::collections::HashMap::new();
     let mut category = None;
+    let catalog = historical_metrics(&mut tx, &a).await?;
     let mut rows = vec![];
     for key in keys {
         let r = get_lab_report(&mut tx, &a, key).await?;
@@ -302,7 +314,10 @@ pub async fn comparison(
             return Err(INVALID);
         }
         for x in r.values {
-            let m = get_lab_metric(&mut tx, &a, &x.metric_id).await?;
+            let m = catalog
+                .iter()
+                .find(|m| m.id == x.metric_id)
+                .ok_or(MISSING)?;
             if units
                 .insert(m.name.trim().to_lowercase(), m.unit.clone())
                 .is_some_and(|u| u != m.unit)
@@ -324,9 +339,9 @@ pub async fn comparison(
             };
             rows.push(Comparison {
                 date: r.test_date.clone(),
-                metric_id: m.id,
+                metric_id: m.id.clone(),
                 value: x.value,
-                unit: m.unit,
+                unit: m.unit.clone(),
                 flag,
             })
         }
@@ -376,12 +391,37 @@ pub async fn patch_lab_metric(
     let (mut tx, a) = auth::access(s, h, MODULE, true).await?;
     let old = get_lab_metric(&mut tx, &a, key).await?;
     http::revision(h, &old.updated_at)?;
-    let (v, reason): (LabMetricInput, String) = http::correction(&old, patch, &["name", "unit"])?;
+    let (v, reason): (LabMetricInput, String) = http::correction(
+        &LabMetricInput {
+            name: old.name.clone(),
+            unit: old.unit.clone(),
+            test_type_id: old.test_type_id.clone(),
+        },
+        patch,
+        &["name", "unit"],
+    )?;
     audit::change(&mut tx, &a.id, MODULE, key, &reason, &old).await?;
-    if repo::used_lab_metric(&mut tx, key).await? {
-        return Err(CONFLICT);
-    }
+    let replacement;
+    let key = if repo::used_lab_metric(&mut tx, key).await? {
+        repo::retire_lab_metric(&mut tx, key).await?;
+        replacement = id();
+        audit::log(
+            &mut tx,
+            &a.id,
+            MODULE,
+            &replacement,
+            "CREATE",
+            Some("New metric version"),
+        )
+        .await?;
+        replacement.as_str()
+    } else {
+        key
+    };
     insert_lab_metric(&mut tx, &a, key, &v).await?;
+    if key != old.id {
+        repo::copy_order(&mut tx, &old.id, key).await?;
+    }
     let row = get_lab_metric(&mut tx, &a, key).await?;
     tx.commit().await?;
     Ok(row)
@@ -395,9 +435,6 @@ pub async fn retire_lab_metric(
     let (mut tx, a) = auth::access(s, h, MODULE, true).await?;
     let old = get_lab_metric(&mut tx, &a, key).await?;
     http::revision(h, &old.updated_at)?;
-    if repo::used_lab_metric(&mut tx, key).await? {
-        return Err(CONFLICT);
-    }
     audit::change(&mut tx, &a.id, MODULE, key, reason, &old).await?;
     let row = repo::retire_lab_metric(&mut tx, key).await?;
     tx.commit().await?;
@@ -455,3 +492,5 @@ pub async fn patch_lab_report(
     tx.commit().await?;
     Ok(row)
 }
+
+pub(crate) use repo::seed_defaults;

@@ -90,7 +90,12 @@ async fn upload(
             Some("owner_kind") => owner = Some(part.text().await.map_err(|_| INVALID)?),
             Some("file") if file.is_none() => {
                 let mime = part.content_type().ok_or(INVALID)?.to_owned();
-                file = Some((mime, part.bytes().await.map_err(|_| INVALID)?.to_vec()))
+                let name = part.file_name().map(str::to_owned);
+                file = Some((
+                    mime,
+                    name,
+                    part.bytes().await.map_err(|_| INVALID)?.to_vec(),
+                ))
             }
             _ => return Err(INVALID),
         }
@@ -101,8 +106,8 @@ async fn upload(
     if owner.as_deref() != Some(service::owner(purpose.as_deref().ok_or(INVALID)?)?.1) {
         return Err(INVALID);
     }
-    let (mime, data) = file.ok_or(INVALID)?;
-    let row = service::upload(&s, &h, purpose.ok_or(INVALID)?, mime, data).await?;
+    let (mime, name, data) = file.ok_or(INVALID)?;
+    let row = service::upload(&s, &h, purpose.ok_or(INVALID)?, mime, name, data).await?;
     let url = format!("/api/v1/media/{}", row.id);
     Ok(created(row, &url))
 }

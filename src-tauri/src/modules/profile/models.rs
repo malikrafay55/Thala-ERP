@@ -47,6 +47,8 @@ pub struct PrintRequest {
 }
 #[derive(Serialize, TS)]
 pub struct Output {
+    pub father_name: Option<String>,
+    pub father_cnic: Option<String>,
     pub branding: String,
     pub as_of: String,
     pub sections: Profile,

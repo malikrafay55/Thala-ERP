@@ -179,6 +179,7 @@ pub struct Lifecycle {
 
 #[derive(Serialize, TS, sqlx::FromRow)]
 pub struct Document {
+    pub original_name: Option<String>,
     pub id: String,
     pub purpose: String,
     pub mime: String,
