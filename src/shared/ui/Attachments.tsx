@@ -1,5 +1,5 @@
 import { FileUploadInput } from "./FileUploadInput";
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useLayoutEffect, useState, useRef } from "react";
 import { request, media } from "../api/client";
 import type { Document as Doc } from "../api/generated";
 import { Button } from "./button";
@@ -127,10 +127,24 @@ export function Attachments({
     if (local?.id && photo?.id !== local.id) setLocal(undefined);
   }, [local, photo?.id]);
   const source = local ? url : preview?.url;
+  const box = useRef<HTMLFieldSetElement>(null);
+  const focusAfterRemoval = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const purpose = focusAfterRemoval.current;
+    if (!purpose || busy) return;
+    focusAfterRemoval.current = null;
+    const inputs = Array.from(
+      box.current?.querySelectorAll<HTMLInputElement>("input[type=file]") ?? [],
+    );
+    (
+      inputs.find((input) => input.dataset.purpose === purpose) ?? inputs[0]
+    )?.focus();
+  }, [ids, busy]);
   const file = (x: string, label: string, accept: string) => (
     <label key={x}>
       {label}
       <FileUploadInput
+        data-purpose={x}
         accept={accept}
         onChange={(e) => {
           const f = e.target.files?.[0];
@@ -141,7 +155,7 @@ export function Attachments({
     </label>
   );
   return (
-    <fieldset disabled={busy} className="col-span-full attachments">
+    <fieldset ref={box} disabled={busy} className="col-span-full attachments">
       <div className="photo-row">
         <div className="thumb" aria-live="polite">
           {source ? (
@@ -222,23 +236,15 @@ export function Attachments({
         return (
           <div className="line" key={doc.id}>
             {kind}
-            {" — "}
+            {" â€” "}
             <bdi>{name}</bdi> ({Math.ceil(doc.bytes / 1024)} KB)
             <Button
               type="button"
               variant="ghost"
               aria-label={"Remove " + kind + " " + name}
-              onClick={(e) => {
-                // Keep keyboard focus in the attachment list after the row goes.
-                const box = e.currentTarget.closest("fieldset");
+              onClick={() => {
+                focusAfterRemoval.current = doc.purpose;
                 change(ids.filter((x) => x.id !== doc.id));
-                requestAnimationFrame(() =>
-                  box
-                    ?.querySelector<HTMLElement>(
-                      ".line button, input[type=file]",
-                    )
-                    ?.focus(),
-                );
               }}
             >
               Remove
@@ -246,7 +252,7 @@ export function Attachments({
           </div>
         );
       })}
-      {busy && <p>Uploading…</p>}
+      {busy && <p>Uploadingâ€¦</p>}
       {error && <p role="alert">{error}</p>}
     </fieldset>
   );

@@ -469,11 +469,13 @@ async function run({ page, browser, button, credentials, out }) {
   await page.keyboard.press("Enter");
   await remove.waitFor({ state: "detached" });
   assert.equal(
-    await page.evaluate(
-      () => !!document.activeElement?.closest("fieldset.attachments"),
+    await page.evaluate(() =>
+      document.activeElement?.matches(
+        'fieldset.attachments input[type=file][data-purpose="b_form"]',
+      ),
     ),
     true,
-    "focus stays with the attachments",
+    "focus returns to the B-Form upload control",
   );
   page.once("dialog", (d) => d.accept());
   await nav("Patients");

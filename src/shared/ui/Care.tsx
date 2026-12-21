@@ -1,5 +1,11 @@
 import { FileUploadInput } from "./FileUploadInput";
-import { useState, useRef, useEffect, type ReactNode } from "react";
+import {
+  useState,
+  useRef,
+  useEffect,
+  useLayoutEffect,
+  type ReactNode,
+} from "react";
 import type { Profile, Document as Doc } from "../api/generated";
 import { request } from "../api/client";
 import { Button } from "./button";
@@ -77,6 +83,12 @@ export function Drawer({
         previous.focus({ preventScroll: true });
     };
   }, []);
+  const refocusUpload = useRef(false);
+  useLayoutEffect(() => {
+    if (!refocusUpload.current) return;
+    refocusUpload.current = false;
+    ref.current?.querySelector<HTMLInputElement>("input[type=file]")?.focus();
+  }, [docs]);
   async function run(work: () => Promise<void>) {
     set(true);
     fail("");
@@ -176,15 +188,9 @@ export function Drawer({
                     type="button"
                     aria-label={"Remove " + (d.filename ?? "File " + (i + 1))}
                     variant="subtleDanger"
-                    onClick={(e) => {
-                      // Keep keyboard focus in the drawer after the file goes.
-                      const form = e.currentTarget.form;
+                    onClick={() => {
+                      refocusUpload.current = true;
                       list(docs.filter((x) => x.id !== d.id));
-                      requestAnimationFrame(() =>
-                        form
-                          ?.querySelector<HTMLElement>("input[type=file]")
-                          ?.focus(),
-                      );
                     }}
                   >
                     Remove
@@ -196,7 +202,7 @@ export function Drawer({
         </fieldset>
         {error && <p role="alert">{error}</p>}
         <div className="flex gap-2">
-          <Button disabled={busy}>{busy ? "Working…" : submitLabel}</Button>
+          <Button disabled={busy}>{busy ? "Workingâ€¦" : submitLabel}</Button>
           <Button
             disabled={busy}
             variant="outline"
