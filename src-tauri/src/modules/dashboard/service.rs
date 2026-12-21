@@ -49,7 +49,7 @@ pub async fn overview(s: &App, h: &HeaderMap, f: Filters) -> Result<Overview> {
         o.demand = Some(board::grid(&mut tx, &Filters::default()).await?)
     }
     if can("accounting") && can("donations") {
-        o.finance = Some(ledger::summary(&mut tx, &a, &f).await?)
+        o.finance_paisa = Some(ledger::summary(&mut tx, &a, &f).await?)
     }
     Ok(o)
 }
@@ -145,7 +145,18 @@ pub async fn save_csv(s: &App, h: &HeaderMap, key: &str, f: &Filters) -> Result<
 }
 pub fn csv(r: &Report) -> String {
     let quote = |v: &String| {
-        let guard = if v.trim_start().starts_with(['=', '+', '-', '@', '\''])
+        let decimal = v.strip_prefix('-').is_some_and(|amount| {
+            let mut pieces = amount.split('.');
+            let int = pieces.next().unwrap_or_default();
+            let fraction = pieces.next();
+            let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+            let mut groups = int.split(',');
+            digits(groups.next().unwrap_or_default())
+                && groups.all(|g| g.len() == 3 && digits(g))
+                && fraction.is_none_or(digits)
+                && pieces.next().is_none()
+        });
+        let guard = if !decimal && v.trim_start().starts_with(['=', '+', '-', '@', '\''])
             || v.starts_with(['\t', '\r', '\n'])
         {
             "'"
@@ -230,11 +241,11 @@ pub async fn output(s: &App, h: &HeaderMap, template: &str, r: OutputRequest) ->
                     .collect(),
             );
             for (k, v) in x.totals_by_fund {
-                report.totals.insert(k, v as f64 / 100.);
+                report.totals_paisa.insert(k, ledger::add_paisa(0, v)?);
             }
             report
-                .totals
-                .insert("In kind".into(), x.in_kind_paisa as f64 / 100.);
+                .totals_paisa
+                .insert("In kind".into(), ledger::add_paisa(0, x.in_kind_paisa)?);
             Ok(printed(vec![report], None))
         }
         "payroll-sheet" | "salary-slip" if r.format == "a4" => {
@@ -245,7 +256,9 @@ pub async fn output(s: &App, h: &HeaderMap, template: &str, r: OutputRequest) ->
             } else {
                 None
             };
-            let total: i64 = items.iter().map(|x| x.net_paisa).sum();
+            let total = items
+                .iter()
+                .try_fold(0, |sum, x| ledger::add_paisa(sum, x.net_paisa))?;
             let mut report = table(
                 format!(
                     "{}, {} ({}), PKR",
@@ -282,9 +295,9 @@ pub async fn output(s: &App, h: &HeaderMap, template: &str, r: OutputRequest) ->
                 };
                 report
                     .title
-                    .push_str(&format!(" · {} · CNIC {}", m.designation, cnic));
+                    .push_str(&format!(", {}, CNIC {}", m.designation, cnic));
             }
-            report.totals.insert("Net pay".into(), total as f64 / 100.);
+            report.totals_paisa.insert("Net pay".into(), total);
             Ok(printed(vec![report], None))
         }
 
@@ -321,7 +334,7 @@ pub async fn output(s: &App, h: &HeaderMap, template: &str, r: OutputRequest) ->
                         .map(String::from)
                         .collect(),
                     rows: lines,
-                    totals: Default::default(),
+                    totals_paisa: Default::default(),
                 }],
                 (r.format == "text").then_some(text),
             ))
@@ -377,7 +390,7 @@ fn table(title: String, labels: &str, rows: Vec<Vec<String>>) -> Report {
         title,
         columns: labels.split('|').map(String::from).collect(),
         rows,
-        totals: Default::default(),
+        totals_paisa: Default::default(),
     }
 }
 async fn financial(tx: &mut Tx<'_>, a: &auth::Actor, key: &str, f: &Filters) -> Result<Report> {
@@ -401,11 +414,11 @@ async fn financial(tx: &mut Tx<'_>, a: &auth::Actor, key: &str, f: &Filters) -> 
         };
         let pair = groups.entry((group, x.fund.clone())).or_default();
         if x.kind == "income" {
-            income += x.amount_paisa;
-            pair.0 += x.amount_paisa
+            income = ledger::add_paisa(income, x.amount_paisa)?;
+            pair.0 = ledger::add_paisa(pair.0, x.amount_paisa)?;
         } else {
-            expense += x.amount_paisa;
-            pair.1 += x.amount_paisa
+            expense = ledger::add_paisa(expense, x.amount_paisa)?;
+            pair.1 = ledger::add_paisa(pair.1, x.amount_paisa)?;
         }
         if matches!(key, "ledger" | "utilization") {
             rows.push(vec![
@@ -448,11 +461,10 @@ async fn financial(tx: &mut Tx<'_>, a: &auth::Actor, key: &str, f: &Filters) -> 
         labels,
         rows,
     );
-    r.totals.insert("Expense".into(), expense as f64 / 100.);
+    r.totals_paisa.insert("Expense".into(), expense);
     if matches!(key, "ledger" | "income-expense") {
-        r.totals.insert("Income".into(), income as f64 / 100.);
-        r.totals
-            .insert("Net".into(), (income - expense) as f64 / 100.);
+        r.totals_paisa.insert("Income".into(), income);
+        r.totals_paisa.insert("Net".into(), income - expense);
     }
     Ok(r)
 }
@@ -463,10 +475,32 @@ fn spreadsheet_export_quotes_fields_and_guards_formulas() {
         title: "Synthetic".into(),
         columns: vec!["Name".into(), "Value".into()],
         rows: vec![vec!["A, \"B\"".into(), " =1+1".into()]],
-        totals: Default::default(),
+        totals_paisa: Default::default(),
     };
+    let negative = Report {
+        rows: vec![vec!["-1,234.00".into(), "-1+1".into()]],
+        ..report.clone()
+    };
+    assert!(csv(&negative).contains("\"-1,234.00\",\"'-1+1\""));
     assert_eq!(
         csv(&report),
         "\u{feff}\"Name\",\"Value\"\r\n\"A, \"\"B\"\"\",\"' =1+1\"\r\n"
     );
+}
+
+#[test]
+fn report_amounts_keep_every_paisa_and_sign() {
+    for (n, text) in [
+        (0, "0.00"),
+        (-1, "-0.01"),
+        (5, "0.05"),
+        (99, "0.99"),
+        (100, "1.00"),
+        (-100_000, "-1,000.00"),
+        (1_000_000_000_000, "10,000,000,000.00"),
+        (9_007_199_254_740_991, "90,071,992,547,409.91"),
+        (i64::MIN, "-92,233,720,368,547,758.08"),
+    ] {
+        assert_eq!(pkr(n), text);
+    }
 }

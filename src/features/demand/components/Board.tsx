@@ -274,7 +274,9 @@ export function Board({ p }: { p: Access }) {
           <h3>Children</h3>
           {kids.error}
           {!child && (
-            <p className="empty-state">No children in this group need blood in the selected window.</p>
+            <p className="empty-state">
+              No children in this group need blood in the selected window.
+            </p>
           )}
           {kids.rows.map((x) => (
             <div className="event" key={x.patient_id}>
@@ -286,11 +288,14 @@ export function Board({ p }: { p: Access }) {
               </Button>
               <p>{x.area}</p>
               <p>
-                Due {x.due_on ?? "unscheduled"}, Hb {x.last_hb ?? "not recorded"},{" "}
-                {x.bags} {x.bags === 1 ? "bag" : "bags"}
+                Due {x.due_on ?? "unscheduled"}, Hb{" "}
+                {x.last_hb ?? "not recorded"}, {x.bags}{" "}
+                {x.bags === 1 ? "bag" : "bags"}
                 {x.estimated ? " (estimated)" : ""}
               </p>
-              <strong>{labelOf(arrangementStatus, x.arrangement_status)}</strong>
+              <strong>
+                {labelOf(arrangementStatus, x.arrangement_status)}
+              </strong>
               {x.assigned_donor_id && (
                 <p>
                   Assigned to{" "}
@@ -305,7 +310,11 @@ export function Board({ p }: { p: Access }) {
                       Blood arranged
                     </Button>
                   )}
-                  <Button variant="outline" className="ml-2" onClick={() => ask(x)}>
+                  <Button
+                    variant="outline"
+                    className="ml-2"
+                    onClick={() => ask(x)}
+                  >
                     Release
                   </Button>
                 </>
@@ -316,7 +325,12 @@ export function Board({ p }: { p: Access }) {
         <section className="panel p-4">
           <h3>Available Donors{child && " for " + child.name}</h3>
           {pool.error}
-          {!pool.error && !pool.rows.length && <p className="muted">No available {group} donors. All eligible donors may already be assigned.</p>}
+          {!pool.error && !pool.rows.length && (
+            <p className="muted">
+              No available {group} donors. All eligible donors may already be
+              assigned.
+            </p>
+          )}
           {pool.rows.map((x) => (
             <div className="event" key={x.id}>
               <strong>{x.name}</strong>

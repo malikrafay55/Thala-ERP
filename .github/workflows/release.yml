@@ -1,73 +1,66 @@
 name: Release
 
 # Runs only when a version tag such as v0.1.4 is pushed. See docs/UPDATES.md.
+# Three jobs keep privileges apart: build compiles without any secret, sign holds the
+# updater keys but compiles nothing, publish holds the write token but no key.
 on:
   push:
     tags: ["v*"]
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  release:
-    name: Build, sign and publish
-    runs-on: windows-latest
+  build:
+    name: Build unsigned installers from approved source
+    runs-on: windows-2025
     timeout-minutes: 150
+    permissions:
+      contents: read
+      actions: read
     env:
       OPENSSL_SRC_PERL: C:\Strawberry\perl\bin\perl.exe
       CARGO_TERM_COLOR: always
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
 
-      - name: Check tag, versions, notes and signing setup
-        id: meta
+      - name: Require successful main CI on this exact commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $sha = git rev-parse HEAD
+          $main = gh api "repos/$env:GITHUB_REPOSITORY/commits/main" --jq .sha
+          if ($LASTEXITCODE -or $main -ne $sha) { throw "Tag must match current main" }
+          $runs = gh api "repos/$env:GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=$sha&per_page=1" --jq '.workflow_runs[0].conclusion'
+          if ($LASTEXITCODE -or $runs -ne 'success') { throw "Wait for successful main CI" }
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+
+      - name: Check tag, versions, notes and main ancestry
         shell: pwsh
         env:
-          TAG: ${{ github.ref_name }}
-          HAS_SIGNING_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
-          HAS_SIGNING_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD != '' }}
-          HAS_REVIEW_KEY: ${{ secrets.REVIEW_SIGNING_PRIVATE_KEY != '' }}
-          HAS_REVIEW_PASSWORD: ${{ secrets.REVIEW_SIGNING_PRIVATE_KEY_PASSWORD != '' }}
           HAS_LICENSE_KEY: ${{ vars.THALAS_LICENSE_PUBLIC != '' }}
         run: |
-          $ErrorActionPreference = 'Stop'
-          $version = $env:TAG -replace '^v', ''
-          $conf = (Get-Content -Raw src-tauri/tauri.conf.json | ConvertFrom-Json).version
-          $pkg = (Get-Content -Raw package.json | ConvertFrom-Json).version
-          $cargo = (Select-String -Path src-tauri/Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
-          if ($conf -ne $version -or $pkg -ne $version -or $cargo -ne $version) {
-            throw "Tag $env:TAG does not match tauri.conf.json $conf, package.json $pkg and src-tauri/Cargo.toml $cargo"
-          }
-          $notes = "docs/releases/$env:TAG.md"
-          if (-not (Test-Path $notes)) { throw "Release notes $notes are missing" }
-          if ($env:HAS_SIGNING_KEY -ne 'true' -or $env:HAS_SIGNING_PASSWORD -ne 'true') {
-            throw 'Repository secrets TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD are required'
-          }
-          if ($env:HAS_REVIEW_KEY -ne 'true' -or $env:HAS_REVIEW_PASSWORD -ne 'true') {
-            throw 'The separate Review signing credentials are required'
-          }
+          node scripts/release-assets.mjs source
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           if ($env:HAS_LICENSE_KEY -ne 'true') {
             throw 'Repository variable THALAS_LICENSE_PUBLIC is required. A build without it opens in read-only emergency mode.'
           }
-          $delimiter = "NOTES_$([guid]::NewGuid().ToString('N'))"
-          Add-Content -Path $env:GITHUB_OUTPUT -Value "body<<$delimiter"
-          Add-Content -Path $env:GITHUB_OUTPUT -Value (Get-Content -Raw $notes)
-          Add-Content -Path $env:GITHUB_OUTPUT -Value $delimiter
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
-
-      - uses: Swatinem/rust-cache@v2
+      - name: Select tested Rust version
+        run: |
+          rustup toolchain install 1.97.1 --profile minimal --component clippy,rustfmt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          rustup override set 1.97.1
 
       - name: Install JavaScript dependencies
         run: npm ci
@@ -95,31 +88,150 @@ jobs:
             if ($pair[1]) { Add-Content -Path $env:GITHUB_ENV -Value "$($pair[0])=$($pair[1])" }
           }
 
-      - name: Build signed standard installers
+      # The unsigned overlay only skips the detached updater signatures; the
+      # embedded public keys and feeds are unchanged. Signing happens in the next job.
+      - name: Build standard installers
+        run: |
+          npm.cmd run tauri -- build --ci --bundles nsis,msi --config src-tauri/tauri.unsigned.conf.json
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Build Review installer with isolated feed
+        run: |
+          npm.cmd run tauri -- build --ci --features review --config src-tauri/tauri.review.conf.json --config src-tauri/tauri.unsigned.conf.json --bundles nsis
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: unsigned-installers
+          path: |
+            target/release/bundle/nsis/*-setup.exe
+            target/release/bundle/msi/*.msi
+          if-no-files-found: error
+          retention-days: 3
+
+  sign:
+    name: Sign and seal approved installers
+    needs: build
+    environment: signing
+    runs-on: windows-2025
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+
+      - name: Check approved source and signing setup
+        shell: pwsh
+        env:
+          HAS_SIGNING_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+          HAS_SIGNING_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD != '' }}
+          HAS_REVIEW_KEY: ${{ secrets.REVIEW_SIGNING_PRIVATE_KEY != '' }}
+          HAS_REVIEW_PASSWORD: ${{ secrets.REVIEW_SIGNING_PRIVATE_KEY_PASSWORD != '' }}
+        run: |
+          node scripts/release-assets.mjs source
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ($env:HAS_SIGNING_KEY -ne 'true' -or $env:HAS_SIGNING_PASSWORD -ne 'true') {
+            throw 'Secrets TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD are required'
+          }
+          if ($env:HAS_REVIEW_KEY -ne 'true' -or $env:HAS_REVIEW_PASSWORD -ne 'true') {
+            throw 'The separate Review signing credentials are required'
+          }
+
+      # Only the locked Tauri CLI is needed. Package install scripts do not run.
+      - name: Install the locked signer without package scripts
+        run: npm ci --ignore-scripts
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: unsigned-installers
+          path: target/release/bundle
+
+      - name: Sign standard installers
+        shell: pwsh
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
-          npm.cmd run tauri -- build --ci --bundles nsis,msi
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $ErrorActionPreference = 'Stop'
+          $version = (Get-Content -Raw src-tauri/tauri.conf.json | ConvertFrom-Json).version
+          $files = @(Get-ChildItem -File target/release/bundle/nsis/Thalas_*-setup.exe) + @(Get-ChildItem -File target/release/bundle/msi/Thalas_*.msi)
+          foreach ($file in $files) {
+            node node_modules/@tauri-apps/cli/tauri.js signer sign --app-version $version $file.FullName
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
           node scripts/release-assets.mjs standard
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
-      - name: Build signed Review installer with isolated feed
+      - name: Sign Review installer with its separate key
+        shell: pwsh
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.REVIEW_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.REVIEW_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
-          npm.cmd run tauri -- build --ci --features review --config src-tauri/tauri.review.conf.json --bundles nsis
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $ErrorActionPreference = 'Stop'
+          $version = (Get-Content -Raw src-tauri/tauri.conf.json | ConvertFrom-Json).version
+          foreach ($file in @(Get-ChildItem -File "target/release/bundle/nsis/Thalas Review_*-setup.exe")) {
+            node node_modules/@tauri-apps/cli/tauri.js signer sign --app-version $version $file.FullName
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
           node scripts/release-assets.mjs review
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
-      - name: Publish both feeds together
+      - name: Seal the complete release
+        run: |
+          node scripts/release-assets.mjs seal
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: signed-installers
+          path: target/publish/
+          if-no-files-found: error
+          retention-days: 3
+
+  publish:
+    name: Publish both feeds together
+    needs: sign
+    environment: publication
+    runs-on: windows-2025
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /docs/releases/
+            /scripts/release-assets.mjs
+            /src-tauri/tauri.conf.json
+            /src-tauri/tauri.review.conf.json
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: signed-installers
+          path: target/publish
+
+      - name: Verify and publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          node scripts/release-assets.mjs verify
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $tag = $env:GITHUB_REF_NAME
-          $assets = @(Get-ChildItem target/publish -File | ForEach-Object FullName)
-          if ($assets.Count -ne 8) { throw 'Incomplete release' }
+          $assets = @(Get-ChildItem target/publish -File | Sort-Object Name | ForEach-Object FullName)
           gh release create $tag @assets --verify-tag --draft --title "Thalas $tag" --notes-file "docs/releases/$tag.md"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           gh release edit $tag --draft=false --latest

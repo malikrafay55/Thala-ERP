@@ -1,8 +1,10 @@
-import { useState } from "react";
+import { useState, useRef, useEffect } from "react";
 import { can, edit, type Access } from "./Operations";
 import {
   datasets,
+  decodeCsv,
   download,
+  exportPending,
   header,
   preview,
   submit,
@@ -12,6 +14,32 @@ import { Button } from "./button";
 import { today } from "./Care";
 
 export function CsvDesk({ permissions }: { permissions: Access }) {
+  const importing = useRef<AbortController | null>(null);
+  const exporting = useRef<AbortController | null>(null);
+  const [stoppable, setStoppable] = useState(false);
+  useEffect(
+    () => () => {
+      importing.current?.abort();
+      exporting.current?.abort();
+    },
+    [],
+  );
+  // Closing or reloading the window mid-import would hide which rows were saved.
+  useEffect(() => {
+    if (!stoppable) return;
+    const unload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = true;
+    };
+    window.addEventListener("beforeunload", unload);
+    return () => window.removeEventListener("beforeunload", unload);
+  }, [stoppable]);
+  // Leaving the screen cancels the record and reference lookups of an export.
+  function exportSignal() {
+    exporting.current?.abort();
+    exporting.current = new AbortController();
+    return exporting.current.signal;
+  }
   const options = datasets.filter((s) => can(permissions, s.module));
   const [files, attach] = useState<File[]>([]);
   const [expanded, expand] = useState(false);
@@ -33,6 +61,8 @@ export function CsvDesk({ permissions }: { permissions: Access }) {
     } catch (e) {
       tell((e as Error).message);
     } finally {
+      importing.current = null;
+      setStoppable(false);
       lock(false);
     }
   }
@@ -40,6 +70,10 @@ export function CsvDesk({ permissions }: { permissions: Access }) {
     <details
       className="csv-desk panel p-3 mb-3"
       onToggle={(e) => {
+        if (busy && !e.currentTarget.open) {
+          e.currentTarget.open = true;
+          return;
+        }
         expand(e.currentTarget.open);
         if (!e.currentTarget.open) attach([]);
         if (!e.currentTarget.open && !busy) {
@@ -53,6 +87,11 @@ export function CsvDesk({ permissions }: { permissions: Access }) {
       </summary>
       {expanded && (
         <>
+          <p>
+            Use UTF-8 CSV. Import phones, CNICs and registration numbers as text
+            in spreadsheets to preserve leading zeros. Each new patient row
+            creates a household.
+          </p>
           <fieldset disabled={busy} className="grid gap-3 mt-3 min-w-0">
             <div className="toolbar">
               <label>
@@ -89,7 +128,11 @@ export function CsvDesk({ permissions }: { permissions: Access }) {
               <Button
                 variant="outline"
                 onClick={() =>
-                  run(async () => "Saved " + (await download(s, true, month)))
+                  run(
+                    async () =>
+                      "Saved " +
+                      (await download(s, true, month, exportSignal())),
+                  )
                 }
               >
                 Download template
@@ -97,7 +140,11 @@ export function CsvDesk({ permissions }: { permissions: Access }) {
               <Button
                 variant="outline"
                 onClick={() =>
-                  run(async () => "Saved " + (await download(s, false, month)))
+                  run(
+                    async () =>
+                      "Saved " +
+                      (await download(s, false, month, exportSignal())),
+                  )
                 }
               >
                 Download records
@@ -118,7 +165,7 @@ export function CsvDesk({ permissions }: { permissions: Access }) {
                   records first.
                 </p>
                 <p className="muted">
-                  Required columns ·{" "}
+                  Required columns:{" "}
                   {header(s)
                     .filter((_, i) => !i || !s.fields[i - 1].endsWith("?"))
                     .join(", ")}
@@ -153,14 +200,17 @@ export function CsvDesk({ permissions }: { permissions: Access }) {
                             throw Error("Choose a UTF-8 CSV under 2 MB.");
                           const data = await preview(
                             s,
-                            new TextDecoder("utf-8", { fatal: true }).decode(
-                              await file.arrayBuffer(),
-                            ),
+                            decodeCsv(await file.arrayBuffer()),
                             month,
                             files,
                           );
                           show(data);
-                          return "Preview only. Final service checks run on save. Each successful record is committed separately. Import stops on the first failed write.";
+                          return (
+                            "Preview only. Final service checks run on save. Each successful record is committed separately. Import stops on the first failed write." +
+                            (data.some((r) => r.note)
+                              ? " Rows saved earlier are skipped."
+                              : "")
+                          );
                         });
                     }}
                   />
@@ -168,13 +218,13 @@ export function CsvDesk({ permissions }: { permissions: Access }) {
                 {rows.length > 0 && (
                   <>
                     <strong>
-                      {rows.length} records · {errors} errors · {saved} saved
+                      {rows.length} records, {errors} errors, {saved} saved
                     </strong>
                     <div className="overflow-auto max-h-72">
                       <table>
                         <thead>
                           <tr>
-                            <th>Row</th>
+                            <th>Line</th>
                             <th>Result</th>
                             {header(s).map((x) => (
                               <th key={x}>{x}</th>
@@ -184,9 +234,13 @@ export function CsvDesk({ permissions }: { permissions: Access }) {
                         <tbody>
                           {rows.map((r, i) => (
                             <tr key={i}>
-                              <td>{i + 2}</td>
+                              <td>{r.line}</td>
                               <td>
-                                {r.error ?? (r.saved ? "Saved" : "Pending")}
+                                {r.error ??
+                                  (r.saved ? (r.note ?? "Saved") : "Pending")}
+                                {!r.saved && r.warning && (
+                                  <p className="badge warning">{r.warning}</p>
+                                )}
                               </td>
                               {r.cells.map((v, j) => (
                                 <td key={j}>{v}</td>
@@ -200,22 +254,58 @@ export function CsvDesk({ permissions }: { permissions: Access }) {
                       disabled={!!errors || saved === rows.length}
                       onClick={() =>
                         run(async () => {
-                          const result = await submit(s, rows, month);
+                          const controller = new AbortController();
+                          importing.current = controller;
+                          setStoppable(
+                            s.path !== "attendance" && rows.length - saved > 1,
+                          );
+                          const result = await submit(
+                            s,
+                            rows,
+                            month,
+                            (n) => tell("Saved " + n + " of " + rows.length),
+                            controller.signal,
+                          );
                           show(result);
                           return result.some((r) => r.error)
-                            ? "Stopped. Correct the failed record and upload only unsaved rows."
-                            : "Import complete. Reopen the module to see saved records.";
+                            ? "Stopped. Correct the failed record and upload the file again. Saved rows are skipped."
+                            : result.some((r) => !r.saved)
+                              ? "Stopped after the current record. Resume or export unsaved rows."
+                              : "Import complete. Reopen the module to see saved records.";
                         })
                       }
                     >
                       Confirm import
                     </Button>
+                    {(saved > 0 || errors > 0) && saved < rows.length && (
+                      <Button
+                        onClick={() =>
+                          run(async () => {
+                            await exportPending(s, rows);
+                            return "Unsaved rows exported. Correct them and reattach any files before importing.";
+                          })
+                        }
+                      >
+                        Export unsaved rows
+                      </Button>
+                    )}
                   </>
                 )}
               </>
             )}
           </fieldset>
-          <p role="status">{busy ? "Working…" : notice}</p>
+          {stoppable && (
+            <Button
+              onClick={() => {
+                importing.current?.abort();
+                setStoppable(false);
+                tell("Stopping after the current record…");
+              }}
+            >
+              Stop after current record
+            </Button>
+          )}
+          <p role="status">{busy ? notice || "Working…" : notice}</p>
         </>
       )}
     </details>

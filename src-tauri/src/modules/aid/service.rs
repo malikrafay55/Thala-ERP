@@ -12,11 +12,30 @@ pub async fn aid(
     patient: Option<&str>,
 ) -> Result<Vec<Aid>> {
     rbac::check(&a.grants, MODULE, false)?;
-    let mut rows = repo::aid(tx, key, patient).await?;
+    let rows = repo::aid(tx, key, patient).await?;
+    hydrate(tx, a, rows).await
+}
+pub async fn page(
+    s: &App,
+    h: &HeaderMap,
+    f: http::Filters,
+) -> Result<axum::Json<http::Envelope<Vec<Aid>>>> {
+    let (mut tx, a) = auth::access(s, h, MODULE, false).await?;
+    f.validate("patient_id from to sort cursor limit")?;
+    let page = http::SeekPage::new(s, &a, MODULE, &f)?;
+    let rows = repo::page(&mut tx, &f, &page).await?;
+    let mut response = page.finish(rows, |r| (&r.id, &r.created_at, &r.paid_on))?;
+    let data = std::mem::take(&mut response.data);
+    response.data = hydrate(&mut tx, &a, data).await?;
+    Ok(response)
+}
+async fn hydrate(tx: &mut Tx<'_>, a: &auth::Actor, mut rows: Vec<Aid>) -> Result<Vec<Aid>> {
+    let ids = rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>();
+    let mut media = reg::media_by_record(tx, MODULE, &ids).await?;
+    let mut postings = ledger::aid_postings(tx, a, &ids).await?;
     for r in &mut rows {
-        r.media_ids = reg::clinical_ids(tx, MODULE, &r.id).await?;
-        r.voided = ledger::aid_void(tx, &r.id).await?;
-        r.voucher_no = ledger::linked_number(tx, a, &r.id).await?;
+        r.media_ids = media.remove(&r.id).unwrap_or_default();
+        (r.voucher_no, r.voided) = postings.remove(&r.id).unwrap_or_default();
     }
     Ok(rows)
 }
@@ -47,8 +66,8 @@ use crate::modules::{accounting::service as ledger, registration::service as reg
 async fn pay(tx: &mut Tx<'_>, a: &auth::Actor, key: &str, v: &AidInput) -> Result<()> {
     let p = reg::patient(tx, &v.patient_id).await?;
     reg::event_date(&v.paid_on, &p.dob, true)?;
-    if !(1..=9_007_199_254_740_991).contains(&v.amount_paisa)
-        || v.recipient.trim().is_empty()
+    ledger::positive(v.amount_paisa)?;
+    if v.recipient.trim().is_empty()
         || !matches!(v.fund.as_str(), "general" | "zakat")
         || !matches!(
             v.kind.as_str(),

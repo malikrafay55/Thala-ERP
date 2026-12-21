@@ -10,7 +10,8 @@ const variants = cva(
         outline: "border border-slate-200 bg-white hover:bg-slate-50",
         ghost: "hover:bg-slate-100",
         danger: "bg-red-700 text-white hover:bg-red-800",
-        subtleDanger: "border border-red-200 bg-white text-red-800 hover:bg-red-50",
+        subtleDanger:
+          "border border-red-200 bg-white text-red-800 hover:bg-red-50",
       },
     },
     defaultVariants: { variant: "default" },

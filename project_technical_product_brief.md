@@ -25,7 +25,7 @@
 | **Auth** | **JWT Token Auth** (Argon2 password hashing) | Works identically for local offline multi-user sessions today and cloud/mobile sessions later. |
 | **File Storage** | Abstracted `StorageService` interface | Saves compressed photos, lab scans, prescriptions, and bills to a local folder (referenced by path in DB, never stored as DB blobs); swappable to Cloudflare R2/S3 later in one file. |
 
-### Non-Negotiable Architecture Guardrails (For Antigravity & Codex)
+### Non-Negotiable Architecture Guardrails
 1.  **Vertical Slice Modularity:** Isolate every feature inside its own folder (`src-tauri/src/modules/[feature]/` containing `routes.rs`, `service.rs`, `repo.rs`, `models.rs`, and `src/features/[feature]/`). Shared utilities live strictly in `core/` and `shared/`. Modules never import internal files from other modules.
 2.  **Frontend Decoupling:** React communicates **exclusively** with the Rust Axum REST API over HTTP—never directly with SQLite or OS file paths.
 3.  **Immutable Versioned Migrations:** Store numbered SQL files in `src-tauri/migrations/` (`001_initial_schema.sql`, etc.). Once shipped, never edit an existing migration—only append new ones. On startup, automatically create a pre-migration safety backup before applying new migrations.
@@ -203,8 +203,8 @@
 
 ## 8. Immediate Planning & Engineering Tasks to Start Development
 Using this brief, generate the engineering foundation in the following order before writing feature code:
-1.  **`ARCHITECTURE.md` & Agent Rules File:** Permanent repository rules enforcing vertical slices, REST-only frontend communication, immutable SQL migrations, soft deletes, and test gates for Antigravity and Codex.
+1.  **`ARCHITECTURE.md` & Agent Rules File:** Permanent repository rules enforcing vertical slices, REST-only frontend communication, immutable SQL migrations, soft deletes, and test gates for every contributor.
 2.  **Monorepo Folder Structure:** Complete Tauri v2 + Rust Axum + SQLx + React/TypeScript workspace layout.
 3.  **`001_initial_schema.sql`:** Full normalized SQLite migration covering all 16 modules, UUIDs, lookup tables, `families` sibling linking, `patient_support_history`, `blood_demand` scheduling fields, Zakat/General fund accounting tables, granular RBAC tables, and audit logs.
 4.  **API Contract (`/api/v1/...`):** Complete REST endpoint map and shared TypeScript/Rust DTO definitions.
-5.  **Milestone-by-Milestone Build Sequence:** Task-by-task implementation plan broken into small, testable prompts ready for Antigravity and Codex.
+5.  **Milestone-by-Milestone Build Sequence:** Task-by-task implementation plan broken into small, testable steps.

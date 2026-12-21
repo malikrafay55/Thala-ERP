@@ -31,9 +31,34 @@ Resource R(path,grant,Type) expands to GET path V → Type[], GET path/{id} V �
 
 Type names are PascalCase singulars of SQL draft tables (Support = patient_support_history, Consultation = doctor_consultations, Aid = patient_financial_assistance, Batch = medicine_stock_batches, Issue = medicine_issuances, Voucher = accounting_vouchers, Attendance = staff_attendance). Wire fields match those columns exactly with RecordMeta, SQL nullable → nullable, enum checks → literal unions, integer flags → boolean. Omit deleted_at, password_hash, session secrets, storage keys, machine identifiers and internal job details. UserInput adds password on create. Inputs omit RecordMeta, server codes, generated columns, role grants, derived balances, donor dates, actor fields, approval fields and nested parent IDs bound by path. Status fields with dedicated actions are create-only. Never accept posting source IDs on manual vouchers. Attachment-bearing inputs accept media_ids as additional UUID array. LabReportInput accepts optional values:LabReportValueInput[]. Embedded children omit owner FK. Responses include authorized media IDs and nested values. SupportInput excludes server sequence. Event corrections require reason and preserve prior values in audit. Do not expose unlisted SQL tables as routes.
 
-200 reads/updates/actions, 201 creates with Location, 202 asynchronous Job. Return ETag based on revision, require If-Match on changes to existing records including actions, except session control. Transactional create commands use client UUID as Idempotency-Key and root record ID. Same actor and identical retry returns original, conflict otherwise. Compare immutable creation audit snapshot. Lists default limit 25, maximum 100, opaque cursor bound to filters, stable ascending id tie-break after sort (default created_at descending, allow name or date where applicable). Common filters q for directory name/code/phone, from/to inclusive for dated events, district_id/tehsil_id/village_id for area, patient_id for patient events and status for stateful records. Reject incompatible filters.
+200 reads/updates/actions, 201 creates with Location, 202 asynchronous Job. Return ETag based on revision, require If-Match on changes to existing records including actions, except session control. Transactional create commands use client UUID as Idempotency-Key and root record ID. Same actor and identical retry returns original, conflict otherwise. Compare immutable creation audit snapshot. Lists default limit 25, maximum 100, opaque cursor bound to filters, stable ascending id tie-break after sort (default created_at descending, allow name or date where applicable); see List paging below for the per-list order, cursor rules and the special limits. Common filters q for directory name/code/phone, from/to inclusive for dated events, district_id/tehsil_id/village_id for area, patient_id for patient events and status for stateful records. Reject incompatible filters.
 
-400 INVALID_INPUT, 401 UNAUTHENTICATED, 403 FORBIDDEN or EMERGENCY_MODE, 404 NOT_FOUND, 409 DUPLICATE_WARNING / MISMATCH_WARNING / CONFLICT / INSUFFICIENT_STOCK, 412 STALE_VERSION, 413 TOO_LARGE, 415 UNSUPPORTED_MEDIA, 422 RULE_VIOLATION, 428 REVISION_REQUIRED, 429 RATE_LIMITED, 503 BUSY, 500 INTERNAL. No SQL or paths in messages.
+400 INVALID_INPUT / INVALID_CURSOR, 401 UNAUTHENTICATED, 403 FORBIDDEN or EMERGENCY_MODE, 404 NOT_FOUND, 409 DUPLICATE_WARNING / MISMATCH_WARNING / CONFLICT / INSUFFICIENT_STOCK, 412 STALE_VERSION, 410 STALE_CURSOR, 413 TOO_LARGE, 415 UNSUPPORTED_MEDIA, 422 RULE_VIOLATION / INSUFFICIENT_BALANCE / AMOUNT_RANGE, 428 REVISION_REQUIRED, 429 RATE_LIMITED, 503 BUSY, 500 INTERNAL. No SQL or paths in messages.
+
+## List paging
+
+Every list returns at most `limit` rows (default 25, 1 to 100, otherwise 400 INVALID_INPUT) and `meta.next_cursor` while more rows follow. A cursor is opaque: pass it back unchanged as `cursor` with the same path and filters. It carries no permissions. Each page is an ordinary request that checks the session and the caller's current grants again, so a revoked grant returns 403 and a grant change that ends the session returns 401 on the next page, and optional sections (such as donor IDs without blood_donors.V) are redacted by the grants in force when that page is read.
+
+Seek lists resume strictly after the last returned row's full sort tuple, ID last. Rows added or removed on pages already read never shift later pages: a row inserted ahead of the position is not returned in that sequence, a row inserted after it is returned once, and no row repeats. The cursor is signed with a key that exists only for the current run of the application and is bound to the endpoint, every filter except `limit` and the signed-in user; it holds no names or free text. `limit` may change between pages.
+
+| List | Order (descending unless noted, ID ascending last) | Cursor kind |
+| --- | --- | --- |
+| GET /transfusions | coalesce(performed_on, due_on), created_at | seek |
+| GET /consultations | coalesce(completed_on, scheduled_on), created_at | seek |
+| GET /lab-reports | test_date, created_at | seek |
+| GET /lab-orders | due_on, created_at | seek |
+| GET /aid | created_at, or paid_on with sort=date | seek |
+| GET /vouchers | created_at, or posted_on with sort=date | seek |
+| GET /patients | reg_no | seek |
+| GET /lab-test-types, GET /lab-metrics | name ascending; display_order then name ascending | resumes after the cursor row |
+| medicines, stock-batches, issues, accounts, expense-categories, blood-donors, blood-donations, financial-donors, donations, staff, payroll-runs | created_at, or the documented name or date sort | resumes after the cursor row |
+| users, audit-logs, families, districts, tehsils, villages | as documented above | numeric offset (unchanged) |
+
+Cursor errors: 400 INVALID_CURSOR for a malformed or altered cursor, one issued for another endpoint, other filters or another user, and a numeric offset sent to a seek list; 410 STALE_CURSOR for a cursor issued before the application restarted, in an older format, more than 12 hours old, or naming a catalog row that has since been removed. On STALE_CURSOR clients start the list again from the first page.
+
+Special limits: GET /patients is the directory lookup. It requires profile.V like before, matches `q` trimmed and case-insensitive against registration number, child, father, phone, village and sub-area, and accepts at most 100 characters of `q` (400 INVALID_INPUT beyond that). Clients cancel a lookup that a newer query or navigation replaces. Lists read in full by the client (CSV export and reference lookups) follow at most 1,000 pages of 100 rows and stop on a repeating cursor; per-patient export details use GET /patients/{id} once per patient, one request at a time, with the same checks as opening the profile.
+
+Migration for existing clients: a client that passes `meta.next_cursor` back unchanged needs no change. A client that built numeric offsets (for example `cursor=25`) for /transfusions, /consultations, /lab-reports, /lab-orders, /lab-test-types, /lab-metrics or /patients must switch to `next_cursor`; numeric values now return 400 INVALID_CURSOR instead of a page that could repeat or skip rows. The bundled client was updated in the same change.
 
 ## Session, administration and shared utilities
 
@@ -51,6 +76,12 @@ GET /audit-logs administration.V ?module,record_id,created_by,action → AuditLo
 GET /admin/deleted-records administration.V → DeletedRecord[]
 POST /media owner.E multipart(file,purpose,owner_kind) → {id,mime,bytes}
 GET /media/{id} owner.V → inline image or PDF bytes
+GET /setup bootstrap → boolean
+POST /setup bootstrap + X-Setup + Idempotency-Key NewUser → User
+POST /auth/refresh A → Session (12-hour sliding window, 24-hour absolute limit)
+POST /backup/select administration.E for USB, S otherwise Pick → NativeSelection
+POST /backup/configure S Destination → BackupStatus
+POST /backup/recovery S Reauth → recovery material (never log or persist in browser storage)
 GET /backup/status A → {local_at,cloud_at,pending,local_color,cloud_color}
 POST /backups administration.E {target,selection_token?} → Job
 GET /backups S → BackupLog[]
@@ -81,7 +112,8 @@ GET /patients/{id}/documents profile.V → {id,purpose,mime,created_at}[]
 POST /patients/{id}/documents registration.E {media_ids} → linked IDs
 DELETE /patients/{id} registration.F + If-Match {reason} → Archived
 POST /patients/{id}/restore S + If-Match {reason} → Patient
-POST /patients/{id}/lifecycle registration.E {lifecycle_status,status_date,status_note} → Patient
+PATCH /families/{id} registration.E + If-Match FamilyChange {family:FamilyInput,reason:nonblank} → Family
+POST /patients/{id}/lifecycle registration.E + If-Match {lifecycle_status,status_date,status_note:nonblank} → Patient
 GET /patients/{id}/support profile.V → Support[]
 POST /patients/{id}/support registration.E SupportInput → Support
 R(/transfusions, transfusions, Transfusion)
@@ -128,7 +160,7 @@ POST /demand/{id}/arrangement demand.E {arrangement_status,assigned_donor_id?,re
 GET /alerts alerts.V ?queue,bucket,support → {source,due_on,bucket,summary,patient_id?}[]
 POST /alerts/contact alerts.E {source,notes} → Reminder
 POST /alerts/reschedule alerts.E + source.E {source,due_on,reason} → updated source
-GET /dashboard dashboard.V ?month → {active,by_support,overdue,transfusions,demand,finance?}
+GET /dashboard dashboard.V ?month → {active,by_support,overdue,transfusions,demand,finance_paisa?}
 GET /reports/{key} dashboard.V + key.V ?month,format → Report or CSV
 ```
 
@@ -140,7 +172,7 @@ Safe delete: DELETE requires a non-empty reason (400 otherwise) and full_void on
 
 Donor filters blood_group and eligible_today. Board accepts area, supported_only, window=7|14|30|custom, from/to, bucket and arrangement_status. Encode plus as %2B. Assignment ID is open transfusion ID. Require blood_donors.V to assign. Forward transitions only, release to pending with reason if unavailable. Alert queues transfusion, consultation, lab, stock. Buckets overdue/today/next_7 and inventory low/expiring/expired. Stock source uses batch or medicine ID and has no parent actions. Require source V for all queues. Finance KPIs require accounting.V and donations.V.
 
-Report = {title,columns:string[],rows:(string|number|null)[][],totals:Record<string,number>}. Keys and extra grants are area, blood-groups, deserving-families (registration), monthly-transfusions (transfusions), monthly-checkups (consultations), dispensed and stock (medicines), assistance (aid), utilization, income-expense, categories and ledger (accounting). Financial filters account_id, fund, category_id. CSV UTF-8 with spreadsheet formula escaping. Use same filtered rows for A4.
+Report = {title,columns:string[],rows:(string|number|null)[][],totals_paisa:Record<string,number>}. Money totals (finance_paisa, totals_paisa) are whole paisa summed as integers; a sum that would overflow or exceed 9,007,199,254,740,991 paisa (the exact JSON number range) returns 422 AMOUNT_RANGE instead of a rounded figure. Negative balances are returned as negative paisa and are never refused. Keys and extra grants are area, blood-groups, deserving-families (registration), monthly-transfusions (transfusions), monthly-checkups (consultations), dispensed and stock (medicines), assistance (aid), utilization, income-expense, categories and ledger (accounting). Financial filters account_id, fund, category_id. CSV UTF-8 with spreadsheet formula escaping. Use same filtered rows for A4.
 
 ## NGO Finance & HR
 

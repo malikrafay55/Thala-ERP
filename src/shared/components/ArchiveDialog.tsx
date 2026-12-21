@@ -52,9 +52,9 @@ export function ArchiveDialog({
       >
         <h2 id="archive-title">{title}</h2>
         <p>
-          <strong>{subject}</strong> will be removed from every list, search, alert and the
-          area map. Nothing is erased: a Super Admin can restore it from Administration → Deleted
-          Records.
+          <strong>{subject}</strong> will be removed from every list, search,
+          alert and the area map. Nothing is erased: a Super Admin can restore
+          it from Administration → Deleted Records.
         </p>
         {warning && <div className="caution">{warning}</div>}
         <label>
@@ -71,7 +71,12 @@ export function ArchiveDialog({
         </label>
         {error && <p role="alert">{error}</p>}
         <footer>
-          <Button type="button" variant="outline" disabled={busy} onClick={close}>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={busy}
+            onClick={close}
+          >
             Cancel
           </Button>
           <Button variant="danger" disabled={busy || !reason.trim()}>

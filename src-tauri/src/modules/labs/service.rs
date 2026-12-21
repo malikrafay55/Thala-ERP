@@ -109,10 +109,34 @@ pub async fn lab_reports(
     key: Option<&str>,
 ) -> Result<Vec<LabReport>> {
     rbac::check(&a.grants, MODULE, false)?;
-    let mut rows = repo::lab_reports(tx, key, patient).await?;
+    let rows = repo::lab_reports(tx, key, patient).await?;
+    hydrate(tx, a, rows).await
+}
+pub async fn clinical_page(
+    s: &App,
+    h: &HeaderMap,
+    q: http::ClinicalFilter,
+) -> Result<axum::Json<http::Envelope<Vec<LabReport>>>> {
+    let (mut tx, a) = auth::access(s, h, MODULE, false).await?;
+    let seek = q.seek(s, &a, "lab-reports")?;
+    let rows = repo::clinical_page(&mut tx, &q, &seek).await?;
+    let mut out = seek.finish(rows, |r| {
+        vec![r.test_date.clone(), r.created_at.clone(), r.id.clone()]
+    })?;
+    out.data = hydrate(&mut tx, &a, std::mem::take(&mut out.data)).await?;
+    Ok(out)
+}
+async fn hydrate(
+    tx: &mut Tx<'_>,
+    _a: &auth::Actor,
+    mut rows: Vec<LabReport>,
+) -> Result<Vec<LabReport>> {
+    let ids = rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>();
+    let mut media = reg::media_by_record(tx, MODULE, &ids).await?;
+    let mut readings = repo::readings(tx, &ids).await?;
     for r in &mut rows {
-        r.media_ids = reg::clinical_ids(tx, MODULE, &r.id).await?;
-        r.values = repo::readings(tx, &r.id).await?;
+        r.media_ids = media.remove(&r.id).unwrap_or_default();
+        r.values = readings.remove(&r.id).unwrap_or_default();
     }
     Ok(rows)
 }
@@ -401,6 +425,25 @@ pub async fn patch_lab_metric(
         &["name", "unit"],
     )?;
     audit::change(&mut tx, &a.id, MODULE, key, &reason, &old).await?;
+    if let Some(previous) = repo::restore_matching_metric(&mut tx, &v).await? {
+        repo::retire_lab_metric(&mut tx, key).await?;
+        repo::copy_order(&mut tx, key, &previous).await?;
+        audit::log(
+            &mut tx,
+            &a.id,
+            MODULE,
+            &previous,
+            "UPDATE",
+            Some("Reactivated previous metric version"),
+        )
+        .await?;
+        let row = get_lab_metric(&mut tx, &a, &previous).await?;
+        tx.commit().await?;
+        return Ok(row);
+    }
+    if old.name == v.name && old.unit == v.unit {
+        return Ok(old);
+    }
     let replacement;
     let key = if repo::used_lab_metric(&mut tx, key).await? {
         repo::retire_lab_metric(&mut tx, key).await?;
@@ -493,4 +536,13 @@ pub async fn patch_lab_report(
     Ok(row)
 }
 
-pub(crate) use repo::seed_defaults;
+pub(crate) async fn seed_defaults(tx: &mut Tx<'_>, actor: &str) -> Result<()> {
+    let existing: std::collections::HashSet<_> = repo::default_ids(tx).await?.into_iter().collect();
+    repo::seed_defaults(tx, actor).await?;
+    for row in repo::default_ids(tx).await? {
+        if !existing.contains(&row) {
+            audit::log(tx, actor, MODULE, &row, "CREATE", Some("initial defaults")).await?;
+        }
+    }
+    Ok(())
+}

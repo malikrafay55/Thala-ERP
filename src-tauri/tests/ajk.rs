@@ -79,7 +79,11 @@ impl Client {
             token: String::new(),
         };
         c.token = c
-            .post("auth/login", json!({"username":user,"password":password}), 200)
+            .post(
+                "auth/login",
+                json!({"username":user,"password":password}),
+                200,
+            )
             .await["token"]
             .as_str()
             .unwrap()
@@ -108,7 +112,13 @@ impl Client {
             200,
         )
         .await;
-        Client::login(self.router.clone(), String::new(), &name, "synthetic-only-123").await
+        Client::login(
+            self.router.clone(),
+            String::new(),
+            &name,
+            "synthetic-only-123",
+        )
+        .await
     }
 }
 fn s(v: &Value) -> &str {
@@ -132,7 +142,10 @@ struct Fixture {
 async fn fixture() -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let db = db::memory().await.unwrap();
-    let app = App::new(db.clone(), LocalFsStorage(dir.path().into()));
+    let app = App::new(
+        db.clone(),
+        LocalFsStorage::new(dir.path().into(), &"ab".repeat(32)).unwrap(),
+    );
     let router = thalas::router(app.clone(), "localhost".into(), "http://localhost:5173");
     let c = Client {
         router: router.clone(),
@@ -269,7 +282,10 @@ async fn seed_is_complete_idempotent_and_owned_by_hidden_system_user() {
 async fn first_setup_ignores_the_system_user() {
     let dir = tempfile::tempdir().unwrap();
     let db = db::memory().await.unwrap();
-    let app = App::new(db, LocalFsStorage(dir.path().into()));
+    let app = App::new(
+        db,
+        LocalFsStorage::new(dir.path().into(), &"ab".repeat(32)).unwrap(),
+    );
     let c = Client {
         router: thalas::router(app.clone(), "localhost".into(), "http://localhost:5173"),
         setup: app.setup.clone(),
@@ -295,7 +311,11 @@ async fn duplicate_villages_need_a_sub_area_and_merge_moves_every_record() {
         .post("villages", json!({"name":"Dhanna","tehsil_id":tehsil}), 201)
         .await;
     let e = c
-        .post("villages", json!({"name":" dhanna ","tehsil_id":tehsil}), 409)
+        .post(
+            "villages",
+            json!({"name":" dhanna ","tehsil_id":tehsil}),
+            409,
+        )
         .await;
     assert_eq!(e["code"], "DUPLICATE_PLACE");
     let b = c
@@ -314,7 +334,11 @@ async fn duplicate_villages_need_a_sub_area_and_merge_moves_every_record() {
     .await;
     // The same name is fine in another tehsil, and a sub-area is only for villages.
     let elsewhere = c
-        .post("villages", json!({"name":"Dhanna","tehsil_id":other_tehsil}), 201)
+        .post(
+            "villages",
+            json!({"name":"Dhanna","tehsil_id":other_tehsil}),
+            201,
+        )
         .await;
     c.post(
         "tehsils",
@@ -341,7 +365,11 @@ async fn duplicate_villages_need_a_sub_area_and_merge_moves_every_record() {
         )
         .await;
     let donor = c
-        .post("blood-donors", blood_donor("Merge Donor", &b_id, "B+", "eligible"), 201)
+        .post(
+            "blood-donors",
+            blood_donor("Merge Donor", &b_id, "B+", "eligible"),
+            201,
+        )
         .await;
     let giver = c
         .post(
@@ -351,9 +379,12 @@ async fn duplicate_villages_need_a_sub_area_and_merge_moves_every_record() {
             201,
         )
         .await;
-    let merge = json!({"source_village_id":b_id,"target_village_id":a["id"],"reason":"Same village"});
+    let merge =
+        json!({"source_village_id":b_id,"target_village_id":a["id"],"reason":"Same village"});
     let manager = c.restricted(&[("locations", "full_void")]).await;
-    manager.post("locations/villages/merge", merge.clone(), 403).await;
+    manager
+        .post("locations/villages/merge", merge.clone(), 403)
+        .await;
     let mut bad = merge.clone();
     bad["reason"] = json!("  ");
     c.post("locations/villages/merge", bad, 400).await;
@@ -366,22 +397,27 @@ async fn duplicate_villages_need_a_sub_area_and_merge_moves_every_record() {
 
     let r = c.post("locations/villages/merge", merge.clone(), 200).await;
     assert_eq!(
-        (r["patients"].as_u64(), r["blood_donors"].as_u64(), r["financial_donors"].as_u64()),
+        (
+            r["patients"].as_u64(),
+            r["blood_donors"].as_u64(),
+            r["financial_donors"].as_u64()
+        ),
         (Some(1), Some(1), Some(1))
     );
     assert_eq!(r["target"]["id"], a["id"]);
     let villages = c.get("villages?limit=100", 200).await;
     assert!(find(&villages, "id", &b_id).is_none(), "source retired");
-    let profile = c
-        .get(&format!("patients/{}", s(&child["id"])), 200)
-        .await;
+    let profile = c.get(&format!("patients/{}", s(&child["id"])), 200).await;
     assert_eq!(profile["patient"]["village_id"], a["id"]);
     let d = c
         .get(&format!("blood-donors/{}", s(&donor["id"])), 200)
         .await;
     assert_eq!(d["village_id"], a["id"]);
     let g = c.get("financial-donors", 200).await;
-    assert_eq!(find(&g, "id", s(&giver["id"])).unwrap()["village_id"], a["id"]);
+    assert_eq!(
+        find(&g, "id", s(&giver["id"])).unwrap()["village_id"],
+        a["id"]
+    );
     let audits: Vec<(String, String)> = sqlx::query_as(
         "SELECT module,action FROM audit_logs WHERE (action='MERGE' AND record_id=?1) OR reason LIKE 'Village merged:%' ORDER BY module",
     )
@@ -407,7 +443,11 @@ async fn soft_delete_and_restore_children_and_donors() {
     let c = &f.c;
     let (district, tehsil) = place(c, "Kotli", "Kotli").await;
     let v = c
-        .post("villages", json!({"name":"Archive Test","tehsil_id":tehsil}), 201)
+        .post(
+            "villages",
+            json!({"name":"Archive Test","tehsil_id":tehsil}),
+            201,
+        )
         .await;
     let v = s(&v["id"]).to_string();
     let child = c
@@ -425,7 +465,11 @@ async fn soft_delete_and_restore_children_and_donors() {
     )
     .await;
     let donor = c
-        .post("blood-donors", blood_donor("Archive Donor", &v, "A+", "eligible"), 201)
+        .post(
+            "blood-donors",
+            blood_donor("Archive Donor", &v, "A+", "eligible"),
+            201,
+        )
         .await;
     let did = s(&donor["id"]).to_string();
     let giver = c
@@ -457,22 +501,72 @@ async fn soft_delete_and_restore_children_and_donors() {
     assert_eq!(m["blood_donors_total"], 1);
     assert_eq!(m["financial_donors_count"], 1);
     assert_eq!(m["total_donations_pkr"], 2500);
-    assert_eq!(c.get(&format!("dashboard?month={month}"), 200).await["active"], 1);
+    assert_eq!(
+        c.get(&format!("dashboard?month={month}"), 200).await["active"],
+        1
+    );
     let demand = c.get("demand", 200).await;
     assert_eq!(find(&demand, "group", "A+").unwrap()["active"], 1);
     assert_eq!(find(&demand, "group", "A+").unwrap()["ready"], 1);
-    assert!(find(&c.get("alerts?queue=transfusion", 200).await, "patient_id", &pid).is_some());
+    assert!(find(
+        &c.get("alerts?queue=transfusion", 200).await,
+        "patient_id",
+        &pid
+    )
+    .is_some());
 
     // RBAC, reason, revision and emergency mode.
-    let editor = c.restricted(&[("registration", "edit"), ("blood_donors", "edit"), ("donations", "edit")]).await;
-    editor.delete(&format!("patients/{pid}"), "Duplicate", s(&child["updated_at"]), 403).await;
-    editor.delete(&format!("blood-donors/{did}"), "Duplicate", s(&donor["updated_at"]), 403).await;
-    editor.delete(&format!("financial-donors/{gid}"), "Duplicate", s(&giver["updated_at"]), 403).await;
-    c.delete(&format!("patients/{pid}"), "   ", s(&child["updated_at"]), 400).await;
-    c.delete(&format!("patients/{pid}"), "Duplicate", "", 428).await;
-    c.delete(&format!("patients/{pid}"), "Duplicate", "stale", 412).await;
+    let editor = c
+        .restricted(&[
+            ("registration", "edit"),
+            ("blood_donors", "edit"),
+            ("donations", "edit"),
+        ])
+        .await;
+    editor
+        .delete(
+            &format!("patients/{pid}"),
+            "Duplicate",
+            s(&child["updated_at"]),
+            403,
+        )
+        .await;
+    editor
+        .delete(
+            &format!("blood-donors/{did}"),
+            "Duplicate",
+            s(&donor["updated_at"]),
+            403,
+        )
+        .await;
+    editor
+        .delete(
+            &format!("financial-donors/{gid}"),
+            "Duplicate",
+            s(&giver["updated_at"]),
+            403,
+        )
+        .await;
+    c.delete(
+        &format!("patients/{pid}"),
+        "   ",
+        s(&child["updated_at"]),
+        400,
+    )
+    .await;
+    c.delete(&format!("patients/{pid}"), "Duplicate", "", 428)
+        .await;
+    c.delete(&format!("patients/{pid}"), "Duplicate", "stale", 412)
+        .await;
     let mut locked = f.app.clone();
-    locked.policy = Arc::new(Policy::new(None, "test".into(), vec![], vec![], b"k", false));
+    locked.policy = Arc::new(Policy::new(
+        None,
+        "test".into(),
+        vec![],
+        vec![],
+        b"k",
+        false,
+    ));
     let locked = Client::login(
         thalas::router(locked, "localhost".into(), "http://localhost:5173"),
         String::new(),
@@ -480,27 +574,65 @@ async fn soft_delete_and_restore_children_and_donors() {
         "synthetic-1234",
     )
     .await;
-    let e = locked.delete(&format!("patients/{pid}"), "Duplicate", s(&child["updated_at"]), 403).await;
+    let e = locked
+        .delete(
+            &format!("patients/{pid}"),
+            "Duplicate",
+            s(&child["updated_at"]),
+            403,
+        )
+        .await;
     assert_eq!(e["code"], "EMERGENCY_MODE");
 
     // A manager with full_void may archive; only Super Admin may restore.
     let voider = c.restricted(&[("registration", "full_void")]).await;
     let archived = voider
-        .delete(&format!("patients/{pid}"), "Registered twice", s(&child["updated_at"]), 200)
+        .delete(
+            &format!("patients/{pid}"),
+            "Registered twice",
+            s(&child["updated_at"]),
+            200,
+        )
         .await;
     assert_eq!(archived["kind"], "patient");
-    c.delete(&format!("blood-donors/{did}"), "Moved abroad", s(&donor["updated_at"]), 200).await;
-    c.delete(&format!("financial-donors/{gid}"), "Test entry", s(&giver["updated_at"]), 200).await;
+    c.delete(
+        &format!("blood-donors/{did}"),
+        "Moved abroad",
+        s(&donor["updated_at"]),
+        200,
+    )
+    .await;
+    c.delete(
+        &format!("financial-donors/{gid}"),
+        "Test entry",
+        s(&giver["updated_at"]),
+        200,
+    )
+    .await;
 
     // Gone from every downstream view.
-    assert!(list(&c.get("patients", 200).await).iter().all(|x| x["id"] != pid.as_str()));
+    assert!(list(&c.get("patients", 200).await)
+        .iter()
+        .all(|x| x["id"] != pid.as_str()));
     assert!(list(&c.get("patients?q=Archive", 200).await).is_empty());
     c.get(&format!("patients/{pid}"), 404).await;
-    assert!(find(&c.get("alerts?queue=transfusion", 200).await, "patient_id", &pid).is_none());
+    assert!(find(
+        &c.get("alerts?queue=transfusion", 200).await,
+        "patient_id",
+        &pid
+    )
+    .is_none());
     let demand = c.get("demand", 200).await;
     assert_eq!(find(&demand, "group", "A+").unwrap()["active"], 0);
-    assert_eq!(find(&demand, "group", "A+").unwrap()["ready"], 0, "archived donor not counted");
-    assert_eq!(c.get(&format!("dashboard?month={month}"), 200).await["active"], 0);
+    assert_eq!(
+        find(&demand, "group", "A+").unwrap()["ready"],
+        0,
+        "archived donor not counted"
+    );
+    assert_eq!(
+        c.get(&format!("dashboard?month={month}"), 200).await["active"],
+        0
+    );
     assert!(find(&c.get("blood-donors", 200).await, "id", &did).is_none());
     assert!(list(&c.get("demand/A%2B/donors", 200).await).is_empty());
     assert!(find(&c.get("financial-donors", 200).await, "id", &gid).is_none());
@@ -531,21 +663,28 @@ async fn soft_delete_and_restore_children_and_donors() {
         .await
         .get("admin/deleted-records", 403)
         .await;
-    let audits: i64 = sqlx::query_scalar("SELECT count(*) FROM audit_logs WHERE action='SOFT_DELETE'")
-        .fetch_one(&f.db)
-        .await
-        .unwrap();
+    let audits: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM audit_logs WHERE action='SOFT_DELETE'")
+            .fetch_one(&f.db)
+            .await
+            .unwrap();
     assert_eq!(audits, 3);
 
     // Restore: Super Admin only, blocked in emergency mode, needs the archived revision.
     let rev = |id: &str| s(&find(&bin, "id", id).unwrap()["updated_at"]).to_string();
-    voider.restore(&format!("patients/{pid}"), &rev(&pid), 403).await;
-    locked.restore(&format!("patients/{pid}"), &rev(&pid), 403).await;
+    voider
+        .restore(&format!("patients/{pid}"), &rev(&pid), 403)
+        .await;
+    locked
+        .restore(&format!("patients/{pid}"), &rev(&pid), 403)
+        .await;
     c.restore(&format!("patients/{pid}"), "stale", 412).await;
     c.restore(&format!("patients/{pid}"), &rev(&pid), 200).await;
     c.restore(&format!("patients/{pid}"), &rev(&pid), 404).await;
-    c.restore(&format!("blood-donors/{did}"), &rev(&did), 200).await;
-    c.restore(&format!("financial-donors/{gid}"), &rev(&gid), 200).await;
+    c.restore(&format!("blood-donors/{did}"), &rev(&did), 200)
+        .await;
+    c.restore(&format!("financial-donors/{gid}"), &rev(&gid), 200)
+        .await;
     assert!(list(&c.get("admin/deleted-records", 200).await).is_empty());
     let restores: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM audit_logs WHERE action='RESTORE' AND module IN ('registration','blood_donors','donations')",
@@ -559,7 +698,10 @@ async fn soft_delete_and_restore_children_and_donors() {
     assert_eq!(m["blood_donors_total"], 1);
     assert_eq!(m["financial_donors_count"], 1);
     assert_eq!(m["total_donations_pkr"], 2500);
-    assert_eq!(c.get(&format!("dashboard?month={month}"), 200).await["active"], 1);
+    assert_eq!(
+        c.get(&format!("dashboard?month={month}"), 200).await["active"],
+        1
+    );
 }
 
 #[tokio::test]
@@ -571,7 +713,9 @@ async fn map_summary_rolls_up_villages_tehsils_districts_and_outside_ajk() {
     let (mirpur, dadyal) = place(c, "Mirpur", "Dadyal").await;
     let (outside, pindi) = place(c, "Outside AJK", "Rawalpindi / Islamabad").await;
     let village = |t: String, n: &'static str| async move {
-        s(&c.post("villages", json!({"name":n,"tehsil_id":t}), 201).await["id"]).to_string()
+        s(&c.post("villages", json!({"name":n,"tehsil_id":t}), 201)
+            .await["id"])
+        .to_string()
     };
     let v1 = village(kotli_t.clone(), "Map One").await;
     let v2 = village(kotli_t.clone(), "Map Two").await;
@@ -585,8 +729,12 @@ async fn map_summary_rolls_up_villages_tehsils_districts_and_outside_ajk() {
         n += 1;
         let cnic = format!("00000-0000000-{n}");
         async move {
-            s(&c.post("patients", intake(&format!("Map Child {n}"), &v, "O+", blood, &cnic), 201)
-                .await["id"])
+            s(&c.post(
+                "patients",
+                intake(&format!("Map Child {n}"), &v, "O+", blood, &cnic),
+                201,
+            )
+            .await["id"])
             .to_string()
         }
     };
@@ -597,8 +745,12 @@ async fn map_summary_rolls_up_villages_tehsils_districts_and_outside_ajk() {
     let _k5 = child(v5.clone(), true).await;
     let k6 = child(v2.clone(), true).await;
     for (k, due) in [(&k1, 10), (&k2, -5), (&k4, 40)] {
-        c.post("transfusions", json!({"patient_id":k,"due_on":day(due)}), 201)
-            .await;
+        c.post(
+            "transfusions",
+            json!({"patient_id":k,"due_on":day(due)}),
+            201,
+        )
+        .await;
     }
     let p6 = c.get(&format!("patients/{k6}"), 200).await;
     c.send(
@@ -610,8 +762,12 @@ async fn map_summary_rolls_up_villages_tehsils_districts_and_outside_ajk() {
     )
     .await;
     // Blood donors: one eligible and one deferred in v2.
-    c.post("blood-donors", blood_donor("Ready", &v2, "O+", "eligible"), 201)
-        .await;
+    c.post(
+        "blood-donors",
+        blood_donor("Ready", &v2, "O+", "eligible"),
+        201,
+    )
+    .await;
     c.post(
         "blood-donors",
         {
@@ -625,22 +781,36 @@ async fn map_summary_rolls_up_villages_tehsils_districts_and_outside_ajk() {
     // NGO donors: placed in v3 with cash, bank, in-kind and a voided gift; one placed only at
     // Mirpur district level; one in the UK and one with no placement or country.
     let cash = c.get("payment-accounts", 200).await[0]["id"].clone();
-    let giver = |body: Value| async move { s(&c.post("financial-donors", body, 201).await["id"]).to_string() };
-    let local = giver(json!({"name":"Local","kind":"monthly","pledge_paisa":100000,"pledge_start":day(0),
-        "district_id":kotli,"tehsil_id":sehnsa,"village_id":v3})).await;
-    let district_only = giver(json!({"name":"Mirpur Trust","kind":"institutional","pledge_paisa":0,"district_id":mirpur})).await;
+    let giver = |body: Value| async move {
+        s(&c.post("financial-donors", body, 201).await["id"]).to_string()
+    };
+    let local = giver(
+        json!({"name":"Local","kind":"monthly","pledge_paisa":100000,"pledge_start":day(0),
+        "district_id":kotli,"tehsil_id":sehnsa,"village_id":v3}),
+    )
+    .await;
+    let district_only = giver(
+        json!({"name":"Mirpur Trust","kind":"institutional","pledge_paisa":0,"district_id":mirpur}),
+    )
+    .await;
     let uk = giver(json!({"name":"UK","kind":"one_time","pledge_paisa":0,"city":"Bradford","country":"United Kingdom"})).await;
     giver(json!({"name":"Unknown","kind":"one_time","pledge_paisa":0})).await;
     let gift = |donor: &str, paisa: i64, method: &str| {
-        let account = if method == "in_kind" { Value::Null } else { cash.clone() };
+        let account = if method == "in_kind" {
+            Value::Null
+        } else {
+            cash.clone()
+        };
         json!({"donor_id":donor,"amount_paisa":paisa,"fund":"general","method":method,
             "received_on":day(0),"account_id":account})
     };
     c.post("donations", gift(&local, 100099, "cash"), 201).await;
     c.post("donations", gift(&local, 50000, "cash"), 201).await;
-    c.post("donations", gift(&local, 70000, "in_kind"), 201).await;
+    c.post("donations", gift(&local, 70000, "in_kind"), 201)
+        .await;
     let voided = c.post("donations", gift(&local, 900000, "cash"), 201).await;
-    c.post("donations", gift(&district_only, 20000, "cash"), 201).await;
+    c.post("donations", gift(&district_only, 20000, "cash"), 201)
+        .await;
     c.post("donations", gift(&uk, 1234567, "cash"), 201).await;
     let vouchers = c.get("vouchers", 200).await;
     let v = list(&vouchers)
@@ -660,7 +830,10 @@ async fn map_summary_rolls_up_villages_tehsils_districts_and_outside_ajk() {
     let at = |level: &str, id: &str| find(&m[level], "id", id).unwrap().clone();
     let one = at("villages", &v1);
     assert_eq!(one["active_children"], 2);
-    assert_eq!(one["upcoming_blood_demand_30d"], 2, "overdue counts as upcoming");
+    assert_eq!(
+        one["upcoming_blood_demand_30d"], 2,
+        "overdue counts as upcoming"
+    );
     assert_eq!(one["children_by_support"]["blood_transfusion_support"], 2);
     let two = at("villages", &v2);
     assert_eq!(two["active_children"], 0, "deceased child excluded");
@@ -669,9 +842,15 @@ async fn map_summary_rolls_up_villages_tehsils_districts_and_outside_ajk() {
     let three = at("villages", &v3);
     assert_eq!(three["children_by_support"]["blood_transfusion_support"], 0);
     assert_eq!(three["financial_donors_count"], 1);
-    assert_eq!(three["total_donations_pkr"], 1500, "whole rupees, no in-kind or voided");
+    assert_eq!(
+        three["total_donations_pkr"], 1500,
+        "whole rupees, no in-kind or voided"
+    );
     let four = at("villages", &v4);
-    assert_eq!(four["upcoming_blood_demand_30d"], 0, "40 days is outside the window");
+    assert_eq!(
+        four["upcoming_blood_demand_30d"], 0,
+        "40 days is outside the window"
+    );
     let t = at("tehsils", &kotli_t);
     assert_eq!(t["active_children"], 2);
     assert_eq!(t["blood_donors_total"], 2);
@@ -694,11 +873,21 @@ async fn map_summary_rolls_up_villages_tehsils_districts_and_outside_ajk() {
     assert_eq!(o["financial_donors_count"], 2);
     assert_eq!(o["total_donations_pkr"], 12345);
     let by_country = &o["by_country"];
-    assert_eq!(find(by_country, "country", "United Kingdom").unwrap()["total_donations_pkr"], 12345);
-    assert_eq!(find(by_country, "country", "Not recorded").unwrap()["financial_donors"], 1);
+    assert_eq!(
+        find(by_country, "country", "United Kingdom").unwrap()["total_donations_pkr"],
+        12345
+    );
+    assert_eq!(
+        find(by_country, "country", "Not recorded").unwrap()["financial_donors"],
+        1
+    );
     // Sections the caller cannot view are null, not zero.
     let limited = c
-        .restricted(&[("locations", "view"), ("donations", "none"), ("blood_donors", "none")])
+        .restricted(&[
+            ("locations", "view"),
+            ("donations", "none"),
+            ("blood_donors", "none"),
+        ])
         .await;
     let lm = limited.get("locations/map-summary", 200).await;
     let ld = find(&lm["districts"], "id", &kotli).unwrap();

@@ -22,6 +22,14 @@ pub async fn historical_metrics(tx: &mut Tx<'_>) -> Result<Vec<LabMetric>> {
 pub async fn lab_metrics(tx: &mut Tx<'_>, key: Option<&str>) -> Result<Vec<LabMetric>> {
     Ok(sqlx::query_as("SELECT * FROM lab_metrics WHERE deleted_at IS NULL AND (?1 IS NULL OR id=?1) ORDER BY display_order,name,id").bind(key).fetch_all(&mut **tx).await?)
 }
+pub async fn restore_matching_metric(
+    tx: &mut Tx<'_>,
+    v: &LabMetricInput,
+) -> Result<Option<String>> {
+    Ok(sqlx::query_scalar("UPDATE lab_metrics SET deleted_at=NULL, updated_at=? WHERE test_type_id=? AND name=? AND unit=? AND deleted_at IS NOT NULL RETURNING id")
+        .bind(now()).bind(&v.test_type_id).bind(&v.name).bind(&v.unit)
+        .fetch_optional(&mut **tx).await?)
+}
 pub async fn save_lab_metric(
     tx: &mut Tx<'_>,
     key: &str,
@@ -48,6 +56,31 @@ pub async fn save_lab_order(
     sqlx::query("INSERT INTO lab_orders(id,created_by,created_at,updated_at,patient_id,test_type_id,due_on,report_id) VALUES(?1,?2,?3,?3,?4,?5,?6,?7) ON CONFLICT(id) DO UPDATE SET updated_at=excluded.updated_at,patient_id=excluded.patient_id,test_type_id=excluded.test_type_id,due_on=excluded.due_on,report_id=excluded.report_id").bind(key).bind(actor).bind(now()).bind(&v.patient_id).bind(&v.test_type_id).bind(&v.due_on).bind(report_id).execute(&mut **tx).await?;
     Ok(())
 }
+pub async fn clinical_page(
+    tx: &mut Tx<'_>,
+    q: &http::ClinicalFilter,
+    seek: &http::Seek,
+) -> Result<Vec<LabReport>> {
+    let (from, to, status) = q.criteria();
+    Ok(sqlx::query_as(
+        "SELECT * FROM lab_reports WHERE deleted_at IS NULL
+        AND (?1 IS NULL OR patient_id=?1) AND (?2 IS NULL OR test_date>=?2)
+        AND (?3 IS NULL OR test_date<=?3) AND (?4 IS NULL OR ''=?4)
+        AND (?5 IS NULL OR test_date<?5 OR (test_date=?5
+            AND (created_at<?6 OR (created_at=?6 AND id>?7))))
+        ORDER BY test_date DESC,created_at DESC,id LIMIT ?8",
+    )
+    .bind(q.patient_id.as_deref())
+    .bind(from)
+    .bind(to)
+    .bind(status)
+    .bind(seek.after(0))
+    .bind(seek.after(1))
+    .bind(seek.after(2))
+    .bind(seek.fetch())
+    .fetch_all(&mut **tx)
+    .await?)
+}
 pub async fn lab_reports(
     tx: &mut Tx<'_>,
     key: Option<&str>,
@@ -64,8 +97,20 @@ pub async fn save_lab_report(
     sqlx::query("INSERT INTO lab_reports(id,created_by,created_at,updated_at,patient_id,test_type_id,test_date,lab_name,notes,extra_data) VALUES(?1,?2,?3,?3,?4,?5,?6,?7,?8,?9) ON CONFLICT(id) DO UPDATE SET updated_at=excluded.updated_at,patient_id=excluded.patient_id,test_type_id=excluded.test_type_id,test_date=excluded.test_date,lab_name=excluded.lab_name,notes=excluded.notes,extra_data=excluded.extra_data").bind(key).bind(actor).bind(now()).bind(&v.patient_id).bind(&v.test_type_id).bind(&v.test_date).bind(&v.lab_name).bind(&v.notes).bind(&v.extra_data).execute(&mut **tx).await?;
     Ok(())
 }
-pub async fn readings(tx: &mut Tx<'_>, key: &str) -> Result<Vec<Reading>> {
-    Ok(sqlx::query_as("SELECT * FROM lab_report_values WHERE report_id=? AND deleted_at IS NULL ORDER BY metric_id").bind(key).fetch_all(&mut **tx).await?)
+pub async fn readings(
+    tx: &mut Tx<'_>,
+    ids: &[&str],
+) -> Result<std::collections::HashMap<String, Vec<Reading>>> {
+    use sqlx::{FromRow, Row};
+    let mut groups = std::collections::HashMap::<String, Vec<Reading>>::new();
+    if ids.is_empty() {
+        return Ok(groups);
+    }
+    for row in sqlx::query("SELECT * FROM lab_report_values WHERE report_id IN (SELECT value FROM json_each(?)) AND deleted_at IS NULL ORDER BY metric_id")
+        .bind(serde_json::to_string(ids).map_err(|_| INTERNAL)?).fetch_all(&mut **tx).await? {
+        groups.entry(row.try_get("report_id")?).or_default().push(Reading::from_row(&row)?);
+    }
+    Ok(groups)
 }
 pub async fn set_value(
     tx: &mut Tx<'_>,
@@ -123,7 +168,14 @@ pub async fn retire_lab_metric(tx: &mut Tx<'_>, key: &str) -> Result<LabMetric> 
     )
 }
 
-pub async fn seed_defaults(tx: &mut Tx<'_>) -> Result<()> {
+pub async fn default_ids(tx: &mut Tx<'_>) -> Result<Vec<String>> {
+    Ok(
+        sqlx::query_scalar("SELECT id FROM lab_test_types UNION ALL SELECT id FROM lab_metrics")
+            .fetch_all(&mut **tx)
+            .await?,
+    )
+}
+pub async fn seed_defaults(tx: &mut Tx<'_>, actor: &str) -> Result<()> {
     for statement in include_str!("../../../migrations/008_lab_defaults.sql")
         .split(';')
         .map(str::trim)
@@ -134,5 +186,6 @@ pub async fn seed_defaults(tx: &mut Tx<'_>) -> Result<()> {
             .execute(&mut **tx)
             .await?;
     }
+    sqlx::query("INSERT OR IGNORE INTO lab_test_types(id,created_at,updated_at,created_by,name) VALUES(?1,?2,?2,?3,'Other')").bind(id()).bind(now()).bind(actor).execute(&mut **tx).await?;
     Ok(())
 }

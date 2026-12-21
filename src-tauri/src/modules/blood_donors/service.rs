@@ -72,7 +72,15 @@ async fn prior_donation(tx: &mut Tx<'_>, actor: &str, key: &str, on: &str) -> Re
         },
     )
     .await?;
-    audit::log(tx, actor, MODULE, &event, "CREATE", Some("last donation date")).await
+    audit::log(
+        tx,
+        actor,
+        MODULE,
+        &event,
+        "CREATE",
+        Some("last donation date"),
+    )
+    .await
 }
 pub async fn create(s: &App, h: &HeaderMap, mut v: BloodDonorInput) -> Result<BloodDonor> {
     let (mut tx, a) = auth::access(s, h, MODULE, true).await?;

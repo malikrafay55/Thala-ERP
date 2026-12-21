@@ -39,6 +39,8 @@ const bucketTitles: Record<string, [title: string, tone: string]> = {
   low: ["Low Stock", "amber"],
   expiring: ["Expiring Soon", "teal"],
 };
+/** A bucket a newer server adds still renders instead of breaking the screen. */
+const bucket = (name: string) => bucketTitles[name] ?? ["Other", "teal"];
 export function Queues({ p, target }: { p: Access; target?: string }) {
   const available = (
     [
@@ -145,9 +147,7 @@ export function Queues({ p, target }: { p: Access; target?: string }) {
       {levels.map((level, i) =>
         severity !== 3 && severity !== i ? null : (
           <section
-            className={
-              "panel my-3 p-4 bucket bucket-" + bucketTitles[level[0]][1]
-            }
+            className={"panel my-3 p-4 bucket bucket-" + bucket(level[0])[1]}
             key={i}
           >
             <h3>
@@ -165,7 +165,7 @@ export function Queues({ p, target }: { p: Access; target?: string }) {
                 <div
                   tabIndex={-1}
                   id={"alerts/" + kind(x) + "/" + x.source.id}
-                  className={"event alert-row " + bucketTitles[x.bucket][1]}
+                  className={"event alert-row " + bucket(x.bucket)[1]}
                   key={x.source.id}
                 >
                   {x.patient_id ? (
@@ -174,7 +174,7 @@ export function Queues({ p, target }: { p: Access; target?: string }) {
                     <Package size={18} />
                   )}
                   <span className="badge">
-                    {bucketTitles[x.bucket][0]}{" "}
+                    {bucket(x.bucket)[0]}{" "}
                     {x.due_on && x.bucket !== "today"
                       ? Math.abs(
                           (Date.parse(x.due_on) - Date.parse(today())) /
@@ -182,7 +182,7 @@ export function Queues({ p, target }: { p: Access; target?: string }) {
                         ) + "d"
                       : ""}
                   </span>{" "}
-                  {queueTitles[kind(x)]} · <strong>{x.summary}</strong>
+                  {queueTitles[kind(x)]}: <strong>{x.summary}</strong>
                   {x.due_on && <p>Due {x.due_on}</p>}
                   {!x.patient_id && (
                     <>

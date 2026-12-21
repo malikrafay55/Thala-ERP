@@ -4,7 +4,12 @@ import { ArchiveDialog } from "../../../shared/components/ArchiveDialog";
 import { LocationCascader } from "../../../shared/components/LocationCascader";
 import { ChoiceField, Field } from "../../../shared/ui/Fields";
 import { useEmergency } from "../../../shared/ui/License";
-import { bloodGroups, donorStatus, genders, labelOf } from "../../../shared/ui/vocab";
+import {
+  bloodGroups,
+  donorStatus,
+  genders,
+  labelOf,
+} from "../../../shared/ui/vocab";
 import { Button } from "../../../shared/ui/button";
 import { Drawer, field, today, val } from "../../../shared/ui/Care";
 import { request } from "../../../shared/api/client";
@@ -13,6 +18,7 @@ import {
   can,
   edit,
   useRows,
+  usePages,
   Area,
   groups,
   query,
@@ -54,7 +60,7 @@ export function Donors({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
     [place, loc] = useState(empty),
     [mode, open] = useState(""),
     [row, set] = useState<BloodDonor>();
-  const { rows, error, refresh } = useRows<BloodDonor>(
+  const { rows, error, refresh, more } = usePages<BloodDonor>(
       "/blood-donors" +
         query({
           ...area,
@@ -62,7 +68,6 @@ export function Donors({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
           q,
           eligible_today: String(ready),
         }),
-      true,
     ),
     write = edit(p, "blood_donors");
   function start(m: string, d?: BloodDonor) {
@@ -119,7 +124,9 @@ export function Donors({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
           "PATCH",
           {
             ...input,
-            ...(last && last !== row.last_donation_date ? { last_donation_date: last } : {}),
+            ...(last && last !== row.last_donation_date
+              ? { last_donation_date: last }
+              : {}),
             reason: val(f, "reason"),
           },
           row.updated_at,
@@ -146,10 +153,15 @@ export function Donors({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
       <div className="page-head">
         <div>
           <h1>Blood Donors</h1>
-          <p>Find a ready donor fast. Eligibility follows the 90-day rule from the last recorded donation.</p>
+          <p>
+            Find a ready donor fast. Eligibility follows the 90-day rule from
+            the last recorded donation.
+          </p>
         </div>
         {write && !emergency && (
-          <Button onClick={() => start("Add blood donor")}>Add blood donor</Button>
+          <Button onClick={() => start("Add blood donor")}>
+            Add blood donor
+          </Button>
         )}
       </div>
       <div className="toolbar">
@@ -191,7 +203,7 @@ export function Donors({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
           <h3>No donors match</h3>
           <p>
             {q || group || ready || area.district_id
-              ? "Try another blood group or area, or clear \"Eligible today only\"."
+              ? 'Try another blood group or area, or clear "Eligible today only".'
               : "Add your first blood donor to start building the emergency list."}
           </p>
         </div>
@@ -210,7 +222,10 @@ export function Donors({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
                 {d.area}
               </p>
             </div>
-            <span className="group-badge" aria-label={"Blood group " + d.blood_group}>
+            <span
+              className="group-badge"
+              aria-label={"Blood group " + d.blood_group}
+            >
               {d.blood_group}
             </span>
             <span
@@ -266,6 +281,7 @@ export function Donors({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
           </details>
         </article>
       ))}
+      {more}
       {target && (
         <ArchiveDialog
           title="Delete blood donor"
@@ -277,8 +293,15 @@ export function Donors({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
           }
           close={() => setTarget(undefined)}
           confirm={async (reason) => {
-            await request("/blood-donors/" + target.id, "DELETE", { reason }, target.updated_at);
-            tell(`${target.name} was deleted. A Super Admin can restore the donor from Deleted Records.`);
+            await request(
+              "/blood-donors/" + target.id,
+              "DELETE",
+              { reason },
+              target.updated_at,
+            );
+            tell(
+              `${target.name} was deleted. A Super Admin can restore the donor from Deleted Records.`,
+            );
             setTarget(undefined);
             refresh();
           }}
@@ -296,11 +319,42 @@ export function Donors({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
             <>
               {mode !== "Change status" && (
                 <>
-                  <Field name="name" label="Full Name" required value={row?.name} maxLength={120} />
-                  <Field name="phone" label="Phone / WhatsApp" type="tel" required value={row?.phone} />
-                  <Field name="dob" label="Date of Birth" type="date" required value={row?.dob} max={today()} />
-                  <ChoiceField name="gender" label="Gender" items={genders} value={row?.gender.toLowerCase()} placeholder="Select gender" />
-                  <ChoiceField name="blood_group" label="Blood Group" items={bloodGroups} value={row?.blood_group} placeholder="Select blood group" />
+                  <Field
+                    name="name"
+                    label="Full Name"
+                    required
+                    value={row?.name}
+                    maxLength={120}
+                  />
+                  <Field
+                    name="phone"
+                    label="Phone / WhatsApp"
+                    type="tel"
+                    required
+                    value={row?.phone}
+                  />
+                  <Field
+                    name="dob"
+                    label="Date of Birth"
+                    type="date"
+                    required
+                    value={row?.dob}
+                    max={today()}
+                  />
+                  <ChoiceField
+                    name="gender"
+                    label="Gender"
+                    items={genders}
+                    value={row?.gender.toLowerCase()}
+                    placeholder="Select gender"
+                  />
+                  <ChoiceField
+                    name="blood_group"
+                    label="Blood Group"
+                    items={bloodGroups}
+                    value={row?.blood_group}
+                    placeholder="Select blood group"
+                  />
                   {can(p, "locations") ? (
                     <LocationCascader
                       value={place}
@@ -309,7 +363,9 @@ export function Donors({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
                       allowCreate={edit(p, "locations")}
                     />
                   ) : (
-                    <p role="alert">Location access is required to select a village.</p>
+                    <p role="alert">
+                      Location access is required to select a village.
+                    </p>
                   )}
                   <Field
                     name="last_donation_date"
@@ -331,7 +387,9 @@ export function Donors({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
               )}
               {field(
                 "reason",
-                row ? "Reason for change" : "Deferral reason (required unless Eligible)",
+                row
+                  ? "Reason for change"
+                  : "Deferral reason (required unless Eligible)",
                 "text",
                 !row,
               )}

@@ -25,19 +25,7 @@ async fn transfusions(
     h: HeaderMap,
     Query(q): Query<ClinicalFilter>,
 ) -> Result<Json<Envelope<Vec<Transfusion>>>> {
-    let (mut tx, a) = auth::access(&s, &h, "transfusions", false).await?;
-    let rows = service::transfusions(&mut tx, &a, q.patient_id.as_deref(), None).await?;
-    q.list(
-        rows,
-        |r| {
-            r.performed_on
-                .as_deref()
-                .or(r.due_on.as_deref())
-                .unwrap_or_default()
-        },
-        |r| &r.arrangement_status,
-        true,
-    )
+    service::clinical_page(&s, &h, q).await
 }
 async fn transfusion(
     State(s): State<App>,

@@ -44,10 +44,8 @@ p {
   color: #60767b;
   line-height: 1.6;
 }
-.kicker,
 .shell > aside nav p {
   font-size: 0.73rem;
-  letter-spacing: 0.16em;
   font-weight: 700;
   color: #12766d;
   margin-bottom: 13px;
@@ -113,10 +111,6 @@ footer,
   max-width: 340px;
   color: #c2e0db;
   font-size: 1.09rem;
-}
-.story .kicker {
-  font-size: 0.72rem;
-  color: #91d6c7;
 }
 .story h1 {
   font-size: clamp(2.6rem, 4.2vw, 5.5rem);
@@ -524,9 +518,6 @@ footer {
   z-index: 1;
   overflow-wrap: anywhere;
 }
-.summary .kicker {
-  margin: 0 0 4px;
-}
 .avatar {
   background: #e3f5f2;
   color: #10665e;
@@ -603,6 +594,25 @@ input[type="checkbox"] {
 }
 .paper .details div,
 .paper .event {
+  break-inside: avoid;
+}
+/* Long notes span the row and may continue on the next page. */
+.details .long {
+  grid-column: 1 / -1;
+}
+.paper .details div.long {
+  break-inside: auto;
+}
+/* Report rows stay whole on a page; the header row repeats on each page. */
+.paper .report-table thead {
+  display: table-header-group;
+}
+.paper .report-table tr {
+  break-inside: avoid;
+}
+.paper .report-totals,
+.paper .report-signatures {
+  break-before: avoid;
   break-inside: avoid;
 }
 input[type="file"] {
@@ -911,7 +921,10 @@ label.check input[type="checkbox"] {
 }
 
 /* Data tables */
+/* Positioned so visually hidden header text stays inside the scroll area;
+   otherwise it is laid out against the page and widens it on phones. */
 .table-wrap {
+  position: relative;
   overflow-x: auto;
 }
 table.data {
@@ -973,6 +986,13 @@ dialog.dialog {
 }
 dialog.dialog::backdrop {
   background: #09262766;
+}
+/* The unlock dialog covers the screen; work behind it is not displayed. */
+dialog.lock::backdrop {
+  background: #092627;
+}
+.locked-work {
+  display: none !important;
 }
 .dialog textarea {
   resize: vertical;
@@ -1077,27 +1097,39 @@ button.link:hover {
   margin-bottom: 10px;
 }
 .kpis {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
-  gap: 12px;
+  margin: 0;
+  padding: 2px 16px;
+  max-width: 760px;
 }
 .kpi {
-  padding: 14px 16px;
   display: grid;
-  gap: 4px;
-  align-content: start;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 16px;
+  padding: 9px 0;
+  border-bottom: 1px solid #e2ebe9;
 }
-.kpi span {
-  font-size: 0.86rem;
+.kpi:last-child {
+  border-bottom: 0;
+}
+.kpi dt {
   color: #50696d;
   font-weight: 600;
 }
+.kpi dd {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
 .kpi strong {
-  font-size: 1.65rem;
-  letter-spacing: -0.02em;
+  font-size: 1.05rem;
+  font-variant-numeric: tabular-nums;
+  min-width: 4ch;
+  text-align: right;
 }
 .kpi meter {
-  width: 100%;
+  width: clamp(60px, 18vw, 140px);
   height: 8px;
 }
 
@@ -1879,58 +1911,235 @@ table.attendance .staff-col small {
   }
 }
 
-.shell > aside > * { flex-shrink: 0; }
-.shell > aside nav { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
-input.upload-control::file-selector-button { background: #e0f2ee; color: #13554a; border: 0; padding: .5rem .75rem; border-radius: .5rem; cursor: pointer; }
-input.upload-control { color: transparent; }
+.shell > aside > * {
+  flex-shrink: 0;
+}
+.shell > aside nav {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+input.upload-control::file-selector-button {
+  background: #e0f2ee;
+  color: #13554a;
+  border: 0;
+  padding: 0.5rem 0.75rem;
+  border-radius: 0.5rem;
+  cursor: pointer;
+}
+input.upload-control {
+  color: transparent;
+}
 
-.metrics,.recovery-grid{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));margin:18px 0;align-items:stretch}
-.recovery-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,405px),1fr));align-items:start}
-.recovery-grid input{max-width:22rem}
-.metrics>*{text-align:left;padding:16px;border:1px solid #c6dcd7;background:#edf9f5;border-radius:14px;color:#15554b}
-.metrics strong{display:block;font-size:1.25rem;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
-.metrics button:first-child{background:#fff2ef;color:#982d29}
-.metrics button:nth-child(2){background:#fff6dc;color:#854500}
-.metrics button:last-child{background:#104b49;color:white}
-.metrics [aria-pressed=true]{outline:2px solid #14776d;outline-offset:2px}
-.scroll-table{overflow:auto;margin:16px 0;background:white;border:1px solid #d9e6e4;border-radius:12px;max-width:100%}
-.scroll-table table{width:100%;font-variant-numeric:tabular-nums;text-align:left;border-collapse:collapse}
-.scroll-table :is(th,td){padding:12px;border-bottom:1px solid #e3edec}
-.scroll-table thead,.scroll-table tfoot{background:#edf5f4;font-weight:700}
-.matrix :is(td,th):not(:first-child){text-align:right;white-space:nowrap}
-.muted{color:#687c80}
-.income,.upcoming{color:#046644}
-.expense,.critical{color:#aa2525}
-.transfer_in,.transfer_out{color:#1550a2}
-.alert-count{border-radius:20px;padding:2px 7px;background:#ffcf77;color:#533000;margin-left:5px}
-.alert-count.critical{background:#ae2525;color:white}
+.metrics,
+.recovery-grid {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  margin: 18px 0;
+  align-items: stretch;
+}
+.recovery-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 405px), 1fr));
+  align-items: start;
+}
+.recovery-grid input {
+  max-width: 22rem;
+}
+.metrics > * {
+  text-align: left;
+  padding: 16px;
+  border: 1px solid #c6dcd7;
+  background: #edf9f5;
+  border-radius: 14px;
+  color: #15554b;
+}
+.metrics strong {
+  display: block;
+  font-size: 1.25rem;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.metrics button:first-child {
+  background: #fff2ef;
+  color: #982d29;
+}
+.metrics button:nth-child(2) {
+  background: #fff6dc;
+  color: #854500;
+}
+.metrics button:last-child {
+  background: #104b49;
+  color: white;
+}
+.metrics [aria-pressed="true"] {
+  outline: 2px solid #14776d;
+  outline-offset: 2px;
+}
+.scroll-table {
+  overflow: auto;
+  margin: 16px 0;
+  background: white;
+  border: 1px solid #d9e6e4;
+  border-radius: 12px;
+  max-width: 100%;
+}
+.scroll-table table {
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  border-collapse: collapse;
+}
+.scroll-table :is(th, td) {
+  padding: 12px;
+  border-bottom: 1px solid #e3edec;
+}
+.scroll-table thead,
+.scroll-table tfoot {
+  background: #edf5f4;
+  font-weight: 700;
+}
+.matrix :is(td, th):not(:first-child) {
+  text-align: right;
+  white-space: nowrap;
+}
+.muted {
+  color: #687c80;
+}
+.income,
+.upcoming {
+  color: #046644;
+}
+.expense,
+.critical {
+  color: #aa2525;
+}
+.transfer_in,
+.transfer_out {
+  color: #1550a2;
+}
+.alert-count {
+  border-radius: 6px;
+  padding: 2px 7px;
+  background: #ffcf77;
+  color: #533000;
+  margin-left: 5px;
+}
+.alert-count.critical {
+  background: #ae2525;
+  color: white;
+}
 
-.alert-row{border-left:4px solid #26847f;padding:12px;scroll-margin-top:100px;display:flex;gap:10px;flex-wrap:wrap;align-items:center}
-.alert-row.red{border-color:#bd3832}.alert-row.amber{border-color:#d48b17}
-.alert-row strong{flex:1 1 240px}
-.alert-row:focus{outline:2px solid #116e66}
-.alert-menu{max-height:70vh;overflow:auto}
-@media(max-width:760px){.alert-menu{position:fixed;right:12px;top:76px;max-width:94vw}}
+.alert-row {
+  border-left: 4px solid #26847f;
+  padding: 12px;
+  scroll-margin-top: 100px;
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.alert-row.red {
+  border-color: #bd3832;
+}
+.alert-row.amber {
+  border-color: #d48b17;
+}
+.alert-row strong {
+  flex: 1 1 240px;
+}
+.alert-row:focus {
+  outline: 2px solid #116e66;
+}
+.alert-menu {
+  max-height: 70vh;
+  overflow: auto;
+}
+@media (max-width: 760px) {
+  .alert-menu {
+    position: fixed;
+    right: 12px;
+    top: 76px;
+    max-width: 94vw;
+  }
+}
 
-.metrics.inventory button:first-child{background:#eff7f6;color:#185652}
-.metrics.inventory button:nth-child(3){background:#fff7de;color:#7a4600}
-.metrics.inventory button:last-child{background:#ffefee;color:#8b2222}
-.scroll-table .badge:is(.income,.healthy,.zakat){background:#def6ed;color:#09573b}
-.scroll-table .badge:is(.expense,.critical){background:#ffe5e3;color:#972727}
-.scroll-table .badge:is(.transfer_in,.transfer_out,.general){background:#e4efff;color:#17498b}
-.scroll-table .badge.watch{background:#fff0ca;color:#804200}
-.scroll-table td:last-child{text-align:right}
-.scroll-table tfoot{border-top:2px solid #b8d4ce}
+.metrics.inventory button:first-child {
+  background: #eff7f6;
+  color: #185652;
+}
+.metrics.inventory button:nth-child(3) {
+  background: #fff7de;
+  color: #7a4600;
+}
+.metrics.inventory button:last-child {
+  background: #ffefee;
+  color: #8b2222;
+}
+.scroll-table .badge:is(.income, .healthy, .zakat) {
+  background: #def6ed;
+  color: #09573b;
+}
+.scroll-table .badge:is(.expense, .critical) {
+  background: #ffe5e3;
+  color: #972727;
+}
+.scroll-table .badge:is(.transfer_in, .transfer_out, .general) {
+  background: #e4efff;
+  color: #17498b;
+}
+.scroll-table .badge.watch {
+  background: #fff0ca;
+  color: #804200;
+}
+.scroll-table td:last-child {
+  text-align: right;
+}
+.scroll-table tfoot {
+  border-top: 2px solid #b8d4ce;
+}
 
-table.attendance .day, table.attendance .day select {min-width: 4rem;}
-table.attendance .day.sunday {background:#f1f5f9;}
+table.attendance .day,
+table.attendance .day select {
+  min-width: 4rem;
+}
+table.attendance .day.sunday {
+  background: #f1f5f9;
+}
 
-.alert-row.red .badge {background:#fee2e2;color:#991b1b}
-.alert-row.amber .badge {background:#fef3c7;color:#854d0e}
-.alert-row.teal .badge {background:#cffafe;color:#155e75}
-.kpi meter[aria-label="Overdue Alerts"]::-webkit-meter-optimum-value {background:#bc303b}
+.alert-row.red .badge {
+  background: #fee2e2;
+  color: #991b1b;
+}
+.alert-row.amber .badge {
+  background: #fef3c7;
+  color: #854d0e;
+}
+.alert-row.teal .badge {
+  background: #cffafe;
+  color: #155e75;
+}
+.kpi meter[aria-label="Overdue Alerts"]::-webkit-meter-optimum-value {
+  background: #bc303b;
+}
 @media print {
-  .csv-desk {display:none!important}
-  @page {size:A4; margin:0}
-  .paper {padding:12mm;box-decoration-break:clone;-webkit-box-decoration-break:clone}
+  .csv-desk {
+    display: none !important;
+  }
+  html,
+  body,
+  .shell,
+  .workspace,
+  .workspace main {
+    background: white !important;
+  }
+  @page {
+    size: A4;
+    margin: 0;
+  }
+  .paper {
+    padding: 12mm;
+    box-decoration-break: clone;
+    -webkit-box-decoration-break: clone;
+  }
 }

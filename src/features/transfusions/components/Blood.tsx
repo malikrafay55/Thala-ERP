@@ -25,7 +25,8 @@ export function BloodLog({ p }: { p: Profile }) {
       {p.transfusions?.map((r) => (
         <div className="event" key={r.id}>
           <strong>
-            {r.performed_on ?? "Due " + r.due_on}{r.facility ? " at "+r.facility+": " : " — "}
+            {r.performed_on ?? "Due " + r.due_on}
+            {r.facility ? " at " + r.facility + ": " : " — "}
             {r.performed_on
               ? "Completed"
               : "arrangement " + r.arrangement_status.replaceAll("_", " ")}
@@ -41,8 +42,9 @@ export function BloodLog({ p }: { p: Profile }) {
                     <br />
                   </>
                 )}
-                Planned {r.due_on ?? "unscheduled"}. Pre-transfusion Hb {r.pre_hb},{" "}
-                {r.transfused_group}, {r.quantity} {r.unit}. Reaction:{" "}
+                Planned {r.due_on ?? "unscheduled"}. Pre-transfusion Hb{" "}
+                {r.pre_hb}, {r.transfused_group}, {r.quantity} {r.unit}.
+                Reaction:{" "}
                 {r.reaction ? labelOf(reactions, r.reaction) : "not recorded"}
                 {r.reaction_notes ? ", " + r.reaction_notes : ""}
               </p>

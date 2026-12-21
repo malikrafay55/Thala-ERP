@@ -4,6 +4,7 @@ import type {
   SupportInput,
 } from "../../../shared/api/generated";
 import { diagnosis } from "../../../shared/ui/Fields";
+import { toPaisa } from "../../../shared/api/money";
 export function values(data: FormData) {
   const text = (k: string) => String(data.get(k) ?? "").trim(),
     opt = (k: string) => text(k) || null;
@@ -46,7 +47,7 @@ export function values(data: FormData) {
     members: Number(text("members")),
     earners: Number(text("earners")),
     affected_children: Number(text("affected_children")),
-    income_paisa: Math.round(Number(text("income_pkr")) * 100),
+    income_paisa: toPaisa(text("income_pkr") || "0"),
   };
   const support: SupportInput = {
     effective_on: text("effective_on"),

@@ -81,7 +81,7 @@ export async function finance({
   console.log("PASS paired same-fund transfer and reversal");
   await click("Add expense");
   await fill("payee", "Test office");
-  await fill("amount", "100");
+  await fill("amount", "100000.01");
   await choose("category_id", { label: "Rent (No Zakat)" });
   await choose("fund", "zakat");
   await uploadClinical();
@@ -89,6 +89,7 @@ export async function finance({
   await page.locator("dialog [role=alert]").waitFor();
   await choose("fund", "general");
   await saveRecord();
+  await page.getByText(/Negative balances to review/).waitFor();
   await click("Bill 1");
   await page.locator('iframe[title="Attached bill"]').waitFor();
   await page

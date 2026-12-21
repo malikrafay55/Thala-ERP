@@ -1,15 +1,10 @@
+import { decimalPkr, toPaisa } from "../api/money";
 import { useMedia } from "./Attachments";
 import { val } from "./Care";
 import { request } from "../api/client";
 export const funds = ["general", "zakat", "sadaqah"];
 export function money(n: number) {
-  return (
-    "PKR " +
-    (n / 100).toLocaleString("en-US", {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    })
-  );
+  return "PKR " + decimalPkr(n, true);
 }
 export function amount(name: string, label: string, n?: number) {
   return (
@@ -21,16 +16,13 @@ export function amount(name: string, label: string, n?: number) {
         type="number"
         min={0}
         step=".01"
-        defaultValue={n === undefined ? "" : (n / 100).toFixed(2)}
+        defaultValue={n === undefined ? "" : decimalPkr(n)}
       />
     </label>
   );
 }
 export function paisa(f: FormData, k: string) {
-  const [whole, frac = ""] = val(f, k).split(".");
-  if (!/^\d+$/.test(whole) || frac.length > 2)
-    throw Error("Use up to two decimal places.");
-  return Number(whole) * 100 + Number(frac.padEnd(2, "0"));
+  return toPaisa(val(f, k));
 }
 export const opt = (x: { id: string; name: string }): [string, string] => [
   x.id,

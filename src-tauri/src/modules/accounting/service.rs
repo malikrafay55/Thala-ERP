@@ -218,11 +218,18 @@ pub async fn check_payment(tx: &mut Tx<'_>, account: &str, method: &str) -> Resu
     }
     Ok(())
 }
-pub async fn linked_number(tx: &mut Tx<'_>, a: &auth::Actor, aid: &str) -> Result<Option<String>> {
-    if rbac::check(&a.grants, MODULE, false).is_err() {
-        return Ok(None);
-    }
-    repo::linked(tx, aid).await
+pub async fn aid_postings(
+    tx: &mut Tx<'_>,
+    a: &auth::Actor,
+    ids: &[&str],
+) -> Result<std::collections::HashMap<String, (Option<String>, bool)>> {
+    rbac::check(&a.grants, "aid", false)?;
+    let numbers = rbac::check(&a.grants, MODULE, false).is_ok();
+    Ok(repo::postings(tx, ids)
+        .await?
+        .into_iter()
+        .map(|(id, number, voided)| (id, (numbers.then_some(number), voided)))
+        .collect())
 }
 pub async fn post_aid(tx: &mut Tx<'_>, a: &auth::Actor, aid: &str) -> Result<()> {
     rbac::check(&a.grants, "aid", true)?;
@@ -296,10 +303,19 @@ pub async fn post_link(
     let key = repo::linked_post(tx, &a.id, source, &n, date, payroll).await?;
     audit::log(tx, &a.id, MODULE, &key, "CREATE", Some(module)).await
 }
-pub use repo::aid_void;
+
 pub async fn active_account(tx: &mut Tx<'_>, key: &str) -> Result<()> {
     repo::accounts(tx, Some(key)).await?.pop().ok_or(INVALID)?;
     Ok(())
+}
+/// Largest whole-paisa amount a JSON number carries exactly (2^53 - 1).
+pub const SAFE_PAISA: i64 = 9_007_199_254_740_991;
+/// Adds paisa without wrapping and refuses a total that a client could not hold exactly.
+pub fn add_paisa(total: i64, n: i64) -> Result<i64> {
+    total
+        .checked_add(n)
+        .filter(|t| (-SAFE_PAISA..=SAFE_PAISA).contains(t))
+        .ok_or(Error(422, "AMOUNT_RANGE"))
 }
 pub fn positive(n: i64) -> Result<()> {
     if !(1..=1_000_000_000_000).contains(&n) {
@@ -333,20 +349,20 @@ pub async fn voucher(s: &App, h: &HeaderMap, key: &str) -> Result<Voucher> {
     get_voucher(&mut tx, key).await
 }
 pub async fn vouchers(s: &App, h: &HeaderMap, f: Filters) -> Result<Json<Envelope<Vec<Voucher>>>> {
-    let (mut tx, _) = auth::access(s, h, MODULE, false).await?;
-    let mut rows = repo::ledger(&mut tx, None).await?;
+    let (mut tx, a) = auth::access(s, h, MODULE, false).await?;
     f.validate("account_id category_id fund from to limit cursor sort")?;
     if let Some(v) = &f.fund {
         fund(v)?
     }
-    rows.retain(|x| within(x, &f));
-    for r in &mut rows {
-        r.media_ids = reg::clinical_ids(&mut tx, MODULE, &r.id).await?;
+    let page = http::SeekPage::new(s, &a, "voucher", &f)?;
+    let rows = repo::ledger_page(&mut tx, &f, &page).await?;
+    let mut out = page.finish(rows, |r| (&r.id, &r.created_at, &r.posted_on))?;
+    let ids = out.data.iter().map(|r| r.id.as_str()).collect::<Vec<_>>();
+    let mut media = reg::media_by_record(&mut tx, MODULE, &ids).await?;
+    for r in &mut out.data {
+        r.media_ids = media.remove(&r.id).unwrap_or_default();
     }
-    f.order(&mut rows, Some("date"), |x| {
-        (&x.id, &x.created_at, &x.posted_on)
-    })?;
-    f.page("voucher", rows, |x| &x.id)
+    Ok(out)
 }
 pub async fn add_voucher(s: &App, h: &HeaderMap, v: VoucherInput) -> Result<Voucher> {
     let (mut tx, a) = auth::access(s, h, MODULE, true).await?;
@@ -428,27 +444,29 @@ pub async fn summary(
     tx: &mut Tx<'_>,
     a: &auth::Actor,
     f: &Filters,
-) -> Result<BTreeMap<String, f64>> {
+) -> Result<BTreeMap<String, i64>> {
     rbac::check(&a.grants, "donations", false)?;
     f.validate("month")?;
     let mut totals = BTreeMap::from([("Donations".to_owned(), 0i64), ("Expenses".to_owned(), 0)]);
     for x in financial(tx, a, f).await? {
-        *totals
+        let total = totals
             .entry(if x.kind == "income" {
                 "Donations".into()
             } else {
                 "Expenses".into()
             })
-            .or_default() += x.amount_paisa
+            .or_default();
+        *total = add_paisa(*total, x.amount_paisa)?;
     }
     for b in repo::balances(tx, &format!("{}-31", f.period()?)).await? {
-        *totals
+        let total = totals
             .entry(format!("{} Balance", title_case(&b.fund)))
-            .or_default() += b.balance_paisa
+            .or_default();
+        *total = add_paisa(*total, b.balance_paisa)?;
     }
     Ok(totals
         .into_iter()
-        .map(|(k, v)| (format!("{k} (PKR)"), v as f64 / 100.))
+        .map(|(k, v)| (format!("{k} (PKR)"), v))
         .collect())
 }
 /// "zakat" -> "Zakat" for dashboard KPI titles.
@@ -497,4 +515,20 @@ pub async fn transfer(s: &App, h: &HeaderMap, v: TransferInput) -> Result<Vouche
     audit::created_record(&mut tx, &a.id, MODULE, &key, "transfer", &v, &row).await?;
     tx.commit().await?;
     Ok(row)
+}
+
+#[test]
+fn paisa_totals_never_wrap_or_leave_the_exact_client_range() {
+    assert_eq!(add_paisa(0, -1).unwrap(), -1);
+    assert_eq!(add_paisa(SAFE_PAISA - 1, 1).unwrap(), SAFE_PAISA);
+    assert_eq!(add_paisa(-SAFE_PAISA + 1, -1).unwrap(), -SAFE_PAISA);
+    for (a, b) in [
+        (SAFE_PAISA, 1),
+        (-SAFE_PAISA, -1),
+        (i64::MAX, 1),
+        (i64::MIN, -1),
+        (0, i64::MAX),
+    ] {
+        assert_eq!(add_paisa(a, b).unwrap_err().1, "AMOUNT_RANGE");
+    }
 }

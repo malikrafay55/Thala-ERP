@@ -55,7 +55,7 @@ async fn edit(
     State(s): State<App>,
     h: HeaderMap,
     Path(id): Path<String>,
-    Json(v): Json<FamilyInput>,
+    Json(v): Json<FamilyChange>,
 ) -> Result<Json<Envelope<Family>>> {
     Ok(ok(service::edit_family(&s, &h, &id, v).await?))
 }

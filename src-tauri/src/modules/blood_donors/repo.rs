@@ -3,7 +3,19 @@ use crate::core::now;
 use crate::core::{error::*, Tx};
 pub async fn rows(tx: &mut Tx<'_>, key: Option<&str>, on: &str) -> Result<Vec<BloodDonor>> {
     use crate::modules::locations::models::AREA_LABEL;
-    Ok(sqlx::query_as(&format!("SELECT b.*,t.district_id,v.tehsil_id,{AREA_LABEL} area,r.id reserved,(b.status='eligible' AND (b.next_eligible_date IS NULL OR b.next_eligible_date<=?1)) ready FROM blood_donors b JOIN villages v ON b.village_id=v.id JOIN tehsils t ON v.tehsil_id=t.id JOIN districts d ON t.district_id=d.id LEFT JOIN transfusions r ON r.assigned_donor_id=b.id AND r.performed_on IS NULL AND r.deleted_at IS NULL WHERE b.deleted_at IS NULL AND (?2 IS NULL OR b.id=?2) ORDER BY b.created_at DESC,b.id")).bind(on).bind(key).fetch_all(&mut **tx).await?)
+    Ok(sqlx::query_as(&format!("WITH provisional AS (
+        SELECT tr.actual_donor_id, max(tr.performed_on) AS last_use
+        FROM transfusions tr
+        WHERE tr.deleted_at IS NULL AND tr.performed_on IS NOT NULL AND tr.actual_donor_id IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM blood_donations bd WHERE bd.transfusion_id=tr.id
+            AND bd.donor_id=tr.actual_donor_id AND bd.deleted_at IS NULL)
+        GROUP BY tr.actual_donor_id
+    ), availability AS (
+        SELECT b.*, date(max(coalesce(last_use,''),coalesce(last_donation_date,'')),'+90 days') AS available_on
+        FROM blood_donors b LEFT JOIN provisional ON provisional.actual_donor_id=b.id
+    )
+    SELECT b.id,b.created_at,b.updated_at,b.created_by,b.name,b.blood_group,b.phone,b.village_id,
+    b.dob,b.gender,b.last_donation_date,b.available_on next_eligible_date,b.status,b.reason,t.district_id,v.tehsil_id,{AREA_LABEL} area,r.id reserved,(b.status='eligible' AND (b.available_on IS NULL OR b.available_on<=?1)) ready FROM availability b JOIN villages v ON b.village_id=v.id JOIN tehsils t ON v.tehsil_id=t.id JOIN districts d ON t.district_id=d.id LEFT JOIN transfusions r ON r.assigned_donor_id=b.id AND r.performed_on IS NULL AND r.deleted_at IS NULL WHERE b.deleted_at IS NULL AND (?2 IS NULL OR b.id=?2) ORDER BY b.created_at DESC,b.id")).bind(on).bind(key).fetch_all(&mut **tx).await?)
 }
 pub async fn save(tx: &mut Tx<'_>, actor: &str, key: &str, v: &BloodDonorInput) -> Result<()> {
     if !sqlx::query_scalar::<_, bool>(
@@ -29,7 +41,13 @@ pub async fn log(tx: &mut Tx<'_>, actor: &str, key: &str, v: &BloodDonationInput
     sqlx::query("UPDATE blood_donors SET updated_at=?,last_donation_date=(SELECT max(donated_on) FROM blood_donations WHERE donor_id=? AND deleted_at IS NULL) WHERE id=?").bind(now()).bind(&v.donor_id).bind(&v.donor_id).execute(&mut **tx).await?;
     Ok(())
 }
-pub async fn archive(tx: &mut Tx<'_>, key: &str, actor: &str, reason: &str, stamp: &str) -> Result<()> {
+pub async fn archive(
+    tx: &mut Tx<'_>,
+    key: &str,
+    actor: &str,
+    reason: &str,
+    stamp: &str,
+) -> Result<()> {
     let r = sqlx::query("UPDATE blood_donors SET deleted_at=?1,updated_at=?1,deleted_by=?2,delete_reason=?3 WHERE id=?4 AND deleted_at IS NULL")
         .bind(stamp).bind(actor).bind(reason).bind(key)
         .execute(&mut **tx).await?;

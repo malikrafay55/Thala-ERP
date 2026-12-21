@@ -22,19 +22,14 @@ pub fn router() -> Router<App> {
 async fn search(
     State(s): State<App>,
     h: HeaderMap,
-    Query(f): Query<Filter>,
+    Query(f): Query<DirectoryFilter>,
 ) -> Result<Json<Envelope<Vec<PatientHit>>>> {
     let (mut tx, a) = service::access(&s, &h).await?;
-    let mut rows = repo::hits(
-        &mut tx,
-        f.q.as_deref().unwrap_or(""),
-        None,
-        f.limit() + 1,
-        f.start(),
-    )
-    .await?;
+    let seek = f.seek(&s, &a)?;
+    let after = seek.after(0).zip(seek.after(1));
+    let mut rows = repo::hits(&mut tx, &f.query()?, None, seek.fetch(), after).await?;
     service::redact(&a, &mut rows);
-    Ok(page(rows, &f))
+    seek.finish(rows, |r| vec![r.reg_no.clone(), r.id.clone()])
 }
 async fn one(
     State(s): State<App>,

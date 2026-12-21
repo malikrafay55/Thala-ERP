@@ -81,13 +81,10 @@ pub async fn support_category(tx: &mut Tx<'_>) -> Result<ExpenseCategory> {
     .fetch_one(&mut **tx)
     .await?)
 }
-pub async fn linked(tx: &mut Tx<'_>, aid: &str) -> Result<Option<String>> {
-    Ok(
-        sqlx::query_scalar("SELECT voucher_no FROM accounting_vouchers WHERE aid_id=?")
-            .bind(aid)
-            .fetch_optional(&mut **tx)
-            .await?,
-    )
+pub async fn postings(tx: &mut Tx<'_>, ids: &[&str]) -> Result<Vec<(String, String, bool)>> {
+    Ok(sqlx::query_as("SELECT v.aid_id,v.voucher_no,z.id IS NOT NULL FROM accounting_vouchers v
+        LEFT JOIN voucher_voids z ON z.voucher_id=v.id WHERE v.aid_id IN (SELECT value FROM json_each(?))")
+        .bind(serde_json::to_string(ids).map_err(|_| INTERNAL)?).fetch_all(&mut **tx).await?)
 }
 pub async fn expense(tx: &mut Tx<'_>, aid: &str, actor: &str) -> Result<Expense> {
     Ok(sqlx::query_as("SELECT paid_on,account_id,amount_paisa,recipient,fund FROM patient_financial_assistance WHERE id=? AND created_by=? AND auto_post=1 AND deleted_at IS NULL").bind(aid).bind(actor).fetch_one(&mut **tx).await?)
@@ -107,8 +104,44 @@ pub async fn post(
     sqlx::query("INSERT INTO accounting_vouchers(id,created_at,updated_at,created_by,voucher_no,posted_on,kind,account_id,fund,amount_paisa,category_id,payee,aid_id) VALUES(?1,?2,?2,?3,?4,?5,'expense',?6,?7,?8,?9,?10,?11)").bind(&key).bind(now()).bind(actor).bind(number).bind(&v.paid_on).bind(&v.account_id).bind(&v.fund).bind(v.amount_paisa).bind(category).bind(&v.recipient).bind(aid).execute(&mut **tx).await?;
     Ok(key)
 }
+const LEDGER:&str="SELECT v.id,v.created_at,v.updated_at,v.created_by,v.voucher_no,v.posted_on,v.kind,v.account_id,v.fund,v.amount_paisa,v.category_id,coalesce(v.payee,(SELECT d.name FROM donations n JOIN financial_donors d ON d.id=n.donor_id WHERE n.id=v.donation_id)) payee,v.notes,v.donation_id,v.aid_id,v.payroll_id,a.name account,c.name category,z.reason void_reason,z.created_at voided_at FROM accounting_vouchers v LEFT JOIN accounts a ON v.account_id=a.id LEFT JOIN expense_categories c ON c.id=v.category_id LEFT JOIN voucher_voids z ON z.voucher_id=v.id WHERE ?1 IS NULL OR v.id=?1 UNION ALL SELECT e.id,t.created_at,t.updated_at,t.created_by,t.voucher_no,t.posted_on,e.kind,e.account_id,t.fund,t.amount_paisa,NULL,CASE WHEN e.kind='transfer_out' THEN 'To ' ELSE 'From ' END||b.name,t.notes,NULL,NULL,NULL,a.name,NULL,z.reason,z.created_at FROM transfer_entries e JOIN transfers t ON t.id=e.transfer_id JOIN accounts a ON a.id=e.account_id JOIN accounts b ON b.id=e.other_id LEFT JOIN transfer_voids z ON z.voucher_id=t.id WHERE ?1 IS NULL OR e.id=?1";
 pub async fn ledger(tx: &mut Tx<'_>, key: Option<&str>) -> Result<Vec<Voucher>> {
-    Ok(sqlx::query_as("SELECT v.id,v.created_at,v.updated_at,v.created_by,v.voucher_no,v.posted_on,v.kind,v.account_id,v.fund,v.amount_paisa,v.category_id,coalesce(v.payee,(SELECT d.name FROM donations n JOIN financial_donors d ON d.id=n.donor_id WHERE n.id=v.donation_id)) payee,v.notes,v.donation_id,v.aid_id,v.payroll_id,a.name account,c.name category,z.reason void_reason,z.created_at voided_at FROM accounting_vouchers v LEFT JOIN accounts a ON v.account_id=a.id LEFT JOIN expense_categories c ON c.id=v.category_id LEFT JOIN voucher_voids z ON z.voucher_id=v.id WHERE ?1 IS NULL OR v.id=?1 UNION ALL SELECT e.id,t.created_at,t.updated_at,t.created_by,t.voucher_no,t.posted_on,e.kind,e.account_id,t.fund,t.amount_paisa,NULL,CASE WHEN e.kind='transfer_out' THEN 'To ' ELSE 'From ' END||b.name,t.notes,NULL,NULL,NULL,a.name,NULL,z.reason,z.created_at FROM transfer_entries e JOIN transfers t ON t.id=e.transfer_id JOIN accounts a ON a.id=e.account_id JOIN accounts b ON b.id=e.other_id LEFT JOIN transfer_voids z ON z.voucher_id=t.id WHERE ?1 IS NULL OR e.id=?1 ORDER BY 6 DESC,2 DESC,1").bind(key).fetch_all(&mut **tx).await?)
+    Ok(
+        sqlx::query_as(&format!("{LEDGER} ORDER BY 6 DESC,2 DESC,1"))
+            .bind(key)
+            .fetch_all(&mut **tx)
+            .await?,
+    )
+}
+pub async fn ledger_page(
+    tx: &mut Tx<'_>,
+    f: &http::Filters,
+    page: &http::SeekPage,
+) -> Result<Vec<Voucher>> {
+    let stamp = if page.date_order {
+        "posted_on"
+    } else {
+        "created_at"
+    };
+    let sql = format!(
+        "SELECT * FROM ({LEDGER}) WHERE (?2 IS NULL OR account_id=?2)
+        AND (?3 IS NULL OR category_id=?3) AND (?4 IS NULL OR fund=?4)
+        AND (?5 IS NULL OR posted_on>=?5) AND (?6 IS NULL OR posted_on<=?6)
+        AND (?7 IS NULL OR {stamp}<?7 OR ({stamp}=?7 AND id>?8))
+        ORDER BY {stamp} DESC,id LIMIT ?9"
+    );
+    Ok(sqlx::query_as(&sql)
+        .bind(Option::<&str>::None)
+        .bind(&f.account_id)
+        .bind(&f.category_id)
+        .bind(&f.fund)
+        .bind(&f.from)
+        .bind(&f.to)
+        .bind(page.after.as_ref().map(|x| &x.0))
+        .bind(page.after.as_ref().map(|x| &x.1))
+        .bind((page.limit + 1) as i64)
+        .fetch_all(&mut **tx)
+        .await?)
 }
 pub async fn reverse(tx: &mut Tx<'_>, actor: &str, key: &str, reason: &str) -> Result<VoucherVoid> {
     Ok(sqlx::query_as("INSERT INTO voucher_voids(id,created_at,updated_at,created_by,voucher_id,reason) VALUES(?1,?2,?2,?3,?4,?5) RETURNING *").bind(id()).bind(now()).bind(actor).bind(key).bind(reason).fetch_one(&mut **tx).await?)
@@ -163,9 +196,6 @@ pub async fn sequence(
     actor: &str,
 ) -> Result<(String, i64)> {
     Ok(sqlx::query_as("INSERT INTO code_counters(id,created_at,updated_at,created_by,prefix,year,last_number) VALUES(?1,?2,?2,?3,?4,?5,1) ON CONFLICT(prefix,year) DO UPDATE SET updated_at=excluded.updated_at,last_number=last_number+1 RETURNING id,last_number").bind(id()).bind(now()).bind(actor).bind(prefix).bind(year).fetch_one(&mut **tx).await?)
-}
-pub async fn aid_void(tx: &mut Tx<'_>, key: &str) -> Result<bool> {
-    Ok(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM accounting_vouchers v JOIN voucher_voids z ON v.id=z.voucher_id WHERE v.aid_id=?)").bind(key).fetch_one(&mut **tx).await?)
 }
 
 pub async fn transfer(

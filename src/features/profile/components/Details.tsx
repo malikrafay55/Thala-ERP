@@ -1,4 +1,5 @@
 import type { Support } from "../../../shared/api/generated";
+import { decimalPkr } from "../../../shared/api/money";
 export const labels: Record<string, string> = {
   dob: "Date of birth",
   b_form: "B-Form",
@@ -30,21 +31,40 @@ export const details = (obj: object) =>
         "extra_data",
       ].includes(k),
   );
-export const formatCnic=(n?:string|null)=>n?.replace(/^(\d{5})(\d{7})(\d)$/,"$1-$2-$3")??"—"
+export const formatCnic = (n?: string | null) =>
+  n?.replace(/^(\d{5})(\d{7})(\d)$/, "$1-$2-$3") ?? "—";
 export function Details({ record }: { record: object }) {
   return (
     <dl className="details">
       {details(record).map(([k, v]) => (
-        <div key={k}>
+        <div
+          key={k}
+          className={String(v ?? "").length > 160 ? "long" : undefined}
+        >
           <dt>{label(k)}</dt>
           <dd>
             {k === "income_paisa"
-              ? (v / 100).toLocaleString("en-PK")
+              ? decimalPkr(v, true)
               : typeof v === "boolean"
                 ? v
                   ? "Yes"
                   : "No"
-                : k==="father_cnic"?formatCnic(v):["gender","lifecycle_status","hep_b","hep_c","hiv","splenectomy","housing","tier"].includes(k)?String(v??"—").replaceAll("_"," ").replace(/\b\w/g,c=>c.toUpperCase()):String(v??"—")}
+                : k === "father_cnic"
+                  ? formatCnic(v)
+                  : [
+                        "gender",
+                        "lifecycle_status",
+                        "hep_b",
+                        "hep_c",
+                        "hiv",
+                        "splenectomy",
+                        "housing",
+                        "tier",
+                      ].includes(k)
+                    ? String(v ?? "—")
+                        .replaceAll("_", " ")
+                        .replace(/\b\w/g, (c) => c.toUpperCase())
+                    : String(v ?? "—")}
           </dd>
         </div>
       ))}

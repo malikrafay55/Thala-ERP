@@ -21,14 +21,14 @@ function context(p: Profile | undefined, id: string) {
     return [
       p?.categories.find((c) => c.id === lab.test_type_id)?.name,
       lab.test_date,
-    ].join(" · ");
+    ].join(", ");
   const visit = p?.consultations?.find((r) => r.media_ids.includes(id));
   if (visit)
-    return visit.doctor + " · " + (visit.completed_on ?? visit.scheduled_on);
+    return visit.doctor + ", " + (visit.completed_on ?? visit.scheduled_on);
   const aid = p?.assistance?.find((r) => r.media_ids.includes(id));
-  if (aid) return "Aid · " + aid.paid_on;
+  if (aid) return "Aid, " + aid.paid_on;
   const tx = p?.transfusions?.find((r) => r.media_ids.includes(id));
-  return tx ? "Transfusion · " + (tx.performed_on ?? tx.due_on) : "";
+  return tx ? "Transfusion, " + (tx.performed_on ?? tx.due_on) : "";
 }
 export function Gallery({
   docs,
@@ -73,14 +73,11 @@ export function Gallery({
           ref={(el) => {
             if (el && !el.open) el.showModal();
           }}
+          aria-label="Attachment"
           onCancel={() => choose(undefined)}
           className="m-0 w-screen max-w-none! h-screen max-h-none!"
         >
-          <section
-            role="dialog"
-            aria-label="Attachment"
-            className="panel p-4 max-w-full"
-          >
+          <section className="panel p-4 max-w-full">
             <div className="flex items-center gap-3 mb-3">
               <Button onClick={() => choose(undefined)}>Close</Button>
               {doc.mime !== "application/pdf" && (
@@ -114,7 +111,7 @@ export function Gallery({
                   <img
                     className="max-w-none!"
                     style={{ width: zoom + "%" }}
-                    alt={doc.purpose}
+                    alt={documentLabel(doc)}
                     src={file.url}
                   />
                 ))}

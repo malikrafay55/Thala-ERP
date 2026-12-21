@@ -11,7 +11,12 @@ import {
   noRegion,
   type Region,
 } from "../../../shared/components/LocationCascader";
-import { ChoiceField, CountryField, Field, country } from "../../../shared/ui/Fields";
+import {
+  ChoiceField,
+  CountryField,
+  Field,
+  country,
+} from "../../../shared/ui/Fields";
 import { useEmergency } from "../../../shared/ui/License";
 import {
   donorTypes,
@@ -92,7 +97,10 @@ export function Giving({
       <div className="page-head">
         <div>
           <h1>Financial Donors</h1>
-          <p>NGO donors, their pledges and receipts. Local donors can be placed on the AJK Area Map.</p>
+          <p>
+            NGO donors, their pledges and receipts. Local donors can be placed
+            on the AJK Area Map.
+          </p>
         </div>
         {write && !emergency && (
           <Button onClick={() => startDonor("Add donor")}>Add donor</Button>
@@ -119,7 +127,11 @@ export function Giving({
         </label>
         <label>
           Donor
-          <select className="w-72" value={id} onChange={(e) => set(e.target.value)}>
+          <select
+            className="w-72"
+            value={id}
+            onChange={(e) => set(e.target.value)}
+          >
             <option value="">All donors</option>
             {matches.map((x) => (
               <option key={x.id} value={x.id}>
@@ -166,8 +178,12 @@ export function Giving({
                       </td>
                       <td>{labelOf(donorTypes, x.kind)}</td>
                       <td className="nowrap">{x.phone ?? "—"}</td>
-                      <td>{[x.city, x.country].filter(Boolean).join(", ") || "—"}</td>
-                      <td className="nowrap">{x.pledge_paisa > 0 ? money(x.pledge_paisa) : "—"}</td>
+                      <td>
+                        {[x.city, x.country].filter(Boolean).join(", ") || "—"}
+                      </td>
+                      <td className="nowrap">
+                        {x.pledge_paisa > 0 ? money(x.pledge_paisa) : "—"}
+                      </td>
                       <td className="actions">
                         <Button variant="outline" onClick={() => set(x.id)}>
                           View
@@ -177,7 +193,9 @@ export function Giving({
                             variant="subtleDanger"
                             aria-label={"Delete " + x.name}
                             onClick={async () => {
-                              const rows = await all<Donation>("/donations?donor_id=" + x.id);
+                              const rows = await all<Donation>(
+                                "/donations?donor_id=" + x.id,
+                              );
                               setTarget({ donor: x, gifts: rows.length });
                             }}
                           >
@@ -208,7 +226,10 @@ export function Giving({
             <div className="actions">
               {write && !emergency && (
                 <>
-                  <Button variant="outline" onClick={() => startDonor("Edit donor")}>
+                  <Button
+                    variant="outline"
+                    onClick={() => startDonor("Edit donor")}
+                  >
                     Edit donor
                   </Button>
                   <Button
@@ -225,7 +246,9 @@ export function Giving({
                 <Button
                   variant="subtleDanger"
                   onClick={async () => {
-                    const rows = await all<Donation>("/donations?donor_id=" + d.id);
+                    const rows = await all<Donation>(
+                      "/donations?donor_id=" + d.id,
+                    );
                     setTarget({ donor: d, gifts: rows.length });
                   }}
                 >
@@ -293,12 +316,15 @@ export function Giving({
         </div>
       ))}
       <h2 className="section-title mt-6">Donation History</h2>
-      {gifts.rows.length === 0 && <p>No donations recorded{d ? " for this donor" : ""}.</p>}
+      {gifts.rows.length === 0 && (
+        <p>No donations recorded{d ? " for this donor" : ""}.</p>
+      )}
       {gifts.rows.map((x) => (
         <div key={x.id} className="event">
           {x.voided && <span className="status status-deferred">Void</span>}{" "}
-          <strong>{x.receipt_no}</strong> {x.donor}, {x.received_on}, {money(x.amount_paisa)},{" "}
-          {labelOf(fundTypes, x.fund)}, {labelOf(paymentMethods, x.method)}
+          <strong>{x.receipt_no}</strong> {x.donor}, {x.received_on},{" "}
+          {money(x.amount_paisa)}, {labelOf(fundTypes, x.fund)},{" "}
+          {labelOf(paymentMethods, x.method)}
           {x.reference ? `, ref ${x.reference}` : ""}
           {x.notes ? `, ${x.notes}` : ""}{" "}
           <Output template="receipt" id={x.id} label="A4 receipt" />
@@ -312,9 +338,9 @@ export function Giving({
           warning={
             target.gifts > 0 ? (
               <>
-                This donor has {target.gifts} recorded donation{target.gifts === 1 ? "" : "s"}.
-                They stay in the Cash Book and balances unchanged, and receipts will show
-                "Archived Donor".
+                This donor has {target.gifts} recorded donation
+                {target.gifts === 1 ? "" : "s"}. They stay in the Cash Book and
+                balances unchanged, and receipts will show "Archived Donor".
               </>
             ) : undefined
           }
@@ -326,7 +352,9 @@ export function Giving({
               { reason },
               target.donor.updated_at,
             );
-            tell(`${target.donor.name} was deleted. A Super Admin can restore the donor from Deleted Records.`);
+            tell(
+              `${target.donor.name} was deleted. A Super Admin can restore the donor from Deleted Records.`,
+            );
             setTarget(undefined);
             set("");
             refresh();
@@ -352,8 +380,16 @@ export function Giving({
           }}
         >
           {field("received_on", "Received On", "date", false, today())}
-          {amount("amount", method === "in_kind" ? "Estimated Value" : "Amount")}
-          <ChoiceField name="fund" label="Fund Type" items={fundTypes} value="general" />
+          {amount(
+            "amount",
+            method === "in_kind" ? "Estimated Value" : "Amount",
+          )}
+          <ChoiceField
+            name="fund"
+            label="Fund Type"
+            items={fundTypes}
+            value="general"
+          />
           <ChoiceField
             name="method"
             label="Payment Method"
@@ -368,7 +404,9 @@ export function Giving({
               label="Receiving Account"
               placeholder="Select account"
               items={accounts.rows
-                .filter((x) => (method === "cash") === (x.kind === "cash_in_hand"))
+                .filter(
+                  (x) => (method === "cash") === (x.kind === "cash_in_hand"),
+                )
                 .map(opt)}
             />
           )}
@@ -409,7 +447,13 @@ export function Giving({
               refresh();
             }}
           >
-            <Field name="name" label="Donor Name" required value={old?.name} maxLength={150} />
+            <Field
+              name="name"
+              label="Donor Name"
+              required
+              value={old?.name}
+              maxLength={150}
+            />
             <ChoiceField
               name="kind"
               label="Donor Type"
@@ -424,14 +468,26 @@ export function Giving({
             {showPledge && (
               <>
                 {amount("pledge", "Monthly Pledge", old?.pledge_paisa ?? 0)}
-                <Field name="pledge_start" label="Pledge Start" type="date" required value={old?.pledge_start} />
-                <Field name="pledge_end" label="Pledge End (optional)" type="date" value={old?.pledge_end} />
+                <Field
+                  name="pledge_start"
+                  label="Pledge Start"
+                  type="date"
+                  required
+                  value={old?.pledge_start}
+                />
+                <Field
+                  name="pledge_end"
+                  label="Pledge End (optional)"
+                  type="date"
+                  value={old?.pledge_end}
+                />
               </>
             )}
             {dropsPledge && (
               <p className="hint">
-                Only Monthly Regular donors carry a pledge. Saving as {labelOf(donorTypes, kind)} ends
-                the current monthly pledge; past donations stay on record.
+                Only Monthly Regular donors carry a pledge. Saving as{" "}
+                {labelOf(donorTypes, kind)} ends the current monthly pledge;
+                past donations stay on record.
               </p>
             )}
             {locations && (

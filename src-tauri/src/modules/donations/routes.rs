@@ -95,7 +95,10 @@ pub fn router() -> Router<App> {
             "/financial-donors/{id}",
             axum::routing::patch(edit_donor).delete(archive),
         )
-        .route("/financial-donors/{id}/restore", axum::routing::post(restore))
+        .route(
+            "/financial-donors/{id}/restore",
+            axum::routing::post(restore),
+        )
         .route("/donations", axum::routing::get(donations))
         .route("/donations/{id}", axum::routing::get(donation))
         .route("/donations", axum::routing::post(add_donation))

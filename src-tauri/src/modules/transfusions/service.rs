@@ -13,9 +13,39 @@ pub async fn transfusions(
     key: Option<&str>,
 ) -> Result<Vec<Transfusion>> {
     rbac::check(&a.grants, MODULE, false)?;
-    let mut rows = repo::transfusions(tx, key, patient).await?;
+    let rows = repo::transfusions(tx, key, patient).await?;
+    hydrate(tx, a, rows).await
+}
+pub async fn clinical_page(
+    s: &App,
+    h: &HeaderMap,
+    q: http::ClinicalFilter,
+) -> Result<axum::Json<http::Envelope<Vec<Transfusion>>>> {
+    let (mut tx, a) = auth::access(s, h, MODULE, false).await?;
+    let seek = q.seek(s, &a, MODULE)?;
+    let rows = repo::clinical_page(&mut tx, &q, &seek).await?;
+    let mut out = seek.finish(rows, |r| {
+        vec![
+            r.performed_on
+                .clone()
+                .or_else(|| r.due_on.clone())
+                .unwrap_or_default(),
+            r.created_at.clone(),
+            r.id.clone(),
+        ]
+    })?;
+    out.data = hydrate(&mut tx, &a, std::mem::take(&mut out.data)).await?;
+    Ok(out)
+}
+async fn hydrate(
+    tx: &mut Tx<'_>,
+    a: &auth::Actor,
+    mut rows: Vec<Transfusion>,
+) -> Result<Vec<Transfusion>> {
+    let ids = rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>();
+    let mut media = reg::media_by_record(tx, MODULE, &ids).await?;
     for r in &mut rows {
-        r.media_ids = reg::clinical_ids(tx, MODULE, &r.id).await?;
+        r.media_ids = media.remove(&r.id).unwrap_or_default();
         if rbac::check(&a.grants, "blood_donors", false).is_err() {
             r.actual_donor_id = None;
             r.assigned_donor_id = None;
@@ -142,8 +172,12 @@ async fn save(
         old.and_then(|x| x.assigned_donor_id.as_deref()),
     )
     .await?;
-    if let Some(day) = &v.performed_on {
-        for prior in repo::supersede(tx, &v.patient_id, day).await? {
+    if let Some(day) = v
+        .performed_on
+        .as_deref()
+        .filter(|_| old.is_none_or(|r| r.performed_on.is_none()))
+    {
+        for prior in repo::supersede(tx, &v.patient_id, day, v.due_on.as_deref()).await? {
             audit::log(
                 tx,
                 &a.id,
@@ -155,10 +189,30 @@ async fn save(
             .await?;
         }
     }
+    if let Some(donor) = &v.actual_donor_id {
+        if old.and_then(|r| r.actual_donor_id.as_ref()) != Some(donor)
+            && !crate::modules::blood_donors::service::donor(tx, donor)
+                .await?
+                .ready
+        {
+            crate::modules::demand::service::release(tx, &a.id, donor, false).await?;
+        }
+    }
     reg::clinical_link(tx, MODULE, key, a, &v.media_ids).await?;
     if let Some(next) = &v.next_due_on {
         if old.is_some_and(|x| x.performed_on.is_some()) {
             return Ok(());
+        }
+        // Imported history may already have its next appointment, including an assignment.
+        if let Some(open) = repo::transfusions(tx, None, Some(&v.patient_id))
+            .await?
+            .iter()
+            .find(|r| r.performed_on.is_none())
+        {
+            if open.due_on.as_ref() == Some(next) {
+                return Ok(());
+            }
+            return Err(Error(409, "OPEN_TRANSFUSION_CONFLICT"));
         }
         let new = id();
         let plan = TransfusionInput {

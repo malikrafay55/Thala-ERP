@@ -1,5 +1,11 @@
 import { FileUploadInput } from "./FileUploadInput";
-import { useState, useRef, useEffect, type ReactNode } from "react";
+import {
+  useState,
+  useRef,
+  useEffect,
+  useLayoutEffect,
+  type ReactNode,
+} from "react";
 import type { Profile, Document as Doc } from "../api/generated";
 import { request } from "../api/client";
 import { Button } from "./button";
@@ -27,6 +33,8 @@ export function field(
       <input
         name={name}
         type={type}
+        dir={type === "text" ? "auto" : undefined}
+        autoComplete={type === "password" ? "off" : undefined}
         required={!optional}
         step={type === "number" ? "any" : undefined}
         defaultValue={value ?? ""}
@@ -55,14 +63,32 @@ export function Drawer({
     | "prescription"
     | "lab_report";
 }) {
+  const dirty = useRef(false);
+  function cancel() {
+    if (!busy && (!dirty.current || confirm("Discard unsaved changes?")))
+      close();
+  }
   const [submissionId] = useState(() => crypto.randomUUID());
   const ref = useRef<HTMLDialogElement>(null),
     [busy, set] = useState(false),
     [error, fail] = useState(""),
     [docs, list] = useState<(Doc & { filename?: string })[]>([]);
   useEffect(() => {
-    ref.current?.showModal();
+    const modal = ref.current;
+    const previous = document.activeElement;
+    modal?.showModal();
+    return () => {
+      modal?.close();
+      if (previous instanceof HTMLElement && previous.isConnected)
+        previous.focus({ preventScroll: true });
+    };
   }, []);
+  const refocusUpload = useRef(false);
+  useLayoutEffect(() => {
+    if (!refocusUpload.current) return;
+    refocusUpload.current = false;
+    ref.current?.querySelector<HTMLInputElement>("input[type=file]")?.focus();
+  }, [docs]);
   async function run(work: () => Promise<void>) {
     set(true);
     fail("");
@@ -78,12 +104,16 @@ export function Drawer({
     <dialog
       ref={ref}
       className="careDrawer"
+      aria-label={title}
       onCancel={(e) => {
         e.preventDefault();
-        if (!busy) close();
+        cancel();
       }}
     >
       <form
+        onChange={() => {
+          dirty.current = true;
+        }}
         onSubmit={(e) => {
           e.preventDefault();
           const f = new FormData(e.currentTarget);
@@ -156,8 +186,12 @@ export function Drawer({
                   {Math.ceil(d.bytes / 1024)} KB{" "}
                   <Button
                     type="button"
+                    aria-label={"Remove " + (d.filename ?? "File " + (i + 1))}
                     variant="subtleDanger"
-                    onClick={() => list(docs.filter((x) => x.id !== d.id))}
+                    onClick={() => {
+                      refocusUpload.current = true;
+                      list(docs.filter((x) => x.id !== d.id));
+                    }}
                   >
                     Remove
                   </Button>
@@ -168,12 +202,12 @@ export function Drawer({
         </fieldset>
         {error && <p role="alert">{error}</p>}
         <div className="flex gap-2">
-          <Button disabled={busy}>{busy ? "Working…" : submitLabel}</Button>
+          <Button disabled={busy}>{busy ? "Workingâ€¦" : submitLabel}</Button>
           <Button
             disabled={busy}
             variant="outline"
             type="button"
-            onClick={close}
+            onClick={cancel}
           >
             Cancel
           </Button>

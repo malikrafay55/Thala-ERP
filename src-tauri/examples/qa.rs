@@ -13,7 +13,7 @@ async fn main() {
         thalas::core::db::open(&root.join("clinic.db"), &db_key)
             .await
             .unwrap(),
-        thalas::core::storage::LocalFsStorage(root.join("media")),
+        thalas::core::storage::LocalFsStorage::new(root.join("media"), &db_key).unwrap(),
     );
     #[cfg(debug_assertions)]
     if std::env::var_os("TEST_NATIVE_CSV").is_none() {

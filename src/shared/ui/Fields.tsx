@@ -19,11 +19,15 @@ export function Field({
   required?: boolean;
   value?: string | number | null;
   hint?: string;
-} & Omit<React.ComponentProps<"input">, "value" | "name" | "type" | "required">) {
+} & Omit<
+  React.ComponentProps<"input">,
+  "value" | "name" | "type" | "required"
+>) {
   return (
     <label className={className}>
       {label}
       <input
+        dir={type === "text" ? "auto" : undefined}
         name={name}
         type={type}
         required={required}
@@ -113,7 +117,14 @@ export function diagnosis(data: FormData) {
 /** Country dropdown defaulting to Pakistan, with the common diaspora countries and "Other". */
 export function CountryField({ value }: { value?: string | null }) {
   const listed = (v: string) => countries.includes(v) && v !== "Other",
-    start = value == null ? "Pakistan" : value === "" ? "" : listed(value) ? value : "Other",
+    start =
+      value == null
+        ? "Pakistan"
+        : value === ""
+          ? ""
+          : listed(value)
+            ? value
+            : "Other",
     [choice, setChoice] = useState(start);
   return (
     <>

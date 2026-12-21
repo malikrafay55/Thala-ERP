@@ -1,6 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { GitMerge, Pencil, Plus } from "lucide-react";
-import type { AreaSummary, Location, MapSummary } from "../../../shared/api/generated";
+import type {
+  AreaSummary,
+  Location,
+  MapSummary,
+} from "../../../shared/api/generated";
 import { request } from "../../../shared/api/client";
 import { Button } from "../../../shared/ui/button";
 import { type Access, edit as canEdit } from "../../../shared/ui/Operations";
@@ -9,32 +13,76 @@ import { ajkMap, ajkMapAttribution, type MapShape } from "../data/ajkMapData";
 import { VillageDialog, MergeDialog } from "../components/VillageDialogs";
 
 type Metric = "children" | "donors" | "ngo" | "demand";
-const metrics: { key: Metric; label: string; unit: string; read: (a: AreaSummary) => number | null }[] = [
-  { key: "children", label: "Children", unit: "active children", read: (a) => a.active_children },
-  { key: "donors", label: "Blood Donors", unit: "blood donors", read: (a) => a.blood_donors_total },
-  { key: "ngo", label: "NGO Donors", unit: "NGO donors", read: (a) => a.financial_donors_count },
-  { key: "demand", label: "Blood Demand", unit: "children due in 30 days", read: (a) => a.upcoming_blood_demand_30d },
+const metrics: {
+  key: Metric;
+  label: string;
+  unit: string;
+  read: (a: AreaSummary) => number | null;
+}[] = [
+  {
+    key: "children",
+    label: "Children",
+    unit: "active children",
+    read: (a) => a.active_children,
+  },
+  {
+    key: "donors",
+    label: "Blood Donors",
+    unit: "blood donors",
+    read: (a) => a.blood_donors_total,
+  },
+  {
+    key: "ngo",
+    label: "NGO Donors",
+    unit: "NGO donors",
+    read: (a) => a.financial_donors_count,
+  },
+  {
+    key: "demand",
+    label: "Blood Demand",
+    unit: "children due in 30 days",
+    read: (a) => a.upcoming_blood_demand_30d,
+  },
 ];
-const shades = ["#eef3f3", "#cfe7e2", "#9fd0c6", "#5fae9f", "#2b8475", "#0f5a4e"];
+const shades = [
+  "#eef3f3",
+  "#cfe7e2",
+  "#9fd0c6",
+  "#5fae9f",
+  "#2b8475",
+  "#0f5a4e",
+];
 const normal = (s: string) => s.trim().toLowerCase();
 const base = (s: string) => normal(s.replace(/\(.*?\)/g, ""));
 function sameName(a: string, b: string) {
   return normal(a) === normal(b) || base(a) === base(b);
 }
-const fmt = (n: number | null | undefined) => (n == null ? "—" : n.toLocaleString("en-PK"));
+const fmt = (n: number | null | undefined) =>
+  n == null ? "—" : n.toLocaleString("en-PK");
 const count = (n: number | null | undefined, one: string, many: string) =>
   `${fmt(n)} ${n === 1 ? one : many}`;
 
 function scale(values: number[]) {
   const max = Math.max(0, ...values);
-  const steps = max <= 5 ? Array.from({ length: max }, (_, i) => i + 1) : [1, 2, 3, 4, 5].map((i) => Math.ceil((max * i) / 5));
+  const steps =
+    max <= 5
+      ? Array.from({ length: max }, (_, i) => i + 1)
+      : [1, 2, 3, 4, 5].map((i) => Math.ceil((max * i) / 5));
   const unique = [...new Set(steps)];
   return {
     color(v: number | null) {
       if (!v) return shades[0];
       const i = unique.findIndex((s) => v <= s);
       const idx = i < 0 ? unique.length - 1 : i;
-      return shades[Math.min(shades.length - 1, 1 + Math.round((idx * (shades.length - 2)) / Math.max(1, unique.length - 1)))];
+      return shades[
+        Math.min(
+          shades.length - 1,
+          1 +
+            Math.round(
+              (idx * (shades.length - 2)) / Math.max(1, unique.length - 1),
+            ),
+        )
+      ];
     },
     legend: unique.map((top, i) => ({
       from: i === 0 ? 1 : unique[i - 1] + 1,
@@ -102,12 +150,19 @@ export function AreaMap({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
   }, [tick]);
   const m = metrics.find((x) => x.key === metric)!;
   const available = (k: Metric) =>
-    !!data?.districts.some((d) => metrics.find((x) => x.key === k)!.read(d) != null) ||
+    !!data?.districts.some(
+      (d) => metrics.find((x) => x.key === k)!.read(d) != null,
+    ) ||
     (data?.districts.length === 0 && k === "children");
 
-  const ajk = useMemo(() => (data?.districts ?? []).filter((d) => !d.outside_ajk), [data]);
+  const ajk = useMemo(
+    () => (data?.districts ?? []).filter((d) => !d.outside_ajk),
+    [data],
+  );
   const shapeOf = (name: string): MapShape | undefined =>
-    ajkMap.districts.find((s) => sameName(s.name, name) || sameName(s.source, name));
+    ajkMap.districts.find(
+      (s) => sameName(s.name, name) || sameName(s.source, name),
+    );
   const d = data?.districts.find((x) => x.id === district),
     dShape = d ? shapeOf(d.name) : undefined,
     tehsils = (data?.tehsils ?? []).filter((t) => t.parent_id === district),
@@ -116,7 +171,9 @@ export function AreaMap({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
   const tShapeOf = (name: string) =>
     dShape
       ? ajkMap.tehsils.find(
-          (s) => sameName(s.district, dShape.name) && (sameName(s.name, name) || sameName(s.source, name)),
+          (s) =>
+            sameName(s.district, dShape.name) &&
+            (sameName(s.name, name) || sameName(s.source, name)),
         )
       : undefined;
   const level = t ? 3 : d ? 2 : 1;
@@ -124,7 +181,9 @@ export function AreaMap({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
   const sc = scale(list.map((a) => m.read(a) ?? 0));
   // Light text on the two darkest shades so names stay readable.
   const labelClass = (a?: AreaSummary) =>
-    a && shades.indexOf(sc.color(m.read(a))) >= shades.length - 2 ? "map-label on-dark" : "map-label";
+    a && shades.indexOf(sc.color(m.read(a))) >= shades.length - 2
+      ? "map-label on-dark"
+      : "map-label";
 
   function show(e: React.MouseEvent | React.FocusEvent, area: AreaSummary) {
     const r = box.current?.getBoundingClientRect();
@@ -150,11 +209,19 @@ export function AreaMap({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
   // Labels keep one on-screen size at every zoom level.
   const [, , vw, vh] = viewBox.split(" ").map(Number),
     zoom = Math.max(vw / ajkMap.width, vh / ajkMap.height),
-    labelSize = (base: number) => ({ fontSize: base * zoom, strokeWidth: 3 * zoom });
-  const ranked = [...list].sort((a, b) => (m.read(b) ?? 0) - (m.read(a) ?? 0) || a.name.localeCompare(b.name));
+    labelSize = (base: number) => ({
+      fontSize: base * zoom,
+      strokeWidth: 3 * zoom,
+    });
+  const ranked = [...list].sort(
+    (a, b) =>
+      (m.read(b) ?? 0) - (m.read(a) ?? 0) || a.name.localeCompare(b.name),
+  );
   const maxValue = Math.max(1, ...list.map((a) => m.read(a) ?? 0));
   const shownVillages = ranked.filter((v) =>
-    (v.name + " " + (v.sub_area ?? "")).toLowerCase().includes(villageQuery.toLowerCase()),
+    (v.name + " " + (v.sub_area ?? ""))
+      .toLowerCase()
+      .includes(villageQuery.toLowerCase()),
   );
   const out = data?.outside_ajk_summary;
   const unmapped = level === 1 ? ajk.filter((x) => !shapeOf(x.name)) : [];
@@ -190,20 +257,28 @@ export function AreaMap({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
         <div>
           <h1>AJK Area Map</h1>
           <p>
-            Where children, blood donors and NGO donors live. Click a district, then a tehsil, to
-            reach its villages. Works offline.
+            Where children, blood donors and NGO donors live. Click a district,
+            then a tehsil, to reach its villages. Works offline.
           </p>
         </div>
       </div>
       <div className="map-controls">
-        <div className="segmented" role="radiogroup" aria-label="Shade the map by">
+        <div
+          className="segmented"
+          role="radiogroup"
+          aria-label="Shade the map by"
+        >
           {metrics.map((x) => (
             <button
               key={x.key}
               role="radio"
               aria-checked={metric === x.key}
               disabled={!!data && !available(x.key)}
-              title={data && !available(x.key) ? "Your account cannot view this data" : undefined}
+              title={
+                data && !available(x.key)
+                  ? "Your account cannot view this data"
+                  : undefined
+              }
               className={metric === x.key ? "on" : ""}
               onClick={() => setMetric(x.key)}
             >
@@ -211,7 +286,17 @@ export function AreaMap({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
             </button>
           ))}
         </div>
-        {d && <Button variant="outline" onClick={()=>{setTehsil("");if(!t)setDistrict("")}}>← Back to {t ? d.name+" District" : "All AJK Districts"}</Button>}
+        {d && (
+          <Button
+            variant="outline"
+            onClick={() => {
+              setTehsil("");
+              if (!t) setDistrict("");
+            }}
+          >
+            ← Back to {t ? d.name + " District" : "All AJK Districts"}
+          </Button>
+        )}
         <nav aria-label="Map level" className="crumbs map-crumbs">
           <ol>
             <li>
@@ -231,7 +316,9 @@ export function AreaMap({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
             {d && (
               <li>
                 {level > 2 ? (
-                  <button onClick={() => setTehsil("")}>{d.name} District</button>
+                  <button onClick={() => setTehsil("")}>
+                    {d.name} District
+                  </button>
                 ) : (
                   <span aria-current="page">{d.name} District</span>
                 )}
@@ -250,10 +337,17 @@ export function AreaMap({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
       {data && (
         <div className={"map-layout level-" + level}>
           <div className="panel map-canvas" ref={box}>
-            <svg viewBox={viewBox} role="group" aria-label={`Map of ${t?.name ?? d?.name ?? "Azad Jammu & Kashmir"}`}>
+            <svg
+              viewBox={viewBox}
+              role="group"
+              aria-label={`Map of ${t?.name ?? d?.name ?? "Azad Jammu & Kashmir"}`}
+            >
               {ajkMap.districts.map((s) => {
-                const a = ajk.find((x) => sameName(s.name, x.name) || sameName(s.source, x.name));
-                const current = level === 1 || (dShape && s.name === dShape.name);
+                const a = ajk.find(
+                  (x) => sameName(s.name, x.name) || sameName(s.source, x.name),
+                );
+                const current =
+                  level === 1 || (dShape && s.name === dShape.name);
                 if (level === 1)
                   return a ? (
                     <path
@@ -270,7 +364,9 @@ export function AreaMap({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
                   <path
                     key={s.name}
                     d={s.d}
-                    className={current ? "area district-boundary" : "area faded"}
+                    className={
+                      current ? "area district-boundary" : "area faded"
+                    }
                   />
                 );
               })}
@@ -279,13 +375,18 @@ export function AreaMap({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
                 ajkMap.tehsils
                   .filter((s) => s.district === dShape.name)
                   .map((s) => {
-                    const a = tehsils.find((x) => sameName(s.name, x.name) || sameName(s.source, x.name));
+                    const a = tehsils.find(
+                      (x) =>
+                        sameName(s.name, x.name) || sameName(s.source, x.name),
+                    );
                     if (level === 3)
                       return (
                         <path
                           key={s.name}
                           d={s.d}
-                          className={a && a.id === tehsil ? "area chosen" : "area faded"}
+                          className={
+                            a && a.id === tehsil ? "area chosen" : "area faded"
+                          }
                         />
                       );
                     return a ? (
@@ -306,7 +407,13 @@ export function AreaMap({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
                     key={s.name}
                     x={s.centroid[0]}
                     y={s.centroid[1]}
-                    className={labelClass(ajk.find((x) => sameName(s.name, x.name) || sameName(s.source, x.name)))}
+                    className={labelClass(
+                      ajk.find(
+                        (x) =>
+                          sameName(s.name, x.name) ||
+                          sameName(s.source, x.name),
+                      ),
+                    )}
                     style={labelSize(14)}
                   >
                     {s.name.replace(/\s*\(.*\)/, "")}
@@ -321,7 +428,13 @@ export function AreaMap({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
                       key={s.name}
                       x={s.centroid[0]}
                       y={s.centroid[1]}
-                      className={labelClass(tehsils.find((x) => sameName(s.name, x.name) || sameName(s.source, x.name)))}
+                      className={labelClass(
+                        tehsils.find(
+                          (x) =>
+                            sameName(s.name, x.name) ||
+                            sameName(s.source, x.name),
+                        ),
+                      )}
                       style={labelSize(13)}
                     >
                       {s.name.replace(/\s*\(.*\)/, "")}
@@ -336,20 +449,33 @@ export function AreaMap({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
                 <span>0</span>
                 {sc.legend.map((l, i) => (
                   <span key={i} className="legend-step">
-                    <span className="swatch" style={{ background: sc.color(l.to) }} />
+                    <span
+                      className="swatch"
+                      style={{ background: sc.color(l.to) }}
+                    />
                     {l.from === l.to ? l.from : `${l.from}–${l.to}`}
                   </span>
                 ))}
               </div>
             )}
             {level >= 2 && !dShape && (
-              <p className="map-note">No boundary for {d?.name} in the bundled map data. Figures below are complete.</p>
+              <p className="map-note">
+                No boundary for {d?.name} in the bundled map data. Figures below
+                are complete.
+              </p>
             )}
-            {level === 2 && dShape && !tehsils.some((x) => tShapeOf(x.name)) && (
-              <p className="map-note">Tehsil boundaries are not available for this district.</p>
-            )}
+            {level === 2 &&
+              dShape &&
+              !tehsils.some((x) => tShapeOf(x.name)) && (
+                <p className="map-note">
+                  Tehsil boundaries are not available for this district.
+                </p>
+              )}
             {level === 3 && t && !tShapeOf(t.name) && (
-              <p className="map-note">No boundary for {t.name} in the bundled map data. Village figures are complete.</p>
+              <p className="map-note">
+                No boundary for {t.name} in the bundled map data. Village
+                figures are complete.
+              </p>
             )}
             <small className="attribution">{ajkMapAttribution}</small>
           </div>
@@ -358,32 +484,49 @@ export function AreaMap({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
             {level < 3 ? (
               <section className="panel">
                 <h2>{level === 1 ? "Districts" : `Tehsils of ${d?.name}`}</h2>
-                <p className="muted">Ranked by {m.unit}. Select one to open it.</p>
+                <p className="muted">
+                  Ranked by {m.unit}. Select one to open it.
+                </p>
                 <ol className="bars">
                   {ranked.map((a) => (
                     <li key={a.id}>
                       <button onClick={() => select(a)}>
                         <span className="bar-label">
                           {a.name}
-                          {level === 2 && !tShapeOf(a.name) && <small> (no boundary)</small>}
+                          {level === 2 && !tShapeOf(a.name) && (
+                            <small> (no boundary)</small>
+                          )}
                         </span>
                         <span className="bar-track" aria-hidden>
-                          <span style={{ width: `${(100 * (m.read(a) ?? 0)) / maxValue}%` }} />
+                          <span
+                            style={{
+                              width: `${(100 * (m.read(a) ?? 0)) / maxValue}%`,
+                            }}
+                          />
                         </span>
                         <span className="bar-value">{fmt(m.read(a))}</span>
                       </button>
                       <span className="bar-detail">
                         {count(a.active_children, "child", "children")},{" "}
-                        {count(a.blood_donors_total, "blood donor", "blood donors")} (
-                        {fmt(a.blood_donors_eligible_today)} eligible today),{" "}
-                        {count(a.financial_donors_count, "NGO donor", "NGO donors")}
+                        {count(
+                          a.blood_donors_total,
+                          "blood donor",
+                          "blood donors",
+                        )}{" "}
+                        ({fmt(a.blood_donors_eligible_today)} eligible today),{" "}
+                        {count(
+                          a.financial_donors_count,
+                          "NGO donor",
+                          "NGO donors",
+                        )}
                       </span>
                     </li>
                   ))}
                 </ol>
                 {unmapped.length > 0 && (
                   <p className="muted">
-                    Not drawn on the map: {unmapped.map((x) => x.name).join(", ")}.
+                    Not drawn on the map:{" "}
+                    {unmapped.map((x) => x.name).join(", ")}.
                   </p>
                 )}
               </section>
@@ -392,7 +535,10 @@ export function AreaMap({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
                 <header>
                   <h2>Villages in {t?.name}</h2>
                   {write && (
-                    <Button variant="outline" onClick={() => setDialog({ kind: "add" })}>
+                    <Button
+                      variant="outline"
+                      onClick={() => setDialog({ kind: "add" })}
+                    >
                       <Plus size={15} aria-hidden />
                       Add village
                     </Button>
@@ -409,7 +555,9 @@ export function AreaMap({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
                 </label>
                 {!shownVillages.length && (
                   <p className="muted">
-                    {villages.length ? "No villages match." : "No villages recorded in this tehsil yet."}
+                    {villages.length
+                      ? "No villages match."
+                      : "No villages recorded in this tehsil yet."}
                   </p>
                 )}
                 <ol className="villages">
@@ -418,7 +566,9 @@ export function AreaMap({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
                       <span className="rank">{i + 1}</span>
                       <div className="village-name">
                         <strong>{v.name}</strong>
-                        {v.sub_area && <span className="sub-area">{v.sub_area}</span>}
+                        {v.sub_area && (
+                          <span className="sub-area">{v.sub_area}</span>
+                        )}
                       </div>
                       <dl className="village-counts">
                         <div>
@@ -440,7 +590,9 @@ export function AreaMap({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
                             variant="ghost"
                             aria-label={"Rename " + v.name}
                             onClick={async () => {
-                              const r = await request<Location>("/villages/" + v.id);
+                              const r = await request<Location>(
+                                "/villages/" + v.id,
+                              );
                               setDialog({ kind: "rename", village: r.data });
                             }}
                           >
@@ -452,7 +604,9 @@ export function AreaMap({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
                           <Button
                             variant="ghost"
                             aria-label={"Merge duplicate village " + v.name}
-                            onClick={() => setDialog({ kind: "merge", source: v })}
+                            onClick={() =>
+                              setDialog({ kind: "merge", source: v })
+                            }
                           >
                             <GitMerge size={14} aria-hidden />
                             Merge Duplicate

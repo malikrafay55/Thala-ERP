@@ -1,4 +1,6 @@
-# Thalas Review 0.1.2
+# Historical tester instructions for Thalas Review 0.1.2
+
+For current distribution and update checks see [UPDATES.md](../UPDATES.md).
 
 Close Thalas before installation. Use the installer named **Thalas Review** on a test computer. Keep the default installation folder. Open **Thalas Review** from its own shortcut and create a test Super Admin with a password of at least 12 characters. Confirm the synthetic data banner. No activation, PowerShell or Node.js setup is needed for the tester.
 

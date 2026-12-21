@@ -50,13 +50,13 @@ export function Admin({
     setSelected(undefined);
   }
   async function read(cursor?: string) {
-    const r = await audit(cursor,filters);
+    const r = await audit(cursor, filters);
     setLogs((prev) => (cursor ? [...prev, ...r.data] : r.data));
     setNext(r.meta.next_cursor);
   }
   useEffect(() => {
     if (tab !== "recovery") void run(tab === "users" ? refresh : () => read());
-  }, [tab,filters]);
+  }, [tab, filters]);
   return (
     <>
       <h1>
@@ -68,8 +68,8 @@ export function Admin({
       </h1>
       {tab === "users" && emergency && (
         <p className="notice warning" role="status">
-          Read-only emergency mode. Accounts and permissions are shown for reference; changes
-          unlock after the license is renewed.
+          Read-only emergency mode. Accounts and permissions are shown for
+          reference; changes unlock after the license is renewed.
         </p>
       )}
       {error && <p role="alert">{error}</p>}
@@ -81,46 +81,46 @@ export function Admin({
       ) : tab === "users" ? (
         <>
           <fieldset disabled={!admin} className="contents">
-          <form
-            className="panel flex flex-wrap items-end gap-3 p-5"
-            onSubmit={(e) => {
-              e.preventDefault();
-              const form = e.currentTarget;
-              const f = new FormData(form);
-              void run(async () => {
-                await createUser({
-                  username: String(f.get("username")),
-                  password: String(f.get("password")),
-                  role: String(f.get("role")),
+            <form
+              className="panel flex flex-wrap items-end gap-3 p-5"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const form = e.currentTarget;
+                const f = new FormData(form);
+                void run(async () => {
+                  await createUser({
+                    username: String(f.get("username")),
+                    password: String(f.get("password")),
+                    role: String(f.get("role")),
+                  });
+                  form.reset();
+                  await refresh();
                 });
-                form.reset();
-                await refresh();
-              });
-            }}
-          >
-            <label>
-              Username
-              <input name="username" required minLength={3} />
-            </label>
-            <label>
-              Initial password
-              <input
-                type="password"
-                name="password"
-                required
-                minLength={12}
-                autoComplete="new-password"
-              />
-            </label>
-            <label>
-              Role
-              <select name="role">
-                <option value="manager">Manager</option>
-                <option value="super_admin">Super Admin</option>
-              </select>
-            </label>
-            <Button disabled={busy}>Add user</Button>
-          </form>
+              }}
+            >
+              <label>
+                Username
+                <input name="username" required minLength={3} />
+              </label>
+              <label>
+                Initial password
+                <input
+                  type="password"
+                  name="password"
+                  required
+                  minLength={12}
+                  autoComplete="new-password"
+                />
+              </label>
+              <label>
+                Role
+                <select name="role">
+                  <option value="manager">Manager</option>
+                  <option value="super_admin">Super Admin</option>
+                </select>
+              </label>
+              <Button disabled={busy}>Add user</Button>
+            </form>
           </fieldset>
           <div className="panel mt-5">
             {records.map((u) => (
@@ -180,7 +180,9 @@ export function Admin({
                     >
                       {["none", "view", "edit", "full_void"].map((level) => (
                         <option key={level} value={level}>
-                          {level.replace("_", " / ")}
+                          {level === "full_void"
+                            ? "Full access including void"
+                            : level}
                         </option>
                       ))}
                     </select>
@@ -224,11 +226,45 @@ export function Admin({
         </>
       ) : (
         <section className="panel">
-          <form className="toolbar" onSubmit={e=>{e.preventDefault();const q=new URLSearchParams();new FormData(e.currentTarget).forEach((v,k)=>{if(String(v).trim())q.set(k,String(v).trim())});filter("&"+q)}}>
-            <label>Module<input name="module" placeholder="hr"/></label>
-            <label>Action<select name="action"><option value="">All actions</option>{["CREATE","UPDATE","STATUS_CHANGE","VOID","RESTORE","VENDOR_SUPPORT"].map(x=><option key={x}>{x}</option>)}</select></label>
-            <label>Search<input name="q" placeholder="Actor, record or reason"/></label>
-            <Button>Apply filters</Button><Button type="reset" variant="outline" onClick={()=>filter("")}>Clear</Button>
+          <form
+            className="toolbar"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const q = new URLSearchParams();
+              new FormData(e.currentTarget).forEach((v, k) => {
+                if (String(v).trim()) q.set(k, String(v).trim());
+              });
+              filter("&" + q);
+            }}
+          >
+            <label>
+              Module
+              <input name="module" placeholder="hr" />
+            </label>
+            <label>
+              Action
+              <select name="action">
+                <option value="">All actions</option>
+                {[
+                  "CREATE",
+                  "UPDATE",
+                  "STATUS_CHANGE",
+                  "VOID",
+                  "RESTORE",
+                  "VENDOR_SUPPORT",
+                ].map((x) => (
+                  <option key={x}>{x}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Search
+              <input name="q" placeholder="Actor, record or reason" />
+            </label>
+            <Button>Apply filters</Button>
+            <Button type="reset" variant="outline" onClick={() => filter("")}>
+              Clear
+            </Button>
           </form>
           {logs.map((l) => (
             <div className="line" key={l.id}>

@@ -43,6 +43,15 @@ pub async fn grants(tx: &mut Tx<'_>, actor: &str, user: &str, m: &Matrix) -> Res
 }
 pub async fn create(s: &App, h: &HeaderMap, input: NewUser, setup: bool) -> Result<User> {
     let uid = http::key(h)?;
+    if setup {
+        if h.get("x-setup").and_then(|x| x.to_str().ok()) != Some(s.setup.as_str()) {
+            return Err(DENIED);
+        }
+    } else {
+        let mut read = s.db.begin().await?;
+        auth::actor(&mut read, h, s).await?.require_admin()?;
+    }
+    let hash = auth::hash(input.password).await?;
     let mut tx = s.db.begin_with("BEGIN IMMEDIATE").await?;
     let actor = if setup {
         let n: i64 = sqlx::query_scalar("SELECT count(*) FROM users WHERE id<>?")
@@ -65,7 +74,6 @@ pub async fn create(s: &App, h: &HeaderMap, input: NewUser, setup: bool) -> Resu
     if !matches!(input.role.as_str(), "super_admin" | "manager") {
         return Err(INVALID);
     }
-    let hash = auth::hash(input.password).await?;
     sqlx::query("INSERT INTO users(id,created_at,updated_at,created_by,username,password_hash,role,active) VALUES(?1,?2,?2,?3,?4,?5,?6,1)").bind(&uid).bind(now()).bind(&actor).bind(username).bind(hash).bind(&input.role).execute(&mut *tx).await?;
     log(&mut tx, &actor, "administration", &uid, "CREATE", None).await?;
     grants(
@@ -77,17 +85,6 @@ pub async fn create(s: &App, h: &HeaderMap, input: NewUser, setup: bool) -> Resu
     .await?;
     if setup {
         for (table, items) in [
-            (
-                "lab_test_types",
-                vec![
-                    "CBC",
-                    "Serum Ferritin",
-                    "Hb Electrophoresis",
-                    "Viral Screening",
-                    "LFT/RFT",
-                    "Other",
-                ],
-            ),
             ("accounts", vec!["Cash in Hand"]),
             (
                 "expense_categories",
@@ -127,7 +124,7 @@ pub async fn create(s: &App, h: &HeaderMap, input: NewUser, setup: bool) -> Resu
                 .await?;
             }
         }
-        super::super::labs::service::seed_defaults(&mut tx).await?;
+        super::super::labs::service::seed_defaults(&mut tx, &actor).await?;
     }
     let user = repo::user(&mut tx, &uid).await?;
     tx.commit().await?;
@@ -143,19 +140,23 @@ pub async fn login(s: &App, input: Login) -> Result<Session> {
     let n = name(&input.username)?;
     {
         let mut attempts = s.attempts.lock().map_err(|_| INTERNAL)?;
-        attempts.retain(|t| t.elapsed().as_secs() < 60);
-        if attempts.len() >= 12 {
+        attempts.retain(|(_, t)| t.elapsed().as_secs() < 60);
+        if attempts.len() >= 60 || attempts.iter().filter(|(user, _)| user == &n).count() >= 12 {
             return Err(Error(429, "RATE_LIMITED"));
         }
-        attempts.push(std::time::Instant::now());
+        attempts.push((n.clone(), std::time::Instant::now()));
     }
-    let (uid, hash): (String, String) = sqlx::query_as(
+    let account: Option<(String, String)> = sqlx::query_as(
         "SELECT id,password_hash FROM users WHERE username=? AND active=1 AND deleted_at IS NULL",
     )
     .bind(n)
     .fetch_optional(&s.db)
-    .await?
-    .ok_or(AUTH)?;
+    .await?;
+    let Some((uid, hash)) = account else {
+        // Use the same password hashing work factor even for unknown users.
+        let _ = auth::hash(id()).await?;
+        return Err(AUTH);
+    };
     auth::verify(input.password, hash.clone()).await?;
     let mut tx = s.db.begin_with("BEGIN IMMEDIATE").await?;
     let user = repo::user(&mut tx, &uid).await?;
@@ -189,6 +190,22 @@ pub async fn change(
     target: Option<String>,
     change: Change,
 ) -> Result<Account> {
+    let prepared = if let Change::Password(p) = &change {
+        let mut read = s.db.begin().await?;
+        let actor = auth::actor(&mut read, h, s).await?;
+        if target.is_some() {
+            actor.require_admin()?;
+        }
+        read.commit().await?;
+        let uid = target.as_ref().unwrap_or(&actor.id);
+        let prior = repo::password(&s.db, uid).await?;
+        if target.is_none() {
+            auth::verify(p.current_password.clone().ok_or(AUTH)?, prior.clone()).await?;
+        }
+        Some((prior, auth::hash(p.new_password.clone()).await?))
+    } else {
+        None
+    };
     let mut tx = s.db.begin_with("BEGIN IMMEDIATE").await?;
     let a = auth::actor(&mut tx, h, s).await?;
     if target.is_some() {
@@ -230,19 +247,19 @@ pub async fn change(
             }
             grants(&mut tx, &a.id, &uid, &m).await?
         }
-        Change::Password(p) => {
-            if target.is_none() {
-                let hash: String = sqlx::query_scalar("SELECT password_hash FROM users WHERE id=?")
-                    .bind(&uid)
-                    .fetch_one(&mut *tx)
-                    .await?;
-                auth::verify(p.current_password.ok_or(AUTH)?, hash).await?
-            }
-            sqlx::query("UPDATE users SET password_hash=? WHERE id=?")
-                .bind(auth::hash(p.new_password).await?)
+        Change::Password(_) => {
+            let (prior, hash) = prepared.ok_or(INTERNAL)?;
+            if sqlx::query("UPDATE users SET password_hash=? WHERE id=? AND password_hash=?")
+                .bind(hash)
                 .bind(&uid)
+                .bind(prior)
                 .execute(&mut *tx)
-                .await?;
+                .await?
+                .rows_affected()
+                != 1
+            {
+                return Err(CONFLICT);
+            }
         }
     }
     sqlx::query("UPDATE users SET updated_at=? WHERE id=?")
@@ -488,7 +505,15 @@ pub async fn refresh(s: &App, h: &HeaderMap) -> Result<Session> {
     let mut tx = s.db.begin_with("BEGIN IMMEDIATE").await?;
     let a = auth::actor(&mut tx, h, s).await?;
     let user = repo::user(&mut tx, &a.id).await?;
-    let exp = chrono::Utc::now() + chrono::Duration::hours(12);
+    let started =
+        chrono::DateTime::parse_from_rfc3339(&repo::session_start(&mut tx, &a.sid).await?)
+            .map_err(|_| AUTH)?
+            .to_utc();
+    let now_utc = chrono::Utc::now();
+    let exp = (now_utc + chrono::Duration::hours(12)).min(started + chrono::Duration::hours(24));
+    if exp <= now_utc {
+        return Err(AUTH);
+    }
     let expires_at = exp.to_rfc3339_opts(chrono::SecondsFormat::Micros, true);
     repo::extend_session(&mut tx, &a.sid, &expires_at, &now()).await?;
     log(&mut tx, &a.id, "auth", &a.sid, "UPDATE", None).await?;

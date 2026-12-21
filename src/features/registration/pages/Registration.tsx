@@ -1,6 +1,8 @@
+import { privateSession } from "../../../shared/api/privateSession";
 import type { Document as Doc } from "../../../shared/api/generated";
 import { Attachments } from "../../../shared/ui/Attachments";
 import { values } from "../components/fields";
+import { decimalPkr } from "../../../shared/api/money";
 import { useRef, useState, useEffect } from "react";
 import { Button } from "../../../shared/ui/button";
 import { families as loadFamilies, submit } from "../api";
@@ -71,7 +73,7 @@ export function Registration({
   };
   const [draft, restore] = useState<Draft | null>(() => {
     try {
-      return JSON.parse(sessionStorage.getItem(key) || "null");
+      return JSON.parse(privateSession.getItem(key) || "null");
     } catch {
       return null;
     }
@@ -101,7 +103,7 @@ export function Registration({
   function discard() {
     clearTimeout(timer.current);
     dirty.current = false;
-    sessionStorage.removeItem(key);
+    privateSession.removeItem(key);
     restore(null);
   }
   function saveDraft() {
@@ -121,7 +123,7 @@ export function Registration({
           el.name !== "confirm_duplicate",
       )
       .map((el) => [el.name, el.value, el.checked]);
-    sessionStorage.setItem(key, JSON.stringify({ fields, f, area, aid, dob }));
+    privateSession.setItem(key, JSON.stringify({ fields, f, area, aid, dob }));
   }
   const saveRef = useRef(saveDraft);
   saveRef.current = saveDraft;
@@ -173,6 +175,9 @@ export function Registration({
       )
         el.value = value;
     }
+    // Restored values are unsaved work: announce them the way typing does,
+    // so an update or sign-out treats the form as holding entries.
+    ref.current?.dispatchEvent(new Event("input", { bubbles: true }));
   }, [draft]);
   const linked = families.find((x) => x.id === f);
   const years = dob
@@ -189,7 +194,7 @@ export function Registration({
       onChange={(e) => {
         dirty.current = true;
         clearTimeout(timer.current);
-        timer.current = window.setTimeout(() => saveRef.current(), 500);
+        timer.current = window.setTimeout(() => saveRef.current(), 0);
         if (
           err.includes("duplicate") &&
           (e.target as HTMLElement).getAttribute("name") !== "confirm_duplicate"
@@ -200,15 +205,15 @@ export function Registration({
         e.preventDefault();
         if (pending || busy) return;
         const data = new FormData(e.currentTarget);
-        const v = values(data);
-        const body: Intake = {
-          ...v,
-          family: f ? { id: f } : v.family,
-          media_ids: docs.map((d) => d.id),
-          confirm_duplicate: data.has("confirm_duplicate"),
-        };
         wait(true);
         try {
+          const v = values(data);
+          const body: Intake = {
+            ...v,
+            family: f ? { id: f } : v.family,
+            media_ids: docs.map((d) => d.id),
+            confirm_duplicate: data.has("confirm_duplicate"),
+          };
           const saved = (await submit(body)).data.id;
           discard();
           finish(saved);
@@ -221,7 +226,7 @@ export function Registration({
     >
       {draft && (
         <p className="notice">
-          Unsaved registration draft restored · Reattach files if needed.{" "}
+          Unsaved registration draft restored. Reattach files if needed.{" "}
           <Button
             type="button"
             onClick={() => {
@@ -298,7 +303,7 @@ export function Registration({
               setArea(region);
               if (dirty.current) {
                 clearTimeout(timer.current);
-                timer.current = window.setTimeout(() => saveRef.current(), 500);
+                timer.current = window.setTimeout(() => saveRef.current(), 0);
               }
             }}
             defaultDistrict="Kotli"
@@ -360,7 +365,7 @@ export function Registration({
               </div>
               <div>
                 <dt>Monthly Income (PKR)</dt>
-                <dd>{(linked.income_paisa / 100).toLocaleString("en-PK")}</dd>
+                <dd>{decimalPkr(linked.income_paisa, true)}</dd>
               </div>
               <div>
                 <dt>Household</dt>
@@ -529,7 +534,7 @@ export function Registration({
           name="splenectomy"
           label="Splenectomy"
           items={splenectomy}
-          value="no"
+          value="unknown"
         />
         <ChoiceField
           name="hep_b"
@@ -564,6 +569,8 @@ export function Registration({
           type="button"
           variant="outline"
           onClick={() => {
+            if (dirty.current && !confirm("Discard this unsaved registration?"))
+              return;
             discard();
             finish("");
           }}

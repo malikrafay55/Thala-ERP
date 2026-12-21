@@ -4,7 +4,11 @@ import { Brand } from "../components/Brand";
 import { Button } from "../../../shared/ui/button";
 import { login, setupNeeded } from "../api";
 import type { Session } from "../types";
-export function Login({ onLogin }: { onLogin: (s: Session,created:boolean) => void }) {
+export function Login({
+  onLogin,
+}: {
+  onLogin: (s: Session, created: boolean) => void;
+}) {
   const [setup, setSetup] = useState<boolean>(),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
@@ -18,7 +22,6 @@ export function Login({ onLogin }: { onLogin: (s: Session,created:boolean) => vo
       <aside>
         <Brand />
         <div className="story">
-          <p className="kicker">THALASSEMIA SUPPORT</p>
           <h1>
             Care that stays
             <br />
@@ -62,7 +65,8 @@ export function Login({ onLogin }: { onLogin: (s: Session,created:boolean) => vo
                     password: String(f.get("password")),
                   },
                   !!setup,
-                ),!!setup,
+                ),
+                !!setup,
               );
             } catch (err) {
               setError((err as Error).message);
@@ -74,11 +78,19 @@ export function Login({ onLogin }: { onLogin: (s: Session,created:boolean) => vo
             }
           }}
         >
-          <p className="kicker">
-            {setup ? "FIRST-TIME SETUP" : "STAFF ACCESS"}
-          </p>
-          <h2>{window.__CLINIC__?.review ? "Thalas Review" : setup ? "Set up Thalas" : "Welcome back"}</h2>
-          {window.__CLINIC__?.review && <p>Synthetic data only. This test workspace has separate accounts and records.</p>}
+          <h2>
+            {window.__CLINIC__?.review
+              ? "Thalas Review"
+              : setup
+                ? "Set up Thalas"
+                : "Welcome back"}
+          </h2>
+          {window.__CLINIC__?.review && (
+            <p>
+              Synthetic data only. This test workspace has separate accounts and
+              records.
+            </p>
+          )}
           <p>
             {setup
               ? "Create the first Super Admin account on this computer."

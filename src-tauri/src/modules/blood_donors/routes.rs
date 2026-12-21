@@ -83,7 +83,10 @@ pub fn router() -> Router<App> {
         .route("/blood-donors", axum::routing::get(list))
         .route("/blood-donors/{id}", axum::routing::get(one))
         .route("/blood-donors", axum::routing::post(create))
-        .route("/blood-donors/{id}", axum::routing::patch(edit).delete(archive))
+        .route(
+            "/blood-donors/{id}",
+            axum::routing::patch(edit).delete(archive),
+        )
         .route("/blood-donors/{id}/restore", axum::routing::post(restore))
         .route("/blood-donors/{id}/status", axum::routing::post(status))
         .route("/blood-donations", axum::routing::get(history))

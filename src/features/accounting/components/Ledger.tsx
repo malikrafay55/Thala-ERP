@@ -7,6 +7,7 @@ import {
   can,
   edit,
   useRows,
+  usePages,
   Output,
   Area,
   groups,
@@ -38,9 +39,8 @@ export function Ledger({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
     [add, open] = useState(false),
     [item, select] = useState<Voucher>(),
     [bill, show] = useState("");
-  const list = useRows<Voucher>(
+  const list = usePages<Voucher>(
       "/vouchers" + query({ fund, account_id, to: date, sort: "date" }),
-      true,
     ),
     balances = useRows<Balance>("/balances" + query({ as_of: date })),
     accounts = useRows<LedgerAccount>("/accounts", true),
@@ -73,6 +73,20 @@ export function Ledger({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
   return (
     <>
       <h1>Cash Book</h1>
+      {balances.rows.some((b) => b.balance_paisa < 0) && (
+        <section role="status" className="panel p-3">
+          <strong>Negative balances to review as of {date}</strong>
+          <ul>
+            {balances.rows
+              .filter((b) => b.balance_paisa < 0)
+              .map((b) => (
+                <li key={b.account_id + b.fund}>
+                  {b.account}, {b.fund} fund: {money(b.balance_paisa)}
+                </li>
+              ))}
+          </ul>
+        </section>
+      )}
       <div className="metrics">
         {[undefined, "zakat", "sadaqah", "general"].map((f, i) => (
           <div key={i}>
@@ -201,10 +215,7 @@ export function Ledger({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
           </thead>
           <tbody>
             {list.rows.map((x) => (
-              <tr
-                key={x.id}
-                className={x.void_reason ? "voided muted" : ""}
-              >
+              <tr key={x.id} className={x.void_reason ? "voided muted" : ""}>
                 <td>{x.posted_on}</td>
                 <td className="font-mono">{x.voucher_no}</td>
                 <td>
@@ -213,7 +224,7 @@ export function Ledger({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
                   </span>
                 </td>
                 <td>
-                  {[x.payee, x.category, x.notes].filter(Boolean).join(" · ")}
+                  {[x.payee, x.category, x.notes].filter(Boolean).join(", ")}
                 </td>
                 <td>{x.account ?? "In kind"}</td>
                 <td>
@@ -231,10 +242,13 @@ export function Ledger({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
                   {x.void_reason ? (
                     <strong>
                       {" "}
-                      Voided: {x.void_reason} {x.voided_at && new Date(x.voided_at).toLocaleString()}
+                      Voided: {x.void_reason}{" "}
+                      {x.voided_at && new Date(x.voided_at).toLocaleString()}
                     </strong>
+                  ) : x.payroll_id ? (
+                    <span>Linked to payroll, locked</span>
                   ) : (
-                    x.payroll_id ? <span>Linked to payroll · locked</span> : p.accounting === "full_void" &&
+                    p.accounting === "full_void" &&
                     (!x.kind.startsWith("transfer_") || superAdmin) && (
                       <Button variant="outline" onClick={() => select(x)}>
                         Void
@@ -258,6 +272,7 @@ export function Ledger({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
           </tbody>
         </table>
       </div>
+      {list.more}
       {add && (
         <Drawer
           title="Add expense"
@@ -317,7 +332,12 @@ export function Ledger({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
           <p>
             This permanently reverses the posting and preserves its history.
           </p>
-          {item.aid_id && <p role="alert">This will also mark the linked patient financial aid payment as void.</p>}
+          {item.aid_id && (
+            <p role="alert">
+              This will also mark the linked patient financial aid payment as
+              void.
+            </p>
+          )}
           {field("reason", "Reason for void")}
         </Drawer>
       )}

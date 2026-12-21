@@ -16,6 +16,19 @@ fn options(path: &Path, key: &str) -> Result<SqliteConnectOptions> {
         .busy_timeout(Duration::from_secs(5))
         .synchronous(SqliteSynchronous::Full))
 }
+/// Reads an existing database with `key` without creating, upgrading or
+/// changing it. Fails when the key does not open the file or the file is not
+/// a database.
+pub async fn probe(path: &Path, key: &str) -> Result<()> {
+    use sqlx::Connection;
+    let mut conn = sqlx::SqliteConnection::connect_with(&options(path, key)?).await?;
+    let result = sqlx::query_scalar::<_, i64>("SELECT count(*) FROM sqlite_master")
+        .fetch_one(&mut conn)
+        .await;
+    conn.close().await?;
+    result?;
+    Ok(())
+}
 pub async fn open(path: &Path, key: &str) -> Result<SqlitePool> {
     let existing = path.try_exists()?;
     let pool=SqlitePoolOptions::new().max_connections(4).after_connect(|conn,_|Box::pin(async move{
@@ -23,18 +36,27 @@ let _:String=sqlx::query_scalar("PRAGMA cipher_version").fetch_one(&mut *conn).a
 let state:(String,i64,i64)=sqlx::query_as("SELECT journal_mode,foreign_keys,timeout FROM pragma_journal_mode,pragma_foreign_keys,pragma_busy_timeout").fetch_one(conn).await?;
 if state!=("wal".into(),1,5000){return Err(sqlx::Error::Protocol("unsafe database settings".into()))} Ok(())
 })).connect_with(options(path,key)?.create_if_missing(true).journal_mode(SqliteJournalMode::Wal)).await?;
+    match upgrade(&pool, path, key, existing).await {
+        Ok(()) => Ok(pool),
+        Err(e) => {
+            close(pool).await;
+            Err(e)
+        }
+    }
+}
+async fn upgrade(pool: &SqlitePool, path: &Path, key: &str, existing: bool) -> Result<()> {
     if existing {
         let known: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='_sqlx_migrations')",
         )
-        .fetch_one(&pool)
+        .fetch_one(pool)
         .await?;
         let mut count = 0;
         if known {
             let applied: Vec<(i64, Vec<u8>, bool)> = sqlx::query_as(
                 "SELECT version,checksum,success FROM _sqlx_migrations ORDER BY version",
             )
-            .fetch_all(&pool)
+            .fetch_all(pool)
             .await?;
             for (version, sum, success) in applied {
                 if !success
@@ -49,11 +71,26 @@ if state!=("wal".into(),1,5000){return Err(sqlx::Error::Protocol("unsafe databas
             }
         }
         if count < MIGRATIONS.iter().count() {
-            snapshot(&pool, path, key).await?
+            snapshot(pool, path, key).await?
         }
     }
-    MIGRATIONS.run(&pool).await?;
-    Ok(pool)
+    MIGRATIONS.run(pool).await?;
+    Ok(())
+}
+/// Closes every connection of the pool before returning, so its files can be
+/// renamed or removed right away. `SqlitePool::close` can return while a
+/// connection that was still being handed back reaches the idle queue, which
+/// keeps its file handles open until the pool is dropped. On Windows those
+/// handles turn the next rename into a sharing violation.
+pub async fn close(pool: SqlitePool) {
+    let start = std::time::Instant::now();
+    loop {
+        pool.close().await;
+        if pool.size() == 0 || start.elapsed() > Duration::from_secs(5) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
 }
 pub async fn snapshot(pool: &SqlitePool, path: &Path, key: &str) -> Result<()> {
     let dest = path.with_file_name(format!(
@@ -69,20 +106,23 @@ pub async fn snapshot(pool: &SqlitePool, path: &Path, key: &str) -> Result<()> {
         .max_connections(1)
         .connect_with(options(&dest, key)?.read_only(true))
         .await?;
-    let result: String = sqlx::query_scalar("PRAGMA integrity_check")
-        .fetch_one(&copy)
-        .await?;
-    if result != "ok"
-        || sqlx::query("PRAGMA foreign_key_check")
-            .fetch_optional(&copy)
-            .await?
-            .is_some()
-    {
-        return Err("Snapshot invalid".into());
+    let result: Result<()> = async {
+        let result: String = sqlx::query_scalar("PRAGMA integrity_check")
+            .fetch_one(&copy)
+            .await?;
+        if result != "ok"
+            || sqlx::query("PRAGMA foreign_key_check")
+                .fetch_optional(&copy)
+                .await?
+                .is_some()
+        {
+            return Err("Snapshot invalid".into());
+        }
+        super::storage::verify_manifest(&copy, path.with_file_name("media"), key).await
     }
-    super::storage::verify_manifest(&copy, path.with_file_name("media")).await?;
-    copy.close().await;
-    Ok(())
+    .await;
+    close(copy).await;
+    result
 }
 pub async fn memory() -> Result<SqlitePool> {
     let pool = SqlitePoolOptions::new()
@@ -109,12 +149,12 @@ async fn inspect_schema(
         .await?;
     let result=async{
 let rows:Vec<(i64,Vec<u8>,bool)>=sqlx::query_as("SELECT version,checksum,success FROM _sqlx_migrations ORDER BY version").fetch_all(&pool).await?;
-if !(rows.len()==MIGRATIONS.iter().count() || (archive && (4..MIGRATIONS.iter().count()).contains(&rows.len()))) ||rows.iter().zip(MIGRATIONS.iter()).any(|((v,c,s),m)|!*s||*v!=m.version||*c!=m.checksum.as_ref()){return Err("schema".into())}
+if !(rows.len()==MIGRATIONS.iter().count() || (archive && (2..MIGRATIONS.iter().count()).contains(&rows.len()))) ||rows.iter().zip(MIGRATIONS.iter()).any(|((v,c,s),m)|!*s||*v!=m.version||*c!=m.checksum.as_ref()){return Err("schema".into())}
 let check:String=sqlx::query_scalar("PRAGMA integrity_check").fetch_one(&pool).await?;
 if check!="ok"||sqlx::query("PRAGMA foreign_key_check").fetch_optional(&pool).await?.is_some(){return Err("integrity".into())}
 Ok(sqlx::query_as("SELECT * FROM media WHERE patient_id IS NOT NULL OR report_id IS NOT NULL OR consultation_id IS NOT NULL OR transfusion_id IS NOT NULL OR aid_id IS NOT NULL OR voucher_id IS NOT NULL OR staff_id IS NOT NULL ORDER BY id").fetch_all(&pool).await?)
 }.await;
-    pool.close().await;
+    close(pool).await;
     result
 }
 pub async fn prepare_restore(path: &Path, old: &str, new: &str) -> Result<()> {
@@ -123,18 +163,23 @@ pub async fn prepare_restore(path: &Path, old: &str, new: &str) -> Result<()> {
         &options(path, old)?.journal_mode(SqliteJournalMode::Delete),
     )
     .await?;
-    if old != new {
-        options(path, new)?;
-        sqlx::query(&format!("PRAGMA rekey=\"x'{new}'\""))
+    let result: Result<()> = async {
+        if old != new {
+            options(path, new)?;
+            sqlx::query(&format!("PRAGMA rekey=\"x'{new}'\""))
+                .execute(&mut conn)
+                .await?;
+        }
+        let t = super::now();
+        sqlx::query("UPDATE sessions SET revoked_at=?1,updated_at=?1 WHERE revoked_at IS NULL")
+            .bind(&t)
             .execute(&mut conn)
             .await?;
+        sqlx::query("UPDATE backup_logs SET status='failed',error_code='RESTORED',updated_at=?1,finished_at=?1 WHERE status IN ('queued','running')").bind(&t).execute(&mut conn).await?;
+        Ok(())
     }
-    let t = super::now();
-    sqlx::query("UPDATE sessions SET revoked_at=?1,updated_at=?1 WHERE revoked_at IS NULL")
-        .bind(&t)
-        .execute(&mut conn)
-        .await?;
-    sqlx::query("UPDATE backup_logs SET status='failed',error_code='RESTORED',updated_at=?1,finished_at=?1 WHERE status IN ('queued','running')").bind(&t).execute(&mut conn).await?;
+    .await;
+    // Close waits for the connection thread, so the file is released either way.
     conn.close().await?;
-    Ok(())
+    result
 }

@@ -18,6 +18,12 @@ pub struct FamilyInput {
     pub tier: String,
     pub verification_notes: Option<String>,
 }
+#[derive(Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct FamilyChange {
+    pub family: FamilyInput,
+    pub reason: String,
+}
 #[derive(Serialize, sqlx::FromRow, TS)]
 pub struct Family {
     pub id: String,
@@ -130,18 +136,18 @@ pub struct Support {
     pub monthly_stipend_pkr: Option<i32>,
     pub notes: Option<String>,
 }
-#[derive(Deserialize, TS)]
+#[derive(Serialize, Deserialize, TS)]
 #[serde(untagged)]
 pub enum FamilyChoice {
     Existing(FamilyLink),
     New(Box<FamilyInput>),
 }
-#[derive(Deserialize, TS)]
+#[derive(Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct FamilyLink {
     pub id: String,
 }
-#[derive(Deserialize, TS)]
+#[derive(Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct Intake {
     pub patient: PatientInput,

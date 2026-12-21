@@ -100,7 +100,13 @@ export const staffStatus: Choice[] = [
   ["on_leave", "On Leave"],
   ["resigned", "Resigned"],
 ];
-export const countries = ["Pakistan", "United Kingdom", "UAE", "Saudi Arabia", "Other"];
+export const countries = [
+  "Pakistan",
+  "United Kingdom",
+  "UAE",
+  "Saudi Arabia",
+  "Other",
+];
 export const supportPackages: Choice[] = [
   ["free_medicines", "Free Medicines"],
   ["free_lab_tests", "Free Lab Tests"],

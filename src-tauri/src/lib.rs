@@ -21,7 +21,7 @@ pub struct App {
     pub db: sqlx::SqlitePool,
     pub setup: String,
     key: [u8; 32],
-    attempts: Arc<Mutex<Vec<std::time::Instant>>>,
+    attempts: Arc<Mutex<Vec<(String, std::time::Instant)>>>,
     pub storage: Arc<dyn StorageService>,
 }
 impl App {

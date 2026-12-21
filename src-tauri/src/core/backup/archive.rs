@@ -94,9 +94,11 @@ fn header(file: &mut File, key: &[u8]) -> Fallible<Manifest> {
 }
 pub fn dependencies(path: &Path, key: &[u8]) -> Fallible<Vec<PathBuf>> {
     let root = path.parent().ok_or("path")?.join("objects");
+    let mut seen = HashSet::new();
     Ok(header(&mut File::open(path)?, key)?
         .objects
         .iter()
+        .filter(|x| seen.insert(*x))
         .map(|x| root.join(x))
         .collect())
 }
@@ -107,10 +109,22 @@ fn object_key(key: &[u8], hash: &str) -> String {
     ))
 }
 fn read_object(key: &[u8], dir: &Path, name: &str) -> Fallible<Vec<u8>> {
-    let mut buf = vec![];
-    File::open(dir.join("objects").join(name))?
-        .take((18 * CHUNK) as u64)
+    decode_object(key, name, encoded_object(&dir.join("objects").join(name))?)
+}
+fn encoded_object(path: &Path) -> Fallible<Vec<u8>> {
+    if !fs::symlink_metadata(path)?.is_file() {
+        return Err("invalid object".into());
+    }
+    let mut buf = Vec::new();
+    File::open(path)?
+        .take((18 * CHUNK + 1) as u64)
         .read_to_end(&mut buf)?;
+    if buf.len() > 18 * CHUNK {
+        return Err("object too large".into());
+    }
+    Ok(buf)
+}
+fn decode_object(key: &[u8], name: &str, buf: Vec<u8>) -> Fallible<Vec<u8>> {
     let raw = unseal(key, name, buf, 16 * CHUNK)?;
     if object_key(key, &hex::encode(Sha256::digest(&raw))) != name {
         return Err("media".into());
@@ -122,7 +136,37 @@ fn digest(file: &mut File) -> Fallible<String> {
     std::io::copy(file, &mut hash)?;
     Ok(hex::encode(hash.finalize()))
 }
+/// Only reuse a full verification for identical encrypted bytes under the
+/// same object name. Size and timestamps cannot establish file integrity.
+#[derive(Default)]
+pub struct Sealed(std::sync::Mutex<std::collections::HashMap<String, [u8; 32]>>);
+impl Sealed {
+    fn verify(&self, path: &Path, name: &str, key: &[u8], expected: usize) -> Fallible<()> {
+        let encoded = encoded_object(path)?;
+        let hash: [u8; 32] = Sha256::digest(&encoded).into();
+        if self.0.lock().unwrap().get(name) == Some(&hash) {
+            return Ok(());
+        }
+        if decode_object(key, name, encoded)?.len() != expected {
+            return Err("media length".into());
+        }
+        let mut map = self.0.lock().unwrap();
+        if map.len() >= 200_000 {
+            map.clear();
+        }
+        map.insert(name.to_owned(), hash);
+        Ok(())
+    }
+}
 pub async fn create(pool: &SqlitePool, ctx: &super::Config, path: PathBuf) -> Fallible<()> {
+    create_with(pool, ctx, path, std::sync::Arc::default()).await
+}
+pub async fn create_with(
+    pool: &SqlitePool,
+    ctx: &super::Config,
+    path: PathBuf,
+    sealed: std::sync::Arc<Sealed>,
+) -> Fallible<()> {
     let temp = tempfile::tempdir_in(&ctx.root)?;
     let dbfile = temp.path().join("clinic.db");
     sqlx::query("VACUUM INTO ?")
@@ -132,24 +176,30 @@ pub async fn create(pool: &SqlitePool, ctx: &super::Config, path: PathBuf) -> Fa
     let rows = db::inspect(&dbfile, &ctx.db_key).await?;
     let key = ctx.recovery;
     let db_key = ctx.db_key.clone();
-    let store = LocalFsStorage(ctx.root.join("media"));
+    let store = LocalFsStorage::new(ctx.root.join("media"), &ctx.db_key)?;
     tokio::task::spawn_blocking(move || -> Fallible<()> {
         let _temp = temp;
         let dir = path.parent().ok_or("path")?;
         let objects = dir.join("objects");
         fs::create_dir_all(&objects)?;
         let mut names = vec![];
-        for row in rows {
+        let mut checked = HashSet::new();
+        for row in &rows {
             let obj = row.object()?;
             let name = object_key(&key, &obj.sha256);
+            // Verify every live reference, but only read each archived object once.
             let raw = store.open(obj.owner, &obj)?;
-            if read_object(&key, dir, &name).is_err() {
+            let target = objects.join(&name);
+            let cached =
+                checked.contains(&name) || sealed.verify(&target, &name, &key, obj.bytes).is_ok();
+            if !cached {
                 let mut f = tempfile::NamedTempFile::new_in(&objects)?;
                 f.write_all(&seal(&key, &name, &raw)?)?;
                 f.as_file().sync_all()?;
-                f.persist(objects.join(&name))?;
-                read_object(&key, dir, &name)?;
+                f.persist(&target)?;
+                sealed.verify(&target, &name, &key, obj.bytes)?;
             }
+            checked.insert(name.clone());
             names.push(name)
         }
         let hash = digest(&mut File::open(&dbfile)?)?;
@@ -177,7 +227,10 @@ pub async fn create(pool: &SqlitePool, ctx: &super::Config, path: PathBuf) -> Fa
         }
         output.as_file().sync_all()?;
         unpack(output.path(), &key, std::io::sink())?;
-        output.persist_noclobber(path)?;
+        output.persist_noclobber(&path)?;
+        for row in rows {
+            store.protect_legacy(&row.object()?)?;
+        }
         Ok(())
     })
     .await?
@@ -208,7 +261,7 @@ pub async fn stage(
 ) -> Fallible<tempfile::TempDir> {
     let dir = tempfile::tempdir_in(&ctx.root)?;
     let dbfile = dir.path().join("clinic.db");
-    let media = LocalFsStorage(dir.path().join("media"));
+    let media = LocalFsStorage::new(dir.path().join("media"), &ctx.db_key)?;
     fs::create_dir(&media.0)?;
     let mut file = File::create_new(&dbfile)?;
     let source = path.clone();
@@ -236,11 +289,12 @@ pub async fn stage(
     .await??;
     db::prepare_restore(&dbfile, &m.db_key, &ctx.db_key).await?;
     // Only migrate the verified disposable copy, after all objects are restored.
-    db::open(&dbfile, &ctx.db_key).await?.close().await;
+    db::close(db::open(&dbfile, &ctx.db_key).await?).await;
     db::inspect(&dbfile, &ctx.db_key).await?;
     Ok(dir)
 }
-pub fn rotate(dir: &Path, key: &[u8]) -> Fallible<()> {
+pub fn expired_daily(dir: &Path, key: &[u8]) -> Fallible<Vec<PathBuf>> {
+    let mut expired = Vec::new();
     let mut entries = vec![];
     for f in fs::read_dir(dir)? {
         let path = f?.path();
@@ -255,7 +309,13 @@ pub fn rotate(dir: &Path, key: &[u8]) -> Fallible<()> {
                 .get(..8)
                 .and_then(|d| NaiveDate::parse_from_str(d, "%Y%m%d").ok())
             {
-                header(&mut File::open(&path)?, key)?;
+                // Keep unreadable files for recovery, without blocking healthy generations.
+                if File::open(&path)
+                    .ok()
+                    .is_none_or(|mut f| header(&mut f, key).is_err())
+                {
+                    continue;
+                }
                 entries.push((date, path))
             }
         }
@@ -267,15 +327,401 @@ pub fn rotate(dir: &Path, key: &[u8]) -> Fallible<()> {
         let b = weeks.len() < 8 && weeks.insert(d.iso_week());
         let c = months.len() < 12 && months.insert((d.year(), d.month()));
         if !(a || b || c) {
-            fs::remove_file(p)?
+            expired.push(p);
         }
     }
-    Ok(())
+    Ok(expired)
+}
+
+/// An archive header with sealed objects and no database frames, for
+/// transfer tests that only read dependencies and raw bytes.
+#[cfg(test)]
+pub(crate) fn transfer_fixture(path: &Path, key: &[u8; 32], objects: &[&[u8]]) {
+    let dir = path.parent().unwrap().join("objects");
+    fs::create_dir_all(&dir).unwrap();
+    let mut names = vec![];
+    for raw in objects {
+        let name = object_key(key, &hex::encode(Sha256::digest(raw)));
+        fs::write(dir.join(&name), seal(key, &name, raw).unwrap()).unwrap();
+        names.push(name);
+    }
+    let m = Manifest {
+        version: 1,
+        db_key: String::new(),
+        hash: hex::encode(Sha256::digest(b"")),
+        parts: 0,
+        objects: names,
+    };
+    let mut file = File::create(path).unwrap();
+    frame(
+        &mut file,
+        seal(key, "thalas-v1", &serde_json::to_vec(&m).unwrap()).unwrap(),
+    )
+    .unwrap();
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn archived_schema_two_restores_to_current_with_a_new_key() {
+        use sqlx::{migrate::Migrate, sqlite::SqliteConnectOptions, Connection, SqliteConnection};
+        let dir = tempfile::tempdir().unwrap();
+        let old_key = hex::encode(rand::random::<[u8; 32]>());
+        let src = dir.path().join("prior.db");
+        let opts = SqliteConnectOptions::new()
+            .filename(&src)
+            .create_if_missing(true)
+            .pragma("key", format!("\"x'{old_key}'\""));
+        let mut conn = SqliteConnection::connect_with(&opts).await.unwrap();
+        conn.ensure_migrations_table().await.unwrap();
+        for step in sqlx::migrate!().iter().take(2) {
+            conn.apply(step).await.unwrap();
+        }
+        conn.close().await.unwrap();
+        let ctx = crate::core::backup::Config {
+            root: dir.path().into(),
+            db_key: hex::encode(rand::random::<[u8; 32]>()),
+            recovery: rand::random(),
+        };
+        let bytes = fs::read(&src).unwrap();
+        let archive = dir.path().join("legacy.thalas");
+        let m = Manifest {
+            version: 1,
+            db_key: old_key,
+            hash: hex::encode(Sha256::digest(&bytes)),
+            parts: bytes.len().div_ceil(CHUNK),
+            objects: vec![],
+        };
+        let mut file = File::create_new(&archive).unwrap();
+        frame(
+            &mut file,
+            seal(&ctx.recovery, "thalas-v1", &serde_json::to_vec(&m).unwrap()).unwrap(),
+        )
+        .unwrap();
+        for (i, part) in bytes.chunks(CHUNK).enumerate() {
+            frame(
+                &mut file,
+                seal(&ctx.recovery, &format!("{}-{i}", m.hash), part).unwrap(),
+            )
+            .unwrap();
+        }
+        drop(file);
+        let restored = stage(archive, ctx.recovery, &ctx).await.unwrap();
+        let dbfile = restored.path().join("clinic.db");
+        db::inspect(&dbfile, &ctx.db_key).await.unwrap();
+        assert!(db::inspect(&dbfile, &m.db_key).await.is_err());
+        assert_eq!(fs::read(src).unwrap(), bytes);
+    }
+    /// Writes a database file into an archive in the released format, as an
+    /// earlier version would have, with its media sealed under `objects`.
+    fn write_archive(
+        archive: &Path,
+        recovery: &[u8; 32],
+        db_key: &str,
+        db: &Path,
+        media: &[(String, Vec<u8>)],
+    ) -> Manifest {
+        let bytes = fs::read(db).unwrap();
+        let objects = archive.parent().unwrap().join("objects");
+        fs::create_dir_all(&objects).unwrap();
+        let mut names = vec![];
+        for (sha, raw) in media {
+            let name = object_key(recovery, sha);
+            fs::write(objects.join(&name), seal(recovery, &name, raw).unwrap()).unwrap();
+            names.push(name);
+        }
+        let m = Manifest {
+            version: 1,
+            db_key: db_key.into(),
+            hash: hex::encode(Sha256::digest(&bytes)),
+            parts: bytes.len().div_ceil(CHUNK),
+            objects: names,
+        };
+        let mut file = File::create(archive).unwrap();
+        frame(
+            &mut file,
+            seal(recovery, "thalas-v1", &serde_json::to_vec(&m).unwrap()).unwrap(),
+        )
+        .unwrap();
+        for (i, part) in bytes.chunks(CHUNK).enumerate() {
+            frame(
+                &mut file,
+                seal(recovery, &format!("{}-{i}", m.hash), part).unwrap(),
+            )
+            .unwrap();
+        }
+        m
+    }
+    /// A synthetic clinic at the first `prefix` released migrations. From 002 on it
+    /// holds a patient with one linked document and an open session.
+    async fn legacy_clinic(path: &Path, key: &str, prefix: usize) -> Vec<(String, Vec<u8>)> {
+        use crate::core::{id, storage::StorageService};
+        use sqlx::{migrate::Migrate, sqlite::SqliteConnectOptions, Connection, SqliteConnection};
+        let opts = SqliteConnectOptions::new()
+            .filename(path)
+            .create_if_missing(true)
+            .pragma("key", format!("\"x'{key}'\""))
+            .foreign_keys(true);
+        let mut conn = SqliteConnection::connect_with(&opts).await.unwrap();
+        conn.ensure_migrations_table().await.unwrap();
+        let steps: Vec<_> = sqlx::migrate!().iter().collect();
+        for step in steps.iter().take(prefix.min(2)) {
+            conn.apply(step).await.unwrap();
+        }
+        let mut media = vec![];
+        if prefix >= 2 {
+            let actor = uuid::Uuid::new_v4();
+            let user = actor.to_string();
+            let (d, t, v, f, p) = (id(), id(), id(), id(), id());
+            sqlx::query("INSERT INTO users(id,created_at,updated_at,created_by,username,password_hash,role,active) VALUES(?1,'t','t',?1,'legacy','fixture','super_admin',1)").bind(&user).execute(&mut conn).await.unwrap();
+            sqlx::query("INSERT INTO sessions(id,created_at,updated_at,created_by,user_id,expires_at) VALUES(?1,'t','t',?2,?2,'2999-01-01T00:00:00Z')").bind(id()).bind(&user).execute(&mut conn).await.unwrap();
+            sqlx::query("INSERT INTO districts(id,created_at,updated_at,created_by,name) VALUES(?,'t','t',?,'Legacy')").bind(&d).bind(&user).execute(&mut conn).await.unwrap();
+            sqlx::query("INSERT INTO tehsils(id,created_at,updated_at,created_by,district_id,name) VALUES(?,'t','t',?,?,'Legacy')").bind(&t).bind(&user).bind(&d).execute(&mut conn).await.unwrap();
+            sqlx::query("INSERT INTO villages(id,created_at,updated_at,created_by,tehsil_id,name) VALUES(?,'t','t',?,?,'Legacy Village')").bind(&v).bind(&user).bind(&t).execute(&mut conn).await.unwrap();
+            sqlx::query("INSERT INTO families(id,created_at,updated_at,created_by,family_code,father_name,father_alive,income_paisa,members,earners,affected_children,housing,tier) VALUES(?,'t','t',?,'TF-1','Test Parent',1,0,3,1,1,'rented','partial')").bind(&f).bind(&user).execute(&mut conn).await.unwrap();
+            sqlx::query("INSERT INTO patients(id,created_at,updated_at,created_by,reg_no,family_id,full_name,dob,gender,blood_group,village_id,address,phone,lifecycle_status,status_date,diagnosis) VALUES(?,'t','t',?,'TEST-1',?,'Test Child','2019-01-01','female','A+',?,'Test','00000000000','active','2026-01-01','Test')").bind(&p).bind(&user).bind(&f).bind(&v).execute(&mut conn).await.unwrap();
+            let raw = [b"%PDF-legacy-".as_slice(), &rand::random::<[u8; 32]>()].concat();
+            let scratch = tempfile::tempdir().unwrap();
+            let obj = LocalFsStorage::new(scratch.path().into(), key)
+                .unwrap()
+                .stage(actor, "application/pdf", &raw)
+                .unwrap();
+            sqlx::query("INSERT INTO media(id,created_at,updated_at,created_by,relative_key,sha256,mime,bytes,purpose,patient_id) VALUES(?,'t','t',?,?,?,?,?,'identity',?)").bind(obj.id.to_string()).bind(&user).bind(format!("{actor}/{}.media",obj.id)).bind(&obj.sha256).bind(&obj.mime).bind(obj.bytes as i64).bind(&p).execute(&mut conn).await.unwrap();
+            media.push((obj.sha256, raw));
+        }
+        for step in steps.iter().take(prefix).skip(2) {
+            conn.apply(step).await.unwrap();
+        }
+        conn.close().await.unwrap();
+        media
+    }
+    fn pre_migration_copies(dir: &Path) -> Vec<PathBuf> {
+        fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with("pre-migration-") && n.ends_with(".db"))
+            })
+            .collect()
+    }
+    #[tokio::test]
+    async fn every_supported_schema_prefix_restores_with_a_verified_snapshot() {
+        let total = sqlx::migrate!().iter().count();
+        assert_eq!(total, 9);
+        for prefix in 1..=total {
+            let dir = tempfile::tempdir().unwrap();
+            let old_key = hex::encode(rand::random::<[u8; 32]>());
+            let src = dir.path().join("prior.db");
+            let media = legacy_clinic(&src, &old_key, prefix).await;
+            let ctx = crate::core::backup::Config {
+                root: dir.path().join("live"),
+                db_key: hex::encode(rand::random::<[u8; 32]>()),
+                recovery: rand::random(),
+            };
+            fs::create_dir(&ctx.root).unwrap();
+            let archive = dir.path().join("drive").join("legacy.thalas");
+            fs::create_dir(archive.parent().unwrap()).unwrap();
+            let before = fs::read(&src).unwrap();
+            write_archive(&archive, &ctx.recovery, &old_key, &src, &media);
+            let staged = stage(archive.clone(), ctx.recovery, &ctx).await;
+            if prefix < 2 {
+                assert!(staged.is_err(), "prefix {prefix}");
+                continue;
+            }
+            let staged = staged.unwrap_or_else(|e| panic!("prefix {prefix}: {e}"));
+            let dbfile = staged.path().join("clinic.db");
+            let rows = db::inspect(&dbfile, &ctx.db_key).await.unwrap();
+            assert!(db::inspect(&dbfile, &old_key).await.is_err());
+            assert_eq!(rows.len(), 1);
+            let store = LocalFsStorage::new(staged.path().join("media"), &ctx.db_key).unwrap();
+            let obj = rows[0].object().unwrap();
+            assert_eq!(store.open(obj.owner, &obj).unwrap(), media[0].1);
+            let copies = pre_migration_copies(staged.path());
+            if prefix < total {
+                // The staged copy was existing data, so it was snapshotted and verified first.
+                assert_eq!(copies.len(), 1, "prefix {prefix}");
+                assert_eq!(
+                    db::inspect_archive(&copies[0], &ctx.db_key)
+                        .await
+                        .unwrap()
+                        .len(),
+                    1
+                );
+            } else {
+                assert!(copies.is_empty());
+            }
+            let pool = db::open(&dbfile, &ctx.db_key).await.unwrap();
+            for (query, expected) in [
+                (
+                    "SELECT count(*) FROM _sqlx_migrations WHERE success=1",
+                    total as i64,
+                ),
+                ("SELECT count(*) FROM sessions WHERE revoked_at IS NULL", 0),
+                ("SELECT count(*) FROM sessions", 1),
+                ("SELECT count(*) FROM patients WHERE reg_no='TEST-1'", 1),
+            ] {
+                let n: i64 = sqlx::query_scalar(query).fetch_one(&pool).await.unwrap();
+                assert_eq!(n, expected, "prefix {prefix}: {query}");
+            }
+            pool.close().await;
+            assert_eq!(
+                fs::read(&src).unwrap(),
+                before,
+                "source archive input untouched"
+            );
+        }
+    }
+    #[tokio::test]
+    async fn altered_or_failed_migration_history_is_refused() {
+        for (sql, prefix) in [
+            (
+                "UPDATE _sqlx_migrations SET checksum=zeroblob(48) WHERE version=2",
+                5,
+            ),
+            ("UPDATE _sqlx_migrations SET success=0 WHERE version=4", 4),
+            ("DELETE FROM _sqlx_migrations WHERE version=3", 6),
+            ("UPDATE _sqlx_migrations SET version=99 WHERE version=9", 9),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let old_key = hex::encode(rand::random::<[u8; 32]>());
+            let src = dir.path().join("prior.db");
+            let media = legacy_clinic(&src, &old_key, prefix).await;
+            {
+                use sqlx::{sqlite::SqliteConnectOptions, Connection, SqliteConnection};
+                let opts = SqliteConnectOptions::new()
+                    .filename(&src)
+                    .pragma("key", format!("\"x'{old_key}'\""));
+                let mut conn = SqliteConnection::connect_with(&opts).await.unwrap();
+                sqlx::query(sql).execute(&mut conn).await.unwrap();
+                conn.close().await.unwrap();
+            }
+            let ctx = crate::core::backup::Config {
+                root: dir.path().into(),
+                db_key: hex::encode(rand::random::<[u8; 32]>()),
+                recovery: rand::random(),
+            };
+            let archive = dir.path().join("legacy.thalas");
+            write_archive(&archive, &ctx.recovery, &old_key, &src, &media);
+            assert!(stage(archive, ctx.recovery, &ctx).await.is_err(), "{sql}");
+        }
+    }
+    #[tokio::test]
+    async fn bad_manifests_damaged_objects_and_wrong_keys_fail_safely() {
+        let dir = tempfile::tempdir().unwrap();
+        let old_key = hex::encode(rand::random::<[u8; 32]>());
+        let src = dir.path().join("prior.db");
+        let media = legacy_clinic(&src, &old_key, 9).await;
+        let ctx = crate::core::backup::Config {
+            root: dir.path().join("live"),
+            db_key: hex::encode(rand::random::<[u8; 32]>()),
+            recovery: rand::random(),
+        };
+        fs::create_dir(&ctx.root).unwrap();
+        let drive = dir.path().join("drive");
+        fs::create_dir(&drive).unwrap();
+        let good = drive.join("good.thalas");
+        let m = write_archive(&good, &ctx.recovery, &old_key, &src, &media);
+        let reseal = |name: &str, edit: &dyn Fn(&mut serde_json::Value)| {
+            let mut v = serde_json::to_value(&m).unwrap();
+            edit(&mut v);
+            let mut input = File::open(&good).unwrap();
+            read_frame(&mut input, 32 * CHUNK).unwrap();
+            let mut rest = vec![];
+            input.read_to_end(&mut rest).unwrap();
+            let path = drive.join(name);
+            let mut out = File::create(&path).unwrap();
+            frame(
+                &mut out,
+                seal(&ctx.recovery, "thalas-v1", &serde_json::to_vec(&v).unwrap()).unwrap(),
+            )
+            .unwrap();
+            out.write_all(&rest).unwrap();
+            path
+        };
+        let other = object_key(&ctx.recovery, &"0".repeat(64));
+        let mut bad = vec![
+            reseal("version.thalas", &|v| v["version"] = 2.into()),
+            reseal("name.thalas", &|v| v["objects"][0] = "../../clinic".into()),
+            reseal("extra.thalas", &|v| {
+                v["objects"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(other.clone().into())
+            }),
+            reseal("missing.thalas", &|v| v["objects"] = serde_json::json!([])),
+            reseal("swapped.thalas", &|v| {
+                v["objects"][0] = other.clone().into()
+            }),
+            reseal("parts.thalas", &|v| v["parts"] = (m.parts - 1).into()),
+            reseal("hash.thalas", &|v| v["hash"] = "f".repeat(64).into()),
+            reseal("key.thalas", &|v| v["db_key"] = "ab".repeat(32).into()),
+            reseal("shape.thalas", &|v| v["objects"] = "none".into()),
+        ];
+        // Header that is not JSON, oversized frame lengths and truncated bodies.
+        let raw = fs::read(&good).unwrap();
+        for (name, bytes) in [
+            ("garbage.thalas", {
+                let mut f = vec![];
+                frame_bytes(
+                    &mut f,
+                    seal(&ctx.recovery, "thalas-v1", b"{not json").unwrap(),
+                );
+                f
+            }),
+            (
+                "length.thalas",
+                [&u32::MAX.to_be_bytes()[..], &raw[4..]].concat(),
+            ),
+            ("truncated.thalas", raw[..raw.len() - 100].to_vec()),
+            ("trailing.thalas", [&raw[..], b"x"].concat()),
+            ("empty.thalas", vec![]),
+        ] {
+            let path = drive.join(name);
+            fs::write(&path, bytes).unwrap();
+            bad.push(path);
+        }
+        for path in &bad {
+            assert!(
+                stage(path.clone(), ctx.recovery, &ctx).await.is_err(),
+                "{path:?}"
+            );
+        }
+        // Wrong recovery key, then a damaged and a missing object.
+        assert!(stage(good.clone(), rand::random(), &ctx).await.is_err());
+        let object = drive.join("objects").join(&m.objects[0]);
+        let sealed = fs::read(&object).unwrap();
+        let mut flipped = sealed.clone();
+        let mid = flipped.len() / 2;
+        flipped[mid] ^= 0x40;
+        fs::write(&object, &flipped).unwrap();
+        assert!(stage(good.clone(), ctx.recovery, &ctx).await.is_err());
+        fs::write(&object, &sealed[..sealed.len() - 1]).unwrap();
+        assert!(stage(good.clone(), ctx.recovery, &ctx).await.is_err());
+        // An object sealed for another name cannot stand in for this one.
+        fs::write(&object, seal(&ctx.recovery, &other, &media[0].1).unwrap()).unwrap();
+        assert!(stage(good.clone(), ctx.recovery, &ctx).await.is_err());
+        fs::remove_file(&object).unwrap();
+        assert!(stage(good.clone(), ctx.recovery, &ctx).await.is_err());
+        fs::write(&object, &sealed).unwrap();
+        // Failed attempts leave no staging folders or live files behind.
+        assert_eq!(fs::read_dir(&ctx.root).unwrap().count(), 0);
+        let staged = stage(good, ctx.recovery, &ctx).await.unwrap();
+        assert_eq!(
+            db::inspect(&staged.path().join("clinic.db"), &ctx.db_key)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+    fn frame_bytes(out: &mut Vec<u8>, bytes: Vec<u8>) {
+        out.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
+        out.extend_from_slice(&bytes);
+    }
     #[test]
     fn m7_retention_union_and_dependency_preservation() {
         let dir = tempfile::tempdir().unwrap();
@@ -298,7 +744,13 @@ mod tests {
             let path = root.join(format!("daily-{}T010101-demo.thalas", d.format("%Y%m%d")));
             frame(&mut File::create(path).unwrap(), header.clone()).unwrap()
         }
-        rotate(root, &key).unwrap();
+        let broken = root.join("daily-20260101T010101-broken.thalas");
+        fs::write(&broken, b"damaged").unwrap();
+        for path in expired_daily(root, &key).unwrap() {
+            fs::remove_file(path).unwrap();
+        }
+        assert!(broken.exists());
+        fs::remove_file(broken).unwrap();
         let paths = fs::read_dir(root)
             .unwrap()
             .filter_map(|p| {
