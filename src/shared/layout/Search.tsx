@@ -11,9 +11,18 @@ export function Search({ allowed }: { allowed: boolean }) {
     show([]);
     if (!q.trim() || !allowed) return;
     let active = true;
+    // One lookup in flight: a newer keystroke or leaving the screen cancels it.
+    const lookup = new AbortController();
     const timer = setTimeout(
       () =>
-        request<PatientHit[]>("/patients?q=" + encodeURIComponent(q))
+        request<PatientHit[]>(
+          "/patients?q=" + encodeURIComponent(q.trim().slice(0, 100)),
+          "GET",
+          undefined,
+          undefined,
+          undefined,
+          lookup.signal,
+        )
           .then(({ data }) => {
             if (active && data.length) {
               show(data);
@@ -29,6 +38,7 @@ export function Search({ allowed }: { allowed: boolean }) {
     return () => {
       active = false;
       clearTimeout(timer);
+      lookup.abort();
     };
   }, [q, allowed]);
   return (
@@ -38,6 +48,7 @@ export function Search({ allowed }: { allowed: boolean }) {
         aria-label="Search patients"
         disabled={!allowed}
         value={q}
+        maxLength={100}
         onChange={(e) => setQ(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === "Escape") setQ("");
@@ -62,10 +73,10 @@ export function Search({ allowed }: { allowed: boolean }) {
               }}
             >
               <strong className="block">
-                {x.full_name} ({x.reg_no})
+                <bdi>{x.full_name}</bdi> ({x.reg_no})
               </strong>
               <small className="block text-slate-600">
-                Father {x.father_name}. {x.area}
+                Father <bdi>{x.father_name}</bdi>. {x.area}
               </small>
             </button>
           ))}

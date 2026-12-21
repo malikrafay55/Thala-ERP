@@ -1,17 +1,28 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 use std::sync::Arc;
 use tauri::Manager;
-use thalas::core::{backup, licensing};
-use thalas::{
-    core::{db, storage::LocalFsStorage},
-    App,
+use thalas::core::{
+    backup, licensing,
+    startup::{self, StartupError},
 };
+use thalas::{core::storage::LocalFsStorage, App};
 #[cfg(debug_assertions)]
 #[path = "core/config/mod.rs"]
 mod demo;
 const REVIEW: bool = cfg!(feature = "review");
 const REVIEW_ID: &str = "org.thalas.review";
 const STANDARD_ID: &str = "org.thalas.desktop";
+/// The reason the last start stopped, shown in the error dialog.
+static FAILURE: std::sync::OnceLock<StartupError> = std::sync::OnceLock::new();
+/// Records a startup failure and writes the redacted report when the data
+/// folder is known and writable.
+fn stop(dir: Option<&std::path::Path>, error: StartupError) -> Box<dyn std::error::Error> {
+    let _ = FAILURE.set(error);
+    if let Some(dir) = dir {
+        let _ = startup::report(dir, error);
+    }
+    Box::new(error)
+}
 
 fn storage_namespace(
     identifier: &str,
@@ -29,6 +40,20 @@ fn storage_namespace(
 }
 
 fn main() {
+    if std::panic::catch_unwind(start_desktop).is_err() {
+        if !std::env::args().any(|s| s == "--smoke-test") {
+            rfd::MessageDialog::new().set_level(rfd::MessageLevel::Error)
+                .set_title("Thalas could not run")
+                .set_description(match FAILURE.get() {
+                    Some(e) => format!("{}\n\nCode: {}. A short report named {} is saved in the Thalas data folder when that folder can be written.", e.message(), e.code(), startup::REPORT),
+                    None => "Check for another open copy, available disk space, and access to Windows credentials. Keep the existing clinic folder intact and contact support if the problem continues.".into(),
+                })
+                .show();
+        }
+        std::process::exit(1);
+    }
+}
+fn start_desktop() {
     let smoke = std::env::args().any(|s| s == "--smoke-test");
     let scratch = smoke.then(|| tempfile::tempdir().expect("smoke test directory"));
     let smoke_dir = scratch.as_ref().map(|d| d.path().to_owned());
@@ -45,54 +70,54 @@ fn main() {
             #[cfg(not(debug_assertions))]
             let isolated = false;
             let preview = !REVIEW && cfg!(debug_assertions) && option_env!("THALAS_LICENSE_PUBLIC").is_none();
-            let service = storage_namespace(&app.config().identifier, REVIEW, preview)?;
+            let service = storage_namespace(&app.config().identifier, REVIEW, preview)
+                .map_err(|_| stop(None, StartupError::EditionMismatch))?;
+            let local = || app.path().app_local_data_dir().map_err(|_| stop(None, StartupError::StorageUnavailable));
             let dir = if let Some(path) = smoke_dir {
                 path
             } else if preview {
-                app.path().app_local_data_dir()?.join("synthetic-preview")
+                local()?.join("synthetic-preview")
             } else {
-                app.path().app_local_data_dir()?
+                local()?
             };
             #[cfg(debug_assertions)] let dir=synthetic.as_ref().map(|d|d.root.clone()).unwrap_or(dir);
-std::fs::create_dir_all(&dir)?;
+startup::prepare_folder(&dir).map_err(|e| stop(None, e))?;
+            let fail = |e: StartupError| stop(Some(&dir), e);
             let lock = std::fs::OpenOptions::new()
                 .create(true)
                 .truncate(false)
                 .read(true)
                 .write(true)
-                .open(dir.join("instance.lock"))?;
-            fs2::FileExt::try_lock_exclusive(&lock)?;
+                .open(dir.join("instance.lock"))
+                .map_err(|_| fail(StartupError::StorageUnavailable))?;
+            // Another copy holds the lock and owns the report, so none is written.
+            fs2::FileExt::try_lock_exclusive(&lock).map_err(|_| stop(None, StartupError::AlreadyRunning))?;
             app.manage(lock);
             let path = dir.join("clinic.db");
-            let entry = keyring::Entry::new(service, "clinic-key")?;
-            let key = if smoke||isolated {format!("{}{}",uuid::Uuid::new_v4().simple(),uuid::Uuid::new_v4().simple())}else{match entry.get_password() {
-                Ok(k) => k,
-                Err(keyring::Error::NoEntry) if !path.exists() => {
-                    let k = rand::random::<[u8; 32]>()
-                        .iter()
-                        .map(|b| format!("{b:02x}"))
-                        .collect::<String>();
-                    entry.set_password(&k)?;
-                    k
-                }
-                Err(e) => return Err(e.into()),
-            }};
+            let vault = startup::KeyringVault::new(service);
+            // Keys are created only for a brand new profile; existing data with
+            // a missing or unreadable key stops here without writing anything.
+            let (key, recovery) = if smoke || isolated {
+                (format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple()), rand::random())
+            } else {
+                let keys = startup::credentials(&vault, &dir).map_err(fail)?;
+                (keys.db_key, keys.recovery)
+            };
             #[cfg(debug_assertions)]let key=synthetic.as_ref().map(|d|d.key.clone()).unwrap_or(key);
-let recovery=if smoke||isolated{rand::random()}else{
-let e=keyring::Entry::new(service,"recovery")?;
-match e.get_password(){Ok(v)=>hex::decode(v)?.try_into().map_err(|_|std::io::Error::other("Invalid recovery key"))?,Err(keyring::Error::NoEntry)=>{let v=rand::random::<[u8;32]>();e.set_password(&hex::encode(v))?;v},Err(e)=>return Err(e.into())}};
 let config=backup::Config{root:dir.clone(),db_key:key.clone(),recovery};
-tauri::async_runtime::block_on(backup::recover(&config)).map_err(|_|std::io::Error::other("Restore failed. Restart to reopen prior data."))?;
-let settings=if smoke||isolated{Default::default()}else{keyring::Entry::new(service,"backup-settings")?.get_password().ok().and_then(|x|serde_json::from_str(&x).ok()).unwrap_or_default()};
-let db=tauri::async_runtime::block_on(db::open(&path,&key)).map_err(|e|std::io::Error::other(e.to_string()))?;
-let mut state=App::new(db,LocalFsStorage(dir.join("media")));
+tauri::async_runtime::block_on(backup::recover(&config)).map_err(|_|fail(StartupError::RestoreIncomplete))?;
+startup::check_database(&dir).map_err(fail)?;
+let settings=if smoke||isolated{Default::default()}else{startup::settings(&vault).map_err(fail)?};
+let db=tauri::async_runtime::block_on(startup::open_database(&path,&key)).map_err(fail)?;
+let mut state=App::new(db,LocalFsStorage::new(dir.join("media"),&key).map_err(|_|fail(StartupError::StorageUnavailable))?);
 #[cfg(debug_assertions)]
 if smoke && REVIEW { state.qa_csv_dir=Some(dir.clone()); }
 let handle=app.handle().clone();
 let mut runtime=backup::Runtime::configured(config,settings,Some(Arc::new(move||handle.restart())));
 if !isolated{runtime.vault=service.into();}
 state.backup=Arc::new(runtime);
-if !REVIEW && !preview && !isolated {state.policy=Arc::new(licensing::Policy::installed(dir.clone(),&key).map_err(|_|std::io::Error::other("Machine identification failed"))?);}
+if !REVIEW && !preview && !isolated && !smoke {state.policy=Arc::new(licensing::Policy::installed(dir.clone(),&key).map_err(|_|fail(StartupError::LicenseState))?);}
+startup::clear_report(&dir);
 app.manage(state.clone());if smoke{reject_forgery(app.handle())?;}
 if !smoke&&!isolated{
 let jobs=state.clone();
@@ -104,6 +129,7 @@ let client=state.clone();
 tauri::async_runtime::spawn(async move{let mut cycle=0;
 loop{
 let _=client.policy.checkpoint();
+let _=licensing::audit_transition(&client).await;
 if cycle%15==0{let _=client.policy.refresh().await;}
 cycle=(cycle+1)%1440;
 tokio::time::sleep(std::time::Duration::from_secs(60)).await;}});
@@ -112,8 +138,8 @@ let listener =
                 tauri::async_runtime::block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))?;
             let host = listener.local_addr()?.to_string();
             let init = format!(
-                "window.__CLINIC__={{url:'http://{host}/api/v1',setup:'{}',review:{REVIEW},licenseConfigured:{}}}",
-                state.setup, option_env!("THALAS_LICENSE_PUBLIC").is_some_and(|key| hex::decode(key).is_ok_and(|bytes| bytes.len()==32))
+                "window.__CLINIC__={{url:'http://{host}/api/v1',setup:'{}',sessionKey:'{}',review:{REVIEW},licenseConfigured:{}}}",
+                state.setup, hex::encode(rand::random::<[u8; 32]>()), option_env!("THALAS_LICENSE_PUBLIC").is_some_and(|key| hex::decode(key).is_ok_and(|bytes| bytes.len()==32))
             );
             // The CLI enables the protocol on Tauri directly. Both navigation
             // and the API must use the same mode as the actual webview.
@@ -150,7 +176,7 @@ let api = thalas::router(state, host, origin);
             }
 #[cfg(debug_assertions)]if let Some(d)=synthetic{
 let ready=if d.restore{"Sign in"}else{"Create account"};
-window=window.visible(false).title("Thalas · Synthetic demo").data_directory(dir.join("webview")).initialization_script(format!("const testTimer=setInterval(()=>{{if(document.body?.innerText.includes('{ready}')){{clearInterval(testTimer);document.title='demo-ready'}}}},50)")).on_document_title_changed(|_,title|{if title=="demo-ready"{println!("READY")}});
+window=window.visible(false).title("Thalas synthetic demo").data_directory(dir.join("webview")).initialization_script(format!("const testTimer=setInterval(()=>{{if(document.body?.innerText.includes('{ready}')){{clearInterval(testTimer);document.title='demo-ready'}}}},50)")).on_document_title_changed(|_,title|{if title=="demo-ready"{println!("READY")}});
 let handle=app.handle().clone();
 std::thread::spawn(move||{use std::io::BufRead;for line in std::io::stdin().lock().lines().map_while(Result::ok){match line.as_str(){"PEAK"=>println!("PEAK {}",d.peak()),"SHOW" if !d.benchmark=>{if let Some(w)=handle.get_webview_window("main"){let _=w.eval("location.reload()");let _=w.show();}},"EXIT"=>break,_=>{}}}handle.exit(0);});}
 window.build()?;
@@ -223,19 +249,18 @@ async fn check_for_update(
     if !updates_enabled() {
         return Ok(UpdateCheck::Disabled { current });
     }
-    let found = app
-        .updater_builder()
-        .timeout(std::time::Duration::from_secs(20))
-        .build()
-        .map_err(|_| "UPDATE_NOT_CONFIGURED".to_string())?
-        .check()
-        .await
-        .map_err(|e| match e {
-            tauri_plugin_updater::Error::Reqwest(_) | tauri_plugin_updater::Error::Network(_) => {
-                "UPDATE_OFFLINE".to_string()
-            }
-            _ => "UPDATE_CHECK_FAILED".to_string(),
-        })?;
+    let found =
+        app.updater_builder()
+            .timeout(std::time::Duration::from_secs(20))
+            .build()
+            .map_err(|_| "UPDATE_NOT_CONFIGURED".to_string())?
+            .check()
+            .await
+            .map_err(|e| match e {
+                tauri_plugin_updater::Error::Reqwest(_)
+                | tauri_plugin_updater::Error::Network(_) => "UPDATE_OFFLINE".to_string(),
+                _ => "UPDATE_CHECK_FAILED".to_string(),
+            })?;
     let mut slot = pending.0.lock().await;
     *slot = found.clone();
     Ok(match found {

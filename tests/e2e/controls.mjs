@@ -5,6 +5,27 @@ export const QA_PUBLIC = publicKey
   .export({ format: "der", type: "spki" })
   .subarray(-32)
   .toString("hex");
+/** Signed synthetic license issued `offset` seconds ago, as file bytes. */
+export function signedGrant(offset) {
+  const payload = JSON.stringify({
+    machine_id: "demo",
+    license_id: "demo",
+    organization: "Synthetic Foundation",
+    logo: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+    modules:
+      "registration profile transfusions labs consultations medicines aid demand blood_donors alerts locations dashboard donations accounting hr administration".split(
+        " ",
+      ),
+    renewal_on: null,
+    issued_at: Math.floor(Date.now() / 1000) - offset,
+  });
+  return Buffer.from(
+    JSON.stringify({
+      payload,
+      signature: sign(null, Buffer.from(payload), privateKey).toString("hex"),
+    }),
+  );
+}
 export async function controls({
   page,
   click,

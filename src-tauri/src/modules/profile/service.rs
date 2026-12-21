@@ -36,7 +36,7 @@ pub async fn profile(s: &App, h: &HeaderMap, uid: &str) -> Result<Profile> {
     } else {
         None
     };
-    let mut siblings = hits(&mut tx, "", Some(&p.family_id), u32::MAX, 0).await?;
+    let mut siblings = hits(&mut tx, "", Some(&p.family_id), i64::MAX, None).await?;
     redact(&a, &mut siblings);
     siblings.retain(|x| x.id != uid);
     let on = today();
@@ -157,7 +157,7 @@ pub async fn profile(s: &App, h: &HeaderMap, uid: &str) -> Result<Profile> {
             event(
                 &x.issued_on,
                 format!(
-                    "Medicine: {} {} · {} {}",
+                    "Medicine: {} {}, {} {}",
                     x.name.trim(),
                     x.strength.trim(),
                     x.quantity,

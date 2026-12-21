@@ -30,7 +30,13 @@ pub async fn gift(
     sqlx::query("INSERT INTO donations(id,created_at,updated_at,created_by,receipt_no,donor_id,received_on,amount_paisa,fund,method,account_id,reference,notes) VALUES(?1,?2,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)").bind(key).bind(now()).bind(actor).bind(n).bind(&v.donor_id).bind(&v.received_on).bind(v.amount_paisa).bind(&v.fund).bind(&v.method).bind(&v.account_id).bind(&v.reference).bind(&v.notes).execute(&mut **tx).await?;
     Ok(())
 }
-pub async fn archive(tx: &mut Tx<'_>, key: &str, actor: &str, reason: &str, stamp: &str) -> Result<()> {
+pub async fn archive(
+    tx: &mut Tx<'_>,
+    key: &str,
+    actor: &str,
+    reason: &str,
+    stamp: &str,
+) -> Result<()> {
     let r = sqlx::query("UPDATE financial_donors SET deleted_at=?1,updated_at=?1,deleted_by=?2,delete_reason=?3 WHERE id=?4 AND deleted_at IS NULL")
         .bind(stamp).bind(actor).bind(reason).bind(key)
         .execute(&mut **tx).await?;
@@ -40,8 +46,12 @@ pub async fn archive(tx: &mut Tx<'_>, key: &str, actor: &str, reason: &str, stam
     Ok(())
 }
 pub async fn archived(tx: &mut Tx<'_>, key: &str) -> Result<FinancialDonor> {
-    Ok(sqlx::query_as("SELECT * FROM financial_donors WHERE id=? AND deleted_at IS NOT NULL")
-        .bind(key).fetch_one(&mut **tx).await?)
+    Ok(
+        sqlx::query_as("SELECT * FROM financial_donors WHERE id=? AND deleted_at IS NOT NULL")
+            .bind(key)
+            .fetch_one(&mut **tx)
+            .await?,
+    )
 }
 pub async fn restore(tx: &mut Tx<'_>, key: &str) -> Result<()> {
     sqlx::query("UPDATE financial_donors SET deleted_at=NULL,deleted_by=NULL,delete_reason=NULL,updated_at=? WHERE id=? AND deleted_at IS NOT NULL")

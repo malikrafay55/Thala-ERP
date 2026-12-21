@@ -50,56 +50,54 @@ function Review({ update, close }: { update: Available; close: () => void }) {
     }
   }
   return createPortal(
-    <div className="overlay">
-      <section
-        className="panel dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="update-title"
-      >
-        <h2 id="update-title">Thalas {update.version} is ready to install</h2>
-        <p>
-          You are using version {update.current}.
-          {update.published &&
-            ` This version was published on ${day(update.published)}.`}
+    <dialog
+      className="panel dialog"
+      ref={(d) => {
+        if (d && !d.open) d.showModal();
+      }}
+      onCancel={(e) => {
+        e.preventDefault();
+        if (!busy) close();
+      }}
+      aria-labelledby="update-title"
+    >
+      <h2 id="update-title">Thalas {update.version} is ready to install</h2>
+      <p>
+        You are using version {update.current}.
+        {update.published &&
+          ` This version was published on ${day(update.published)}.`}
+      </p>
+      <h3 className="mt-4 font-semibold">What changes</h3>
+      <div className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap rounded-lg border border-slate-200 p-3 text-sm">
+        {update.notes?.trim() ||
+          "No release notes were published for this version."}
+      </div>
+      <p className="mt-4 text-sm">
+        Before installing, Thalas saves a verified backup on this computer. The
+        installer then closes Thalas, replaces the program files and opens it
+        again. Your records stay where they are. Keep the computer on until
+        Thalas reopens.
+      </p>
+      {busy && (
+        <p role="status" className="mt-3">
+          Downloading and checking the update, then saving the backup. This can
+          take a few minutes.
         </p>
-        <h3 className="mt-4 font-semibold">What changes</h3>
-        <div className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap rounded-lg border border-slate-200 p-3 text-sm">
-          {update.notes?.trim() ||
-            "No release notes were published for this version."}
-        </div>
-        <p className="mt-4 text-sm">
-          Before installing, Thalas saves a verified backup on this computer.
-          The installer then closes Thalas, replaces the program files and opens
-          it again. Your records stay where they are. Keep the computer on until
-          Thalas reopens.
+      )}
+      {message && (
+        <p role="alert" className="mt-3">
+          {message}
         </p>
-        {busy && (
-          <p role="status" className="mt-3">
-            Downloading and checking the update, then saving the backup. This
-            can take a few minutes.
-          </p>
-        )}
-        {message && (
-          <p role="alert" className="mt-3">
-            {message}
-          </p>
-        )}
-        <footer>
-          <Button
-            type="button"
-            variant="outline"
-            onClick={close}
-            disabled={busy}
-          >
-            Later
-          </Button>
-          <Button type="button" onClick={() => void install()} disabled={busy}>
-            {busy ? "Installing…" : "Install and restart"}
-          </Button>
-        </footer>
-      </section>
-    </div>,
+      )}
+      <footer>
+        <Button type="button" variant="outline" onClick={close} disabled={busy}>
+          Later
+        </Button>
+        <Button type="button" onClick={() => void install()} disabled={busy}>
+          {busy ? "Installing…" : "Install and restart"}
+        </Button>
+      </footer>
+    </dialog>,
     document.body,
   );
 }
@@ -121,7 +119,9 @@ export function Updates() {
     <section className="panel mt-5 p-5">
       <h2>Software updates</h2>
       {window.__CLINIC__?.review && (
-        <p>Thalas Review only. Updates keep your test records on this computer.</p>
+        <p>
+          Thalas Review only. Updates keep your test records on this computer.
+        </p>
       )}
       {result && <p>Installed version {result.current}.</p>}
       {state.phase === "checking" && <p role="status">Checking for updates…</p>}

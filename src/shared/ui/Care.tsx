@@ -27,6 +27,8 @@ export function field(
       <input
         name={name}
         type={type}
+        dir={type === "text" ? "auto" : undefined}
+        autoComplete={type === "password" ? "off" : undefined}
         required={!optional}
         step={type === "number" ? "any" : undefined}
         defaultValue={value ?? ""}
@@ -55,13 +57,25 @@ export function Drawer({
     | "prescription"
     | "lab_report";
 }) {
+  const dirty = useRef(false);
+  function cancel() {
+    if (!busy && (!dirty.current || confirm("Discard unsaved changes?")))
+      close();
+  }
   const [submissionId] = useState(() => crypto.randomUUID());
   const ref = useRef<HTMLDialogElement>(null),
     [busy, set] = useState(false),
     [error, fail] = useState(""),
     [docs, list] = useState<(Doc & { filename?: string })[]>([]);
   useEffect(() => {
-    ref.current?.showModal();
+    const modal = ref.current;
+    const previous = document.activeElement;
+    modal?.showModal();
+    return () => {
+      modal?.close();
+      if (previous instanceof HTMLElement && previous.isConnected)
+        previous.focus({ preventScroll: true });
+    };
   }, []);
   async function run(work: () => Promise<void>) {
     set(true);
@@ -78,12 +92,16 @@ export function Drawer({
     <dialog
       ref={ref}
       className="careDrawer"
+      aria-label={title}
       onCancel={(e) => {
         e.preventDefault();
-        if (!busy) close();
+        cancel();
       }}
     >
       <form
+        onChange={() => {
+          dirty.current = true;
+        }}
         onSubmit={(e) => {
           e.preventDefault();
           const f = new FormData(e.currentTarget);
@@ -156,8 +174,18 @@ export function Drawer({
                   {Math.ceil(d.bytes / 1024)} KB{" "}
                   <Button
                     type="button"
+                    aria-label={"Remove " + (d.filename ?? "File " + (i + 1))}
                     variant="subtleDanger"
-                    onClick={() => list(docs.filter((x) => x.id !== d.id))}
+                    onClick={(e) => {
+                      // Keep keyboard focus in the drawer after the file goes.
+                      const form = e.currentTarget.form;
+                      list(docs.filter((x) => x.id !== d.id));
+                      requestAnimationFrame(() =>
+                        form
+                          ?.querySelector<HTMLElement>("input[type=file]")
+                          ?.focus(),
+                      );
+                    }}
                   >
                     Remove
                   </Button>
@@ -173,7 +201,7 @@ export function Drawer({
             disabled={busy}
             variant="outline"
             type="button"
-            onClick={close}
+            onClick={cancel}
           >
             Cancel
           </Button>

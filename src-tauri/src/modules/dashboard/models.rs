@@ -1,7 +1,9 @@
 #[derive(serde::Serialize, serde::Deserialize, ts_rs::TS, Clone, Default)]
 #[serde(deny_unknown_fields)]
 pub struct Overview {
-    pub finance: Option<std::collections::BTreeMap<String, f64>>,
+    // Financial KPIs in whole paisa, summed without rounding.
+    #[ts(type = "{ [key in string]?: number } | null")]
+    pub finance_paisa: Option<std::collections::BTreeMap<String, i64>>,
     pub active: Option<u32>,
     pub by_support: Option<std::collections::BTreeMap<String, u32>>,
     pub overdue: Option<u32>,
@@ -14,7 +16,10 @@ pub struct Report {
     pub title: String,
     pub columns: Vec<String>,
     pub rows: Vec<Vec<String>>,
-    pub totals: std::collections::BTreeMap<String, f64>,
+    // Report totals in whole paisa, summed without rounding.
+    #[serde(default)]
+    #[ts(type = "{ [key in string]?: number }")]
+    pub totals_paisa: std::collections::BTreeMap<String, i64>,
 }
 #[derive(serde::Serialize, serde::Deserialize, ts_rs::TS, Clone)]
 #[serde(deny_unknown_fields)]

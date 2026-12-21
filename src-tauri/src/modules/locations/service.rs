@@ -129,7 +129,16 @@ pub async fn save(
                 }
                 return Err(CONFLICT);
             }
-            if repo::clash(&mut tx, t, value.map(String::as_str), n, sub.as_deref(), None).await? {
+            if repo::clash(
+                &mut tx,
+                t,
+                value.map(String::as_str),
+                n,
+                sub.as_deref(),
+                None,
+            )
+            .await?
+            {
                 return Err(DUPLICATE_PLACE);
             }
             let (extra, subcol, subval) = match (value.is_some(), t == "villages") {

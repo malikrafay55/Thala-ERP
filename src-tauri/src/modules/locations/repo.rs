@@ -237,13 +237,15 @@ pub struct Giver {
 }
 /// Active NGO donors with their non-voided cash and bank donations.
 pub async fn givers(tx: &mut Tx<'_>) -> Result<Vec<Giver>> {
-    Ok(sqlx::query_as(r#"
+    Ok(sqlx::query_as(
+        r#"
     SELECT f.district_id,f.tehsil_id,f.village_id,f.country,
       coalesce((SELECT sum(d.amount_paisa) FROM donations d
         JOIN accounting_vouchers a ON a.donation_id=d.id
         WHERE d.donor_id=f.id AND d.deleted_at IS NULL AND d.method<>'in_kind'
           AND NOT EXISTS(SELECT 1 FROM voucher_voids z WHERE z.voucher_id=a.id)),0) paisa
-    FROM financial_donors f WHERE f.deleted_at IS NULL"#)
+    FROM financial_donors f WHERE f.deleted_at IS NULL"#,
+    )
     .fetch_all(&mut **tx)
     .await?)
 }

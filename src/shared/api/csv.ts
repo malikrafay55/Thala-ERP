@@ -1,4 +1,5 @@
-import { all, request } from "./client";
+import { decimalPkr } from "./money";
+import { all, ApiError, request } from "./client";
 import type { Profile, Report } from "./generated";
 
 type Row = Record<string, unknown>;
@@ -221,18 +222,46 @@ export const header = (s: Spec) => [
   "source_ref",
   ...s.fields.map((f) => names[key(f)] ?? key(f)),
 ];
-export function parseCsv(text: string) {
-  const rows: string[][] = [];
+/**
+ * Decodes an uploaded file as UTF-8. Excel's "CSV (Comma delimited)" and
+ * "Unicode Text" saves use other encodings, which would turn Urdu into question
+ * marks or garbled letters, so they are refused with the fix instead of being
+ * guessed at. A UTF-8 byte order mark is kept for `preview`.
+ */
+export function decodeCsv(buffer: ArrayBuffer) {
+  const head = new Uint8Array(buffer.slice(0, 2));
+  if (
+    (head[0] === 0xff && head[1] === 0xfe) ||
+    (head[0] === 0xfe && head[1] === 0xff)
+  )
+    throw Error(
+      "This file was saved as Unicode text. In the spreadsheet choose Save As, CSV UTF-8 (Comma delimited), then upload again. Nothing was imported.",
+    );
+  try {
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
+      buffer,
+    );
+  } catch {
+    throw Error(
+      "This file is not saved as UTF-8, so Urdu and other letters could be changed. In the spreadsheet choose Save As, CSV UTF-8 (Comma delimited), then upload again. Nothing was imported.",
+    );
+  }
+}
+/** Records with the spreadsheet line each one starts on (blank lines skipped). */
+export function parseCsvRecords(text: string) {
+  const rows: { cells: string[]; line: number }[] = [];
   let row: string[] = [],
     value = "",
     quoted = false,
-    closed = false;
+    closed = false,
+    line = 1,
+    start = 1;
   text = text.replace(/^\uFEFF/, "");
   for (let i = 0; i <= text.length; i++) {
     const c = text[i];
     if (quoted) {
       if (c === undefined)
-        throw Error("Unclosed quote on record " + (rows.length + 1));
+        throw Error("Unclosed quote in the record on line " + start);
       if (c === '"') {
         if (text[i + 1] === '"') {
           value += '"';
@@ -241,39 +270,49 @@ export function parseCsv(text: string) {
           quoted = false;
           closed = true;
         }
-      } else value += c;
+      } else {
+        if (c === "\n" || (c === "\r" && text[i + 1] !== "\n")) line++;
+        value += c;
+      }
     } else if (c === undefined || c === "," || c === "\r" || c === "\n") {
       row.push(value.replace(/^'(?=\s*[=+@'\-]|[\t\r\n])/, ""));
       value = "";
       closed = false;
       if (c !== ",") {
-        if (row.some((x) => x !== "")) rows.push(row);
+        if (row.some((x) => x !== "")) rows.push({ cells: row, line: start });
         row = [];
         if (c === "\r" && text[i + 1] === "\n") i++;
+        start = ++line;
       }
-    } else if (closed || (c === '"' && value !== ""))
-      throw Error("Unexpected quote on record " + (rows.length + 1));
-    else if (c === '"') quoted = true;
+    } else if (closed)
+      throw Error("Unexpected text after a closing quote on line " + line);
+    else if (c === '"' && value === "") quoted = true;
+    // A quote inside an unquoted cell is a literal character, as spreadsheets read it.
     else value += c;
   }
   return rows;
 }
+export function parseCsv(text: string) {
+  return parseCsvRecords(text).map((r) => r.cells);
+}
 const str = (v: unknown) => String(v ?? "");
 const join = (...parts: unknown[]) => parts.filter(Boolean).join(" / ");
-function catalog() {
+function catalog(signal?: AbortSignal) {
   const loaded = new Map<string, Promise<Row[]>>();
   function load(path: string): Promise<Row[]> {
     if (path === "transfers" && !loaded.has(path))
       loaded.set(
         path,
-        load("vouchers").then((rows) =>
-          rows
+        load("vouchers").then((rows) => {
+          const incoming = new Map(
+            rows
+              .filter((x) => x.kind === "transfer_in")
+              .map((x) => [x.voucher_no, x]),
+          );
+          return rows
             .filter((v) => v.kind === "transfer_out" && !v.void_reason)
             .map((v) => {
-              const other = rows.find(
-                (x) =>
-                  x.voucher_no === v.voucher_no && x.kind === "transfer_in",
-              );
+              const other = incoming.get(v.voucher_no);
               if (!other)
                 throw Error("Transfer is missing its incoming entry.");
               return {
@@ -282,18 +321,25 @@ function catalog() {
                 from_account_id: v.account_id,
                 to_account_id: other.account_id,
                 fund_type: v.fund,
-                amount_pkr: (Number(v.amount_paisa) / 100).toFixed(2),
+                amount_pkr: decimalPkr(Number(v.amount_paisa)),
                 notes: v.notes,
               };
-            }),
-        ),
+            });
+        }),
       );
     if (!loaded.has(path))
       loaded.set(
         path,
         path === "payment-accounts"
-          ? request<Row[]>("/" + path).then((r) => r.data)
-          : all<Row>("/" + path),
+          ? request<Row[]>(
+              "/" + path,
+              "GET",
+              undefined,
+              undefined,
+              undefined,
+              signal,
+            ).then((r) => r.data)
+          : all<Row>("/" + path, signal),
       );
     return loaded.get(path)!;
   }
@@ -318,9 +364,12 @@ function catalog() {
         return str(r.name);
     }
   }
+  const byPath = new Map<string, Map<unknown, Row>>();
   async function byId(path: string, id: unknown): Promise<string> {
-    const found = (await load(path)).find((x) => x.id === id);
-    if (!found) throw Error("Unavailable reference in " + path);
+    if (!byPath.has(path))
+      byPath.set(path, new Map((await load(path)).map((row) => [row.id, row])));
+    const found = byPath.get(path)!.get(id);
+    if (!found) throw Error("Unavailable reference in " + path + ".");
     return label(path, found);
   }
   const indexes = new Map<string, Map<string, unknown>>();
@@ -350,10 +399,39 @@ function exportRef(r: Row) {
     ).replaceAll("-", "")
   );
 }
-export async function download(s: Spec, template: boolean, month: string) {
-  const db = catalog(),
+/**
+ * Saves a template or the current records of one dataset. Each patient profile
+ * is read once per export through the normal per-patient route (the same
+ * access checks as opening the profile), one request at a time; `signal` stops
+ * the export before anything is written.
+ */
+export async function download(
+  s: Spec,
+  template: boolean,
+  month: string,
+  signal?: AbortSignal,
+) {
+  const db = catalog(signal),
     columns = header(s),
+    profiles = new Map<string, Profile>(),
     rows: string[][] = [];
+  async function profileOf(id: string) {
+    let found = profiles.get(id);
+    if (!found) {
+      found = (
+        await request<Profile>(
+          "/patients/" + id,
+          "GET",
+          undefined,
+          undefined,
+          undefined,
+          signal,
+        )
+      ).data;
+      profiles.set(id, found);
+    }
+    return found;
+  }
   if (template)
     rows.push([
       "EXAMPLE-REMOVE",
@@ -362,72 +440,115 @@ export async function download(s: Spec, template: boolean, month: string) {
   else {
     const records =
       s.path === "attendance"
-        ? (await request<Row[]>("/attendance?month=" + month)).data
+        ? (
+            await request<Row[]>(
+              "/attendance?month=" + month,
+              "GET",
+              undefined,
+              undefined,
+              undefined,
+              signal,
+            )
+          ).data
         : await db.load(s.path);
-    for (let r of records) {
-      if (
-        s.path === "vouchers" &&
-        (r.kind !== "expense" || r.void_reason || r.payroll_id || r.aid_id)
-      )
-        continue;
-      if (
-        r.voided ||
-        r.transfusion_id ||
-        (s.path === "consultations" &&
-          !["scheduled", "completed"].includes(str(r.status))) ||
-        (s.path === "payroll-runs" && r.status !== "draft")
-      )
-        continue;
-      if (s.path === "patients") {
-        const p = (await request<Profile>("/patients/" + r.id)).data;
-        if (!p.family || !p.support)
-          throw Error(
-            "Registration export requires family and active support access.",
+    for (const [index, original] of records.entries()) {
+      let r = original;
+      signal?.throwIfAborted();
+      try {
+        if (
+          s.path === "vouchers" &&
+          (r.kind !== "expense" || r.void_reason || r.payroll_id || r.aid_id)
+        )
+          continue;
+        if (
+          r.voided ||
+          r.transfusion_id ||
+          (s.path === "consultations" &&
+            !["scheduled", "completed"].includes(str(r.status))) ||
+          (s.path === "payroll-runs" && r.status !== "draft")
+        )
+          continue;
+        if (s.path === "patients") {
+          const p = await profileOf(String(r.id));
+          if (!p.family || !p.support)
+            throw Error(
+              "Registration export requires family and active support access.",
+            );
+          r = { ...p.patient, ...p.family, ...p.support, id: r.id };
+        }
+        if (s.path === "lab-reports") {
+          const profile = await profileOf(String(r.patient_id));
+          const metrics = profile.metrics;
+          r.attachment = (r.media_ids as string[])
+            .map((id) => {
+              const doc = profile.documents.find((d) => d.id === id);
+              if (!doc) throw Error("A report file is unavailable.");
+              // Older uploads kept no filename: name them so the column is never blank.
+              return (
+                doc.original_name ||
+                "unnamed-" +
+                  id.slice(0, 8) +
+                  ({ "application/pdf": ".pdf", "image/png": ".png" }[
+                    doc.mime
+                  ] ?? ".jpg")
+              );
+            })
+            .join("|");
+          r.readings = JSON.stringify(
+            (r.values as Row[]).map(({ metric_id, ...rest }) => {
+              const metric = metrics.find((m) => m.id === metric_id);
+              if (!metric) throw Error("Report includes a retired metric.");
+              return { ...rest, metric: metricName(metric) };
+            }),
           );
-        r = { ...p.patient, ...p.family, ...p.support, id: r.id };
-      }
-      if (s.path === "lab-reports") {
-        const profile = (await request<Profile>("/patients/" + r.patient_id))
-          .data;
-        const metrics = profile.metrics;
-        r.attachment = profile.documents
-          .filter((d) => (r.media_ids as string[]).includes(d.id))
-          .map((d) => d.original_name ?? "")
-          .join("|");
-        r.readings = JSON.stringify(
-          (r.values as Row[]).map(({ metric_id, ...rest }) => {
-            const metric = metrics.find((m) => m.id === metric_id);
-            if (!metric) throw Error("Report includes a retired metric.");
-            return { ...rest, metric: metricName(metric) };
-          }),
+        }
+        const cells = [exportRef(r)];
+        for (const f of s.fields) {
+          const k = key(f),
+            v = r[k];
+          cells.push(
+            v != null && s.refs[k] ? await db.byId(s.refs[k], v) : str(v),
+          );
+        }
+        rows.push(cells);
+      } catch (error) {
+        if (signal?.aborted) throw error;
+        // Names the record by position and reference only, never its contents.
+        throw Error(
+          "Export stopped at source row " +
+            (index + 1) +
+            " (" +
+            exportRef(original) +
+            "). No file was written. " +
+            (error instanceof ApiError ||
+            /^[A-Z][\w ,.'-]*\.$/.test((error as Error).message)
+              ? (error as Error).message
+              : "The record could not be read."),
         );
       }
-      const cells = [exportRef(r)];
-      for (const f of s.fields) {
-        const k = key(f),
-          v = r[k];
-        cells.push(
-          v != null && s.refs[k] ? await db.byId(s.refs[k], v) : str(v),
-        );
-      }
-      rows.push(cells);
     }
   }
+  signal?.throwIfAborted();
   return (
     await request<string>("/csv/" + s.module, "POST", {
       title: s.path + (template ? "-template" : ""),
       columns,
       rows,
-      totals: {},
+      totals_paisa: {},
     } satisfies Report)
   ).data;
 }
 export type Preview = {
+  /** Spreadsheet line the record starts on. */
+  line: number;
   files?: File[];
   cells: string[];
   body: Row;
   error?: string;
+  warning?: string;
   saved?: boolean;
+  /** Why a row needs no write, such as a reference imported earlier. */
+  note?: string;
   token: string;
 };
 const select = (r: Row, keys: string) =>
@@ -451,9 +572,31 @@ export async function preview(
   month: string,
   files: File[] = [],
 ) {
-  const [columns, ...rows] = parseCsv(text);
-  if (JSON.stringify(columns) !== JSON.stringify(header(s)))
-    throw Error("Headers must match the selected template in order.");
+  // A UTF-8 byte order mark proves the encoding; without it, question marks
+  // in text can be letters lost by a non-UTF-8 save.
+  const unmarked = text.charCodeAt(0) !== 0xfeff;
+  const [first, ...rows] = parseCsvRecords(text);
+  const expected = header(s);
+  // Spreadsheets often append empty columns; they carry nothing.
+  const trim = (cells: string[]) => {
+    let end = cells.length;
+    while (end > expected.length && cells[end - 1].trim() === "") end--;
+    return cells.slice(0, end);
+  };
+  const columns = trim(first?.cells ?? []).map((c) => c.trim());
+  const wrong = expected.findIndex((name, i) => columns[i] !== name);
+  if (wrong >= 0 || columns.length !== expected.length)
+    throw Error(
+      wrong >= 0
+        ? "Headers must match the selected template in order: column " +
+            (wrong + 1) +
+            " should be " +
+            expected[wrong] +
+            "."
+        : "Headers must match the selected template: remove columns after " +
+            expected[expected.length - 1] +
+            ".",
+    );
   if (!rows.length || rows.length > 1000)
     throw Error("Upload 1–1000 records at a time.");
   const db = catalog(),
@@ -463,26 +606,68 @@ export async function preview(
     s.path === "attendance"
       ? (await request<Row[]>("/attendance?month=" + month)).data
       : await db.load(s.path);
-  for (const cells of rows) {
+  for (const record of rows) {
+    const cells = trim(record.cells);
     const source = cells[0].trim();
     const token = await tokenFor(s.path, source);
-    const entry: Preview = { cells, body: {}, token };
+    const entry: Preview = { line: record.line, cells, body: {}, token };
     result.push(entry);
     try {
-      if (cells.length !== columns.length) throw Error("Wrong column count");
+      if (cells.length !== columns.length)
+        throw Error(
+          "Wrong column count: " +
+            cells.length +
+            " of " +
+            columns.length +
+            ". Quote cells that contain commas.",
+        );
       if (!source || source === "EXAMPLE-REMOVE" || source.length > 100)
         throw Error("Supply a unique source_ref and remove example rows");
-      if (
-        seen.has("ref:" + source) ||
-        existing.some((r) => r.id === token || exportRef(r) === source)
-      )
-        throw Error("Already imported or duplicate source_ref");
+      if (seen.has("ref:" + source))
+        throw Error("Duplicate source_ref in this file");
       seen.add("ref:" + source);
+      // A row saved earlier (same reference, or an exported record) is skipped,
+      // so a stopped or failed import can be resumed with the same file.
+      if (existing.some((r) => r.id === token || exportRef(r) === source)) {
+        entry.saved = true;
+        entry.note = "Already imported";
+        continue;
+      }
       let body: Row = {};
       for (const [i, f] of s.fields.entries()) {
         const k = key(f),
-          v = cells[i + 1].trim(),
+          identifier = /phone|cnic|b_form/.test(k),
           name = columns[i + 1];
+        let v = cells[i + 1].trim();
+        // A leading apostrophe is how spreadsheets mark text; it is not part of an ID.
+        if (identifier) v = v.replace(/^'(?=[+\d])/, "");
+        if (v && identifier && /[eE][+-]?\d+|\.\d+/.test(v))
+          throw Error(
+            "Identifier may have been converted by a spreadsheet. Reimport as text.",
+          );
+        if (
+          v &&
+          /phone/.test(k) &&
+          /^[1-9]\d{9}$/.test(v) &&
+          (s.path !== "financial-donors" ||
+            /^(|pakistan)$/i.test(
+              str(cells[header(s).indexOf("country")]).trim(),
+            ))
+        )
+          throw Error(
+            name +
+              " looks like it lost its leading 0 in a spreadsheet. Format the column as text and enter the full number.",
+          );
+        if (v && /cnic|b_form/.test(k) && !/^\d{5}-?\d{7}-?\d$/.test(v))
+          throw Error(
+            name +
+              " needs 13 digits. A spreadsheet may have dropped a leading digit; format the column as text.",
+          );
+        if (v && unmarked && !identifier && /\?{2,}|(^|\s)\?(\s|$)/.test(v))
+          throw Error(
+            name +
+              " contains question marks where letters may have been lost. Save as CSV UTF-8 (Comma delimited) and upload again.",
+          );
         if (!v) {
           if (!f.endsWith("?")) throw Error("Missing " + name);
           body[k] = null;
@@ -561,11 +746,7 @@ export async function preview(
         body.order_id = null;
       }
       if (s.media) body.media_ids = [];
-      if (s.path === "staff") {
-        body.cnic = str(body.cnic).replaceAll("-", "");
-        if (!/^\d{13}$/.test(str(body.cnic)))
-          throw Error("CNIC needs 13 digits");
-      }
+      if (s.path === "staff") body.cnic = str(body.cnic).replaceAll("-", "");
       if (
         s.path === "transfers" &&
         (!/^\d+(\.\d{1,2})?$/.test(str(body.amount_pkr)) ||
@@ -634,6 +815,15 @@ export async function preview(
       const signature = "data:" + JSON.stringify(body);
       if (seen.has(signature)) throw Error("Repeated record in this file");
       seen.add(signature);
+      const warnings = [];
+      if (
+        (s.path === "aid" && body.fund === "zakat") ||
+        (s.path === "issues" && body.funding === "zakat")
+      )
+        warnings.push("Check household Zakat eligibility.");
+      if (s.path === "aid" && body.auto_post === false)
+        warnings.push("No voucher will be created.");
+      if (warnings.length) entry.warning = warnings.join(" ");
       entry.body = body;
     } catch (e) {
       entry.error =
@@ -644,7 +834,29 @@ export async function preview(
   }
   return result;
 }
-export async function submit(s: Spec, rows: Preview[], month: string) {
+export async function exportPending(s: Spec, rows: Preview[]) {
+  const pending = rows.filter((r) => !r.saved);
+  if (
+    !pending.length ||
+    pending.some((row) => row.cells.length !== header(s).length)
+  )
+    throw Error("Check the column count in the original file.");
+  return (
+    await request<string>("/csv/" + s.module, "POST", {
+      title: s.path + "-unsaved",
+      columns: header(s),
+      rows: pending.map((r) => r.cells),
+      totals_paisa: {},
+    } satisfies Report)
+  ).data;
+}
+export async function submit(
+  s: Spec,
+  rows: Preview[],
+  month: string,
+  progress?: (n: number) => void,
+  signal?: AbortSignal,
+) {
   const pending = rows.filter((r) => !r.saved && !r.error);
   if (s.path === "attendance") {
     await request("/attendance", "PUT", {
@@ -653,7 +865,9 @@ export async function submit(s: Spec, rows: Preview[], month: string) {
     });
     return rows.map((r) => ({ ...r, saved: true }));
   }
+  let count = rows.length - pending.length;
   for (const row of pending) {
+    if (signal?.aborted) break;
     try {
       for (const file of row.files ?? []) {
         const data = new FormData();
@@ -671,6 +885,7 @@ export async function submit(s: Spec, rows: Preview[], month: string) {
         row.token,
       );
       row.saved = true;
+      progress?.(++count);
     } catch (e) {
       row.error = (e as Error).message;
       break;

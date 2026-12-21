@@ -121,8 +121,19 @@ export function Dashboard({ p }: { p: Access }) {
           ]),
       ]
     : [];
-  const financialKpis = Object.entries(data?.finance ?? {}).map(
-    ([k, v]): [string, number] => [["Donations","Expenses"].includes(k)&&month ? k+" ("+new Date(month+"-01T12:00:00").toLocaleDateString("en-GB",{month:"short",year:"numeric"})+")":k, v ?? 0],
+  const financialKpis = Object.entries(data?.finance_paisa ?? {}).map(
+    ([k, v]): [string, number] => [
+      ["Donations", "Expenses"].includes(k) && month
+        ? k +
+          " (" +
+          new Date(month + "-01T12:00:00").toLocaleDateString("en-GB", {
+            month: "short",
+            year: "numeric",
+          }) +
+          ")"
+        : k,
+      v ?? 0,
+    ],
   );
   return (
     <>
@@ -144,40 +155,45 @@ export function Dashboard({ p }: { p: Access }) {
           {clinical.some(([, v]) => v != null) && (
             <section className="kpi-row" aria-labelledby="kpi-clinical">
               <h2 id="kpi-clinical">Clinical & Support</h2>
-              <div className="kpis">
+              <dl className="kpis panel">
                 {clinical.map(
                   ([name, v]) =>
                     v != null && (
-                      <div key={name} className="panel kpi">
-                        <span>{name}</span>
-                        <strong>{v.toLocaleString()}</strong>
-                        {data.active != null && name !== "Active Children" && (
-                          <meter
-                            aria-label={name}
-                            min={0}
-                            max={Math.max(data.active, v, 1)}
-                            value={v}
-                          />
-                        )}
+                      <div key={name} className="kpi">
+                        <dt>{name}</dt>
+                        <dd>
+                          {data.active != null &&
+                            name !== "Active Children" && (
+                              <meter
+                                aria-label={name}
+                                min={0}
+                                max={Math.max(data.active, v, 1)}
+                                value={v}
+                              />
+                            )}
+                          <strong>{v.toLocaleString()}</strong>
+                        </dd>
                       </div>
                     ),
                 )}
-              </div>
+              </dl>
             </section>
           )}
           {financialKpis.length > 0 && (
             <section className="kpi-row" aria-labelledby="kpi-finance">
               <h2 id="kpi-finance">Financial Balances</h2>
-              <div className="kpis">
+              <dl className="kpis panel">
                 {financialKpis.map(([name, v]) => (
-                  <div key={name} className="panel kpi">
-                    <span>{name}</span>
-                    <strong className={v < 0 ? "negative" : undefined}>
-                      {money(Math.round(v * 100))}
-                    </strong>
+                  <div key={name} className="kpi">
+                    <dt>{name}</dt>
+                    <dd>
+                      <strong className={v < 0 ? "negative" : undefined}>
+                        {money(v)}
+                      </strong>
+                    </dd>
                   </div>
                 ))}
-              </div>
+              </dl>
             </section>
           )}
           {data.demand && (
@@ -242,9 +258,15 @@ export function Dashboard({ p }: { p: Access }) {
               onClick={() => {
                 setSaved("");
                 fail("");
-                request<string>("/reports/" + key + "/save" + query({ ...params, format: "csv" }), "POST")
-                  .then(r => setSaved(r.data))
-                  .catch(e => fail(e.message));
+                request<string>(
+                  "/reports/" +
+                    key +
+                    "/save" +
+                    query({ ...params, format: "csv" }),
+                  "POST",
+                )
+                  .then((r) => setSaved(r.data))
+                  .catch((e) => fail(e.message));
               }}
             >
               Download CSV

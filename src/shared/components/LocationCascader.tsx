@@ -4,22 +4,37 @@ import type { Counts, Location } from "../api/generated";
 import { Button } from "../ui/button";
 import { Combobox, type ComboOption } from "./Combobox";
 
-export type Region = { district_id: string; tehsil_id: string; village_id: string };
-export const noRegion: Region = { district_id: "", tehsil_id: "", village_id: "" };
+export type Region = {
+  district_id: string;
+  tehsil_id: string;
+  village_id: string;
+};
+export const noRegion: Region = {
+  district_id: "",
+  tehsil_id: "",
+  village_id: "",
+};
 
 const normal = (s: string) => s.trim().replace(/\s+/g, " ").toLowerCase();
 /** "Village (Sub-area)" when a Union Council / Post Office qualifier is set. */
 export const villageLabel = (v: Pick<Location, "name" | "sub_area">) =>
   v.sub_area ? `${v.name} (${v.sub_area})` : v.name;
 
-type Places = { districts: Location[]; tehsils: Location[]; villages: Location[] };
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+type Places = {
+  districts: Location[];
+  tehsils: Location[];
+  villages: Location[];
+};
+const plural = (n: number, one: string, many: string) =>
+  `${n} ${n === 1 ? one : many}`;
 function usage(c?: Counts) {
   if (!c) return "";
   const parts = [
     c.children != null ? plural(c.children, "child", "children") : "",
     c.donors != null ? plural(c.donors, "blood donor", "blood donors") : "",
-    c.financial_donors ? plural(c.financial_donors, "NGO donor", "NGO donors") : "",
+    c.financial_donors
+      ? plural(c.financial_donors, "NGO donor", "NGO donors")
+      : "",
   ].filter(Boolean);
   return parts.join(", ");
 }
@@ -66,9 +81,15 @@ export function LocationCascader({
           const v = villages.find((x) => x.id === value.village_id),
             t = tehsils.find((x) => x.id === v?.tehsil_id);
           if (v && t)
-            change({ district_id: t.district_id ?? "", tehsil_id: t.id, village_id: v.id });
+            change({
+              district_id: t.district_id ?? "",
+              tehsil_id: t.id,
+              village_id: v.id,
+            });
         } else if (!value.district_id && !value.village_id && defaultDistrict) {
-          const d = districts.find((x) => normal(x.name) === normal(defaultDistrict));
+          const d = districts.find(
+            (x) => normal(x.name) === normal(defaultDistrict),
+          );
           if (d) change({ ...noRegion, district_id: d.id });
         }
       })
@@ -82,10 +103,16 @@ export function LocationCascader({
     // Load once per mount: every drawer or form opening reads fresh data.
   }, []);
 
-  if (loadError) return <p role="alert">Locations could not be loaded. {loadError}</p>;
-  const tehsils = (places?.tehsils ?? []).filter((t) => t.district_id === value.district_id),
-    villages = (places?.villages ?? []).filter((v) => v.tehsil_id === value.tehsil_id),
-    tehsilName = tehsils.find((t) => t.id === value.tehsil_id)?.name ?? "this tehsil";
+  if (loadError)
+    return <p role="alert">Locations could not be loaded. {loadError}</p>;
+  const tehsils = (places?.tehsils ?? []).filter(
+      (t) => t.district_id === value.district_id,
+    ),
+    villages = (places?.villages ?? []).filter(
+      (v) => v.tehsil_id === value.tehsil_id,
+    ),
+    tehsilName =
+      tehsils.find((t) => t.id === value.tehsil_id)?.name ?? "this tehsil";
 
   async function add(name: string, sub_area: string | null) {
     setBusy(true);
@@ -155,8 +182,14 @@ export function LocationCascader({
           hint: usage(counts.get(v.id)),
         }))}
         value={value.village_id}
-        placeholder={allowCreate ? "Search or add a village" : "Search villages"}
-        empty={allowCreate ? "Type a name to add it" : "No villages yet. Ask an administrator to add one."}
+        placeholder={
+          allowCreate ? "Search or add a village" : "Search villages"
+        }
+        empty={
+          allowCreate
+            ? "Type a name to add it"
+            : "No villages yet. Ask an administrator to add one."
+        }
         create={allowCreate ? create : undefined}
         createText={(q, exists) =>
           exists ? `Add another village named "${q}"` : `Add "${q}"`
@@ -202,7 +235,8 @@ export function LocationCascader({
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
                     e.preventDefault();
-                    if (qualifier.trim()) void add(prompt.name, qualifier.trim());
+                    if (qualifier.trim())
+                      void add(prompt.name, qualifier.trim());
                   }
                 }}
               />

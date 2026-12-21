@@ -28,14 +28,7 @@ async fn doctor_consultations(
     h: HeaderMap,
     Query(q): Query<ClinicalFilter>,
 ) -> Result<Json<Envelope<Vec<Consultation>>>> {
-    let (mut tx, a) = auth::access(&s, &h, "consultations", false).await?;
-    let rows = service::doctor_consultations(&mut tx, &a, q.patient_id.as_deref(), None).await?;
-    q.list(
-        rows,
-        |r| r.completed_on.as_deref().unwrap_or(&r.scheduled_on),
-        |r| &r.status,
-        true,
-    )
+    service::clinical_page(&s, &h, q).await
 }
 async fn doctor_consultation(
     State(s): State<App>,

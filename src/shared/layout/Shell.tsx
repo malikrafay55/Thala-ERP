@@ -41,6 +41,20 @@ export function Shell({
   children: React.ReactNode;
 }) {
   const [open, setOpen] = useState(false);
+  // The narrow-screen menu takes focus when it opens and gives it back to the
+  // menu button when Escape or the shade closes it.
+  useEffect(() => {
+    if (!open) return;
+    const menu = document.querySelector<HTMLElement>(".shell > aside");
+    menu?.querySelector<HTMLElement>("nav button")?.focus();
+    function key(e: KeyboardEvent) {
+      if (e.key !== "Escape") return;
+      setOpen(false);
+      document.querySelector<HTMLElement>(".bar .menu")?.focus();
+    }
+    document.addEventListener("keydown", key);
+    return () => document.removeEventListener("keydown", key);
+  }, [open]);
   const enabled = groups.some((g) => g.items.some((i) => i.id === "alerts"));
   const [summary, setSummary] = useState<AlertSummary>(),
     [visible, show] = useState(false),
@@ -60,11 +74,17 @@ export function Shell({
     };
     load();
     const interval = setInterval(load, 60000);
-    window.addEventListener("records-changed", load);
+    let pending: number | undefined;
+    function changed() {
+      window.clearTimeout(pending);
+      pending = window.setTimeout(load, 300);
+    }
+    window.addEventListener("records-changed", changed);
     return () => {
       sequence++;
       clearInterval(interval);
-      window.removeEventListener("records-changed", load);
+      window.clearTimeout(pending);
+      window.removeEventListener("records-changed", changed);
     };
   }, [enabled, current]);
   const badge = summary?.total_count ? (
@@ -172,7 +192,7 @@ export function Shell({
                         );
                       }}
                     >
-                      <span className={x.severity}>● {x.severity}</span>{" "}
+                      <span className={x.severity}>{x.severity}:</span>{" "}
                       {x.title}
                     </button>
                   ))}
@@ -219,8 +239,8 @@ export function Shell({
             (current === "patients" || current === "dashboard") && (
               <div className="notice flex gap-3 items-center flex-wrap">
                 <strong>{summary.total_count} active alerts</strong>
-                {summary.critical_count} critical · {summary.warning_count} due
-                today or low stock · {summary.upcoming_count} upcoming
+                {summary.critical_count} critical, {summary.warning_count} due
+                today or low stock, {summary.upcoming_count} upcoming
                 <Button onClick={review}>Review Alerts</Button>
                 <Button variant="ghost" onClick={() => dismiss(true)}>
                   Dismiss

@@ -15,28 +15,45 @@ concurrency:
 jobs:
   verify:
     name: Verification gate (Windows)
-    runs-on: windows-latest
+    runs-on: windows-2025
     timeout-minutes: 120
     env:
       # Vendored OpenSSL must be configured with Strawberry Perl, not the Perl shipped with Git.
       OPENSSL_SRC_PERL: C:\Strawberry\perl\bin\perl.exe
       CARGO_TERM_COLOR: always
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: npm
 
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
-
-      - uses: Swatinem/rust-cache@v2
+      - name: Select tested Rust version
+        run: |
+          rustup toolchain install 1.97.1 --profile minimal --component clippy,rustfmt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          rustup override set 1.97.1
 
       - name: Install JavaScript dependencies
         run: npm ci
+
+      - name: Frontend formatting, integer currency, list paging and spreadsheet file checks
+        # PowerShell only reports the last command's exit code, so check each one.
+        run: |
+          npm run format:check
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node --experimental-strip-types tests/money.mjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node --experimental-strip-types tests/paging.mjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node --experimental-strip-types tests/csv.mjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Offline release asset checks with synthetic installers
+        run: node tests/release.mjs
 
       - name: Frontend build
         run: npm run build
@@ -60,3 +77,29 @@ jobs:
         env:
           TEST_INTAKE: "1"
         run: node tests/e2e/foundation.mjs
+
+      - name: CSV desk
+        env:
+          TEST_CSV: "1"
+        run: node tests/e2e/foundation.mjs
+
+      - name: All CSV datasets
+        env:
+          TEST_ALL_CSV: "1"
+        run: node tests/e2e/foundation.mjs
+
+      - name: Session privacy, idle lock and packaged CSP
+        env:
+          TEST_SESSION: "1"
+        run: node tests/e2e/foundation.mjs
+
+      - name: Keyboard, dialogs, narrow layout and A4 printing
+        env:
+          TEST_UI: "1"
+        run: node tests/e2e/foundation.mjs
+
+      - name: Check vendor worker using the repository TypeScript lock
+        run: node node_modules/typescript/bin/tsc --noEmit --skipLibCheck --strict --target es2022 --module esnext --lib es2022,dom vendor/worker/src/index.ts
+
+      - name: Vendor worker synthetic contracts
+        run: node --experimental-strip-types vendor/worker/test.mjs

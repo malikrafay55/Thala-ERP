@@ -15,6 +15,7 @@ import { Button } from "../../../shared/ui/button";
 import { Copy } from "lucide-react";
 import { field, val } from "../../../shared/ui/Care";
 import { Seal, useEmergency } from "../../../shared/ui/License";
+import { Preview } from "../../../shared/ui/Operations";
 export function Recovery({ admin, write }: { admin: boolean; write: boolean }) {
   const [info, set] = useState<License>(),
     [status, show] = useState<BackupStatus>(),
@@ -172,12 +173,12 @@ export function Recovery({ admin, write }: { admin: boolean; write: boolean }) {
           <section className="panel p-4">
             <h2>Encrypted backups</h2>
             <p>
-              Last local backup ·{" "}
+              Last local backup:{" "}
               {status?.local_at
                 ? new Date(status.local_at).toLocaleString()
                 : "None"}
               <br />
-              Last cloud backup ·{" "}
+              Last cloud backup:{" "}
               {status?.cloud_at
                 ? new Date(status.cloud_at).toLocaleString()
                 : "None"}
@@ -222,7 +223,7 @@ export function Recovery({ admin, write }: { admin: boolean; write: boolean }) {
               <details>
                 <summary>Backup destinations</summary>
                 <p>
-                  USB folder chosen at backup time · Cloud R2{" "}
+                  USB folder chosen at backup time. Cloud R2{" "}
                   {status?.cloud_configured ? "connected" : "not configured"}
                 </p>
                 {["local", "sync_folder"].map((target) => (
@@ -296,8 +297,12 @@ export function Recovery({ admin, write }: { admin: boolean; write: boolean }) {
                   {jobs.map((j) => (
                     <tr key={j.id}>
                       <td>{new Date(j.created_at).toLocaleString()}</td>
-                      <td className="capitalize">{j.target.replaceAll("_"," ")}</td>
-                      <td className="capitalize">{j.operation.replaceAll("_"," ")}</td>
+                      <td className="capitalize">
+                        {j.target.replaceAll("_", " ")}
+                      </td>
+                      <td className="capitalize">
+                        {j.operation.replaceAll("_", " ")}
+                      </td>
                       <td>
                         <span className="badge capitalize">{j.status}</span>
                         {j.error_code && " Check destination or archive"}
@@ -340,7 +345,7 @@ export function Recovery({ admin, write }: { admin: boolean; write: boolean }) {
                 </form>
                 {paper &&
                   createPortal(
-                    <div className="preview">
+                    <Preview label="Recovery key sheet" close={() => sheet("")}>
                       <div className="print:hidden">
                         <Button onClick={() => window.print()}>
                           Print recovery key
@@ -357,7 +362,7 @@ export function Recovery({ admin, write }: { admin: boolean; write: boolean }) {
                         sheet locked away separately from your backups. Anyone
                         with this key and the archive can read its contents.
                       </article>
-                    </div>,
+                    </Preview>,
                     document.querySelector("main")!,
                   )}
               </section>

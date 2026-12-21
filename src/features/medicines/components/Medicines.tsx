@@ -1,3 +1,4 @@
+import { FundWarning } from "../../../shared/ui/FundWarning";
 import { useEffect, useState } from "react";
 import { Button } from "../../../shared/ui/button";
 import { Drawer, field, today, val, type Props } from "../../../shared/ui/Care";
@@ -267,7 +268,7 @@ export function Inventory({
                     )}
                     <details>
                       <summary>
-                        {active.length} active · {m.batches.length} batches
+                        {active.length} active of {m.batches.length} batches
                       </summary>
                       {m.batches.map((b) => (
                         <p key={b.id}>
@@ -427,16 +428,21 @@ export function IssueLog({ p }: { p: Profile }) {
   );
 }
 function Line({
+  profile,
   remove,
   rows,
   item,
   i,
 }: {
+  profile: Profile;
   remove?: import("react").ReactNode;
   rows: Item[];
   item?: IssueInput;
   i: number;
 }) {
+  const [fund, setFund] = useState(
+    item?.funding === "zakat" ? "zakat" : "general",
+  );
   const [med, set] = useState(
       rows.find((m) => m.batches.some((b) => b.id === item?.batch_id))?.id ??
         (item ? "" : rows[0]?.id),
@@ -450,7 +456,12 @@ function Line({
   return (
     <div className="grid gap-3 border-t pt-3">
       {item ? (
-        <div className="flex justify-between items-center gap-3"><strong>{m ? label(m) : "Original item retired or unavailable"}</strong>{remove}</div>
+        <div className="flex justify-between items-center gap-3">
+          <strong>
+            {m ? label(m) : "Original item retired or unavailable"}
+          </strong>
+          {remove}
+        </div>
       ) : (
         <label>
           Catalog item
@@ -500,13 +511,8 @@ function Line({
         <select
           key={batch?.id}
           name={"funding" + i}
-          defaultValue={
-            donated
-              ? "in_kind"
-              : item?.funding === "zakat"
-                ? "zakat"
-                : "general"
-          }
+          value={donated ? "in_kind" : fund}
+          onChange={(e) => setFund(e.target.value)}
         >
           {donated ? (
             <option value="in_kind">Donated in-kind</option>
@@ -518,6 +524,7 @@ function Line({
           )}
         </select>
       </label>
+      {!donated && <FundWarning profile={profile} fund={fund} />}
     </div>
   );
 }
@@ -612,16 +619,24 @@ export function Medicines({ p, add, close, saved }: Props) {
           ) : (
             list.map((x, i) => (
               <div key={x?.lineId ?? "new"}>
-                <Line rows={rows} item={x} i={i} remove={preview && (
-                  <Button
-                    type="button"
-                    variant="subtleDanger"
-                    onClick={() => set(preview.filter((_, j) => j !== i))}
-                    disabled={preview.length === 1}
-                  >
-                    Remove from repeat
-                  </Button>
-                )} />
+                <Line
+                  profile={p}
+                  rows={rows}
+                  item={x}
+                  i={i}
+                  remove={
+                    preview && (
+                      <Button
+                        type="button"
+                        variant="subtleDanger"
+                        onClick={() => set(preview.filter((_, j) => j !== i))}
+                        disabled={preview.length === 1}
+                      >
+                        Remove from repeat
+                      </Button>
+                    )
+                  }
+                />
               </div>
             ))
           )}

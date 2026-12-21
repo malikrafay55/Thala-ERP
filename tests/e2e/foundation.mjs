@@ -9,10 +9,10 @@ import assert from "node:assert/strict";
 const qa =
   process.env.QA_BIN ??
   "target/debug/examples/qa" + (process.platform === "win32" ? ".exe" : "");
-import {mkdtemp,readFile,rm} from "node:fs/promises";
-import {tmpdir} from "node:os";
-import {join} from "node:path";
-const QA_CSV_DIR=await mkdtemp(join(tmpdir(),"thalas-qa-csv-"));
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+const QA_CSV_DIR = await mkdtemp(join(tmpdir(), "thalas-qa-csv-"));
 const api = spawn(qa, [], {
   env: { ...process.env, QA_PUBLIC, QA_CSV_DIR },
   windowsHide: true,
@@ -48,6 +48,9 @@ try {
   await page.addInitScript((config) => (window.__CLINIC__ = config), {
     url: "http://" + host + "/api/v1",
     setup,
+    sessionKey:
+      crypto.randomUUID().replaceAll("-", "") +
+      crypto.randomUUID().replaceAll("-", ""),
   });
   const button = (name) => page.getByRole("button", { name, exact: true });
   const click = (name) => button(name).click();
@@ -64,828 +67,971 @@ try {
   // Lands on Patients. Districts and tehsils are pre-seeded; add a village from the area map.
   await page.getByRole("heading", { name: "Patients" }).waitFor();
   workflows: {
-  if (process.env.TEST_NATIVE_CSV) {
-    await click("Dashboard");
-    const key=await page.locator("select[name=report]").inputValue();
-    const file="qa-native-"+Date.now()+".csv";
-    const child=spawn("powershell.exe",["-NoProfile","-File","tests/e2e/save-picker.ps1",String(api.pid),join(QA_CSV_DIR,file)],{windowsHide:true,stdio:"inherit"});
-    const done=once(child,"exit");
-    await click("Download CSV");
-    assert.equal((await done)[0],0);
-    await page.getByText("Saved "+file,{exact:true}).waitFor();
-    const data=await readFile(join(QA_CSV_DIR,file));
-    assert.equal(data.subarray(0,3).toString("hex"),"efbbbf");
-    assert(data.length>10);
-    console.log("PASS native Windows save dialog, saved filename and UTF-8 BOM",key);
-    break workflows;
-  }
-  if (process.env.TEST_ALL_CSV) {
-    const {exerciseCsv}=await import("./csv.mjs");
-    await exerciseCsv(page,QA_CSV_DIR);
-    break workflows;
-  }
-  if (process.env.TEST_CSV) {
-    await page.locator(".csv-desk summary").click();
-    const csv = page.locator(".csv-desk");
-    const upload = (text) => csv.locator("input[type=file]").setInputFiles({name:"input.csv",mimeType:"text/csv",buffer:Buffer.from(text)});
-    await csv.locator("select").selectOption("medicines");
-    const line = 'source_ref,name,strength,unit,low_threshold\r\nEX1,"Sample, A",100mg,tablets,10';
-    await upload(line.replace(/10$/,"bad"));
-    await csv.getByText(/Invalid number/).waitFor();
-    assert(await button("Confirm import").isDisabled());
-    await upload(line);
-    await click("Confirm import");
-    await csv.getByText(/Import complete/).waitFor();
-    await upload(line);
-    await csv.getByText(/Already imported/).waitFor();
-    const paths=await csv.locator("select option").evaluateAll(xs=>xs.map(x=>x.value));
-    for(const path of paths){
-      await csv.locator("select").selectOption(path);
-      for(const action of ["Download template","Download records"]){
-        const name=path+(action==="Download template"?"-template":"")+".csv";
-        await click(action);
-        await csv.getByText("Saved "+name,{exact:true}).waitFor();
-        const bytes=await readFile(join(QA_CSV_DIR,name));
-        assert.equal(bytes.subarray(0,3).toString("hex"),"efbbbf");
-        assert(bytes.toString().startsWith('\uFEFF"source_ref"'),path);
-        if(name==="medicines.csv"){
-          assert(bytes.toString().includes('"Sample, A"'));
-          await upload(bytes.toString());
-          await csv.getByText(/Already imported/).waitFor();
+    if (process.env.TEST_NATIVE_CSV) {
+      await click("Dashboard");
+      const key = await page.locator("select[name=report]").inputValue();
+      const file = "qa-native-" + Date.now() + ".csv";
+      const child = spawn(
+        "powershell.exe",
+        [
+          "-NoProfile",
+          "-File",
+          "tests/e2e/save-picker.ps1",
+          String(api.pid),
+          join(QA_CSV_DIR, file),
+        ],
+        { windowsHide: true, stdio: "inherit" },
+      );
+      const done = once(child, "exit");
+      await click("Download CSV");
+      assert.equal((await done)[0], 0);
+      await page.getByText("Saved " + file, { exact: true }).waitFor();
+      const data = await readFile(join(QA_CSV_DIR, file));
+      assert.equal(data.subarray(0, 3).toString("hex"), "efbbbf");
+      assert(data.length > 10);
+      console.log(
+        "PASS native Windows save dialog, saved filename and UTF-8 BOM",
+        key,
+      );
+      break workflows;
+    }
+    if (process.env.TEST_SESSION) {
+      const { exerciseSession } = await import("./session.mjs");
+      await exerciseSession({
+        page,
+        browser,
+        host,
+        setup,
+        server,
+        click,
+        fill,
+        button,
+        credentials,
+      });
+      break workflows;
+    }
+    if (process.env.TEST_UI) {
+      const { exerciseUi } = await import("./ui.mjs");
+      await exerciseUi({ page, browser, button, credentials });
+      break workflows;
+    }
+    if (process.env.TEST_ALL_CSV) {
+      const { exerciseCsv } = await import("./csv.mjs");
+      await exerciseCsv(page, QA_CSV_DIR);
+      break workflows;
+    }
+    if (process.env.TEST_CSV) {
+      await page.locator(".csv-desk summary").click();
+      const csv = page.locator(".csv-desk");
+      const upload = (text) =>
+        csv.locator("input[type=file]").setInputFiles({
+          name: "input.csv",
+          mimeType: "text/csv",
+          buffer: Buffer.from(text),
+        });
+      await csv.locator("select").selectOption("medicines");
+      const line =
+        'source_ref,name,strength,unit,low_threshold\r\nEX1,"Sample, A",100mg,tablets,10';
+      await upload(line.replace(/10$/, "bad"));
+      await csv.getByText(/Invalid number/).waitFor();
+      assert(await button("Confirm import").isDisabled());
+      await click("Export unsaved rows");
+      await csv.getByText(/Unsaved rows exported/).waitFor();
+      assert(
+        (
+          await readFile(join(QA_CSV_DIR, "medicines-unsaved.csv"), "utf8")
+        ).includes("bad"),
+      );
+      await upload(line + "\r\nEX2,Sample B,200mg,tablets,10");
+      await csv.getByText(/2 records/).waitFor();
+      let release, started;
+      const blocked = new Promise((resolve) => (release = resolve));
+      const writing = new Promise((resolve) => (started = resolve));
+      const writes = [];
+      const pauseFirst = async (route) => {
+        if (route.request().method() === "POST") {
+          writes.push(route.request().postDataJSON().name);
+          if (writes.length === 1) {
+            started();
+            await blocked;
+          }
+        }
+        await route.continue();
+      };
+      await page.route("**/medicines", pauseFirst);
+      await click("Confirm import");
+      try {
+        await Promise.race([
+          writing,
+          new Promise((_, reject) =>
+            setTimeout(() => reject(Error("No medicine write")), 5000),
+          ),
+        ]);
+        await click("Stop after current record");
+      } finally {
+        release();
+      }
+      await csv.getByText(/Stopped after the current record/).waitFor();
+      assert.deepEqual(writes, ["Sample, A"]);
+      await csv.getByText(/1 saved/).waitFor();
+      await click("Confirm import");
+      await csv.getByText(/Import complete/).waitFor();
+      assert.deepEqual(writes, ["Sample, A", "Sample B"]);
+      await page.unroute("**/medicines", pauseFirst);
+      await upload(line);
+      await csv.getByText(/Already imported/).waitFor();
+      const paths = await csv
+        .locator("select option")
+        .evaluateAll((xs) => xs.map((x) => x.value));
+      for (const path of paths) {
+        await csv.locator("select").selectOption(path);
+        for (const action of ["Download template", "Download records"]) {
+          const name =
+            path + (action === "Download template" ? "-template" : "") + ".csv";
+          await click(action);
+          await csv.getByText("Saved " + name, { exact: true }).waitFor();
+          const bytes = await readFile(join(QA_CSV_DIR, name));
+          assert.equal(bytes.subarray(0, 3).toString("hex"), "efbbbf");
+          assert(bytes.toString().startsWith('\uFEFF"source_ref"'), path);
+          if (name === "medicines.csv") {
+            assert(bytes.toString().includes('"Sample, A"'));
+            await upload(bytes.toString());
+            await csv
+              .getByText(/Already imported/)
+              .nth(1)
+              .waitFor();
+            assert.equal(await csv.getByText(/Already imported/).count(), 2);
+          }
         }
       }
-    }
-    console.log("PASS CSV preview, import, retry and template/export requests",paths.length);
+      console.log(
+        "PASS CSV preview, import, retry and template/export requests",
+        paths.length,
+      );
+      const { exerciseCsvEdges } = await import("./csv.mjs");
+      await exerciseCsvEdges(page, QA_CSV_DIR);
 
-    await page.locator(".csv-desk summary").click();
-  }
-  const openArea = async (...names) => {
-    await click("AJK Area Map");
-    for (const n of names)
-      await page
-        .locator(".bars button")
-        .filter({
-          has: page.locator(".bar-label", {
-            hasText: new RegExp("^" + n + "$"),
-          }),
-        })
-        .click();
-  };
-  await openArea("Kotli", "Kotli");
-  await click("← Back to Kotli District");
-  await click("← Back to All AJK Districts");
-  await openArea("Kotli", "Kotli");
-  await click("Add village");
-  await page.getByLabel("Village name").fill("Demo Village");
-  await page
-    .locator("dialog")
-    .getByRole("button", { name: "Add village" })
-    .click();
-  await page
-    .locator(".villages")
-    .getByText("Demo Village", { exact: true })
-    .waitFor();
-  await page.screenshot({ path: ".tools/locations.png" });
-  if (process.env.TEST_INTAKE) {
-    // Searchable comboboxes from the shared LocationCascader.
-    const pick = async (scope, label, text) => {
-      const box = scope.getByRole("combobox", { name: label });
-      await box.click();
-      await box.fill(text);
-      await scope.getByRole("option").filter({ hasText: text }).first().click();
-    };
-    // Opens a child's profile through the pinned global search.
-    const openChild = async (name) => {
-      await page.getByLabel("Search patients").fill(name);
-      await page.locator(".search button").first().click();
-      await page.getByRole("heading", { name: new RegExp(name) }).waitFor();
-    };
-    await click("Register Child");
-    await fill("full_name", "Draft example");
-    await page.locator("[name=diagnosis_preset]").selectOption("Other");
-    await fill("diagnosis_other", "Synthetic draft diagnosis");
-    page.once("dialog", (d) => d.accept());
-    await page.reload();
-    await page
-      .locator("aside")
-      .getByRole("button", { name: "Register Child" })
-      .click();
-    await page.getByText(/Unsaved registration draft restored/).waitFor();
-    assert.equal(
-      await page.locator("[name=full_name]").inputValue(),
-      "Draft example",
-    );
-    await page.route(
-      "**/api/v1/auth/me",
-      (r) =>
-        r.fulfill({
-          status: 401,
-          json: { error: { code: "UNAUTHENTICATED" } },
-        }),
-      { times: 1 },
-    );
-    await page.evaluate(() => window.dispatchEvent(new Event("policy")));
-    await page
-      .locator('dialog input[name="password"]')
-      .fill("example-only-222");
-    await click("Continue");
-    await page
-      .locator('dialog input[name="password"]')
-      .waitFor({ state: "hidden" });
-    assert.equal(
-      await page.locator("[name=full_name]").inputValue(),
-      "Draft example",
-    );
-    assert.equal(
-      await page.locator("[name=diagnosis_other]").inputValue(),
-      "Synthetic draft diagnosis",
-    );
-    await click("Discard draft");
-    async function register(name, sibling) {
-      await fill("full_name", name);
-      await fill("dob", "2018-05-10");
-      await page.locator('[name="gender"]').selectOption("female");
-      await page.locator('[name="blood_group"]').selectOption("B+");
-      // District defaults to Kotli.
-      assert.equal(
-        await page.getByRole("combobox", { name: "District" }).inputValue(),
-        "Kotli",
-      );
-      await pick(page, "Tehsil", "Kotli");
-      await pick(page, "Village", "Demo Village");
-      await fill("address", "Example Lane");
-      await fill("phone", "03000000000");
-      if (!sibling) {
-        await click("Use webcam");
-        await page.waitForFunction(
-          () => document.querySelector("video")?.videoWidth > 0,
-        );
-        await click("Capture photo");
-        await page.locator('.thumb img[src^="blob:"]').waitFor();
-        await button("Remove").waitFor();
+      await page.locator(".csv-desk summary").click();
+    }
+    const openArea = async (...names) => {
+      await click("AJK Area Map");
+      for (const n of names)
         await page
-          .locator("input[type=file]")
-          .nth(1)
-          .setInputFiles({
-            name: "synthetic.pdf",
-            mimeType: "application/pdf",
-            buffer: Buffer.from("%PDF-1.4 synthetic"),
-          });
-        await button("Remove").nth(1).waitFor();
-        await fill("father_name", "Example Father");
-        await fill("father_cnic", "00000-0000000-0");
-        for (const [k, n] of Object.entries({
-          income_pkr: 1,
-          members: 4,
-          earners: 1,
-          affected_children: 2,
-        }))
-          await fill(k, String(n));
-        await page.locator('[name="housing"]').selectOption("rented");
-        await page.locator('[name="tier"]').selectOption("zakat_eligible");
-      }
-      await page.locator('[name="diagnosis_preset"]').selectOption("Other");
-      await fill("diagnosis_other", "Demo diagnosis");
-      await click("Save Registration");
-      await page.getByRole("heading", { name: new RegExp(name) }).waitFor();
-    }
-    await register("Synthetic One", false);
-    await page.waitForFunction(
-      () => document.querySelector(".summary img")?.naturalWidth > 0,
-    );
-    await click("Transfusions");
-    await click("Schedule transfusion");
-    await click("Save record");
-    await button("Edit due date").waitFor();
-    await click("Blood Donors");
-    await click("Add blood donor");
-    await fill("name", "Demo blood donor");
-    await fill("dob", "1990-01-01");
-    const dialog = page.locator("dialog");
-    await dialog.locator("[name=gender]").selectOption("male");
-    await fill("phone", "00000000000");
-    await dialog.locator("[name=blood_group]").selectOption("B+");
-    await pick(dialog, "Tehsil", "Kotli");
-    await pick(dialog, "Village", "Demo Village");
-    await click("Save record");
-    await click("Log donation");
-    await fill("donated_on", "2024-01-01");
-    await click("Save record");
-    await page
-      .locator(".facts div")
-      .filter({ hasText: "Last donation" })
-      .getByText("2024-01-01", { exact: true })
-      .waitFor();
-    await click("Change status");
-    await dialog.locator("[name=status]").selectOption("temporarily_deferred");
-    await fill("reason", "Demo deferral");
-    await click("Save record");
-    await page.getByText("Temporarily Deferred", { exact: true }).waitFor();
-    await click("Change status");
-    await dialog.locator("[name=status]").selectOption("eligible");
-    await fill("reason", "Manual clearance");
-    await click("Save record");
-    await page.getByText("Eligible today", { exact: true }).waitFor();
-    await click("Blood Demand");
-    await click("B+");
-    await click("Assign to child");
-    await click("Blood arranged");
-    await page.getByText("Blood Arranged", { exact: true }).last().waitFor();
-    await page.screenshot({ path: ".tools/m5-board.png", fullPage: true });
-    await click("Weekly sheet");
-    await page.locator(".paper").waitFor();
-    assert.equal(
-      await page
-        .locator(".paper tbody tr")
-        .filter({ hasText: "B+" })
-        .locator("td")
-        .nth(3)
-        .innerText(),
-      "1",
-    );
-    await page.pdf({ path: ".tools/m5-weekly.pdf", preferCSSPageSize: true });
-    await click("Close preview");
-    await click("Alert preview");
-    await click("Open Alerts Dashboard →");
-    await page
-      .getByRole("tab", { name: /All Alerts/, selected: true })
-      .waitFor();
-    await click("Alerts & Reminders");
-    await page.getByRole("tab", { name: /Transfusions/ }).click();
-    await click("Parent contacted");
-    await fill("notes", "Demo call");
-    await click("Save record");
-    await page.getByText(/Demo call/).waitFor();
-    await click("Reschedule");
-    await fill(
-      "due_on",
-      new Date(Date.now() + 3 * 86400000 + 18000000).toISOString().slice(0, 10),
-    );
-    await fill("reason", "Demo change");
-    await click("Save record");
-    await page
-      .locator(".bucket h3")
-      .filter({ hasText: "Upcoming" })
-      .getByText("(1)")
-      .waitFor();
-    await click("Dashboard");
-    await page.getByText("30-Day Blood Demand").waitFor();
-    await click("A4 report");
-    await page.locator(".paper").waitFor();
-    await click("Close preview");
-    const reports=page.locator("select[name=report]");
-    await reports.waitFor();
-    const keys=await reports.locator("option").evaluateAll(xs=>xs.map(x=>x.value));
-    assert.equal(keys.length,12);
-    for(const key of keys){
-      await reports.selectOption(key);
-      const response=page.waitForResponse(r=>r.url().includes("/reports/"+key+"/save")&&r.request().method()==="POST");
-      await click("Download CSV");
-      const saved=await response;
-      assert(saved.ok(),key);
-      const name=(await saved.json()).data;
-      assert.match(name,/^[a-z-]+-\d{4}-\d{2}\.csv$/);
-      const bytes=await readFile(join(QA_CSV_DIR,name));
-      assert.equal(bytes.subarray(0,3).toString("hex"),"efbbbf");
-    }
-    console.log(
-      "PASS M5 donor, deferral and manual clearance, demand assignment, arranged status, weekly A4, reminder history, rescheduling, dashboard and CSV",
-    );
-    await openChild("Synthetic One");
-    await click("Documents");
-    await page.getByText("B-Form", { exact: true }).waitFor();
-    await click("Overview");
-    await click("Add sibling");
-    await register("Synthetic Two", true);
-    await click("Synthetic One");
-    await page.getByRole("heading", { name: /Synthetic One/ }).waitFor();
-    await openChild("Synthetic Two");
-    await click("Family & financials");
-    await click("Edit shared household");
-    await fill("father_name", "Edited Father");
-    await click("Save Changes");
-    await page.getByText("Edited Father", { exact: true }).waitFor();
-    await click("Overview");
-    await click("Update support status");
-    await fill("reason", "Synthetic review");
-    await page.locator("[name=free_medicines]").check();
-    await click("Save Changes");
-    await page.locator(".badge").first().waitFor();
-    await click("Change lifecycle");
-    await page.locator("[name=lifecycle_status]").selectOption("transferred");
-    await click("Save Changes");
-    await page
-      .locator(".summary")
-      .getByText(/transferred/i)
-      .waitFor();
-    await click("Edit child details");
-    await fill("allergies", "Synthetic warning");
-    await fill("reason", "Baseline correction");
-    await click("Save Changes");
-    await page.locator(".warning").waitFor();
-    await page.screenshot({ path: ".tools/m4-profile.png" });
-    const vital = (label, value) =>
-      page
-        .locator(".vitals div")
-        .filter({ hasText: label })
-        .getByText(value, { exact: true })
-        .waitFor();
-    const saveRecord = async () => {
-      await click("Save record");
-      await page.locator("dialog").waitFor({ state: "hidden" });
+          .locator(".bars button")
+          .filter({
+            has: page.locator(".bar-label", {
+              hasText: new RegExp("^" + n + "$"),
+            }),
+          })
+          .click();
     };
-    const uploadClinical = async () => {
-      await page.locator("dialog input[type=file]").setInputFiles({
-        name: "demo.png",
-        mimeType: "image/png",
-        buffer: await page.locator("h1").first().screenshot(),
-      });
-      await button("Remove").waitFor();
-    };
-    for (const [day, due] of [
-      ["2024-02-10", "2024-02-28"],
-      ["2024-02-29", "2024-03-20"],
-    ]) {
-      await click("+ Transfusion");
-      await fill("facility", "Demo Centre");
-      await fill("performed_on", day);
-      await fill("pre_hb", "8");
-      await fill("quantity", "1");
-      await page.locator("[name=group]").selectOption("A+");
-      await fill("mismatch_reason", "External record checked");
-      if (day.endsWith("29"))
-        await page.getByText(/Suggested 2024-03-19/).waitFor();
-      await fill("next_due_on", due);
-      await saveRecord();
-    }
-    await vital("Next transfusion", "2024-03-20");
-    assert.equal(
-      await page.locator(".event").filter({ hasText: "Completed" }).count(),
-      2,
-    );
-    await click("Edit due date");
-    await fill("due_on", "2024-03-22");
-    await fill("reason", "Changed by provider");
-    await saveRecord();
-    await vital("Next transfusion", "2024-03-22");
-    await click("Lab reports");
-    await click("Add metric");
-    await fill("name", "Demo reading");
-    await fill("unit", "demo");
-    await saveRecord();
-    const source = await browser.newPage();
-    await source.setContent(
-      "<h1>Synthetic lab document</h1><p>Workflow fixture only</p>",
-    );
-    const pdf = await source.pdf({ format: "A4" });
-    await source.close();
-    for (const d of ["01", "02"]) {
-      await click("+ Lab report");
-      await fill("test_date", "2024-02-" + d);
-      await fill("lab_name", "Demo Lab");
-      await uploadClinical();
-      if (d === "02") {
-        await page.locator("dialog input[type=file]").setInputFiles({
-          name: "demo.pdf",
-          mimeType: "application/pdf",
-          buffer: pdf,
-        });
-        await button("Remove").nth(1).waitFor();
-      }
-      await saveRecord();
-      await button("Edit readings").first().click();
-      await fill("reason", "Deferred entry");
-      await page.getByLabel("Demo reading (demo)").fill(d === "01" ? "3" : "4");
-      await saveRecord();
-    }
-    await button("View").first().click();
-    await page.locator("dialog img").waitFor();
-    await click("Zoom in");
-    await click("Close");
-    await button("View").nth(1).click();
-    await page.locator('dialog iframe[src^="blob:"]').waitFor();
-    assert.equal(await button("Zoom in").count(),0);
-    assert.equal(await page.locator("dialog iframe").evaluate(e=>e.style.width),"100%");
-    await click("Close");
-    console.log(
-      "PASS multi-file image and valid PDF upload, retrieval, PDF viewer and zoom control",
-    );
-    for (const d of ["01", "02"])
-      await page.getByLabel("Compare 2024-02-" + d).check();
-    await click("Compare 2–5 dates");
-    await page.locator("figure").first().waitFor();
-    await page.screenshot({ path: ".tools/m4-lab.png", fullPage: true });
-    await click("+ Checkup");
-    await fill("doctor", "Demo Doctor");
-    await fill("facility", "Demo Clinic");
-    await fill("purpose", "Demo visit");
-    await fill("scheduled_on", "2024-03-01");
-    await saveRecord();
-    await click("Update visit");
-    await fill("reason", "External visit");
-    await fill("completed_on", "2024-03-02");
-    await fill("weight_kg", "20");
-    await fill("height_cm", "110");
-    await fill("follow_up_on", "2024-04-01");
-    await uploadClinical();
-    await saveRecord();
-    await page.getByText("Height (cm)", { exact: true }).waitFor();
-    await vital("Next visit", "2024-04-01");
-    await button("View prescription").first().click();
-    await click("Close");
-    await click("Documents");
-    await page.getByText("Prescription", { exact: true }).waitFor();
-    await click("Transfusions");
-    console.log(
-      "PASS mismatch, suggestion, manual due, upload-only, deferred readings, comparison, zoom, consultation, growth, prescription and follow-up",
-    );
-    await click("Medicine Stock");
-    await click("Add item");
-    await fill("name", "Demo supply");
-    await fill("strength", "Small");
-    await fill("unit", "piece");
-    await fill("low_threshold", "1");
-    await saveRecord();
-    const now = new Date(Date.now() + 18000000);
-    const previous = new Date(
-      Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1),
-    )
-      .toISOString()
-      .slice(0, 10);
-    for (const [source, batch, days, n] of [
-      ["purchased", "DEMO-60", 60, "2"],
-      ["in_kind", "DEMO-61", 61, "1"],
-    ]) {
-      await click("Receive stock");
-      await fill("batch_no", batch);
-      await fill("received", n);
-      await fill("received_on", previous);
-      await fill(
-        "expires_on",
-        new Date(now.getTime() + days * 86400000).toISOString().slice(0, 10),
+    await openArea("Kotli", "Kotli");
+    await click("← Back to Kotli District");
+    await click("← Back to All AJK Districts");
+    await openArea("Kotli", "Kotli");
+    await click("Add village");
+    await page.getByLabel("Village name").fill("Demo Village");
+    await page
+      .locator("dialog")
+      .getByRole("button", { name: "Add village" })
+      .click();
+    await page
+      .locator(".villages")
+      .getByText("Demo Village", { exact: true })
+      .waitFor();
+    await page.screenshot({ path: ".tools/locations.png" });
+    if (process.env.TEST_INTAKE) {
+      // Searchable comboboxes from the shared LocationCascader.
+      const pick = async (scope, label, text) => {
+        const box = scope.getByRole("combobox", { name: label });
+        await box.click();
+        await box.fill(text);
+        await scope
+          .getByRole("option")
+          .filter({ hasText: text })
+          .first()
+          .click();
+      };
+      // Opens a child's profile through the pinned global search.
+      const openChild = async (name) => {
+        await page.getByLabel("Search patients").fill(name);
+        await page.locator(".search button").first().click();
+        await page.getByRole("heading", { name: new RegExp(name) }).waitFor();
+      };
+      await click("Register Child");
+      await fill("full_name", "Draft example");
+      await page.locator("[name=diagnosis_preset]").selectOption("Other");
+      await fill("diagnosis_other", "Synthetic draft diagnosis");
+      page.once("dialog", (d) => d.accept());
+      await page.waitForFunction(() =>
+        Object.keys(sessionStorage).some((k) => k.includes(":registration:")),
       );
-      await page.locator("[name=source]").selectOption(source);
+      assert.equal(
+        await page.evaluate(() =>
+          /Draft example|Synthetic draft diagnosis|access_token|"token"/.test(
+            JSON.stringify(sessionStorage),
+          ),
+        ),
+        false,
+      );
+      await page.reload();
+      await page
+        .locator("aside")
+        .getByRole("button", { name: "Register Child" })
+        .click();
+      await page.getByText(/Unsaved registration draft restored/).waitFor();
+      assert.equal(
+        await page.locator("[name=full_name]").inputValue(),
+        "Draft example",
+      );
+      await page.route(
+        "**/api/v1/auth/me",
+        (r) =>
+          r.fulfill({
+            status: 401,
+            json: { error: { code: "UNAUTHENTICATED" } },
+          }),
+        { times: 1 },
+      );
+      await page.evaluate(() => window.dispatchEvent(new Event("policy")));
+      await page
+        .locator('dialog input[name="password"]')
+        .fill("example-only-222");
+      await click("Continue");
+      await page
+        .locator('dialog input[name="password"]')
+        .waitFor({ state: "hidden" });
+      assert.equal(
+        await page.locator("[name=full_name]").inputValue(),
+        "Draft example",
+      );
+      assert.equal(
+        await page.locator("[name=diagnosis_other]").inputValue(),
+        "Synthetic draft diagnosis",
+      );
+      await click("Discard draft");
+      async function register(name, sibling) {
+        await fill("full_name", name);
+        await fill("dob", "2018-05-10");
+        await page.locator('[name="gender"]').selectOption("female");
+        await page.locator('[name="blood_group"]').selectOption("B+");
+        // District defaults to Kotli.
+        assert.equal(
+          await page.getByRole("combobox", { name: "District" }).inputValue(),
+          "Kotli",
+        );
+        await pick(page, "Tehsil", "Kotli");
+        await pick(page, "Village", "Demo Village");
+        await fill("address", "Example Lane");
+        await fill("phone", "03000000000");
+        if (!sibling) {
+          await click("Use webcam");
+          await page.waitForFunction(
+            () => document.querySelector("video")?.videoWidth > 0,
+          );
+          await click("Capture photo");
+          await page.locator('.thumb img[src^="blob:"]').waitFor();
+          await page
+            .getByRole("button", { name: /^Remove Child photo/ })
+            .waitFor();
+          await page
+            .locator("input[type=file]")
+            .nth(1)
+            .setInputFiles({
+              name: "synthetic.pdf",
+              mimeType: "application/pdf",
+              buffer: Buffer.from("%PDF-1.4 synthetic"),
+            });
+          await page.getByRole("button", { name: /^Remove B-Form/ }).waitFor();
+          await fill("father_name", "Example Father");
+          await fill("father_cnic", "00000-0000000-0");
+          for (const [k, n] of Object.entries({
+            income_pkr: 1,
+            members: 4,
+            earners: 1,
+            affected_children: 2,
+          }))
+            await fill(k, String(n));
+          await page.locator('[name="housing"]').selectOption("rented");
+          await page.locator('[name="tier"]').selectOption("zakat_eligible");
+        }
+        await page.locator('[name="diagnosis_preset"]').selectOption("Other");
+        await fill("diagnosis_other", "Demo diagnosis");
+        await click("Save Registration");
+        await page.getByRole("heading", { name: new RegExp(name) }).waitFor();
+      }
+      await register("Synthetic One", false);
+      await page.waitForFunction(
+        () => document.querySelector(".summary img")?.naturalWidth > 0,
+      );
+      await click("Transfusions");
+      await click("Schedule transfusion");
+      await click("Save record");
+      await button("Edit due date").waitFor();
+      await click("Blood Donors");
+      await click("Add blood donor");
+      await fill("name", "Demo blood donor");
+      await fill("dob", "1990-01-01");
+      const dialog = page.locator("dialog");
+      await dialog.locator("[name=gender]").selectOption("male");
+      await fill("phone", "00000000000");
+      await dialog.locator("[name=blood_group]").selectOption("B+");
+      await pick(dialog, "Tehsil", "Kotli");
+      await pick(dialog, "Village", "Demo Village");
+      await click("Save record");
+      await click("Log donation");
+      await fill("donated_on", "2024-01-01");
+      await click("Save record");
+      await page
+        .locator(".facts div")
+        .filter({ hasText: "Last donation" })
+        .getByText("2024-01-01", { exact: true })
+        .waitFor();
+      await click("Change status");
+      await dialog
+        .locator("[name=status]")
+        .selectOption("temporarily_deferred");
+      await fill("reason", "Demo deferral");
+      await click("Save record");
+      await page.getByText("Temporarily Deferred", { exact: true }).waitFor();
+      await click("Change status");
+      await dialog.locator("[name=status]").selectOption("eligible");
+      await fill("reason", "Manual clearance");
+      await click("Save record");
+      await page.getByText("Eligible today", { exact: true }).waitFor();
+      await click("Blood Demand");
+      await click("B+");
+      await click("Assign to child");
+      await click("Blood arranged");
+      await page.getByText("Blood Arranged", { exact: true }).last().waitFor();
+      await page.screenshot({ path: ".tools/m5-board.png", fullPage: true });
+      await click("Weekly sheet");
+      await page.locator(".paper").waitFor();
+      assert.equal(
+        await page
+          .locator(".paper tbody tr")
+          .filter({ hasText: "B+" })
+          .locator("td")
+          .nth(3)
+          .innerText(),
+        "1",
+      );
+      await page.pdf({ path: ".tools/m5-weekly.pdf", preferCSSPageSize: true });
+      await click("Close preview");
+      await click("Alert preview");
+      await click("Open Alerts Dashboard →");
+      await page
+        .getByRole("tab", { name: /All Alerts/, selected: true })
+        .waitFor();
+      await click("Alerts & Reminders");
+      await page.getByRole("tab", { name: /Transfusions/ }).click();
+      await click("Parent contacted");
+      await fill("notes", "Demo call");
+      await click("Save record");
+      await page.getByText(/Demo call/).waitFor();
+      await click("Reschedule");
+      await fill(
+        "due_on",
+        new Date(Date.now() + 3 * 86400000 + 18000000)
+          .toISOString()
+          .slice(0, 10),
+      );
+      await fill("reason", "Demo change");
+      await click("Save record");
+      await page
+        .locator(".bucket h3")
+        .filter({ hasText: "Upcoming" })
+        .getByText("(1)")
+        .waitFor();
+      await click("Dashboard");
+      await page.getByText("30-Day Blood Demand").waitFor();
+      await click("A4 report");
+      await page.locator(".paper").waitFor();
+      await click("Close preview");
+      const reports = page.locator("select[name=report]");
+      await reports.waitFor();
+      const keys = await reports
+        .locator("option")
+        .evaluateAll((xs) => xs.map((x) => x.value));
+      assert.equal(keys.length, 12);
+      for (const key of keys) {
+        await reports.selectOption(key);
+        const response = page.waitForResponse(
+          (r) =>
+            r.url().includes("/reports/" + key + "/save") &&
+            r.request().method() === "POST",
+        );
+        await click("Download CSV");
+        const saved = await response;
+        assert(saved.ok(), key);
+        const name = (await saved.json()).data;
+        assert.match(name, /^[a-z-]+-\d{4}-\d{2}\.csv$/);
+        const bytes = await readFile(join(QA_CSV_DIR, name));
+        assert.equal(bytes.subarray(0, 3).toString("hex"), "efbbbf");
+      }
+      console.log(
+        "PASS M5 donor, deferral and manual clearance, demand assignment, arranged status, weekly A4, reminder history, rescheduling, dashboard and CSV",
+      );
+      await openChild("Synthetic One");
+      await click("Documents");
+      await page.getByText("B-Form", { exact: true }).waitFor();
+      await click("Overview");
+      await click("Add sibling");
+      await register("Synthetic Two", true);
+      await click("Synthetic One");
+      await page.getByRole("heading", { name: /Synthetic One/ }).waitFor();
+      await openChild("Synthetic Two");
+      await click("Family & financials");
+      await click("Edit shared household");
+      await fill("father_name", "Edited Father");
+      await fill("reason", "Synthetic correction");
+      await click("Save Changes");
+      await page.getByText("Edited Father", { exact: true }).waitFor();
+      await click("Overview");
+      await click("Update support status");
+      await fill("reason", "Synthetic review");
+      await page.locator("[name=free_medicines]").check();
+      await click("Save Changes");
+      await page.locator(".badge").first().waitFor();
+      await click("Change lifecycle");
+      await page.locator("[name=lifecycle_status]").selectOption("transferred");
+      await fill("status_note", "Synthetic transfer");
+      await click("Save Changes");
+      await page
+        .locator(".summary")
+        .getByText(/transferred/i)
+        .waitFor();
+      // A skipped allergy field reads as not recorded, never as "None".
+      await page
+        .getByText("Allergies: Not recorded", { exact: true })
+        .waitFor();
+      await click("Edit child details");
+      await fill("allergies", "Synthetic warning");
+      await fill("reason", "Baseline correction");
+      await click("Save Changes");
+      await page
+        .locator(".warning")
+        .getByText("Allergies: Synthetic warning", { exact: true })
+        .waitFor();
+      assert.equal(await page.getByText("Allergies: Not recorded").count(), 0);
+      await page.screenshot({ path: ".tools/m4-profile.png" });
+      const vital = (label, value) =>
+        page
+          .locator(".vitals div")
+          .filter({ hasText: label })
+          .getByText(value, { exact: true })
+          .waitFor();
+      const saveRecord = async () => {
+        await click("Save record");
+        await page.locator("dialog").waitFor({ state: "hidden" });
+      };
+      const uploadClinical = async () => {
+        await page.locator("dialog input[type=file]").setInputFiles({
+          name: "demo.png",
+          mimeType: "image/png",
+          buffer: await page.locator("h1").first().screenshot(),
+        });
+        await button("Remove demo.png").waitFor();
+      };
+      for (const [day, due] of [
+        ["2024-02-10", "2024-02-28"],
+        ["2024-02-29", "2024-03-20"],
+      ]) {
+        await click("+ Transfusion");
+        await fill("facility", "Demo Centre");
+        await fill("performed_on", day);
+        await fill("pre_hb", "8");
+        await fill("quantity", "1");
+        await page.locator("[name=group]").selectOption("A+");
+        await fill("mismatch_reason", "External record checked");
+        if (day.endsWith("29"))
+          await page.getByText(/Suggested 2024-03-19/).waitFor();
+        await fill("next_due_on", due);
+        await saveRecord();
+      }
+      await vital("Next transfusion", "2024-03-20");
+      assert.equal(
+        await page.locator(".event").filter({ hasText: "Completed" }).count(),
+        2,
+      );
+      await click("Edit due date");
+      await fill("due_on", "2024-03-22");
+      await fill("reason", "Changed by provider");
+      await saveRecord();
+      await vital("Next transfusion", "2024-03-22");
+      await click("Lab reports");
+      await click("Add metric");
+      await fill("name", "Demo reading");
+      await fill("unit", "demo");
+      await saveRecord();
+      const source = await browser.newPage();
+      await source.setContent(
+        "<h1>Synthetic lab document</h1><p>Workflow fixture only</p>",
+      );
+      const pdf = await source.pdf({ format: "A4" });
+      await source.close();
+      for (const d of ["01", "02"]) {
+        await click("+ Lab report");
+        await fill("test_date", "2024-02-" + d);
+        await fill("lab_name", "Demo Lab");
+        await uploadClinical();
+        if (d === "02") {
+          await page.locator("dialog input[type=file]").setInputFiles({
+            name: "demo.pdf",
+            mimeType: "application/pdf",
+            buffer: pdf,
+          });
+          await button("Remove demo.pdf").waitFor();
+        }
+        await saveRecord();
+        await button("Edit readings").first().click();
+        await fill("reason", "Deferred entry");
+        await page
+          .getByLabel("Demo reading (demo)")
+          .fill(d === "01" ? "3" : "4");
+        await saveRecord();
+      }
+      await button("View").first().click();
+      await page.locator("dialog img").waitFor();
+      await click("Zoom in");
+      await click("Close");
+      await button("View").nth(1).click();
+      await page.locator('dialog iframe[src^="blob:"]').waitFor();
+      assert.equal(await button("Zoom in").count(), 0);
+      assert.equal(
+        await page.locator("dialog iframe").evaluate((e) => e.style.width),
+        "100%",
+      );
+      await click("Close");
+      console.log(
+        "PASS multi-file image and valid PDF upload, retrieval, PDF viewer and zoom control",
+      );
+      for (const d of ["01", "02"])
+        await page.getByLabel("Compare 2024-02-" + d).check();
+      await click("Compare 2–5 dates");
+      await page.locator("figure").first().waitFor();
+      await page.screenshot({ path: ".tools/m4-lab.png", fullPage: true });
+      await click("+ Checkup");
+      await fill("doctor", "Demo Doctor");
+      await fill("facility", "Demo Clinic");
+      await fill("purpose", "Demo visit");
+      await fill("scheduled_on", "2024-03-01");
+      await saveRecord();
+      await click("Update visit");
+      await fill("reason", "External visit");
+      await fill("completed_on", "2024-03-02");
+      await fill("weight_kg", "20");
+      await fill("height_cm", "110");
+      await fill("follow_up_on", "2024-04-01");
+      await uploadClinical();
+      await saveRecord();
+      await page.getByText("Height (cm)", { exact: true }).waitFor();
+      await vital("Next visit", "2024-04-01");
+      await button("View prescription").first().click();
+      await click("Close");
+      await click("Documents");
+      await page.getByText("Prescription", { exact: true }).waitFor();
+      await click("Transfusions");
+      console.log(
+        "PASS mismatch, suggestion, manual due, upload-only, deferred readings, comparison, zoom, consultation, growth, prescription and follow-up",
+      );
+      await click("Medicine Stock");
+      await click("Add item");
+      await fill("name", "Demo supply");
+      await fill("strength", "Small");
+      await fill("unit", "piece");
+      await fill("low_threshold", "1");
+      await saveRecord();
+      const now = new Date(Date.now() + 18000000);
+      const previous = new Date(
+        Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1),
+      )
+        .toISOString()
+        .slice(0, 10);
+      for (const [source, batch, days, n] of [
+        ["purchased", "DEMO-60", 60, "2"],
+        ["in_kind", "DEMO-61", 61, "1"],
+      ]) {
+        await click("Receive stock");
+        await fill("batch_no", batch);
+        await fill("received", n);
+        await fill("received_on", previous);
+        await fill(
+          "expires_on",
+          new Date(now.getTime() + days * 86400000).toISOString().slice(0, 10),
+        );
+        await page.locator("[name=source]").selectOption(source);
+        await saveRecord();
+        await page
+          .getByText(new RegExp("Batch " + batch))
+          .waitFor({ state: "attached" });
+        const batches = page.locator(".scroll-table details").first();
+        if (!(await batches.evaluate((d) => d.open)))
+          await batches.locator("summary").click();
+        await page.getByText(new RegExp("Batch " + batch)).waitFor();
+      }
+      assert.equal(
+        await page
+          .locator(".scroll-table .badge")
+          .filter({ hasText: "Expires within 60 days" })
+          .count(),
+        1,
+      );
+      await page.screenshot({ path: ".tools/m4-stock.png", fullPage: true });
+      await openChild("Synthetic Two");
+      await click("+ Medicine");
+      await fill("issued_on", previous);
+      await fill("dosage0", "Synthetic directions");
+      await fill("quantity0", "1");
+      await fill("duration0", "5");
       await saveRecord();
       await page
-        .getByText(new RegExp("Batch " + batch))
-        .waitFor({ state: "attached" });
-      const batches = page.locator(".scroll-table details").first();
-      if (!(await batches.evaluate((d) => d.open)))
-        await batches.locator("summary").click();
-      await page.getByText(new RegExp("Batch " + batch)).waitFor();
-    }
-    assert.equal(
+        .getByText(/from batch DEMO-60/)
+        .first()
+        .waitFor();
+      await click("Repeat Last Month's Medicines");
+      await page.locator("[name=quantity0]").waitFor();
+      assert.equal(await page.locator("[name=quantity0]").inputValue(), "1");
+      await saveRecord();
+      await page
+        .getByText(/from batch DEMO-60/)
+        .nth(1)
+        .waitFor();
+      await click("Medicine Stock");
       await page
         .locator(".scroll-table .badge")
-        .filter({ hasText: "Expires within 60 days" })
-        .count(),
-      1,
-    );
-    await page.screenshot({ path: ".tools/m4-stock.png", fullPage: true });
-    await openChild("Synthetic Two");
-    await click("+ Medicine");
-    await fill("issued_on", previous);
-    await fill("dosage0", "Synthetic directions");
-    await fill("quantity0", "1");
-    await fill("duration0", "5");
-    await saveRecord();
-    await page
-      .getByText(/from batch DEMO-60/)
-      .first()
-      .waitFor();
-    await click("Repeat Last Month's Medicines");
-    await page.locator("[name=quantity0]").waitFor();
-    assert.equal(await page.locator("[name=quantity0]").inputValue(), "1");
-    await saveRecord();
-    await page
-      .getByText(/from batch DEMO-60/)
-      .nth(1)
-      .waitFor();
-    await click("Medicine Stock");
-    await page
-      .locator(".scroll-table .badge")
-      .filter({ hasText: "Low Stock" })
-      .waitFor();
-    await page.locator(".scroll-table details summary").first().click();
-    await page.getByText(/Batch DEMO-60.*0 of 2 left/).waitFor();
-    await openChild("Synthetic Two");
-    await click("+ Medicine");
-    await fill("dosage0", "Demo");
-    await fill("quantity0", "1");
-    await fill("duration0", "1");
-    assert.equal(await page.locator("[name=funding0]").inputValue(), "in_kind");
-    await saveRecord();
-    await page.getByText(/from batch DEMO-61/).waitFor();
-    await click("Payment Setup");
-    await click("Add account");
-    await fill("account_name", "Demo wallet");
-    await saveRecord();
-    await page.getByText(/Demo wallet/).waitFor();
-    await openChild("Synthetic Two");
-    await click("+ Financial Aid");
-    await fill("amount", "1200.05");
-    await fill("recipient", "Demo recipient");
-    await page.locator("[name=fund]").selectOption("zakat");
-    assert.equal(await page.locator("[name=auto_post]").isChecked(), true);
-    await uploadClinical();
-    await saveRecord();
-    await page.getByText(/Posted EXP-/).waitFor();
-    await click("+ Financial Aid");
-    await fill("amount", "100");
-    await fill("recipient", "Demo recipient");
-    await page.locator("[name=method]").selectOption("jazzcash");
-    await page.locator("[name=auto_post]").uncheck();
-    let lostKey;
-    await page.route(
-      "**/api/v1/aid",
-      async (route) => {
-        lostKey = route.request().headers()["idempotency-key"];
-        const actual = await route.fetch();
-        assert.equal(actual.status(), 201);
-        await route.abort("failed");
-      },
-      { times: 1 },
-    );
-    await click("Save record");
-    await page.locator("dialog [role=alert]").waitFor();
-
-    await page.route(
-      "**/api/v1/aid",
-      async (route) => {
-        assert.equal(route.request().headers()["idempotency-key"], lostKey);
-        await route.continue();
-      },
-      { times: 1 },
-    );
-
-    await saveRecord();
-    await page.getByText("Auto-post off").waitFor();
-    assert.equal(await page.getByText("Auto-post off").count(), 1);
-    console.log(
-      "PASS aid response lost after commit, retry with original key created no duplicate",
-    );
-    await click("Documents");
-    await page.getByText("Aid Receipt", { exact: true }).waitFor();
-    await click("Financial aid");
-    await page.screenshot({ path: ".tools/m4-aid.png", fullPage: true });
-    console.log(
-      "PASS M4 catalog, purchased/in-kind intake, 60/61 warnings, issuance, repeat, final unit, wallet, aid posting on/off and receipt gallery",
-    );
-    await page.getByText("Print / Save PDF",{exact:true}).click();
-    for (const name of [
-      "Registration slip",
-      "Complete file",
-      "Transfusion log",
-    ]) {
-      await click(name);
-      await page.locator(".paper").waitFor();
-      const printed = await page.locator(".paper").innerText();
-      if (name === "Complete file") {
-        assert.match(printed, /DEMO-60/);
-        assert.match(printed, /1,200.05/);
-      } else {
-        assert.doesNotMatch(printed, /DEMO-60|Demo recipient/);
-      }
-      if (name === "Transfusion log")
-        assert.match(await page.locator(".paper").innerText(), /Demo Centre/);
-      await page.pdf({
-        path: ".tools/" + name + ".pdf",
-        preferCSSPageSize: true,
-      });
-      await click("Back to profile");
-    }
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.evaluate(() => window.scrollTo(0, 0));
-    for (const action of ["+ Medicine", "+ Financial Aid"]) {
-      await button(action).focus();
-      await page.keyboard.press("Enter");
-      await page.locator("dialog").waitFor();
+        .filter({ hasText: "Low Stock" })
+        .waitFor();
+      await page.locator(".scroll-table details summary").first().click();
+      await page.getByText(/Batch DEMO-60.*0 of 2 left/).waitFor();
+      await openChild("Synthetic Two");
+      await click("+ Medicine");
+      await fill("dosage0", "Demo");
+      await fill("quantity0", "1");
+      await fill("duration0", "1");
       assert.equal(
-        await page
-          .locator("dialog")
-          .evaluate((el) => el.scrollWidth <= el.clientWidth),
+        await page.locator("[name=funding0]").inputValue(),
+        "in_kind",
+      );
+      await saveRecord();
+      await page.getByText(/from batch DEMO-61/).waitFor();
+      await click("Payment Setup");
+      await click("Add account");
+      await fill("account_name", "Demo wallet");
+      await saveRecord();
+      await page.getByText(/Demo wallet/).waitFor();
+      await openChild("Synthetic Two");
+      await click("+ Financial Aid");
+      await fill("amount", "1200.05");
+      await fill("recipient", "Demo recipient");
+      await page.locator("[name=fund]").selectOption("zakat");
+      assert.equal(await page.locator("[name=auto_post]").isChecked(), true);
+      await uploadClinical();
+      await saveRecord();
+      await page.getByText(/Posted EXP-/).waitFor();
+      await click("+ Financial Aid");
+      await fill("amount", "100");
+      await fill("recipient", "Demo recipient");
+      await page.locator("[name=method]").selectOption("jazzcash");
+      await page.locator("[name=auto_post]").uncheck();
+      await page.getByText(/No accounting voucher will be created/).waitFor();
+      let lostKey;
+      await page.route(
+        "**/api/v1/aid",
+        async (route) => {
+          lostKey = route.request().headers()["idempotency-key"];
+          const actual = await route.fetch();
+          assert.equal(actual.status(), 201);
+          await route.abort("failed");
+        },
+        { times: 1 },
+      );
+      await click("Save record");
+      await page.locator("dialog [role=alert]").waitFor();
+
+      await page.route(
+        "**/api/v1/aid",
+        async (route) => {
+          assert.equal(route.request().headers()["idempotency-key"], lostKey);
+          await route.continue();
+        },
+        { times: 1 },
+      );
+
+      await saveRecord();
+      await page.getByText("Auto-post off").waitFor();
+      assert.equal(await page.getByText("Auto-post off").count(), 1);
+      console.log(
+        "PASS aid response lost after commit, retry with original key created no duplicate",
+      );
+      await click("Documents");
+      await page.getByText("Aid Receipt", { exact: true }).waitFor();
+      await click("Financial aid");
+      await page.screenshot({ path: ".tools/m4-aid.png", fullPage: true });
+      console.log(
+        "PASS M4 catalog, purchased/in-kind intake, 60/61 warnings, issuance, repeat, final unit, wallet, aid posting on/off and receipt gallery",
+      );
+      await page.getByText("Print / Save PDF", { exact: true }).click();
+      for (const name of [
+        "Registration slip",
+        "Complete file",
+        "Transfusion log",
+      ]) {
+        await click(name);
+        await page.locator(".paper").waitFor();
+        const printed = await page.locator(".paper").innerText();
+        if (name === "Complete file") {
+          assert.match(printed, /DEMO-60/);
+          assert.match(printed, /1,200.05/);
+        } else {
+          assert.doesNotMatch(printed, /DEMO-60|Demo recipient/);
+        }
+        if (name === "Transfusion log")
+          assert.match(await page.locator(".paper").innerText(), /Demo Centre/);
+        await page.pdf({
+          path: ".tools/" + name + ".pdf",
+          preferCSSPageSize: true,
+        });
+        await click("Back to profile");
+      }
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.evaluate(() => window.scrollTo(0, 0));
+      for (const action of ["+ Medicine", "+ Financial Aid"]) {
+        await button(action).focus();
+        await page.keyboard.press("Enter");
+        await page.getByRole("dialog", { name: /.+/ }).waitFor();
+        assert.equal(
+          await page
+            .locator("dialog")
+            .evaluate((el) => el.scrollWidth <= el.clientWidth),
+          true,
+        );
+        await page.keyboard.press("Escape");
+        await page.locator("dialog").waitFor({ state: "hidden" });
+        await page.waitForFunction(
+          (el) => document.activeElement === el,
+          await button(action).elementHandle(),
+        );
+      }
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await page.screenshot({ path: ".tools/m4-phone.png", fullPage: true });
+      console.log(
+        "PASS mobile keyboard opens both M4 drawers and Escape closes them",
+      );
+      assert.equal(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth,
+        ),
         true,
       );
-      await page.keyboard.press("Escape");
-      await page.locator("dialog").waitFor({ state: "hidden" });
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await finance({ page, click, fill, button, saveRecord, uploadClinical });
+      // Safe delete with a required reason, then restore from Deleted Records.
+      const archive = async (reason) => {
+        const d = page
+          .locator("dialog")
+          .filter({ hasText: "Reason for deleting" });
+        const confirm = d.getByRole("button", { name: "Delete record" });
+        assert.equal(await confirm.isDisabled(), true);
+        await d.locator("textarea").fill(reason);
+        await confirm.click();
+        await d.waitFor({ state: "hidden" });
+      };
+      await click("Patients");
+      await click("Delete Synthetic One");
+      await archive("Duplicate test registration");
+      await page
+        .locator("main tbody tr")
+        .filter({ hasText: "Synthetic One" })
+        .waitFor({ state: "detached" });
+      await click("Blood Donors");
+      await page
+        .locator("main")
+        .getByRole("button", { name: "Delete", exact: true })
+        .first()
+        .click();
+      await archive("Test donor entered twice");
+      await page.getByText(/Demo blood donor was deleted/).waitFor();
+      await click("Financial Donors");
+      await click("Delete Synthetic donor");
+      await page
+        .locator("dialog")
+        .getByText(/recorded donation/)
+        .waitFor();
+      await archive("Test donor entered twice");
+      await click("Cash Book");
+      await page
+        .locator("td.income")
+        .filter({ hasText: /PKR 7,700\.55/ })
+        .waitFor();
+      await click("Deleted Records");
+      const deleted = page.locator("main tbody tr");
+      await deleted
+        .filter({ hasText: "Duplicate test registration" })
+        .waitFor();
+      assert.equal(await deleted.count(), 3);
+      for (const name of [
+        "Synthetic One",
+        "Demo blood donor",
+        "Synthetic donor",
+      ]) {
+        await deleted
+          .filter({ hasText: name })
+          .getByRole("button", { name: "Restore" })
+          .click();
+        await page.getByText(name + " was restored.").waitFor();
+      }
+      await click("Patients");
+      await page
+        .locator("main tbody tr")
+        .filter({ hasText: "Synthetic One" })
+        .waitFor();
+      console.log(
+        "PASS safe delete with reason, exclusion, NGO donor warning, posted income kept and restore",
+      );
+      await controls({ page, click, fill, button, credentials, openArea });
+      console.log(
+        "PASS camera simulation, B-Form, family, support, status, child correction, print and mobile",
+      );
+      console.log(
+        "PASS intake, sibling linkage, direct sibling navigation and global search",
+      );
     }
-    await page.evaluate(() => window.scrollTo(0, 0));
-    await page.screenshot({ path: ".tools/m4-phone.png", fullPage: true });
-    console.log(
-      "PASS mobile keyboard opens both M4 drawers and Escape closes them",
+    await click("Backups & License");
+    await page.getByRole("heading", { name: "Software updates" }).waitFor();
+    await click("Users & Permissions");
+    await credentials("demo-manager");
+    await click("Add user");
+    await click("Permissions");
+    await page
+      .locator(".matrix label")
+      .filter({ hasText: "locations" })
+      .locator("select")
+      .selectOption("view");
+    for (const m of ["medicines", "aid", "hr", "donations"])
+      await page
+        .locator(".matrix label")
+        .filter({ hasText: new RegExp("^" + m, "i") })
+        .locator("select")
+        .selectOption("none");
+    await click("Save permissions");
+    await button("Save permissions").waitFor({ state: "hidden" });
+    await credentials("backup-manager");
+    await click("Add user");
+    await page
+      .locator(".line")
+      .filter({ hasText: "backup-manager" })
+      .getByRole("button", { name: "Permissions", exact: true })
+      .click();
+    await page
+      .locator(".matrix label")
+      .filter({ hasText: /^administration/i })
+      .locator("select")
+      .selectOption("edit");
+    await click("Save permissions");
+    await button("Save permissions").waitFor({ state: "hidden" });
+    await click("Audit Log");
+    await page.locator(".line").first().waitFor();
+    await click("Deleted Records");
+    await page.getByRole("heading", { name: "Deleted Records" }).waitFor();
+    await click("Sign out");
+    await credentials("backup-manager");
+    await click("Sign in");
+    await page.getByRole("heading", { name: "Patients" }).waitFor();
+    await click("Backups & License");
+    await page.getByRole("heading", { name: "Backups & License" }).waitFor();
+    assert.equal(
+      await page.getByRole("heading", { name: "Software updates" }).count(),
+      0,
     );
+    assert.equal(await button("Review update").count(), 0);
+    console.log(
+      "PASS sidebar shows updates only to Super Admin, even with manager backup access",
+    );
+    await click("Sign out");
+    await credentials("demo-manager");
+    await click("Sign in");
+    await page.getByRole("heading", { name: "Patients" }).waitFor();
+    for (const hidden of [
+      "Users & Permissions",
+      "Audit Log",
+      "Deleted Records",
+      "Medicine Stock",
+      "Staff Directory",
+      "Financial Donors",
+    ])
+      assert.equal(await button(hidden).count(), 0, hidden);
+    await openArea("Kotli", "Kotli");
+    await page
+      .locator(".villages")
+      .getByText("Demo Village", { exact: true })
+      .waitFor();
+    assert.equal(await button("Add village").count(), 0);
+    assert.equal(
+      await page
+        .getByRole("button", { name: /^Merge duplicate village/ })
+        .count(),
+      0,
+    );
+    if (process.env.TEST_INTAKE) {
+      await click("Patients");
+      await page
+        .locator("main tbody tr")
+        .filter({ hasText: /Synthetic/ })
+        .first()
+        .getByRole("button", { name: "View" })
+        .click();
+      await button("Overview").waitFor();
+      for (const label of [
+        "Medicines",
+        "Financial aid",
+        "+ Medicine",
+        "+ Financial Aid",
+      ])
+        assert.equal(await button(label).count(), 0);
+      await click("Documents");
+      assert.equal(
+        await page.getByText("Aid Receipt", { exact: true }).count(),
+        0,
+      );
+      await click("Cash Book");
+      await page
+        .locator("td.income")
+        .filter({ hasText: /PKR 7,700\.55/ })
+        .waitFor();
+      for (const label of [
+        "Void",
+        "Payroll",
+        "Staff Directory",
+        "Financial Donors",
+        "Attendance",
+      ])
+        assert.equal(await button(label).count(), 0);
+      console.log(
+        "PASS manager accounting edit grants exclude voids, HR and donations",
+      );
+      console.log(
+        "PASS restricted manager cannot see stock, aid, issues or signed receipt",
+      );
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.screenshot({ path: ".tools/mobile.png", fullPage: true });
     assert.equal(
       await page.evaluate(
         () => document.documentElement.scrollWidth <= innerWidth,
       ),
       true,
     );
-    await page.setViewportSize({ width: 1280, height: 800 });
-    await finance({ page, click, fill, button, saveRecord, uploadClinical });
-    // Safe delete with a required reason, then restore from Deleted Records.
-    const archive = async (reason) => {
-      const d = page
-        .locator("dialog")
-        .filter({ hasText: "Reason for deleting" });
-      const confirm = d.getByRole("button", { name: "Delete record" });
-      assert.equal(await confirm.isDisabled(), true);
-      await d.locator("textarea").fill(reason);
-      await confirm.click();
-      await d.waitFor({ state: "hidden" });
-    };
-    await click("Patients");
-    await click("Delete Synthetic One");
-    await archive("Duplicate test registration");
-    await page
-      .locator("main tbody tr")
-      .filter({ hasText: "Synthetic One" })
-      .waitFor({ state: "detached" });
-    await click("Blood Donors");
-    await page
-      .locator("main")
-      .getByRole("button", { name: "Delete", exact: true })
-      .first()
-      .click();
-    await archive("Test donor entered twice");
-    await page.getByText(/Demo blood donor was deleted/).waitFor();
-    await click("Financial Donors");
-    await click("Delete Synthetic donor");
-    await page
-      .locator("dialog")
-      .getByText(/recorded donation/)
-      .waitFor();
-    await archive("Test donor entered twice");
-    await click("Cash Book");
-    await page
-      .locator("td.income")
-      .filter({ hasText: /PKR 7,700\.55/ })
-      .waitFor();
-    await click("Deleted Records");
-    const deleted = page.locator("main tbody tr");
-    await deleted.filter({ hasText: "Duplicate test registration" }).waitFor();
-    assert.equal(await deleted.count(), 3);
-    for (const name of [
-      "Synthetic One",
-      "Demo blood donor",
-      "Synthetic donor",
-    ]) {
-      await deleted
-        .filter({ hasText: name })
-        .getByRole("button", { name: "Restore" })
-        .click();
-      await page.getByText(name + " was restored.").waitFor();
-    }
-    await click("Patients");
-    await page
-      .locator("main tbody tr")
-      .filter({ hasText: "Synthetic One" })
-      .waitFor();
+    await click("Open navigation");
+    await click("Sign out");
+    await button("Sign in").waitFor();
     console.log(
-      "PASS safe delete with reason, exclusion, NGO donor warning, posted income kept and restore",
+      "PASS bootstrap, seeded AJK places, area map village, audit, deleted records, grant change, restricted manager, mobile, logout",
     );
-    await controls({ page, click, fill, button, credentials, openArea });
-    console.log(
-      "PASS camera simulation, B-Form, family, support, status, child correction, print and mobile",
-    );
-    console.log(
-      "PASS intake, sibling linkage, direct sibling navigation and global search",
-    );
-  }
-  await click("Backups & License");
-  await page.getByRole("heading", { name: "Software updates" }).waitFor();
-  await click("Users & Permissions");
-  await credentials("demo-manager");
-  await click("Add user");
-  await click("Permissions");
-  await page
-    .locator(".matrix label")
-    .filter({ hasText: "locations" })
-    .locator("select")
-    .selectOption("view");
-  for (const m of ["medicines", "aid", "hr", "donations"])
-    await page
-      .locator(".matrix label")
-      .filter({ hasText: new RegExp("^" + m, "i") })
-      .locator("select")
-      .selectOption("none");
-  await click("Save permissions");
-  await button("Save permissions").waitFor({ state: "hidden" });
-  await credentials("backup-manager");
-  await click("Add user");
-  await page
-    .locator(".line")
-    .filter({ hasText: "backup-manager" })
-    .getByRole("button", { name: "Permissions", exact: true })
-    .click();
-  await page
-    .locator(".matrix label")
-    .filter({ hasText: /^administration/i })
-    .locator("select")
-    .selectOption("edit");
-  await click("Save permissions");
-  await button("Save permissions").waitFor({ state: "hidden" });
-  await click("Audit Log");
-  await page.locator(".line").first().waitFor();
-  await click("Deleted Records");
-  await page.getByRole("heading", { name: "Deleted Records" }).waitFor();
-  await click("Sign out");
-  await credentials("backup-manager");
-  await click("Sign in");
-  await page.getByRole("heading", { name: "Patients" }).waitFor();
-  await click("Backups & License");
-  await page.getByRole("heading", { name: "Backups & License" }).waitFor();
-  assert.equal(
-    await page.getByRole("heading", { name: "Software updates" }).count(),
-    0,
-  );
-  assert.equal(await button("Review update").count(), 0);
-  console.log(
-    "PASS sidebar shows updates only to Super Admin, even with manager backup access",
-  );
-  await click("Sign out");
-  await credentials("demo-manager");
-  await click("Sign in");
-  await page.getByRole("heading", { name: "Patients" }).waitFor();
-  for (const hidden of [
-    "Users & Permissions",
-    "Audit Log",
-    "Deleted Records",
-    "Medicine Stock",
-    "Staff Directory",
-    "Financial Donors",
-  ])
-    assert.equal(await button(hidden).count(), 0, hidden);
-  await openArea("Kotli", "Kotli");
-  await page
-    .locator(".villages")
-    .getByText("Demo Village", { exact: true })
-    .waitFor();
-  assert.equal(await button("Add village").count(), 0);
-  assert.equal(
-    await page
-      .getByRole("button", { name: /^Merge duplicate village/ })
-      .count(),
-    0,
-  );
-  if (process.env.TEST_INTAKE) {
-    await click("Patients");
-    await page
-      .locator("main tbody tr")
-      .filter({ hasText: /Synthetic/ })
-      .first()
-      .getByRole("button", { name: "View" })
-      .click();
-    await button("Overview").waitFor();
-    for (const label of [
-      "Medicines",
-      "Financial aid",
-      "+ Medicine",
-      "+ Financial Aid",
-    ])
-      assert.equal(await button(label).count(), 0);
-    await click("Documents");
-    assert.equal(
-      await page.getByText("Aid Receipt", { exact: true }).count(),
-      0,
-    );
-    await click("Cash Book");
-    await page
-      .locator("td.income")
-      .filter({ hasText: /PKR 7,700\.55/ })
-      .waitFor();
-    for (const label of [
-      "Void",
-      "Payroll",
-      "Staff Directory",
-      "Financial Donors",
-      "Attendance",
-    ])
-      assert.equal(await button(label).count(), 0);
-    console.log(
-      "PASS manager accounting edit grants exclude voids, HR and donations",
-    );
-    console.log(
-      "PASS restricted manager cannot see stock, aid, issues or signed receipt",
-    );
-  }
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.screenshot({ path: ".tools/mobile.png", fullPage: true });
-  assert.equal(
-    await page.evaluate(
-      () => document.documentElement.scrollWidth <= innerWidth,
-    ),
-    true,
-  );
-  await click("Open navigation");
-  await click("Sign out");
-  await button("Sign in").waitFor();
-  console.log(
-    "PASS bootstrap, seeded AJK places, area map village, audit, deleted records, grant change, restricted manager, mobile, logout",
-  );
   }
 } finally {
   api.kill();
-  await rm(QA_CSV_DIR,{recursive:true,force:true});
+  await rm(QA_CSV_DIR, { recursive: true, force: true });
   await browser?.close();
   await server.close();
 }

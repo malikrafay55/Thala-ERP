@@ -13,9 +13,38 @@ pub async fn doctor_consultations(
     key: Option<&str>,
 ) -> Result<Vec<Consultation>> {
     rbac::check(&a.grants, MODULE, false)?;
-    let mut rows = repo::doctor_consultations(tx, key, patient).await?;
+    let rows = repo::doctor_consultations(tx, key, patient).await?;
+    hydrate(tx, a, rows).await
+}
+pub async fn clinical_page(
+    s: &App,
+    h: &HeaderMap,
+    q: http::ClinicalFilter,
+) -> Result<axum::Json<http::Envelope<Vec<Consultation>>>> {
+    let (mut tx, a) = auth::access(s, h, MODULE, false).await?;
+    let seek = q.seek(s, &a, MODULE)?;
+    let rows = repo::clinical_page(&mut tx, &q, &seek).await?;
+    let mut out = seek.finish(rows, |r| {
+        vec![
+            r.completed_on
+                .clone()
+                .unwrap_or_else(|| r.scheduled_on.clone()),
+            r.created_at.clone(),
+            r.id.clone(),
+        ]
+    })?;
+    out.data = hydrate(&mut tx, &a, std::mem::take(&mut out.data)).await?;
+    Ok(out)
+}
+async fn hydrate(
+    tx: &mut Tx<'_>,
+    _a: &auth::Actor,
+    mut rows: Vec<Consultation>,
+) -> Result<Vec<Consultation>> {
+    let ids = rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>();
+    let mut media = reg::media_by_record(tx, MODULE, &ids).await?;
     for r in &mut rows {
-        r.media_ids = reg::clinical_ids(tx, MODULE, &r.id).await?;
+        r.media_ids = media.remove(&r.id).unwrap_or_default();
     }
     Ok(rows)
 }
@@ -104,8 +133,8 @@ async fn save(
         return Err(INVALID);
     }
     repo::save_doctor_consultation(tx, key, &a.id, v, previous).await?;
-    if let Some(day) = &v.completed_on {
-        for prior in repo::supersede(tx, &v.patient_id, day).await? {
+    if let Some(day) = v.completed_on.as_deref().filter(|_| !correction) {
+        for prior in repo::supersede(tx, v, day).await? {
             audit::log(
                 tx,
                 &a.id,

@@ -5,10 +5,11 @@ import { AidLog } from "../../aid";
 import { LabLog } from "../../labs";
 import { VisitLog } from "../../consultations";
 import { BloodLog } from "../../transfusions";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { request } from "../../../shared/api/client";
 import type { Output } from "../../../shared/api/generated";
 import { Button } from "../../../shared/ui/button";
+import { Preview } from "../../../shared/ui/Operations";
 import { documentLabel } from "../../../shared/ui/Gallery";
 import { formatCnic, badges, Details, History } from "../components/Details";
 export function Print({
@@ -26,9 +27,12 @@ export function Print({
     [to, b] = useState(""),
     [error, fail] = useState(""),
     [busy, wait] = useState(false),
-    [job, set] = useState<{ result: Output; short: boolean; log: boolean }>();
+    [job, set] = useState<{ result: Output; short: boolean; log: boolean }>(),
+    trigger = useRef<Element | null>(null);
   if (useEmergency()) return null;
   async function print(short: boolean, log = false) {
+    // The button is disabled while loading, which drops focus; remember it.
+    trigger.current = document.activeElement;
     wait(true);
     fail("");
     try {
@@ -110,7 +114,17 @@ export function Print({
         {error && <p role="alert">{error}</p>}
       </details>
       {job && p && c && (
-        <div className="preview">
+        <Preview
+          label={
+            (job.log
+              ? "Transfusion log"
+              : job.short
+                ? "Registration slip"
+                : "Complete file") + " preview"
+          }
+          close={() => set(undefined)}
+          opener={trigger.current}
+        >
           <div className="flex gap-2 justify-center mb-4 print:hidden">
             <Button variant="outline" onClick={() => set(undefined)}>
               Back to profile
@@ -173,9 +187,11 @@ export function Print({
                         </p>
                         {job.short && (
                           <p>
-                            Father’s Name: {job.result.father_name ?? "—"} ·
-                            CNIC: {formatCnic(job.result.father_cnic)} · B-Form:{" "}
-                            {c.b_form ?? "—"}
+                            Father’s Name: {job.result.father_name ?? "—"}
+                            <br />
+                            CNIC: {formatCnic(job.result.father_cnic)}
+                            <br />
+                            B-Form: {c.b_form ?? "—"}
                           </p>
                         )}
                         <p>{c.diagnosis}</p>
@@ -221,7 +237,7 @@ export function Print({
                             )}
                             {p.documents.map((x) => (
                               <p key={x.id}>
-                                {x.original_name || documentLabel(x)} ·{" "}
+                                {x.original_name || documentLabel(x)}:{" "}
                                 {documentLabel(x)},{" "}
                                 {new Date(x.created_at).toLocaleDateString()},{" "}
                                 {x.mime
@@ -239,30 +255,45 @@ export function Print({
                               <>
                                 <h3>Transfusions</h3>
                                 <BloodLog p={p} />
+                                {!p.transfusions.length && (
+                                  <p>No transfusions in this period.</p>
+                                )}
                               </>
                             )}
                             {p.reports && (
                               <>
                                 <h3>Lab reports</h3>
                                 <LabLog p={p} />
+                                {!p.reports.length && (
+                                  <p>No lab reports in this period.</p>
+                                )}
                               </>
                             )}
                             {p.issues && (
                               <>
                                 <h3>Medicines</h3>
                                 <IssueLog p={p} />
+                                {!p.issues.length && (
+                                  <p>No medicines in this period.</p>
+                                )}
                               </>
                             )}
                             {p.assistance && (
                               <>
                                 <h3>Financial assistance</h3>
                                 <AidLog p={p} />
+                                {!p.assistance.length && (
+                                  <p>No financial assistance in this period.</p>
+                                )}
                               </>
                             )}
                             {p.consultations && (
                               <>
                                 <h3>Checkups</h3>
                                 <VisitLog p={p} />
+                                {!p.consultations.length && (
+                                  <p>No checkups in this period.</p>
+                                )}
                               </>
                             )}
                           </>
@@ -274,7 +305,7 @@ export function Print({
               </tbody>
             </table>
           </article>
-        </div>
+        </Preview>
       )}
     </>
   );

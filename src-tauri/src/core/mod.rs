@@ -16,4 +16,5 @@ pub const SYSTEM_ACTOR: &str = "00000000-0000-4000-8000-000000000000";
 pub type Tx<'a> = sqlx::Transaction<'a, sqlx::Sqlite>;
 pub mod backup;
 pub mod licensing;
+pub mod startup;
 pub mod update;

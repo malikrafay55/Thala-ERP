@@ -3,7 +3,11 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use ring::{hmac, signature};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::{path::PathBuf, sync::Mutex, time::Instant};
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex},
+    time::Instant,
+};
 const DAY: i64 = 86400;
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -61,12 +65,19 @@ pub struct Policy {
     worker: Vec<u8>,
     path: Option<PathBuf>,
     mac: hmac::Key,
+    checkpoint_store: Option<keyring::Entry>,
     state: Mutex<State>,
     demo: bool,
+    clock: Clock,
 }
+/// Wall clock in Unix seconds. The installed app uses the system clock;
+/// tests pass a controlled clock.
+pub type Clock = Arc<dyn Fn() -> i64 + Send + Sync>;
 fn utc() -> i64 {
     chrono::Utc::now().timestamp()
 }
+/// Record that automatic license mode changes are written against.
+pub const MODE_RECORD: &str = "license-mode";
 fn signed<T: serde::de::DeserializeOwned>(raw: &Signed, key: &[u8]) -> Result<T> {
     signature::UnparsedPublicKey::new(&signature::ED25519, key)
         .verify(
@@ -137,14 +148,41 @@ impl Policy {
     }
     pub fn installed(root: PathBuf, key: &str) -> Result<Self> {
         let read = |s: Option<&str>| hex::decode(s.unwrap_or_default()).unwrap_or_default();
-        Ok(Self::new(
+        let mut policy = Self::new(
             Some(root),
             machine()?,
             read(option_env!("THALAS_LICENSE_PUBLIC")),
             read(option_env!("THALAS_STATUS_PUBLIC")),
             key.as_bytes(),
             false,
-        ))
+        );
+        let entry = keyring::Entry::new("org.thalas.desktop", "validation-checkpoint")
+            .map_err(|_| INTERNAL)?;
+        let checkpoint = match entry.get_password() {
+            Ok(raw) => {
+                Some(serde_json::from_str::<(i64, String, i64)>(&raw).map_err(|_| INTERNAL)?)
+            }
+            Err(keyring::Error::NoEntry) => None,
+            Err(_) => return Err(INTERNAL),
+        };
+        policy.checkpoint_store = Some(entry);
+        if let Some((verified, status, high)) = checkpoint {
+            policy.restore_checkpoint(verified, status, high)?;
+        }
+        policy.checkpoint()?;
+        Ok(policy)
+    }
+    // Keep the vendor verification floor outside the replaceable file. A missing
+    // grant still requires a new signed grant. Never infer a grant from the floor.
+    fn restore_checkpoint(&self, verified: i64, status: String, high: i64) -> Result<()> {
+        let mut st = self.state.lock().map_err(|_| INTERNAL)?;
+        if verified >= st.disk.verified {
+            st.disk.verified = verified;
+            st.disk.status = status;
+            st.disk.high = st.disk.high.max(high);
+            st.base = st.base.max(high);
+        }
+        Ok(())
     }
     pub fn new(
         path: Option<PathBuf>,
@@ -153,6 +191,18 @@ impl Policy {
         worker: Vec<u8>,
         secret: &[u8],
         demo: bool,
+    ) -> Self {
+        Self::with_clock(path, machine, public, worker, secret, demo, Arc::new(utc))
+    }
+    /// Same as [`Policy::new`] with a given wall clock.
+    pub fn with_clock(
+        path: Option<PathBuf>,
+        machine: String,
+        public: Vec<u8>,
+        worker: Vec<u8>,
+        secret: &[u8],
+        demo: bool,
+        clock: Clock,
     ) -> Self {
         let mac = hmac::Key::new(hmac::HMAC_SHA256, secret);
         let disk: Disk = path
@@ -168,13 +218,14 @@ impl Policy {
             .grant
             .as_ref()
             .and_then(|raw| check(raw, &public, &machine).ok());
-        let base = utc().max(disk.high);
+        let base = clock().max(disk.high);
         Self {
             machine,
             public,
             worker,
             path,
             mac,
+            checkpoint_store: None,
             state: Mutex::new(State {
                 disk,
                 grant,
@@ -183,6 +234,7 @@ impl Policy {
                 rollback: false,
             }),
             demo,
+            clock,
         }
     }
     pub fn activation(&self) -> String {
@@ -198,6 +250,11 @@ impl Policy {
                 .and_then(|_| temp.write_all(&bytes))
                 .and_then(|_| temp.as_file().sync_all())
                 .map_err(|_| INTERNAL)?;
+            if let Some(store) = &self.checkpoint_store {
+                let record = serde_json::to_string(&(d.verified, &d.status, d.high))
+                    .map_err(|_| INTERNAL)?;
+                store.set_password(&record).map_err(|_| INTERNAL)?;
+            }
             temp.persist(root.join("validation.bin"))
                 .map_err(|_| INTERNAL)?;
         }
@@ -205,15 +262,17 @@ impl Policy {
     }
     pub fn checkpoint(&self) -> Result<()> {
         let mut st = self.state.lock().unwrap();
-        st.tick(utc());
+        st.tick((self.clock)());
         self.save(&st.disk)
     }
     pub fn import(&self, bytes: &[u8]) -> Result<()> {
         let raw: Signed = serde_json::from_slice(bytes).map_err(|_| INVALID)?;
         let g = check(&raw, &self.public, &self.machine)?;
         let mut st = self.state.lock().unwrap();
-        let now = st.tick(utc());
-        if g.issued_at > now + 300
+        let wall = (self.clock)();
+        let now = st.tick(wall);
+        let trusted_reset = st.rollback && g.issued_at.abs_diff(wall) <= 300;
+        if g.issued_at > wall + 300
             || g.issued_at <= st.disk.verified
             || st
                 .grant
@@ -224,18 +283,28 @@ impl Policy {
         }
         let new = Disk {
             grant: Some(raw),
-            high: now,
+            high: if trusted_reset { wall } else { now },
             verified: g.issued_at,
             status: "active".into(),
         };
         self.save(&new)?;
+        if trusted_reset {
+            st.base = wall;
+            st.start = Instant::now();
+            st.rollback = false;
+        }
         st.disk = new;
         st.grant = Some(g);
         Ok(())
     }
     pub fn summary(&self) -> License {
+        self.status().0
+    }
+    /// Current license summary and the plain reason for its mode. The reason
+    /// names no license, machine or organization identifiers.
+    pub fn status(&self) -> (License, &'static str) {
         let mut st = self.state.lock().unwrap();
-        let now = st.tick(utc());
+        let now = st.tick((self.clock)());
         let g = st.grant.as_ref();
         let renewal_on = g.and_then(|x| x.renewal_on.clone());
         let renewal = renewal_on
@@ -249,16 +318,35 @@ impl Policy {
         } else {
             st.disk.verified.min(renewal) + 45 * DAY - now
         };
-        let mode = if !demo
-            && (g.is_none() || remain <= 0 || st.rollback || st.disk.status == "suspended")
-        {
-            "emergency"
-        } else if now >= renewal || st.disk.status == "renewal_notice" {
-            "renewal_notice"
+        let (mode, reason) = if demo {
+            ("active", "evaluation copy")
+        } else if g.is_none() && st.disk.grant.is_some() {
+            (
+                "emergency",
+                "the saved license does not match this computer or signing key",
+            )
+        } else if g.is_none() {
+            ("emergency", "no license is installed on this computer")
+        } else if st.rollback {
+            (
+                "emergency",
+                "the computer clock is behind the last trusted time",
+            )
+        } else if st.disk.status == "suspended" {
+            ("emergency", "the license provider suspended the license")
+        } else if remain <= 0 {
+            ("emergency", "the offline grace period ended")
+        } else if st.disk.status == "renewal_notice" {
+            (
+                "renewal_notice",
+                "the license provider sent a renewal notice",
+            )
+        } else if now >= renewal {
+            ("renewal_notice", "the renewal date was reached")
         } else {
-            "active"
+            ("active", "the license is active")
         };
-        License {
+        let summary = License {
             mode: mode.into(),
             renewal_on,
             grace_remaining_days: ((remain.max(0) + DAY - 1) / DAY) as i32,
@@ -274,7 +362,8 @@ impl Policy {
             }),
             logo_url: g.map(|_| "/branding/logo".into()),
             activated: g.is_some(),
-        }
+        };
+        (summary, reason)
     }
     pub fn logo(&self) -> Result<Vec<u8>> {
         let st = self.state.lock().unwrap();
@@ -356,6 +445,46 @@ impl Policy {
         self.apply(&response.json().await.map_err(|_| INVALID)?, &nonce)
     }
 }
+/// Writes one audit row when the license mode differs from the last mode
+/// recorded, so automatic changes (grace ending, a clock moved back, a
+/// provider suspension, a heartbeat restoring access) leave a trace. Returns
+/// whether a row was written. Rows name the old and new mode and a plain
+/// reason only; earlier rows are never changed.
+pub async fn audit_transition(app: &crate::App) -> Result<bool> {
+    let (summary, reason) = app.policy.status();
+    let mut tx = app.db.begin_with("BEGIN IMMEDIATE").await?;
+    let last: Option<Option<String>> = sqlx::query_scalar(
+        "SELECT reason FROM audit_logs WHERE module='administration' AND record_id=? AND created_by=? ORDER BY created_at DESC, rowid DESC LIMIT 1",
+    )
+    .bind(MODE_RECORD)
+    .bind(super::SYSTEM_ACTOR)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let previous = last.flatten().and_then(|r| {
+        r.strip_prefix("license mode ")
+            .and_then(|rest| rest.split(':').next())
+            .map(str::to_owned)
+    });
+    // With no earlier row an active clinic needs no entry.
+    if previous.as_deref().unwrap_or("active") == summary.mode {
+        return Ok(false);
+    }
+    let was = match &previous {
+        Some(p) => format!("was {p}"),
+        None => "first record".into(),
+    };
+    super::audit::log(
+        &mut tx,
+        super::SYSTEM_ACTOR,
+        "administration",
+        MODE_RECORD,
+        "STATUS_CHANGE",
+        Some(&format!("license mode {}: {reason} ({was})", summary.mode)),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(true)
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -420,5 +549,230 @@ mod tests {
         p.state.lock().unwrap().tick(utc() + 600);
         p.checkpoint().unwrap();
         assert_eq!(fresh().summary().mode, "emergency");
+        let recovered = fresh();
+        recovered.import(&grant("test", utc() + 1)).unwrap();
+        assert_eq!(fresh().summary().mode, "active");
+        std::fs::remove_file(dir.path().join("validation.bin")).unwrap();
+        let missing = fresh();
+        missing
+            .restore_checkpoint(utc(), "suspended".into(), utc())
+            .unwrap();
+        assert_eq!(missing.summary().mode, "emergency");
+        assert!(missing.import(&grant("test", utc() - DAY)).is_err());
+    }
+
+    /// Controlled wall clock shared by every policy built in one test.
+    struct Fake(Arc<std::sync::atomic::AtomicI64>);
+    impl Fake {
+        fn new() -> Self {
+            Self(Arc::new(std::sync::atomic::AtomicI64::new(utc())))
+        }
+        fn now(&self) -> i64 {
+            self.0.load(std::sync::atomic::Ordering::SeqCst)
+        }
+        fn set(&self, t: i64) {
+            self.0.store(t, std::sync::atomic::Ordering::SeqCst)
+        }
+        fn clock(&self) -> Clock {
+            let c = self.0.clone();
+            Arc::new(move || c.load(std::sync::atomic::Ordering::SeqCst))
+        }
+    }
+    struct Rig {
+        dir: tempfile::TempDir,
+        license: Ed25519KeyPair,
+        server: Ed25519KeyPair,
+        time: Fake,
+    }
+    impl Rig {
+        fn new() -> Self {
+            Self {
+                dir: tempfile::tempdir().unwrap(),
+                license: signer(),
+                server: signer(),
+                time: Fake::new(),
+            }
+        }
+        /// A policy as built at application start on `machine`.
+        fn start(&self, machine: &str) -> Policy {
+            Policy::with_clock(
+                Some(self.dir.path().into()),
+                machine.into(),
+                self.license.public_key().as_ref().to_vec(),
+                self.server.public_key().as_ref().to_vec(),
+                b"synthetic-secret",
+                false,
+                self.time.clock(),
+            )
+        }
+        fn grant(&self, machine: &str, issued: i64) -> Vec<u8> {
+            serde_json::to_vec(&sign(&self.license,json!({"machine_id":machine,"license_id":"synthetic-id","modules":["profile"],"organization":"Synthetic","logo":"iVBORw0KGgo=","renewal_on":null,"issued_at":issued}))).unwrap()
+        }
+        fn reply(&self, machine: &str, status: &str, at: i64) -> Signed {
+            sign(
+                &self.server,
+                json!({"license_id":"synthetic-id","machine_id":machine,"at":at,"status":status,"nonce":"n"}),
+            )
+        }
+    }
+
+    #[test]
+    fn offline_grace_ends_exactly_45_days_after_the_last_verification() {
+        let rig = Rig::new();
+        let issued = rig.time.now();
+        let p = rig.start("pc");
+        assert_eq!(p.status().1, "no license is installed on this computer");
+        p.import(&rig.grant("pc", issued)).unwrap();
+        assert_eq!(p.status().1, "the license is active");
+        for (offset, mode, days) in [
+            (44 * DAY, "active", 1),
+            (45 * DAY - 1, "active", 1),
+            (45 * DAY, "emergency", 0),
+            (46 * DAY, "emergency", 0),
+        ] {
+            rig.time.set(issued + offset);
+            // Each reading also holds after a restart that reads the saved state.
+            p.checkpoint().unwrap();
+            for policy in [&p, &rig.start("pc")] {
+                let (l, reason) = policy.status();
+                assert_eq!((l.mode.as_str(), l.grace_remaining_days), (mode, days));
+                if mode == "emergency" {
+                    assert_eq!(reason, "the offline grace period ended");
+                }
+            }
+        }
+        // A signed heartbeat from the provider is a new verification.
+        let back = rig.time.now();
+        p.apply(&rig.reply("pc", "active", back), "n").unwrap();
+        assert_eq!(p.summary().mode, "active");
+        assert_eq!(p.summary().grace_remaining_days, 45);
+    }
+
+    #[test]
+    fn clock_rollback_holds_across_restart_until_a_trusted_time_arrives() {
+        let rig = Rig::new();
+        let start = rig.time.now();
+        let p = rig.start("pc");
+        p.import(&rig.grant("pc", start)).unwrap();
+        // Small adjustments inside five minutes are tolerated.
+        rig.time.set(start + 600);
+        p.checkpoint().unwrap();
+        rig.time.set(start + 360);
+        assert_eq!(p.summary().mode, "active");
+        // A forward jump raises the high-water mark; going back below it
+        // locks data entry until a trusted time arrives.
+        rig.time.set(start + 30 * DAY);
+        p.checkpoint().unwrap();
+        rig.time.set(start + 700);
+        assert_eq!(
+            p.status().1,
+            "the computer clock is behind the last trusted time"
+        );
+        p.checkpoint().unwrap();
+        let restarted = rig.start("pc");
+        assert_eq!(restarted.summary().mode, "emergency");
+        assert_eq!(
+            restarted.status().1,
+            "the computer clock is behind the last trusted time"
+        );
+        // The forward jump also spent grace time: the saved mark is not lowered
+        // by the corrected clock.
+        let saved_high = restarted.state.lock().unwrap().disk.high;
+        assert!(saved_high >= start + 30 * DAY);
+        // An old grant cannot clear it, a fresh one issued now can.
+        assert!(restarted.import(&rig.grant("pc", start)).is_err());
+        restarted
+            .import(&rig.grant("pc", rig.time.now() - 10))
+            .unwrap();
+        assert_eq!(restarted.summary().mode, "active");
+        assert_eq!(rig.start("pc").summary().mode, "active");
+        // The same holds for a signed provider heartbeat.
+        rig.time.set(rig.time.now() + 40 * DAY);
+        restarted.checkpoint().unwrap();
+        rig.time.set(rig.time.now() - 39 * DAY);
+        assert_eq!(restarted.summary().mode, "emergency");
+        let now = rig.time.now();
+        restarted
+            .apply(&rig.reply("pc", "active", now), "n")
+            .unwrap();
+        assert_eq!(restarted.summary().mode, "active");
+        assert_eq!(rig.start("pc").summary().mode, "active");
+    }
+
+    #[test]
+    fn machine_change_and_missing_or_damaged_state_never_restore_an_old_grant() {
+        let rig = Rig::new();
+        let t = rig.time.now();
+        let p = rig.start("pc");
+        p.import(&rig.grant("pc", t - DAY)).unwrap();
+        assert_eq!(p.summary().mode, "active");
+        let saved = std::fs::read(rig.dir.path().join("validation.bin")).unwrap();
+        // A different machine identifier reads the same file as unusable.
+        let moved = rig.start("other-pc");
+        let (l, reason) = moved.status();
+        assert_eq!((l.mode.as_str(), l.activated), ("emergency", false));
+        assert_eq!(
+            reason,
+            "the saved license does not match this computer or signing key"
+        );
+        assert!(!reason.contains("pc") && !l.organization.contains("Synthetic"));
+        assert!(moved.import(&rig.grant("pc", t)).is_err());
+        assert_eq!(
+            std::fs::read(rig.dir.path().join("validation.bin")).unwrap(),
+            saved,
+            "reading on another machine rewrites nothing"
+        );
+        // The machine returning to its old identifier finds the grant again.
+        assert_eq!(rig.start("pc").summary().mode, "active");
+        // A damaged file counts as missing; the floor kept outside the file
+        // still refuses grants issued before the last verification.
+        let mut damaged = saved.clone();
+        damaged[40] ^= 1;
+        std::fs::write(rig.dir.path().join("validation.bin"), &damaged).unwrap();
+        for state in ["damaged", "missing"] {
+            if state == "missing" {
+                std::fs::remove_file(rig.dir.path().join("validation.bin")).unwrap();
+            }
+            let p = rig.start("pc");
+            assert_eq!(p.summary().mode, "emergency", "{state}");
+            assert_eq!(p.status().1, "no license is installed on this computer");
+            p.restore_checkpoint(t - DAY, "active".into(), t).unwrap();
+            assert!(p.import(&rig.grant("pc", t - DAY)).is_err(), "{state}");
+            assert!(p.import(&rig.grant("pc", t - 2 * DAY)).is_err(), "{state}");
+            assert_eq!(p.summary().mode, "emergency", "{state}");
+        }
+        // A newer grant for this machine activates it again.
+        let p = rig.start("pc");
+        p.restore_checkpoint(t - DAY, "active".into(), t).unwrap();
+        p.import(&rig.grant("pc", t)).unwrap();
+        assert_eq!(rig.start("pc").summary().mode, "active");
+    }
+
+    #[test]
+    fn provider_suspension_survives_restart_and_file_loss() {
+        let rig = Rig::new();
+        let t = rig.time.now();
+        let p = rig.start("pc");
+        p.import(&rig.grant("pc", t - 10)).unwrap();
+        // Replies for another machine, an old time or an unknown status are refused.
+        assert!(p.apply(&rig.reply("other", "suspended", t), "n").is_err());
+        assert!(p
+            .apply(&rig.reply("pc", "suspended", t - DAY), "n")
+            .is_err());
+        assert!(p.apply(&rig.reply("pc", "revoked", t), "n").is_err());
+        assert_eq!(p.summary().mode, "active");
+        p.apply(&rig.reply("pc", "suspended", t), "n").unwrap();
+        assert_eq!(p.status().1, "the license provider suspended the license");
+        assert_eq!(p.summary().mode, "emergency");
+        assert_eq!(rig.start("pc").summary().mode, "emergency");
+        std::fs::remove_file(rig.dir.path().join("validation.bin")).unwrap();
+        let fresh = rig.start("pc");
+        fresh.restore_checkpoint(t, "suspended".into(), t).unwrap();
+        assert_eq!(fresh.summary().mode, "emergency");
+        assert!(fresh.import(&rig.grant("pc", t - 10)).is_err());
+        // Only a newer grant or a later active reply lifts it.
+        rig.time.set(t + 60);
+        p.apply(&rig.reply("pc", "active", t + 60), "n").unwrap();
+        assert_eq!(rig.start("pc").summary().mode, "active");
     }
 }

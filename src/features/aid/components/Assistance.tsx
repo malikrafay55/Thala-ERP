@@ -1,6 +1,11 @@
+import { FundWarning } from "../../../shared/ui/FundWarning";
 import { Gallery } from "../../../shared/ui/Gallery";
 import { useEffect, useState } from "react";
-import { assistanceTypes, fundTypes, paymentMethods } from "../../../shared/ui/vocab";
+import {
+  assistanceTypes,
+  fundTypes,
+  paymentMethods,
+} from "../../../shared/ui/vocab";
 import { Drawer, field, today, val, type Props } from "../../../shared/ui/Care";
 import { request } from "../../../shared/api/client";
 import type {
@@ -11,9 +16,17 @@ import type {
 const types: Record<string, string> = Object.fromEntries(assistanceTypes);
 /** Assistance is paid out in cash or by transfer; cheques and in-kind are donation-only. */
 const methods: Record<string, string> = Object.fromEntries(
-  paymentMethods.filter(([v]) => ["cash", "bank_transfer", "jazzcash", "easypaisa"].includes(v)),
+  paymentMethods.filter(([v]) =>
+    ["cash", "bank_transfer", "jazzcash", "easypaisa"].includes(v),
+  ),
 );
-export function AidLog({ p,interactive }: { p: Profile;interactive?:boolean }) {
+export function AidLog({
+  p,
+  interactive,
+}: {
+  p: Profile;
+  interactive?: boolean;
+}) {
   return (
     <>
       {p.assistance?.map((x) => (
@@ -35,17 +48,27 @@ export function AidLog({ p,interactive }: { p: Profile;interactive?:boolean }) {
               : "Auto-post off"}
             {x.media_ids.length ? ". Signed receipt in Documents" : ""}
           </p>
-          <p>{x.notes}</p>{interactive && !!x.media_ids.length && <Gallery action="View receipt" docs={p.documents.filter(d=>x.media_ids.includes(d.id))}/>}
+          <p>{x.notes}</p>
+          {interactive && !!x.media_ids.length && (
+            <Gallery
+              action="View receipt"
+              docs={p.documents.filter((d) => x.media_ids.includes(d.id))}
+            />
+          )}
         </div>
       ))}
     </>
   );
 }
 export function Assistance({ p, add, close, saved }: Props) {
+  const [fund, selectFund] = useState("general");
+  const [autoPost, setAutoPost] = useState(true);
   const [accounts, set] = useState<PaymentAccount[]>(),
     [method, choose] = useState("cash"),
     [error, fail] = useState("");
   useEffect(() => {
+    selectFund("general");
+    setAutoPost(true);
     if (add)
       request<PaymentAccount[]>("/payment-accounts")
         .then((r) => set(r.data))
@@ -111,7 +134,11 @@ export function Assistance({ p, add, close, saved }: Props) {
           </label>
           <label>
             Fund Type
-            <select name="fund" defaultValue="general">
+            <select
+              name="fund"
+              value={fund}
+              onChange={(e) => selectFund(e.target.value)}
+            >
               {fundTypes
                 .filter(([v]) => v !== "sadaqah")
                 .map(([v, text]) => (
@@ -121,6 +148,7 @@ export function Assistance({ p, add, close, saved }: Props) {
                 ))}
             </select>
           </label>
+          <FundWarning profile={p} fund={fund} />
           <label>
             Payment Method
             <select
@@ -155,17 +183,30 @@ export function Assistance({ p, add, close, saved }: Props) {
               in NGO Finance & HR.
             </p>
           )}
-          {field("recipient", "Recipient name","text",false,p.family?.father_name)}
+          {field(
+            "recipient",
+            "Recipient name",
+            "text",
+            false,
+            p.family?.father_name,
+          )}
           {field("notes", "Notes", "text", true)}
           <label className="flex gap-2">
             <input
               className="w-auto!"
               name="auto_post"
               type="checkbox"
-              defaultChecked
+              checked={autoPost}
+              onChange={(e) => setAutoPost(e.target.checked)}
             />
             Auto-Post to Accounting
           </label>
+          {!autoPost && (
+            <p role="status" className="badge warning">
+              No accounting voucher will be created. Reconcile this payment
+              separately.
+            </p>
+          )}
         </Drawer>
       )}
     </>

@@ -67,7 +67,9 @@ export function PaymentSetup({ edit }: { edit: boolean }) {
         {accounts.rows.map((a) => (
           <div className="event" key={a.id}>
             <strong>{a.name}</strong>{" "}
-            <span className="muted">{a.kind === "bank" ? "Bank / wallet" : "Cash in hand"}</span>{" "}
+            <span className="muted">
+              {a.kind === "bank" ? "Bank / wallet" : "Cash in hand"}
+            </span>{" "}
             {controls(a, false)}
           </div>
         ))}
@@ -79,9 +81,15 @@ export function PaymentSetup({ edit }: { edit: boolean }) {
           <div className="event" key={c.id}>
             <strong>{c.name}</strong>{" "}
             <span className="muted">
-              {c.classification === "patient" ? "Patient expense" : "Administrative"}
+              {c.classification === "patient"
+                ? "Patient expense"
+                : "Administrative"}
             </span>{" "}
-            <span className={"pill " + (c.zakat_allowed ? "pill-ok" : "pill-blocked")}>
+            <span
+              className={
+                "pill " + (c.zakat_allowed ? "pill-ok" : "pill-blocked")
+              }
+            >
               {c.zakat_allowed ? "Zakat allowed" : "Zakat blocked"}
             </span>{" "}
             {controls(c, true)}
@@ -170,7 +178,9 @@ export function PaymentSetup({ edit }: { edit: boolean }) {
 
 /** Classification decides Zakat: administrative categories can never allow it. */
 function CategoryPolicy({ category }: { category?: ExpenseCategory }) {
-  const [kind, setKind] = useState(category?.classification ?? "administrative"),
+  const [kind, setKind] = useState(
+      category?.classification ?? "administrative",
+    ),
     [allowed, setAllowed] = useState(!!category?.zakat_allowed);
   const admin = kind === "administrative";
   return (
@@ -199,7 +209,11 @@ function CategoryPolicy({ category }: { category?: ExpenseCategory }) {
         />
         Allow Zakat for eligible patient expenses
       </label>
-      {admin && <small className="hint">Zakat cannot fund administrative expenses.</small>}
+      {admin && (
+        <small className="hint">
+          Zakat cannot fund administrative expenses.
+        </small>
+      )}
     </>
   );
 }

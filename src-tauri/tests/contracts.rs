@@ -50,12 +50,28 @@ impl Client {
     async fn get(&self, path: &str, status: u16) -> Value {
         self.send("GET", path, Value::Null, "", status).await
     }
+    /// GET returning the status and the whole envelope, including meta.next_cursor.
+    async fn envelope(&self, path: &str) -> (u16, Value) {
+        let req = Request::builder()
+            .uri(format!("/api/v1/{path}"))
+            .header("host", "localhost")
+            .header("authorization", format!("Bearer {}", self.token))
+            .body(Body::empty())
+            .unwrap();
+        let r = self.router.clone().oneshot(req).await.unwrap();
+        let code = r.status().as_u16();
+        let body = to_bytes(r.into_body(), 10_000_000).await.unwrap();
+        (code, serde_json::from_slice(&body).unwrap())
+    }
 }
 #[tokio::test]
 async fn setup_login_grants_revocation_and_location_integrity() {
     let dir = tempfile::tempdir().unwrap();
     let db = db::memory().await.unwrap();
-    let state = App::new(db.clone(), LocalFsStorage(dir.path().to_owned()));
+    let state = App::new(
+        db.clone(),
+        LocalFsStorage::new(dir.path().to_owned(), &"ab".repeat(32)).unwrap(),
+    );
     let mut c = Client {
         setup: state.setup.clone(),
         router: thalas::router(state, "localhost".into(), "http://localhost:5173"),
@@ -196,7 +212,7 @@ async fn reject_untrusted_origin_host_and_bootstrap() {
     let dir = tempfile::tempdir().unwrap();
     let state = App::new(
         db::memory().await.unwrap(),
-        LocalFsStorage(dir.path().into()),
+        LocalFsStorage::new(dir.path().into(), &"ab".repeat(32)).unwrap(),
     );
     let api = thalas::router(state, "localhost".into(), "http://localhost:5173");
     for (host, origin) in [
@@ -227,7 +243,7 @@ async fn reject_untrusted_origin_host_and_bootstrap() {
 #[test]
 fn scoped_media() {
     let dir = tempfile::tempdir().unwrap();
-    let fs = LocalFsStorage(dir.path().into());
+    let fs = LocalFsStorage::new(dir.path().into(), &"ab".repeat(32)).unwrap();
     let owner = uuid::Uuid::new_v4();
     assert!(fs.stage(owner, "image/jpeg", b"bad").is_err());
     let obj = fs.stage(owner, "application/pdf", b"%PDF-test").unwrap();
@@ -235,12 +251,31 @@ fn scoped_media() {
     fs.commit(owner, &obj).unwrap();
     assert!(fs.open(uuid::Uuid::new_v4(), &obj).is_err());
     assert_eq!(fs.open(owner, &obj).unwrap(), b"%PDF-test");
+    let path = dir
+        .path()
+        .join(owner.to_string())
+        .join(format!("{}.media", obj.id));
+    let mut bytes = std::fs::read(&path).unwrap();
+    assert!(!bytes.windows(9).any(|w| w == b"%PDF-test"));
+    let other = LocalFsStorage::new(dir.path().into(), &"cd".repeat(32)).unwrap();
+    assert!(other.open(owner, &obj).is_err());
+    *bytes.last_mut().unwrap() ^= 1;
+    std::fs::write(&path, bytes).unwrap();
+    assert!(fs.open(owner, &obj).is_err());
+    std::fs::write(&path, b"%PDF-test").unwrap();
+    fs.protect_legacy(&obj).unwrap();
+    fs.protect_legacy(&obj).unwrap();
+    assert_ne!(std::fs::read(path).unwrap(), b"%PDF-test");
+    assert_eq!(fs.open(owner, &obj).unwrap(), b"%PDF-test");
 }
 #[tokio::test]
 async fn intake_duplicate_rollback_siblings_and_support() {
     let dir = tempfile::tempdir().unwrap();
     let db = db::memory().await.unwrap();
-    let s = App::new(db.clone(), LocalFsStorage(dir.path().into()));
+    let s = App::new(
+        db.clone(),
+        LocalFsStorage::new(dir.path().into(), &"ab".repeat(32)).unwrap(),
+    );
     let mut c = Client {
         setup: s.setup.clone(),
         router: thalas::router(s, "localhost".into(), "http://localhost:5173"),
@@ -270,8 +305,13 @@ async fn intake_duplicate_rollback_siblings_and_support() {
         .post("villages", json!({"name":"V","tehsil_id":t["id"]}), 201)
         .await;
     let mut body = json!({"patient":{"full_name":"Demo Child","dob":"2018-05-01","gender":"female","blood_group":"A+","address":"Synthetic","village_id":v["id"],"phone":"0300-0000000","lifecycle_status":"active","status_date":"2025-01-01","diagnosis":"Synthetic"},"family":{"father_name":"Demo Father","father_cnic":"00000-0000000-0","father_alive":true,"members":4,"earners":1,"affected_children":2,"housing":"rented","tier":"partial","income_paisa":10000},"support":{"effective_on":"2025-01-01","reason":"Initial","free_medicines":true,"free_lab_tests":false,"blood_transfusion_support":true,"financial_assistance":false},"media_ids":[]});
-    let first = c.post("patients", body.clone(), 201).await;
+    let uid = id();
+    let (status, reply) = c.keyed("patients", &body, &uid).await;
+    assert_eq!(status, 201);
+    let first = reply["data"].clone();
+    assert_eq!(c.keyed("patients", &body, &uid).await.1["data"], first);
     body["patient"]["full_name"] = json!("  DEMO   child ");
+    assert_eq!(c.keyed("patients", &body, &uid).await.0, 409);
     body["family"]["father_cnic"] = json!("0000000000000");
     c.post("patients", body.clone(), 409).await;
     assert_eq!(c.get("families", 200).await.as_array().unwrap().len(), 1);
@@ -287,7 +327,7 @@ async fn intake_duplicate_rollback_siblings_and_support() {
     c.send(
         "PATCH",
         &format!("families/{}", first["family_id"].as_str().unwrap()),
-        family,
+        json!({"family":family,"reason":"Correct household"}),
         profile["family"]["updated_at"].as_str().unwrap(),
         200,
     )
@@ -344,7 +384,15 @@ async fn intake_duplicate_rollback_siblings_and_support() {
     c.send(
         "POST",
         &format!("{url}/lifecycle"),
-        json!({"lifecycle_status":"deceased","status_date":"2010-01-01"}),
+        json!({"lifecycle_status":"deceased","status_date":"2010-01-01","status_note":"Synthetic"}),
+        rev,
+        400,
+    )
+    .await;
+    c.send(
+        "POST",
+        &format!("{url}/lifecycle"),
+        json!({"lifecycle_status":"transferred","status_date":"2025-02-01","status_note":"  "}),
         rev,
         400,
     )
@@ -353,7 +401,7 @@ async fn intake_duplicate_rollback_siblings_and_support() {
         .send(
             "POST",
             &format!("{url}/lifecycle"),
-            json!({"lifecycle_status":"transferred","status_date":"2025-02-01"}),
+            json!({"lifecycle_status":"transferred","status_date":"2025-02-01","status_note":"Moved"}),
             rev,
             200,
         )
@@ -501,7 +549,10 @@ impl Client {
         } else {
             db::memory().await.unwrap()
         };
-        let s = App::new(db.clone(), LocalFsStorage(dir.path().into()));
+        let s = App::new(
+            db.clone(),
+            LocalFsStorage::new(dir.path().into(), &"ab".repeat(32)).unwrap(),
+        );
         let mut c = Client {
             setup: s.setup.clone(),
             router: thalas::router(s, "localhost".into(), "http://localhost:5173"),
@@ -543,8 +594,41 @@ fn rev(r: &Value) -> &str {
     r["updated_at"].as_str().unwrap()
 }
 #[tokio::test]
+async fn early_completion_and_provisional_donor_hold() {
+    let (c, _dir, p, _) = Client::fixture().await;
+    let d = c.donor(&p, "A+").await;
+    let url = format!("blood-donors/{}", key(&d));
+    c.post("transfusions", json!({"patient_id":p,"due_on":day(2)}), 201)
+        .await;
+    let mut event = json!({"patient_id":p,"performed_on":day(-89),"facility":"Demo",
+        "transfused_group":"A+","pre_hb":8,"quantity":1,"unit":"units",
+        "reaction":"none","next_due_on":day(12),"actual_donor_id":key(&d)});
+    let limited = c.restricted(&[("blood_donors", "none")]).await;
+    limited.post("transfusions", event.clone(), 403).await;
+    c.post("transfusions", event.clone(), 409).await;
+    assert_eq!(c.get(&url, 200).await["ready"], true);
+    event["due_on"] = json!(day(2));
+    let completed = c.post("transfusions", event, 201).await;
+    let donor = c.get(&url, 200).await;
+    assert_eq!(donor["ready"], false);
+    assert_eq!(donor["next_eligible_date"], day(1));
+    assert!(donor["last_donation_date"].is_null());
+    let donation =
+        json!({"donor_id":key(&d),"donated_on":day(-90),"transfusion_id":key(&completed)});
+    c.post("blood-donations", donation, 201).await;
+    let confirmed = c.get(&url, 200).await;
+    assert_eq!(confirmed["ready"], true);
+    assert_eq!(confirmed["next_eligible_date"], day(0));
+    assert_eq!(
+        c.get("transfusions", 200).await.as_array().unwrap().len(),
+        2
+    );
+}
+
+#[tokio::test]
 async fn clinical_supersession() {
     let (c, _dir, p, db) = Client::fixture().await;
+    c.post("consultations", json!({"patient_id":p,"scheduled_on":"2024-02-08","status":"scheduled","doctor":"Other","facility":"Centre","purpose":"Test"}),201).await;
     for day in ["2024-02-09", "2024-02-10", "2024-02-11"] {
         if day == "2024-02-10" {
             c.post("transfusions", json!({"patient_id":p,"due_on":day}), 201)
@@ -555,7 +639,10 @@ async fn clinical_supersession() {
     c.post("transfusions",json!({"patient_id":p,"performed_on":"2024-02-10","facility":"Demo","transfused_group":"A+","pre_hb":8,"quantity":1,"unit":"units","reaction":"none","next_due_on":"2024-02-11"}),201).await;
     c.post("consultations",json!({"patient_id":p,"scheduled_on":"2024-02-10","completed_on":"2024-02-10","status":"completed","doctor":"Demo","facility":"Centre","purpose":"Test"}),201).await;
     for path in ["transfusions", "consultations"] {
-        assert_eq!(c.get(path, 200).await.as_array().unwrap().len(), 2);
+        assert_eq!(
+            c.get(path, 200).await.as_array().unwrap().len(),
+            if path == "consultations" { 3 } else { 2 }
+        );
     }
     assert_eq!(
         sqlx::query_scalar::<_, i64>(
@@ -684,6 +771,22 @@ async fn lab_defaults_and_metric_lifecycle() {
         .execute(&db)
         .await
         .unwrap();
+    let panels = c.get("lab-test-types", 200).await;
+    let names: Vec<_> = panels
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names.len(), 8);
+    assert!(
+        names.contains(&"Other")
+            && names.contains(&"LFTs")
+            && names.contains(&"RFTs")
+            && !names.contains(&"LFT/RFT")
+    );
+    let audited:i64=sqlx::query_scalar("SELECT COUNT(DISTINCT record_id) FROM audit_logs WHERE module='labs' AND action='CREATE' AND reason='initial defaults'").fetch_one(&db).await.unwrap();
+    assert_eq!(audited, 30);
     let rows = c.get("lab-metrics?limit=100", 200).await;
     let metrics = rows.as_array().unwrap();
     assert_eq!(metrics.len(), 22);
@@ -800,13 +903,35 @@ async fn hybrid_labs_and_denials() {
     let incompatible = c.post("lab-reports", input, 201).await;
     c.get(&format!("{url}{},{}", ids[0], key(&incompatible)), 400)
         .await;
-    let metric_path = format!("lab-metrics/{}",key(&m));
-    let new_metric = c.send("PATCH", &metric_path, json!({"unit":"updated","reason":"Version test"}),rev(&m),200).await;
+    let metric_path = format!("lab-metrics/{}", key(&m));
+    let new_metric = c
+        .send(
+            "PATCH",
+            &metric_path,
+            json!({"unit":"updated","reason":"Version test"}),
+            rev(&m),
+            200,
+        )
+        .await;
     assert_ne!(m["id"], new_metric["id"]);
-    c.get(&metric_path,404).await;
-    let original = c.get(&format!("{url}{},{}",ids[0],ids[1]),200).await;
-    assert_eq!(original[0]["unit"],"demo");
-    assert_eq!(original[0]["flag"],"high");
+    c.get(&metric_path, 404).await;
+    let original = c.get(&format!("{url}{},{}", ids[0], ids[1]), 200).await;
+    assert_eq!(original[0]["unit"], "demo");
+    assert_eq!(original[0]["flag"], "high");
+    let restored = c
+        .send(
+            "PATCH",
+            &format!("lab-metrics/{}", key(&new_metric)),
+            json!({"unit":"demo","reason":"Revert unit"}),
+            rev(&new_metric),
+            200,
+        )
+        .await;
+    assert_eq!(key(&restored), key(&m));
+    assert_eq!(
+        c.get(&format!("{url}{},{}", ids[0], ids[1]), 200).await,
+        original
+    );
     let user = c
         .post(
             "users",
@@ -1665,7 +1790,7 @@ async fn m5_alerts_reports_and_permissions() {
     c.send(
         "POST",
         &format!("{url}/lifecycle"),
-        json!({"lifecycle_status":"transferred","status_date":day(0)}),
+        json!({"lifecycle_status":"transferred","status_date":day(0),"status_note":"Moved"}),
         rev(&old["patient"]),
         200,
     )
@@ -1726,14 +1851,14 @@ async fn m6_donation_retries_pledges_and_statements() {
         12000
     );
     assert_eq!(
-        c.get("reports/income-expense?month=2024-02", 200).await["totals"]["Income"],
-        120.0
+        c.get("reports/income-expense?month=2024-02", 200).await["totals_paisa"]["Income"],
+        12000
     );
     let path = format!("vouchers/{}/void", key(v));
     let limited = c.restricted(&[("hr", "none"), ("donations", "none")]).await;
     limited.get("donations", 403).await;
     limited.get("staff", 403).await;
-    assert!(limited.get("dashboard", 200).await["finance"].is_null());
+    assert!(limited.get("dashboard", 200).await["finance_paisa"].is_null());
     limited
         .send("POST", &path, json!({"reason":"test"}), rev(v), 403)
         .await;
@@ -1800,7 +1925,7 @@ async fn m6_expenses_categories_and_linked_aid() {
     let linked = by(&rows, "aid_id", key(&aid));
     assert_ne!(expense["voucher_no"], linked["voucher_no"]);
     let path = "reports/utilization?month=2024-02";
-    assert_eq!(c.get(path, 200).await["totals"]["Expense"], 126.9);
+    assert_eq!(c.get(path, 200).await["totals_paisa"]["Expense"], 12690);
     c.send(
         "POST",
         &format!("vouchers/{}/void", key(linked)),
@@ -1809,7 +1934,7 @@ async fn m6_expenses_categories_and_linked_aid() {
         200,
     )
     .await;
-    assert_eq!(c.get(path, 200).await["totals"]["Expense"], 3.45);
+    assert_eq!(c.get(path, 200).await["totals_paisa"]["Expense"], 345);
     assert_eq!(c.get("aid", 200).await[0]["voided"], true);
     assert_eq!(
         c.get("reports/assistance?month=2024-02", 200).await["rows"],
@@ -1920,8 +2045,8 @@ async fn m6_attendance_and_payroll_rollback() {
             json!({"id":key(&row),"format":"a4"}),
             200
         )
-        .await["sections"][0]["totals"]["Net pay"],
-        996.0
+        .await["sections"][0]["totals_paisa"]["Net pay"],
+        99600
     );
 }
 
@@ -1982,7 +2107,7 @@ async fn m6_wal_concurrent_receipt_bank_fund_filters_and_permissions() {
     }
     let base = format!("month=2024-12&account_id={}&fund=sadaqah", key(&bank));
     let ledger = c.get(&format!("reports/ledger?{base}"), 200).await;
-    assert_eq!(ledger["totals"]["Net"], 1899.95);
+    assert_eq!(ledger["totals_paisa"]["Net"], 189995);
     assert_eq!(
         c.get(
             &format!("reports/categories?{base}&category_id={}", key(cat)),
@@ -2005,8 +2130,8 @@ async fn m6_wal_concurrent_receipt_bank_fund_filters_and_permissions() {
     assert_eq!(x["voucher_id"], key(&v));
     assert!(y.is_array());
     assert_eq!(
-        c.get(&format!("reports/ledger?{base}"), 200).await["totals"]["Net"],
-        1900.95
+        c.get(&format!("reports/ledger?{base}"), 200).await["totals_paisa"]["Net"],
+        190095
     );
 }
 
@@ -2032,7 +2157,9 @@ async fn m7_recovery_cross_key_tamper_journal_and_revoke() {
         .await
         .unwrap();
     fs::create_dir(root.join("media")).unwrap();
-    backup::journal_move(dir.path().join(&actor), root.join("media").join(&actor)).unwrap();
+    backup::journal_move(dir.path().join(&actor), root.join("media").join(&actor))
+        .await
+        .unwrap();
     let path = dir.path().join("drive/manual.thalas");
     archive::create(&pool, &ctx, path.clone()).await.unwrap();
     let mut bad = fs::read(&path).unwrap();
@@ -2047,11 +2174,11 @@ async fn m7_recovery_cross_key_tamper_journal_and_revoke() {
     assert!(archive::stage(damaged, ctx.recovery, &ctx).await.is_err());
     let dep = &archive::dependencies(&path, &ctx.recovery).unwrap()[0];
     let saved = dep.with_extension("away");
-    backup::journal_move(dep, &saved).unwrap();
+    backup::journal_move(dep, &saved).await.unwrap();
     assert!(archive::stage(path.clone(), ctx.recovery, &ctx)
         .await
         .is_err());
-    backup::journal_move(saved, dep).unwrap();
+    backup::journal_move(saved, dep).await.unwrap();
     let dest = tempfile::tempdir().unwrap();
     let ctx = Config {
         db_key: "ce".repeat(32),
@@ -2062,10 +2189,17 @@ async fn m7_recovery_cross_key_tamper_journal_and_revoke() {
     let copy = archive::stage(path.clone(), ctx.recovery, &ctx)
         .await
         .unwrap();
-    backup::journal_move(copy.path().join("clinic.db"), &dbpath).unwrap();
-    backup::journal_move(copy.path().join("media"), ctx.root.join("media")).unwrap();
+    backup::journal_move(copy.path().join("clinic.db"), &dbpath)
+        .await
+        .unwrap();
+    backup::journal_move(copy.path().join("media"), ctx.root.join("media"))
+        .await
+        .unwrap();
     let db = db::open(&dbpath, &ctx.db_key).await.unwrap();
-    let mut app = App::new(db.clone(), LocalFsStorage(ctx.root.join("media")));
+    let mut app = App::new(
+        db.clone(),
+        LocalFsStorage::new(ctx.root.join("media"), &ctx.db_key).unwrap(),
+    );
     app.backup = Arc::new(Runtime::configured(ctx.clone(), Default::default(), None));
     let token = app.backup.pick(&actor, "usb", dest.path().into());
     assert!(app.backup.consume(&actor, "usb", &token).is_ok());
@@ -2132,7 +2266,7 @@ async fn m7_recovery_cross_key_tamper_journal_and_revoke() {
         .unwrap(),
         1
     );
-    db.close().await;
+    db::close(db).await;
     backup::recover(&ctx).await.unwrap();
     assert_eq!(db::inspect(&dbpath, &ctx.db_key).await.unwrap().len(), 1);
     let db = db::open(&dbpath, &ctx.db_key).await.unwrap();
@@ -2155,10 +2289,12 @@ async fn m7_recovery_cross_key_tamper_journal_and_revoke() {
             .unwrap(),
         1
     );
-    db.close().await;
+    db::close(db).await;
     let journal = ctx.root.join("restore-journal");
     fs::create_dir(&journal).unwrap();
-    backup::journal_move(&dbpath, journal.join("clinic.db")).unwrap();
+    backup::journal_move(&dbpath, journal.join("clinic.db"))
+        .await
+        .unwrap();
     fs::write(&dbpath, b"broken").unwrap();
     backup::recover(&ctx).await.unwrap();
     db::inspect(&dbpath, &ctx.db_key).await.unwrap();
@@ -2245,5 +2381,1772 @@ async fn transfers_preserve_funds() {
             .await
             .unwrap(),
         2
+    );
+}
+
+static STATEMENTS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+unsafe extern "C" fn count_statement(
+    _: std::os::raw::c_uint,
+    _: *mut std::os::raw::c_void,
+    _: *mut std::os::raw::c_void,
+    _: *mut std::os::raw::c_void,
+) -> std::os::raw::c_int {
+    STATEMENTS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    0
+}
+/// Counts every SQL statement the single in-memory connection starts.
+async fn count_statements(db: &sqlx::SqlitePool) {
+    let mut conn = db.acquire().await.unwrap();
+    let mut handle = conn.lock_handle().await.unwrap();
+    // SAFETY: the handle is locked for the duration of the call; the callback only
+    // touches an atomic counter and never the connection.
+    unsafe {
+        libsqlite3_sys::sqlite3_trace_v2(
+            handle.as_raw_handle().as_ptr(),
+            libsqlite3_sys::SQLITE_TRACE_STMT as std::os::raw::c_uint,
+            Some(count_statement),
+            std::ptr::null_mut(),
+        );
+    }
+}
+fn statements() -> usize {
+    STATEMENTS.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+#[tokio::test]
+async fn ten_thousand_rows_page_without_duplicate_dates_or_cross_filter_replay() {
+    let (c, _dir, patient, db) = Client::fixture().await;
+    let actor: String = sqlx::query_scalar("SELECT created_by FROM patients WHERE id=?")
+        .bind(&patient)
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    let seed = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<10000)";
+    sqlx::query(&format!("{seed} INSERT INTO transfusions(id,created_at,updated_at,created_by,patient_id,arrangement_status,performed_on,facility,transfused_group,quantity,unit)
+        SELECT printf('00000000-0000-4000-8000-%012d',i),'2024-01-01','2024-01-01',?1,?2,'pending','2024-01-01','Synthetic','A+',1,'units' FROM n"))
+        .bind(&actor).bind(&patient).execute(&db).await.unwrap();
+    sqlx::query(&format!("{seed} INSERT INTO accounting_vouchers(id,created_at,updated_at,created_by,voucher_no,posted_on,kind,fund,amount_paisa)
+        SELECT printf('00000001-0000-4000-8000-%012d',i),'2024-01-01','2024-01-01',?1,printf('TEST-%d',i),'2024-01-01','noncash','general',100 FROM n"))
+        .bind(&actor).execute(&db).await.unwrap();
+    // Boundary rows: event dates either side of a three-day window and on both edges,
+    // with creation stamps that tie in pairs so the id decides inside each pair.
+    let edge = |i: u32| format!("00000002-0000-4000-8000-{i:012}");
+    for i in 1..=200u32 {
+        let on = ["2023-12-31", "2024-01-02", "2024-01-03", "2024-01-04"][(i % 4) as usize];
+        sqlx::query("INSERT INTO transfusions(id,created_at,updated_at,created_by,patient_id,arrangement_status,performed_on,facility,transfused_group,quantity,unit) VALUES(?1,?2,?2,?3,?4,'pending',?5,'Synthetic','A+',1,'units')")
+            .bind(edge(i)).bind(format!("2023-12-{:02}", 1 + i / 20)).bind(&actor).bind(&patient).bind(on)
+            .execute(&db).await.unwrap();
+    }
+    count_statements(&db).await;
+    for (index, path) in [
+        "transfusions?from=2024-01-01&to=2024-01-01",
+        "vouchers?sort=date&fund=general",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let start = std::time::Instant::now();
+        let before = statements();
+        let mut cursor = String::new();
+        for offset in [0, 100] {
+            let (code, body) = c.envelope(&format!("{path}&limit=100{cursor}")).await;
+            assert_eq!(code, 200);
+            let rows = body["data"].as_array().unwrap();
+            assert_eq!(rows.len(), 100);
+            for (i, row) in rows.iter().enumerate() {
+                assert_eq!(
+                    key(row),
+                    format!("{index:08}-0000-4000-8000-{:012}", offset + i + 1)
+                );
+            }
+            cursor = format!("&cursor={}", body["meta"]["next_cursor"].as_str().unwrap());
+        }
+        eprintln!(
+            "10k {path}: first two 100-row pages {:?}, {} SQL statements",
+            start.elapsed(),
+            statements() - before
+        );
+        assert!(start.elapsed().as_secs() < 15);
+        if index == 1 {
+            c.get(
+                &format!("vouchers?sort=date&fund=zakat&limit=100{cursor}"),
+                400,
+            )
+            .await;
+        }
+    }
+
+    // Walk every page of the window while rows arrive and leave between pages.
+    let window = "2024-01-01' AND '2024-01-03";
+    let path = format!("transfusions?patient_id={patient}&from=2024-01-01&to=2024-01-03&limit=100");
+    let late = |i: u32| format!("00000003-0000-4000-8000-{i:012}");
+    let (mut seen, mut passed, mut unseen_removed) = (Vec::<String>::new(), Vec::new(), Vec::new());
+    let mut cursor = String::new();
+    let (mut pages, mut request_time) = (0, std::time::Duration::ZERO);
+    let before = statements();
+    loop {
+        let started = std::time::Instant::now();
+        let url = format!("{path}{cursor}");
+        let fetch = c.envelope(&url);
+        let write = async {
+            if pages != 30 {
+                return;
+            }
+            // Sorting before the cursor position (latest date): already passed, never returned.
+            for i in 1..=5u32 {
+                sqlx::query("INSERT INTO transfusions(id,created_at,updated_at,created_by,patient_id,arrangement_status,performed_on,facility,transfused_group,quantity,unit) VALUES(?1,'2025-01-01','2025-01-01',?2,?3,'pending','2024-01-03','Synthetic','A+',1,'units')")
+                    .bind(late(i)).bind(&actor).bind(&patient).execute(&db).await.unwrap();
+            }
+            // Sorting after the cursor position (tied date and stamp, larger id): returned once.
+            for i in 900_001..=900_005u32 {
+                sqlx::query("INSERT INTO transfusions(id,created_at,updated_at,created_by,patient_id,arrangement_status,performed_on,facility,transfused_group,quantity,unit) VALUES(?1,'2024-01-01','2024-01-01',?2,?3,'pending','2024-01-01','Synthetic','A+',1,'units')")
+                    .bind(format!("00000000-0000-4000-8000-{i:012}")).bind(&actor).bind(&patient).execute(&db).await.unwrap();
+            }
+        };
+        let ((code, body), ()) = tokio::join!(fetch, write);
+        request_time += started.elapsed();
+        assert_eq!(code, 200, "{body}");
+        if pages == 30 {
+            passed.extend((1..=5).map(late));
+        }
+        seen.extend(
+            body["data"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|r| key(r).to_owned()),
+        );
+        pages += 1;
+        if pages == 40 {
+            // Remove three rows already returned and three not yet reached.
+            let gone_seen = [&seen[10], &seen[2_000], &seen[3_999]];
+            let gone_ahead = [
+                "00000000-0000-4000-8000-000000009000",
+                "00000000-0000-4000-8000-000000009500",
+                "00000000-0000-4000-8000-000000010000",
+            ];
+            assert!(gone_ahead.iter().all(|id| !seen.iter().any(|s| s == id)));
+            for id in gone_seen.iter().map(|s| s.as_str()).chain(gone_ahead) {
+                sqlx::query("UPDATE transfusions SET deleted_at='2025-01-02' WHERE id=?")
+                    .bind(id)
+                    .execute(&db)
+                    .await
+                    .unwrap();
+            }
+            unseen_removed.extend(gone_ahead.map(String::from));
+        }
+        match body["meta"]["next_cursor"].as_str() {
+            Some(next) => cursor = format!("&cursor={next}"),
+            None => break,
+        }
+    }
+    let walk_statements = statements() - before;
+    // Independent ordering over every row ever in the window, deleted or not.
+    let all: Vec<String> = sqlx::query_scalar(&format!(
+        "SELECT id FROM transfusions WHERE patient_id=? AND coalesce(performed_on,due_on) BETWEEN '{window}'
+         ORDER BY coalesce(performed_on,due_on) DESC, created_at DESC, id ASC"
+    ))
+    .bind(&patient)
+    .fetch_all(&db)
+    .await
+    .unwrap();
+    let expected: Vec<String> = all
+        .into_iter()
+        .filter(|id| !passed.contains(id) && !unseen_removed.contains(id))
+        .collect();
+    let unique: std::collections::HashSet<&String> = seen.iter().collect();
+    assert_eq!(unique.len(), seen.len(), "duplicate ids across pages");
+    assert_eq!(seen.len(), expected.len());
+    assert_eq!(
+        seen, expected,
+        "seek walk differs from independent SQL order"
+    );
+    // Boundary dates: both edges included, neighbours outside the window excluded.
+    let edges: Vec<(String, String)> =
+        sqlx::query_as("SELECT id, performed_on FROM transfusions WHERE id LIKE '00000002-%'")
+            .fetch_all(&db)
+            .await
+            .unwrap();
+    for (id, on) in edges {
+        let inside = ("2024-01-01"..="2024-01-03").contains(&on.as_str());
+        assert_eq!(seen.contains(&id), inside, "{id} on {on}");
+    }
+    // Last page: short, carries the oldest tied row and no further cursor.
+    assert_eq!(pages, seen.len().div_ceil(100));
+    assert_eq!(seen.last().unwrap(), "00000000-0000-4000-8000-000000900005");
+    eprintln!(
+        "10k window walk: {} rows in {pages} pages, {:?} in requests ({:?} per page), {walk_statements} SQL statements ({:.1} per page)",
+        seen.len(),
+        request_time,
+        request_time / pages as u32,
+        walk_statements as f64 / pages as f64
+    );
+
+    // Numeric offsets are no longer positions; they are refused, not misread.
+    let (code, body) = c.envelope("transfusions?limit=100&cursor=9999").await;
+    assert_eq!(
+        (code, body["error"]["code"].as_str()),
+        (400, Some("INVALID_CURSOR"))
+    );
+    c.get("transfusions?from=2024-02-30", 400).await;
+    c.get("vouchers?limit=101", 400).await;
+}
+
+/// Rows sharing one event date and one creation stamp, so only the id orders them.
+async fn tied_clinical_rows(
+    db: &sqlx::SqlitePool,
+    patient: &str,
+    prefix: u32,
+    range: std::ops::Range<u32>,
+) {
+    let actor: String = sqlx::query_scalar("SELECT created_by FROM patients WHERE id=?")
+        .bind(patient)
+        .fetch_one(db)
+        .await
+        .unwrap();
+    let panel: String = sqlx::query_scalar(
+        "SELECT id FROM lab_test_types WHERE deleted_at IS NULL ORDER BY name LIMIT 1",
+    )
+    .fetch_one(db)
+    .await
+    .unwrap();
+    for i in range {
+        let id = format!("{prefix:08}-0000-4000-8000-{i:012}");
+        let sql = match prefix {
+            7 => "INSERT INTO transfusions(id,created_at,updated_at,created_by,patient_id,arrangement_status,performed_on,facility,transfused_group,quantity,unit) VALUES(?1,'2024-03-01T00:00:00Z','2024-03-01T00:00:00Z',?2,?3,'pending','2024-03-01','Synthetic','A+',1,'units')",
+            6 => "INSERT INTO lab_orders(id,created_at,updated_at,created_by,patient_id,test_type_id,due_on) VALUES(?1,'2024-03-01T00:00:00Z','2024-03-01T00:00:00Z',?2,?3,?4,'2024-03-01')",
+            8 => "INSERT INTO doctor_consultations(id,created_at,updated_at,created_by,patient_id,scheduled_on,status,doctor,facility,purpose) VALUES(?1,'2024-03-01T00:00:00Z','2024-03-01T00:00:00Z',?2,?3,'2024-03-01','scheduled','Synthetic','Centre','Review')",
+            _ => "INSERT INTO lab_reports(id,created_at,updated_at,created_by,patient_id,test_type_id,test_date,lab_name) VALUES(?1,'2024-03-01T00:00:00Z','2024-03-01T00:00:00Z',?2,?3,?4,'2024-03-01','Synthetic')",
+        };
+        sqlx::query(sql)
+            .bind(&id)
+            .bind(&actor)
+            .bind(patient)
+            .bind(&panel)
+            .execute(db)
+            .await
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn clinical_pages_survive_tied_inserts_and_deletes_between_pages() {
+    let (c, _dir, patient, db) = Client::fixture().await;
+    for (prefix, table, path) in [
+        (7u32, "transfusions", "transfusions"),
+        (8, "doctor_consultations", "consultations"),
+        (9, "lab_reports", "lab-reports"),
+        (6, "lab_orders", "lab-orders"),
+    ] {
+        tied_clinical_rows(&db, &patient, prefix, 100..130).await;
+        let filter = format!("{path}?patient_id={patient}&from=2024-03-01&to=2024-03-01&limit=10");
+        let mut seen = Vec::<String>::new();
+        let mut cursor = String::new();
+        for page in 0..4 {
+            let (code, body) = c.envelope(&format!("{filter}{cursor}")).await;
+            assert_eq!(code, 200, "{path} page {page}: {body}");
+            seen.extend(
+                body["data"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|r| key(r).to_owned()),
+            );
+            match page {
+                // Two rows that sort ahead of the cursor arrive, one row that sorts after it.
+                0 => {
+                    tied_clinical_rows(&db, &patient, prefix, 1..3).await;
+                    tied_clinical_rows(&db, &patient, prefix, 200..201).await;
+                }
+                // Two rows already returned are removed.
+                1 => {
+                    sqlx::query(&format!(
+                        "UPDATE {table} SET deleted_at='2024-03-02T00:00:00Z' WHERE id IN (?1,?2)"
+                    ))
+                    .bind(format!("{prefix:08}-0000-4000-8000-{:012}", 110))
+                    .bind(format!("{prefix:08}-0000-4000-8000-{:012}", 111))
+                    .execute(&db)
+                    .await
+                    .unwrap();
+                }
+                _ => {}
+            }
+            match body["meta"]["next_cursor"].as_str() {
+                Some(next) => cursor = format!("&cursor={next}"),
+                None => break,
+            }
+        }
+        let expected: Vec<String> = (100..130)
+            .chain(200..201)
+            .map(|i| format!("{prefix:08}-0000-4000-8000-{i:012}"))
+            .collect();
+        assert_eq!(
+            seen, expected,
+            "{path}: duplicated or skipped rows across pages"
+        );
+    }
+    // Undated catalogs keep their order (name, or display order then name) page by page.
+    for path in ["lab-test-types", "lab-metrics"] {
+        let whole: Vec<String> = c
+            .get(&format!("{path}?limit=100"), 200)
+            .await
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| key(r).to_owned())
+            .collect();
+        assert!(whole.len() > 3, "{path}");
+        let (mut seen, mut cursor) = (Vec::new(), String::new());
+        loop {
+            let (code, body) = c.envelope(&format!("{path}?limit=3{cursor}")).await;
+            assert_eq!(code, 200, "{body}");
+            seen.extend(
+                body["data"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|r| key(r).to_owned()),
+            );
+            match body["meta"]["next_cursor"].as_str() {
+                Some(next) => cursor = format!("&cursor={next}"),
+                None => break,
+            }
+        }
+        assert_eq!(seen, whole, "{path}");
+        let (code, body) = c.envelope(&format!("{path}?patient_id={patient}")).await;
+        assert_eq!(
+            (code, body["error"]["code"].as_str()),
+            (400, Some("INVALID_INPUT"))
+        );
+    }
+}
+
+/// A new session for a user made by `Client::restricted`.
+async fn login_as(c: &Client, username: &str) -> String {
+    let body = json!({"username":username,"password":"synthetic-only-123"});
+    c.post("auth/login", body, 200).await["token"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+#[tokio::test]
+async fn cursors_reject_malformed_stale_cross_filter_and_cross_user_and_recheck_access() {
+    let (c, _dir, patient, db) = Client::fixture().await;
+    tied_clinical_rows(&db, &patient, 7, 100..106).await;
+    tied_clinical_rows(&db, &patient, 8, 100..106).await;
+    tied_clinical_rows(&db, &patient, 9, 100..106).await;
+    let other = c
+        .child(
+            &patient,
+            "Second Child",
+            c.family_of(&patient).await,
+            json!({}),
+        )
+        .await;
+    let code = |b: &Value| b["error"]["code"].as_str().unwrap_or("").to_owned();
+    let first = |path: String| {
+        let c = &c;
+        async move {
+            let (status, body) = c.envelope(&path).await;
+            assert_eq!(status, 200, "{path} {body}");
+            body["meta"]["next_cursor"]
+                .as_str()
+                .expect("second page")
+                .to_owned()
+        }
+    };
+    let lists = [
+        format!("transfusions?patient_id={patient}&limit=2"),
+        format!("consultations?patient_id={patient}&status=scheduled&limit=2"),
+        format!("lab-reports?patient_id={patient}&from=2024-01-01&limit=2"),
+        "patients?q=child&limit=1".to_string(),
+    ];
+    let other_filter = [
+        format!("transfusions?patient_id={}&limit=2", key(&other)),
+        format!("consultations?patient_id={patient}&status=completed&limit=2"),
+        format!("lab-reports?patient_id={patient}&from=2024-01-02&limit=2"),
+        "patients?q=second&limit=1".to_string(),
+    ];
+    let second = c.restricted(&[]).await;
+    for (list, crossed) in lists.iter().zip(&other_filter) {
+        let cursor = first(list.clone()).await;
+        let (ok, _) = c.envelope(&format!("{list}&cursor={cursor}")).await;
+        assert_eq!(ok, 200, "{list}");
+        // A smaller page size continues the same sequence.
+        let (ok, _) = c
+            .envelope(&format!(
+                "{}&limit=1&cursor={cursor}",
+                list.rsplit_once("&limit").unwrap().0
+            ))
+            .await;
+        assert_eq!(ok, 200, "{list} with another page size");
+        // Flip one character inside the signature part near the end of the token.
+        let mut flipped = cursor.clone().into_bytes();
+        let at = flipped.len() - 12;
+        flipped[at] = if flipped[at] == b'A' { b'B' } else { b'A' };
+        let flipped = String::from_utf8(flipped).unwrap();
+        for bad in [
+            "25",
+            "0",
+            "not-a-cursor",
+            "%25%25",
+            &"A".repeat(1025),
+            &flipped,
+        ] {
+            let (status, body) = c.envelope(&format!("{list}&cursor={bad}")).await;
+            assert_eq!(
+                (status, code(&body)),
+                (400, "INVALID_CURSOR".into()),
+                "{list} {bad:.20}"
+            );
+        }
+        let (status, body) = c.envelope(&format!("{crossed}&cursor={cursor}")).await;
+        assert_eq!(
+            (status, code(&body)),
+            (400, "INVALID_CURSOR".into()),
+            "cross-filter {list}"
+        );
+        let (status, body) = second.envelope(&format!("{list}&cursor={cursor}")).await;
+        assert_eq!(
+            (status, code(&body)),
+            (400, "INVALID_CURSOR".into()),
+            "cross-user {list}"
+        );
+    }
+    // A cursor never moves between endpoints, even with identical filters.
+    let cursor = first(format!("transfusions?patient_id={patient}&limit=2")).await;
+    for path in ["consultations", "lab-reports"] {
+        let (status, body) = c
+            .envelope(&format!(
+                "{path}?patient_id={patient}&limit=2&cursor={cursor}"
+            ))
+            .await;
+        assert_eq!(
+            (status, code(&body)),
+            (400, "INVALID_CURSOR".into()),
+            "{path}"
+        );
+    }
+    // Aid and voucher cursors now carry the user as well.
+    let cursor = {
+        let actor: String = sqlx::query_scalar("SELECT created_by FROM patients WHERE id=?")
+            .bind(&patient)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+        for i in 1..=3 {
+            sqlx::query("INSERT INTO accounting_vouchers(id,created_at,updated_at,created_by,voucher_no,posted_on,kind,fund,amount_paisa) VALUES(?1,'2024-01-01','2024-01-01',?2,?3,'2024-01-01','noncash','general',100)")
+                .bind(format!("00000001-0000-4000-8000-{i:012}")).bind(&actor).bind(format!("TEST-{i}"))
+                .execute(&db).await.unwrap();
+        }
+        first("vouchers?sort=date&fund=general&limit=1".into()).await
+    };
+    let (status, body) = second
+        .envelope(&format!(
+            "vouchers?sort=date&fund=general&limit=1&cursor={cursor}"
+        ))
+        .await;
+    assert_eq!((status, code(&body)), (400, "INVALID_CURSOR".into()));
+
+    // After a restart every cursor is stale (the signing key lived only in that run).
+    let dir = tempfile::tempdir().unwrap();
+    let restarted = App::new(
+        db.clone(),
+        LocalFsStorage::new(dir.path().into(), &"ab".repeat(32)).unwrap(),
+    );
+    let mut again = Client {
+        setup: restarted.setup.clone(),
+        router: thalas::router(restarted, "localhost".into(), "http://localhost:5173"),
+        token: String::new(),
+    };
+    again.token = again
+        .post(
+            "auth/login",
+            json!({"username":"staff","password":"synthetic-1234"}),
+            200,
+        )
+        .await["token"]
+        .as_str()
+        .unwrap()
+        .into();
+    let list = format!("transfusions?patient_id={patient}&limit=2");
+    let cursor = first(list.clone()).await;
+    let (status, body) = again.envelope(&format!("{list}&cursor={cursor}")).await;
+    assert_eq!((status, code(&body)), (410, "STALE_CURSOR".into()));
+
+    // Authorization is checked again on every page, and redaction follows the
+    // grants in force when each page is read. A grant change ends the user's
+    // sessions; the same user's next session may continue the sequence.
+    let mut viewer = c
+        .restricted(&[("transfusions", "view"), ("blood_donors", "view")])
+        .await;
+    let donor = c.donor(&patient, "A+").await;
+    sqlx::query("UPDATE transfusions SET actual_donor_id=? WHERE id LIKE '00000007-%'")
+        .bind(key(&donor))
+        .execute(&db)
+        .await
+        .unwrap();
+    let (status, body) = viewer.envelope(&list).await;
+    assert_eq!(status, 200);
+    assert!(body["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["actual_donor_id"] == key(&donor)));
+    let cursor = body["meta"]["next_cursor"].as_str().unwrap().to_owned();
+    let (account, username): (String, String) =
+        sqlx::query_as("SELECT id, username FROM users ORDER BY rowid DESC LIMIT 1")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    let regrant = |grants: &[(&str, &str)]| {
+        let mut matrix = thalas::core::rbac::defaults(false);
+        for (k, v) in grants {
+            matrix.insert(k.to_string(), v.to_string());
+        }
+        let (c, account) = (&c, &account);
+        async move {
+            let user = c.get(&format!("users/{account}"), 200).await["user"].clone();
+            c.send(
+                "PUT",
+                &format!("users/{account}/permissions"),
+                json!(matrix),
+                rev(&user),
+                200,
+            )
+            .await;
+        }
+    };
+    regrant(&[("transfusions", "view"), ("blood_donors", "none")]).await;
+    let (status, _) = viewer.envelope(&format!("{list}&cursor={cursor}")).await;
+    assert_eq!(status, 401);
+    viewer.token = login_as(&viewer, &username).await;
+    let (status, body) = viewer.envelope(&format!("{list}&cursor={cursor}")).await;
+    assert_eq!(status, 200, "{body}");
+    assert!(!body["data"].as_array().unwrap().is_empty());
+    assert!(body["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["actual_donor_id"].is_null()));
+    regrant(&[("transfusions", "none")]).await;
+    viewer.token = login_as(&viewer, &username).await;
+    let (status, body) = viewer.envelope(&format!("{list}&cursor={cursor}")).await;
+    assert_eq!((status, code(&body)), (403, "FORBIDDEN".into()));
+    regrant(&[("transfusions", "view")]).await;
+    viewer.token = login_as(&viewer, &username).await;
+    viewer.post("auth/logout", json!({}), 200).await;
+    let (status, _) = viewer.envelope(&format!("{list}&cursor={cursor}")).await;
+    assert_eq!(status, 401);
+}
+
+#[tokio::test]
+async fn directory_lookup_is_bounded_and_pages_through_new_registrations() {
+    let (c, _dir, patient, _db) = Client::fixture().await;
+    let family = c.family_of(&patient).await;
+    for n in 0..4 {
+        c.child(
+            &patient,
+            &format!("Paged Child {n}"),
+            family.clone(),
+            json!({}),
+        )
+        .await;
+    }
+    let (status, body) = c.envelope("patients?q=child&limit=2").await;
+    assert_eq!(status, 200);
+    let mut seen: Vec<String> = body["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| key(r).to_owned())
+        .collect();
+    // A registration arriving between pages sorts first and must not shift the next page.
+    let newest = c
+        .child(&patient, "Paged Child late", family.clone(), json!({}))
+        .await;
+    let mut cursor = body["meta"]["next_cursor"].as_str().map(str::to_owned);
+    while let Some(next) = cursor {
+        let (status, body) = c
+            .envelope(&format!("patients?q=child&limit=2&cursor={next}"))
+            .await;
+        assert_eq!(status, 200);
+        seen.extend(
+            body["data"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|r| key(r).to_owned()),
+        );
+        cursor = body["meta"]["next_cursor"].as_str().map(str::to_owned);
+    }
+    assert_eq!(seen.len(), 5, "{seen:?}");
+    assert!(!seen.contains(&key(&newest).to_owned()));
+    let unique: std::collections::HashSet<&String> = seen.iter().collect();
+    assert_eq!(unique.len(), 5);
+    // Free text is bounded; the bound itself is accepted.
+    let at_limit = "a".repeat(100);
+    c.get(&format!("patients?q={at_limit}"), 200).await;
+    let (status, body) = c.envelope(&format!("patients?q={at_limit}b")).await;
+    assert_eq!(
+        (status, body["error"]["code"].as_str()),
+        (400, Some("INVALID_INPUT"))
+    );
+    c.get("patients?limit=101", 400).await;
+    c.get("patients?limit=0", 400).await;
+    c.get("patients?q=child&page=2", 400).await;
+    // Directory access is unchanged: profile view is still required.
+    let blocked = c.restricted(&[("profile", "none")]).await;
+    blocked.get("patients?q=child", 403).await;
+}
+
+#[tokio::test]
+async fn archived_child_is_hidden_from_operational_reports_but_preserves_stock_and_ledger() {
+    let (c, _dir, p, _) = Client::fixture().await;
+    let today = day(0);
+    let month = &today[..7];
+    let m = c.item("Report fixture", 0).await;
+    let batch = c.receive(&m, 2, 90, "purchased").await;
+    c.post("issues", issue(&p, &batch, 1), 201).await;
+    c.post("transfusions",json!({"patient_id":p,"performed_on":today,"facility":"Demo","transfused_group":"A+","pre_hb":8,"quantity":1,"unit":"units","reaction":"none","next_due_on":day(21)}),201).await;
+    c.post("consultations",json!({"patient_id":p,"scheduled_on":today,"completed_on":today,"status":"completed","doctor":"Demo","facility":"Centre","purpose":"Test"}),201).await;
+    let cash = &c.get("payment-accounts", 200).await[0];
+    let mut aid = payment(&p, key(cash));
+    aid["paid_on"] = json!(today);
+    c.post("aid", aid, 201).await;
+    let reports = [
+        "area",
+        "blood-groups",
+        "deserving-families",
+        "monthly-transfusions",
+        "monthly-checkups",
+        "dispensed",
+        "assistance",
+        "stock",
+        "income-expense",
+        "categories",
+        "utilization",
+        "ledger",
+    ];
+    let mut baseline = vec![];
+    for name in reports {
+        let path = format!("reports/{name}?month={month}");
+        let before = c.get(&path, 200).await;
+        if baseline.len() < 8 || name == "ledger" {
+            assert!(!before["rows"].as_array().unwrap().is_empty(), "{name}");
+        }
+        baseline.push((path, before));
+    }
+    let path = format!("patients/{p}");
+    let profile = c.get(&path, 200).await;
+    c.send(
+        "DELETE",
+        &path,
+        json!({"reason":"Synthetic archive"}),
+        rev(&profile["patient"]),
+        200,
+    )
+    .await;
+    for (index, (url, before)) in baseline.iter().enumerate() {
+        let after = c.get(url, 200).await;
+        if index < 7 {
+            assert_eq!(after["rows"], json!([]), "{url}");
+        } else {
+            assert_eq!(after, *before, "{url}");
+        }
+    }
+}
+
+fn household(tier: &str) -> Value {
+    json!({"father_name":"Synthetic Father","father_alive":true,"members":3,"earners":1,
+        "affected_children":1,"housing":"rented","tier":tier,"income_paisa":5000})
+}
+async fn count(db: &sqlx::SqlitePool, sql: &str) -> i64 {
+    sqlx::query_scalar(sql).fetch_one(db).await.unwrap()
+}
+/// Parses a formatted amount such as "-1,234.05" back into whole paisa.
+fn paisa(text: &str) -> i64 {
+    let digits = text.trim_start_matches('-').replace(',', "");
+    let (whole, fraction) = digits.split_once('.').unwrap();
+    assert_eq!(fraction.len(), 2, "{text}");
+    let n = whole.parse::<i64>().unwrap() * 100 + fraction.parse::<i64>().unwrap();
+    if text.starts_with('-') {
+        -n
+    } else {
+        n
+    }
+}
+impl Client {
+    /// Registers another synthetic child in the village of `like`, in `family` (an existing household
+    /// as {"id":..} or a new one).
+    async fn child(&self, like: &str, name: &str, family: Value, extra: Value) -> Value {
+        let base = &self.get(&format!("patients/{like}"), 200).await["patient"];
+        let mut patient = json!({"full_name":name,"dob":"2019-03-01","gender":"male","blood_group":"A+",
+            "address":"Synthetic","village_id":base["village_id"],"phone":"0300-0000000",
+            "lifecycle_status":"active","status_date":"2025-01-01","diagnosis":"Synthetic"});
+        for (k, v) in extra.as_object().unwrap() {
+            patient[k] = v.clone();
+        }
+        self.post("patients", json!({"patient":patient,"family":family,"support":{"effective_on":"2025-01-01",
+            "reason":"Initial","free_medicines":true,"free_lab_tests":false,"blood_transfusion_support":true,
+            "financial_assistance":true},"media_ids":[]}), 201).await
+    }
+    async fn family_of(&self, p: &str) -> Value {
+        json!({"id":self.get(&format!("patients/{p}"), 200).await["patient"]["family_id"]})
+    }
+}
+
+#[tokio::test]
+async fn donor_hold_days_89_and_90_linkage_correction_rollback_and_denials() {
+    let (c, _dir, p, db) = Client::fixture().await;
+    let first = c.donor(&p, "A+").await;
+    let second = c.donor(&p, "A+").await;
+    let url = |d: &Value| format!("blood-donors/{}", key(d));
+    let done = |on: i64, d: &Value| {
+        json!({"patient_id":p,"performed_on":day(on),"facility":"Demo","transfused_group":"A+",
+            "pre_hb":8,"quantity":1,"unit":"units","reaction":"none","actual_donor_id":key(d)})
+    };
+    // Day 90 after an unlinked transfusion releases the provisional hold; day 89 still holds.
+    c.post("transfusions", done(-90, &first), 201).await;
+    let t89 = c.post("transfusions", done(-89, &second), 201).await;
+    let a = c.get(&url(&first), 200).await;
+    assert_eq!(
+        (a["ready"].clone(), a["next_eligible_date"].clone()),
+        (json!(true), json!(day(0)))
+    );
+    let b = c.get(&url(&second), 200).await;
+    assert_eq!(
+        (b["ready"].clone(), b["next_eligible_date"].clone()),
+        (json!(false), json!(day(1)))
+    );
+    // No collection date is invented for either donor.
+    assert!(a["last_donation_date"].is_null() && b["last_donation_date"].is_null());
+    assert_eq!(count(&db, "SELECT count(*) FROM blood_donations").await, 0);
+    let today = c.get("blood-donors?eligible_today=true", 200).await;
+    assert_eq!(today.as_array().unwrap().len(), 1);
+    assert_eq!(today[0]["id"], first["id"]);
+    let demand = c.get("demand", 200).await;
+    assert_eq!(by(&demand, "group", "A+")["ready"], 1);
+    // Denied: changing the donor needs blood_donors.V; linking a donation needs transfusions.V and donor edit.
+    let correction = json!({"actual_donor_id":key(&first),"reason":"Donor corrected"});
+    let path = format!("transfusions/{}", key(&t89));
+    let no_donors = c.restricted(&[("blood_donors", "none")]).await;
+    no_donors
+        .send("PATCH", &path, correction.clone(), rev(&t89), 403)
+        .await;
+    let link = json!({"donor_id":key(&second),"donated_on":day(-89),"transfusion_id":key(&t89)});
+    let no_transfusions = c
+        .restricted(&[("transfusions", "none"), ("blood_donors", "edit")])
+        .await;
+    no_transfusions
+        .post("blood-donations", link.clone(), 403)
+        .await;
+    let viewer = c.restricted(&[("blood_donors", "view")]).await;
+    viewer.post("blood-donations", link.clone(), 403).await;
+    // A donation linked to a transfusion given by another donor is refused and changes nothing.
+    let wrong = json!({"donor_id":key(&first),"donated_on":day(-89),"transfusion_id":key(&t89)});
+    c.post("blood-donations", wrong.clone(), 400).await;
+    assert_eq!(c.get(&url(&first), 200).await, a);
+    assert_eq!(c.get(&url(&second), 200).await, b);
+    // Correcting the donor moves the hold and keeps the audit trail.
+    let fixed = c.send("PATCH", &path, correction, rev(&t89), 200).await;
+    assert_eq!(fixed["actual_donor_id"], first["id"]);
+    let b = c.get(&url(&second), 200).await;
+    assert_eq!(b["ready"], true);
+    assert!(b["next_eligible_date"].is_null());
+    let a = c.get(&url(&first), 200).await;
+    assert_eq!(
+        (a["ready"].clone(), a["next_eligible_date"].clone()),
+        (json!(false), json!(day(1)))
+    );
+    assert_eq!(
+        count(&db, &format!("SELECT count(*) FROM audit_logs WHERE record_id='{}' AND action='UPDATE' AND reason='Donor corrected'", key(&t89))).await,
+        1
+    );
+    // A completion that fails later in its transaction leaves the donor's hold untouched.
+    c.post("transfusions", json!({"patient_id":p,"due_on":day(5)}), 201)
+        .await;
+    let rows = count(&db, "SELECT count(*) FROM transfusions").await;
+    let mut failing = done(-1, &second);
+    failing["next_due_on"] = json!(day(30));
+    c.post("transfusions", failing, 409).await;
+    assert_eq!(count(&db, "SELECT count(*) FROM transfusions").await, rows);
+    assert_eq!(c.get(&url(&second), 200).await, b);
+    // Linking a real synthetic donation records its own date; the hold follows the latest evidence.
+    c.post("blood-donations", wrong, 201).await;
+    let a = c.get(&url(&first), 200).await;
+    assert_eq!(a["last_donation_date"], day(-89));
+    assert_eq!(
+        (a["ready"].clone(), a["next_eligible_date"].clone()),
+        (json!(false), json!(day(1)))
+    );
+    assert_eq!(by(&c.get("demand", 200).await, "group", "A+")["ready"], 1);
+}
+
+#[tokio::test]
+async fn early_completion_matches_its_booking_and_keeps_other_bookings_and_reservations() {
+    let (c, _dir, p, db) = Client::fixture().await;
+    let sibling = c
+        .child(&p, "Second Child", c.family_of(&p).await, json!({}))
+        .await;
+    let s = key(&sibling).to_string();
+    let (d1, d2) = (c.donor(&p, "A+").await, c.donor(&p, "A+").await);
+    let open1 = c
+        .post("transfusions", json!({"patient_id":p,"due_on":day(3)}), 201)
+        .await;
+    let open2 = c
+        .post("transfusions", json!({"patient_id":s,"due_on":day(4)}), 201)
+        .await;
+    assert_eq!(c.reserve(key(&open1), rev(&open1), key(&d1)).await, 200);
+    assert_eq!(c.reserve(key(&open2), rev(&open2), key(&d2)).await, 200);
+    let superseded = "SELECT count(*) FROM audit_logs WHERE reason='Superseded by completion'";
+    let open = |patient: &str| {
+        format!("SELECT count(*) FROM transfusions WHERE patient_id='{patient}' AND performed_on IS NULL AND deleted_at IS NULL")
+    };
+    let event = |patient: &str| {
+        json!({"patient_id":patient,"performed_on":day(0),"facility":"Demo","transfused_group":"A+",
+            "pre_hb":8,"quantity":1,"unit":"units","reaction":"none"})
+    };
+    // An early completion that names its booking closes that booking and frees its reservation.
+    let mut early = event(&p);
+    early["due_on"] = json!(day(3));
+    early["next_due_on"] = json!(day(21));
+    let k = id();
+    let (status, first) = c.keyed("transfusions", &early, &k).await;
+    assert_eq!(status, 201);
+    // Replay with the same key returns the same record and supersedes nothing more.
+    let (_, again) = c.keyed("transfusions", &early, &k).await;
+    assert_eq!(again["data"], first["data"]);
+    assert_eq!(count(&db, superseded).await, 1);
+    assert_eq!(count(&db, &open(&p)).await, 1);
+    let next = c.get(&format!("patients/{p}"), 200).await["next_due"].clone();
+    assert_eq!(next, day(21));
+    assert!(c.get(&format!("blood-donors/{}", key(&d1)), 200).await["reserved"].is_null());
+    // The sibling's future booking and its reservation are untouched.
+    assert_eq!(
+        c.get(&format!("blood-donors/{}", key(&d2)), 200).await["reserved"],
+        open2["id"]
+    );
+    // An early completion that names no booking and no next date leaves the booking open
+    // (no early window is assumed).
+    c.post("transfusions", event(&s), 201).await;
+    assert_eq!(count(&db, &open(&s)).await, 1);
+    assert_eq!(
+        c.get(&format!("blood-donors/{}", key(&d2)), 200).await["reserved"],
+        open2["id"]
+    );
+    // A new next date while another booking is open is refused and leaves nothing behind.
+    let mut clash = event(&s);
+    clash["performed_on"] = json!(day(-1));
+    clash["next_due_on"] = json!(day(30));
+    c.post("transfusions", clash, 409).await;
+    assert_eq!(
+        count(
+            &db,
+            &format!("SELECT count(*) FROM transfusions WHERE patient_id='{s}'")
+        )
+        .await,
+        2
+    );
+    // Correcting the old completion never supersedes the current booking.
+    let done = &first["data"];
+    c.send(
+        "PATCH",
+        &format!("transfusions/{}", key(done)),
+        json!({"facility":"Corrected","reason":"Typo"}),
+        rev(done),
+        200,
+    )
+    .await;
+    assert_eq!(count(&db, &open(&p)).await, 1);
+    assert_eq!(count(&db, superseded).await, 1);
+
+    // Check-ups: two similar future bookings and one with another doctor.
+    let visit = |on: i64, doctor: &str| {
+        json!({"patient_id":p,"scheduled_on":day(on),"status":"scheduled","doctor":doctor,
+            "facility":"Centre","purpose":"Review"})
+    };
+    let near = c.post("consultations", visit(3, "Demo"), 201).await;
+    let later = c.post("consultations", visit(30, "Demo"), 201).await;
+    let other = c.post("consultations", visit(3, "Other"), 201).await;
+    let mut seen = visit(3, "Demo");
+    seen["status"] = json!("completed");
+    seen["completed_on"] = json!(day(0));
+    let k = id();
+    let (status, visit_row) = c.keyed("consultations", &seen, &k).await;
+    assert_eq!(status, 201);
+    assert_eq!(
+        c.keyed("consultations", &seen, &k).await.1["data"],
+        visit_row["data"]
+    );
+    let ids = |rows: Value| {
+        rows.as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["id"].as_str().unwrap().to_string())
+            .collect::<Vec<_>>()
+    };
+    let listed = ids(c.get(&format!("consultations?patient_id={p}"), 200).await);
+    assert!(
+        !listed.contains(&key(&near).to_string()),
+        "matching early booking stays open"
+    );
+    assert!(listed.contains(&key(&later).to_string()) && listed.contains(&key(&other).to_string()));
+    assert_eq!(count(&db, superseded).await, 2);
+    // Correcting the visit, or a visit on another date, leaves the later booking alone.
+    let row = &visit_row["data"];
+    c.send(
+        "PATCH",
+        &format!("consultations/{}", key(row)),
+        json!({"weight_kg":21,"reason":"Corrected"}),
+        rev(row),
+        200,
+    )
+    .await;
+    let mut today = visit(0, "Demo");
+    today["status"] = json!("completed");
+    today["completed_on"] = json!(day(0));
+    c.post("consultations", today, 201).await;
+    let listed = ids(c.get(&format!("consultations?patient_id={p}"), 200).await);
+    assert!(listed.contains(&key(&later).to_string()) && listed.contains(&key(&other).to_string()));
+    assert_eq!(count(&db, superseded).await, 2);
+}
+
+#[tokio::test]
+async fn allergy_blank_none_and_recorded_warnings_across_profile_and_print() {
+    let (c, _dir, p, _) = Client::fixture().await;
+    let family = c.family_of(&p).await;
+    let blank = c
+        .child(&p, "Blank Allergy", family.clone(), json!({"allergies":""}))
+        .await;
+    let none = c
+        .child(
+            &p,
+            "None Allergy",
+            family.clone(),
+            json!({"allergies":"None"}),
+        )
+        .await;
+    let recorded = c
+        .child(
+            &p,
+            "Recorded Allergy",
+            family,
+            json!({"allergies":"Penicillin","hiv":"positive"}),
+        )
+        .await;
+    for (child, raw, warnings) in [
+        (p.as_str(), Value::Null, json!([])),
+        (key(&blank), json!(""), json!([])),
+        (key(&none), json!("None"), json!([])),
+        (
+            key(&recorded),
+            json!("Penicillin"),
+            json!(["Allergies: Penicillin", "HIV"]),
+        ),
+    ] {
+        let profile = c.get(&format!("patients/{child}"), 200).await;
+        let mut views = vec![profile];
+        for template in ["patient-file", "registration-slip"] {
+            let out = c
+                .post(
+                    &format!("outputs/{template}"),
+                    json!({"format":"a4","id":child}),
+                    200,
+                )
+                .await;
+            views.push(out["sections"].clone());
+        }
+        for view in views {
+            // A blank entry is never turned into "none", and "none" never becomes a warning.
+            let stored = &view["patient"]["allergies"];
+            assert!(
+                stored == &raw || raw == json!("") && stored.is_null(),
+                "{child}"
+            );
+            assert_eq!(view["warnings"], warnings, "{child}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn two_child_household_archive_restore_and_inactive_child_in_reports() {
+    let (c, _dir, p, db) = Client::fixture().await;
+    let today = day(0);
+    let month = &today[..7];
+    let sibling = c
+        .child(&p, "Second Child", c.family_of(&p).await, json!({}))
+        .await;
+    let s = key(&sibling).to_string();
+    let other = c
+        .child(&p, "Inactive Child", household("zakat_eligible"), json!({}))
+        .await;
+    let o = key(&other).to_string();
+    let m = c.item("Report fixture", 0).await;
+    let batch = c.receive(&m, 2, 90, "purchased").await;
+    let cash = c.get("payment-accounts", 200).await[0].clone();
+    for child in [p.as_str(), &s, &o] {
+        c.post("issues", issue(child, &batch, 1), 201).await;
+        c.post("transfusions",json!({"patient_id":child,"performed_on":today,"facility":"Demo","transfused_group":"A+","pre_hb":8,"quantity":1,"unit":"units","reaction":"none","next_due_on":day(21)}),201).await;
+        c.post("consultations",json!({"patient_id":child,"scheduled_on":today,"completed_on":today,"status":"completed","doctor":"Demo","facility":"Centre","purpose":"Test"}),201).await;
+        let mut aid = payment(child, key(&cash));
+        aid["paid_on"] = json!(today);
+        c.post("aid", aid, 201).await;
+    }
+    let profile = c.get(&format!("patients/{o}"), 200).await;
+    c.send(
+        "POST",
+        &format!("patients/{o}/lifecycle"),
+        json!({"lifecycle_status":"transferred","status_date":today,"status_note":"Moved"}),
+        rev(&profile["patient"]),
+        200,
+    )
+    .await;
+    let counted = [
+        "area",
+        "blood-groups",
+        "deserving-families",
+        "monthly-transfusions",
+        "monthly-checkups",
+        "assistance",
+    ];
+    let fixed = [
+        "stock",
+        "income-expense",
+        "categories",
+        "utilization",
+        "ledger",
+    ];
+    let snapshot = || async {
+        let mut sizes = vec![];
+        for name in counted {
+            let r = c.get(&format!("reports/{name}?month={month}"), 200).await;
+            let rows = r["rows"].as_array().unwrap().clone();
+            // area and blood-groups count children in their last column.
+            sizes.push(if matches!(name, "area" | "blood-groups") {
+                rows.iter()
+                    .map(|x| {
+                        x.as_array()
+                            .unwrap()
+                            .last()
+                            .unwrap()
+                            .as_str()
+                            .unwrap()
+                            .parse::<i64>()
+                            .unwrap()
+                    })
+                    .sum()
+            } else {
+                rows.len() as i64
+            });
+        }
+        let dispensed = c
+            .get(&format!("reports/dispensed?month={month}"), 200)
+            .await;
+        sizes.push(
+            dispensed["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|x| x[3].as_str().unwrap().parse::<i64>().unwrap())
+                .sum(),
+        );
+        let o = c.get(&format!("dashboard?month={month}"), 200).await;
+        sizes.push(o["active"].as_i64().unwrap());
+        sizes.push(o["transfusions"].as_i64().unwrap());
+        let mut unchanged = vec![];
+        for name in fixed {
+            unchanged.push(c.get(&format!("reports/{name}?month={month}"), 200).await);
+        }
+        (sizes, unchanged)
+    };
+    // Columns: area, blood-groups, deserving families, transfusions, check-ups, assistance,
+    // units dispensed, active children KPI, transfusion KPI. The transferred child leaves the
+    // active-only counts but its events stay in the monthly activity reports (current rule).
+    let (before, ledger) = snapshot().await;
+    assert_eq!(before, vec![2, 2, 2, 3, 3, 3, 3, 2, 3]);
+    let archive = |child: String| {
+        let c = &c;
+        async move {
+            let profile = c.get(&format!("patients/{child}"), 200).await;
+            c.send(
+                "DELETE",
+                &format!("patients/{child}"),
+                json!({"reason":"Synthetic archive"}),
+                rev(&profile["patient"]),
+                200,
+            )
+            .await;
+        }
+    };
+    archive(p.clone()).await;
+    let (after, same) = snapshot().await;
+    // The household keeps its place on the deserving list through the remaining child.
+    assert_eq!(after, vec![1, 1, 2, 2, 2, 2, 2, 1, 2]);
+    assert_eq!(same, ledger);
+    archive(s.clone()).await;
+    let (empty, same) = snapshot().await;
+    assert_eq!(empty, vec![0, 0, 1, 1, 1, 1, 1, 0, 1]);
+    assert_eq!(same, ledger);
+    let stamp: String = sqlx::query_scalar("SELECT updated_at FROM patients WHERE id=?")
+        .bind(&p)
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    c.send(
+        "POST",
+        &format!("patients/{p}/restore"),
+        json!({"reason":"Synthetic restore"}),
+        &stamp,
+        200,
+    )
+    .await;
+    let (restored, same) = snapshot().await;
+    assert_eq!(restored, vec![1, 1, 2, 2, 2, 2, 2, 1, 2]);
+    assert_eq!(same, ledger);
+}
+
+#[tokio::test]
+async fn payroll_snapshot_boundaries_retries_reprint_and_denials() {
+    let (c, _dir, _, db) = Client::fixture().await;
+    let staff = |name: &str, cnic: &str, joined: &str, base: i64, status: &str| {
+        json!({"name":name,"phone":"000","cnic":cnic,"designation":"Demo","address":"Test",
+            "joined_on":joined,"base_paisa":base,"status":status})
+    };
+    let month_end = c
+        .post(
+            "staff",
+            staff("Month end", "0000000000010", "2024-02-29", 100001, "active"),
+            201,
+        )
+        .await;
+    c.post(
+        "staff",
+        staff("Next month", "0000000000011", "2024-03-01", 50000, "active"),
+        201,
+    )
+    .await;
+    c.post(
+        "staff",
+        staff("On leave", "0000000000012", "2024-01-15", 70000, "on_leave"),
+        201,
+    )
+    .await;
+    let cash = c.get("payment-accounts", 200).await[0].clone();
+    let feb = json!({"month":"2024-02","account_id":key(&cash)});
+    let viewer = c.restricted(&[("hr", "view")]).await;
+    let blocked = c.restricted(&[("hr", "none")]).await;
+    viewer.post("payroll-runs", feb.clone(), 403).await;
+    // A retried create returns the first draft; nothing is snapshotted twice.
+    let k = id();
+    let (status, created) = c.keyed("payroll-runs", &feb, &k).await;
+    assert_eq!(status, 201);
+    assert_eq!(
+        c.keyed("payroll-runs", &feb, &k).await.1["data"],
+        created["data"]
+    );
+    c.post("payroll-runs", feb.clone(), 409).await;
+    assert_eq!(count(&db, "SELECT count(*) FROM payroll_runs").await, 1);
+    assert_eq!(
+        count(
+            &db,
+            "SELECT count(*) FROM audit_logs WHERE reason='salary snapshot'"
+        )
+        .await,
+        2
+    );
+    let run = &created["data"];
+    let path = format!("payroll-runs/{}", key(run));
+    // Month boundary: joined on the last day of February is paid for February, March joiners are not.
+    let items = c.get(&format!("{path}/items"), 200).await;
+    let names: Vec<_> = items
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["Month end", "On leave"]);
+    let item = items
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["name"] == "Month end")
+        .unwrap();
+    let url = format!("payroll-items/{}", key(item));
+    let change = json!({"allowance_paisa":99,"deduction_paisa":0,"advance_paisa":0});
+    viewer.get(&format!("{path}/items"), 200).await;
+    viewer
+        .send("PATCH", &url, change.clone(), rev(item), 403)
+        .await;
+    blocked.get(&format!("{path}/items"), 403).await;
+    blocked
+        .post(
+            "outputs/payroll-sheet",
+            json!({"id":key(run),"format":"a4"}),
+            403,
+        )
+        .await;
+    let adjusted = c.send("PATCH", &url, change, rev(item), 200).await;
+    assert_eq!(adjusted["net_paisa"], 100100);
+    let draft = c.get(&path, 200).await;
+    let yes = json!({"confirmation":true});
+    viewer
+        .send(
+            "POST",
+            &format!("{path}/approve"),
+            yes.clone(),
+            rev(&draft),
+            403,
+        )
+        .await;
+    c.send("POST", &format!("{path}/approve"), yes, rev(&draft), 200)
+        .await;
+    let voucher = &c.get("vouchers", 200).await[0];
+    assert_eq!(voucher["amount_paisa"], 170100);
+    // Posting date follows approval, not the payroll month (current rule).
+    assert_eq!(voucher["posted_on"], day(0));
+    let sheet = || async {
+        c.post(
+            "outputs/payroll-sheet",
+            json!({"id":key(run),"format":"a4"}),
+            200,
+        )
+        .await["sections"][0]
+            .clone()
+    };
+    let printed = sheet().await;
+    assert_eq!(printed["totals_paisa"]["Net pay"], 170100);
+    let row = |s: &Value| {
+        s["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r[0] == month_end["staff_code"])
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(
+        row(&printed),
+        json!([
+            month_end["staff_code"],
+            "Month end",
+            "1,000.01",
+            "0.99",
+            "0.00",
+            "0.00",
+            "1,001.00"
+        ])
+    );
+    // Editing the staff record later never changes the approved amounts or the code on reprint.
+    c.send(
+        "PATCH",
+        &format!("staff/{}", key(&month_end)),
+        json!({"name":"Renamed","base_paisa":999999,"reason":"Synthetic edit"}),
+        rev(&month_end),
+        200,
+    )
+    .await;
+    let reprinted = sheet().await;
+    assert_eq!(reprinted["totals_paisa"], printed["totals_paisa"]);
+    let again = row(&reprinted);
+    assert_eq!(
+        again.as_array().unwrap()[2..],
+        row(&printed).as_array().unwrap()[2..]
+    );
+    // The name is read from the current staff record (a snapshot of names needs an owner decision).
+    assert_eq!(again[1], "Renamed");
+    let voided = c
+        .send(
+            "POST",
+            &format!("vouchers/{}/void", key(voucher)),
+            json!({"reason":"Synthetic"}),
+            rev(voucher),
+            409,
+        )
+        .await;
+    assert!(voided.is_null());
+    // March snapshots the new pay and includes the March joiner.
+    let march = c
+        .post(
+            "payroll-runs",
+            json!({"month":"2024-03","account_id":key(&cash)}),
+            201,
+        )
+        .await;
+    let items = c
+        .get(&format!("payroll-runs/{}/items", key(&march)), 200)
+        .await;
+    let mut bases: Vec<_> = items
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["base_paisa"].as_i64().unwrap())
+        .collect();
+    bases.sort();
+    assert_eq!(bases, [50000, 70000, 999999]);
+}
+
+#[tokio::test]
+async fn zakat_eligibility_unposted_aid_overdraft_and_reversal_stay_visible() {
+    let (c, _dir, p, _) = Client::fixture().await;
+    let eligible = c
+        .child(&p, "Eligible Child", household("zakat_eligible"), json!({}))
+        .await;
+    let sustaining = c
+        .child(
+            &p,
+            "Sustaining Child",
+            household("self_sustaining"),
+            json!({}),
+        )
+        .await;
+    let cash = c.get("payment-accounts", 200).await[0].clone();
+    let today = day(0);
+    let month = &today[..7];
+    let aid = |child: &str| {
+        let mut v = payment(child, key(&cash));
+        v["paid_on"] = json!(today);
+        v
+    };
+    // Known eligible, unconfirmed (partial) and known self-sustaining households: Zakat aid is
+    // recorded for each; eligibility is flagged for review, not enforced.
+    for child in [key(&eligible), p.as_str(), key(&sustaining)] {
+        c.post("aid", aid(child), 201).await;
+    }
+    // Unknown eligibility: a user without household access sees no household and can still record.
+    let clerk = c.restricted(&[("registration", "none")]).await;
+    assert!(clerk.get(&format!("patients/{p}"), 200).await["family"].is_null());
+    clerk.post("aid", aid(&p), 201).await;
+    // Unposted aid stays out of the ledger and balances but is listed in the assistance report.
+    let mut off = aid(key(&eligible));
+    off["auto_post"] = json!(false);
+    off["amount_paisa"] = json!(500);
+    assert!(c.post("aid", off, 201).await["voucher_no"].is_null());
+    let zakat_cash = |rows: Value| {
+        rows.as_array()
+            .unwrap()
+            .iter()
+            .find(|b| b["account_id"] == cash["id"] && b["fund"] == "zakat")
+            .unwrap()["balance_paisa"]
+            .clone()
+    };
+    let report = |name: &'static str| {
+        let c = &c;
+        async move { c.get(&format!("reports/{name}?month={month}"), 200).await }
+    };
+    // Overdraft: no Zakat income, so the balance is negative, allowed and visible.
+    assert_eq!(zakat_cash(c.get("balances", 200).await), -49380);
+    assert_eq!(
+        c.get("dashboard", 200).await["finance_paisa"]["Zakat Balance (PKR)"],
+        -49380
+    );
+    assert_eq!(
+        report("utilization").await["totals_paisa"]["Expense"],
+        49380
+    );
+    assert_eq!(report("ledger").await["rows"].as_array().unwrap().len(), 4);
+    assert_eq!(
+        report("assistance").await["rows"].as_array().unwrap().len(),
+        5
+    );
+    // Reversal: voiding one posted aid voucher returns its amount and drops the aid from the report.
+    let voucher = c.get("vouchers", 200).await[0].clone();
+    c.send(
+        "POST",
+        &format!("vouchers/{}/void", key(&voucher)),
+        json!({"reason":"Synthetic reversal"}),
+        rev(&voucher),
+        200,
+    )
+    .await;
+    assert_eq!(zakat_cash(c.get("balances", 200).await), -37035);
+    assert_eq!(
+        c.get("dashboard", 200).await["finance_paisa"]["Zakat Balance (PKR)"],
+        -37035
+    );
+    let utilization = report("utilization").await;
+    assert_eq!(utilization["totals_paisa"]["Expense"], 37035);
+    assert_eq!(
+        report("assistance").await["rows"].as_array().unwrap().len(),
+        4
+    );
+    // Existing restrictions still apply: no Zakat transfer beyond the Zakat balance.
+    let bank = c
+        .post("accounts", json!({"name":"Zakat bank","kind":"bank"}), 201)
+        .await;
+    c.post("accounting/transfers", json!({"transfer_date":today,"from_account_id":key(&cash),"to_account_id":key(&bank),"fund_type":"zakat","amount_pkr":"1.00"}), 422).await;
+    // A4 and CSV carry the same rows and signed amounts as the screen.
+    let a4 = c
+        .post(
+            "outputs/report",
+            json!({"format":"a4","id":"utilization","filters":{"month":month}}),
+            200,
+        )
+        .await["sections"][0]
+        .clone();
+    assert_eq!(a4, utilization);
+    let text = thalas::modules::dashboard::service::csv(&serde_json::from_value(a4).unwrap());
+    let cells: i64 = text
+        .lines()
+        .skip(1)
+        .map(|l| paisa(l.rsplit(',').next().unwrap().trim_matches('"')))
+        .sum();
+    assert_eq!(cells, 37035);
+}
+
+#[tokio::test]
+async fn dashboard_and_report_totals_match_an_independent_integer_paisa_sum() {
+    let (c, _dir, p, db) = Client::fixture().await;
+    let cash = c.get("payment-accounts", 200).await[0].clone();
+    let bank = c
+        .post("accounts", json!({"name":"Exact bank","kind":"bank"}), 201)
+        .await;
+    let donor = c
+        .post(
+            "financial-donors",
+            json!({"kind":"one_time","name":"Synthetic","pledge_paisa":0}),
+            201,
+        )
+        .await;
+    let today = day(0);
+    let month = &today[..7];
+    let (cash_id, bank_id) = (key(&cash).to_string(), key(&bank).to_string());
+    // Income: single paisa, rounding boundaries and the largest accepted entry.
+    let income = [
+        (1i64, "general", &cash_id),
+        (99, "general", &bank_id),
+        (100, "zakat", &cash_id),
+        (101, "sadaqah", &bank_id),
+        (29, "general", &cash_id),
+        (1_000_000_000_000, "general", &bank_id),
+        (999_999_999_999, "zakat", &bank_id),
+    ];
+    for (amount, fund, account) in income {
+        c.post("donations", json!({"donor_id":key(&donor),"fund":fund,"amount_paisa":amount,"account_id":account,"method":if account == &cash_id {"cash"} else {"bank_transfer"},"received_on":today}), 201).await;
+    }
+    let cats = c.get("expense-categories", 200).await;
+    let utilities = by(&cats, "name", "Utilities")["id"].clone();
+    // Expenses: one paisa from a fund with no money (balance -0.01), fractions and a large bill.
+    let expenses = [
+        (1i64, "sadaqah", &cash_id),
+        (5, "general", &cash_id),
+        (10, "general", &bank_id),
+        (20, "general", &bank_id),
+        (999_999_999_999, "general", &bank_id),
+    ];
+    for (amount, fund, account) in expenses {
+        c.post("vouchers", json!({"posted_on":today,"amount_paisa":amount,"fund":fund,"payee":"Synthetic","account_id":account,"category_id":utilities}), 201).await;
+    }
+    let mut support = payment(&p, &cash_id);
+    support["paid_on"] = json!(today);
+    c.post("aid", support, 201).await;
+    // Independent sums in i128 from what was posted.
+    let mut net = std::collections::BTreeMap::<(String, String), i128>::new();
+    for (amount, fund, account) in income {
+        *net.entry((account.clone(), fund.into())).or_default() += amount as i128;
+    }
+    for (amount, fund, account) in expenses.into_iter().chain([(12345, "zakat", &cash_id)]) {
+        *net.entry((account.clone(), fund.into())).or_default() -= amount as i128;
+    }
+    let income_total: i128 = income.iter().map(|x| x.0 as i128).sum();
+    let expense_total: i128 = expenses.iter().map(|x| x.0 as i128).sum::<i128>() + 12345;
+    let fund_total = |fund: &str| -> i128 {
+        net.iter()
+            .filter(|((_, f), _)| f == fund)
+            .map(|(_, v)| v)
+            .sum()
+    };
+    assert_eq!(net[&(cash_id.clone(), "sadaqah".into())], -1);
+    let n = |v: &Value| v.as_i64().unwrap() as i128;
+    // Dashboard KPIs.
+    let kpi = c.get(&format!("dashboard?month={month}"), 200).await["finance_paisa"].clone();
+    assert_eq!(n(&kpi["Donations (PKR)"]), income_total);
+    assert_eq!(n(&kpi["Expenses (PKR)"]), expense_total);
+    for fund in ["general", "zakat", "sadaqah"] {
+        let mut title = fund.to_string();
+        title[..1].make_ascii_uppercase();
+        assert_eq!(
+            n(&kpi[format!("{title} Balance (PKR)")]),
+            fund_total(fund),
+            "{fund}"
+        );
+    }
+    // Wallet: every account and fund balance.
+    for b in c.get("balances", 200).await.as_array().unwrap() {
+        let k = (
+            b["account_id"].as_str().unwrap().to_string(),
+            b["fund"].as_str().unwrap().to_string(),
+        );
+        assert_eq!(
+            n(&b["balance_paisa"]),
+            net.get(&k).copied().unwrap_or(0),
+            "{k:?}"
+        );
+    }
+    let get = |name: &'static str| {
+        let c = &c;
+        async move { c.get(&format!("reports/{name}?month={month}"), 200).await }
+    };
+    let column = |r: &Value, i: usize| -> i128 {
+        r["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| paisa(x[i].as_str().unwrap()) as i128)
+            .sum()
+    };
+    let ie = get("income-expense").await;
+    assert_eq!(
+        (column(&ie, 2), column(&ie, 3), column(&ie, 4)),
+        (income_total, expense_total, income_total - expense_total)
+    );
+    assert_eq!(n(&ie["totals_paisa"]["Income"]), income_total);
+    assert_eq!(n(&ie["totals_paisa"]["Expense"]), expense_total);
+    assert_eq!(n(&ie["totals_paisa"]["Net"]), income_total - expense_total);
+    let minus = ie["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r[1] == "sadaqah" && r[0] == cash["name"])
+        .unwrap();
+    assert_eq!(minus[4], "-0.01");
+    let categories = get("categories").await;
+    assert_eq!(column(&categories, 2), expense_total);
+    assert_eq!(n(&categories["totals_paisa"]["Expense"]), expense_total);
+    let utilization = get("utilization").await;
+    assert_eq!(column(&utilization, 7), 12345);
+    let ledger = get("ledger").await;
+    let signed: i128 = ledger["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| {
+            let v = paisa(r[7].as_str().unwrap()) as i128;
+            if r[4] == "income" {
+                v
+            } else {
+                -v
+            }
+        })
+        .sum();
+    assert_eq!(signed, income_total - expense_total);
+    assert_eq!(
+        n(&ledger["totals_paisa"]["Net"]),
+        income_total - expense_total
+    );
+    // A4 prints the same report, and the CSV cells hold the same amounts with negatives unguarded.
+    for (name, r) in [
+        ("income-expense", &ie),
+        ("categories", &categories),
+        ("utilization", &utilization),
+        ("ledger", &ledger),
+    ] {
+        let a4 = c
+            .post(
+                "outputs/report",
+                json!({"format":"a4","id":name,"filters":{"month":month}}),
+                200,
+            )
+            .await["sections"][0]
+            .clone();
+        assert_eq!(&a4, r, "{name}");
+        let text = thalas::modules::dashboard::service::csv(&serde_json::from_value(a4).unwrap());
+        for row in r["rows"].as_array().unwrap() {
+            let line = row
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| format!("\"{}\"", v.as_str().unwrap()))
+                .collect::<Vec<_>>()
+                .join(",");
+            assert!(text.contains(&line), "{name}: {line}");
+        }
+    }
+    // Totals a client cannot hold exactly are refused instead of rounded, and sums never wrap.
+    let user: String = sqlx::query_scalar("SELECT id FROM users LIMIT 1")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    let legacy = |amount: i64, n: &str| {
+        sqlx::query("INSERT INTO accounting_vouchers(id,created_at,updated_at,created_by,voucher_no,posted_on,kind,account_id,fund,amount_paisa) VALUES(?1,?2,?2,?3,?4,?5,'income',?6,'general',?7)")
+            .bind(id()).bind("2026-01-01T00:00:00.000000Z").bind(user.clone()).bind(n.to_string()).bind(today.clone()).bind(cash_id.clone()).bind(amount)
+            .execute(&db)
+    };
+    // Exactly the largest exact total is still reported; one paisa more is refused.
+    let top = thalas::modules::accounting::service::SAFE_PAISA as i128;
+    legacy((top - income_total) as i64, "LEGACY-1")
+        .await
+        .unwrap();
+    let edge = c.get(&format!("reports/ledger?month={month}"), 200).await;
+    assert_eq!(n(&edge["totals_paisa"]["Income"]), top);
+    legacy(1, "LEGACY-0").await.unwrap();
+    c.get(&format!("reports/ledger?month={month}"), 422).await;
+    c.get(&format!("dashboard?month={month}"), 422).await;
+    legacy(i64::MAX, "LEGACY-2").await.unwrap();
+    c.get(&format!("reports/income-expense?month={month}"), 422)
+        .await;
+}
+
+#[tokio::test]
+async fn csv_saves_check_access_widths_and_never_leave_partial_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("csv");
+    std::fs::create_dir(&out).unwrap();
+    let db = db::memory().await.unwrap();
+    let mut s = App::new(
+        db.clone(),
+        LocalFsStorage::new(dir.path().into(), &"ab".repeat(32)).unwrap(),
+    );
+    s.qa_csv_dir = Some(out.clone());
+    let mut c = Client {
+        setup: s.setup.clone(),
+        router: thalas::router(s, "localhost".into(), "http://localhost:5173"),
+        token: String::new(),
+    };
+    c.post(
+        "setup",
+        json!({"username":"staff","password":"synthetic-1234","role":"super_admin"}),
+        201,
+    )
+    .await;
+    c.token = c
+        .post(
+            "auth/login",
+            json!({"username":"staff","password":"synthetic-1234"}),
+            200,
+        )
+        .await["token"]
+        .as_str()
+        .unwrap()
+        .into();
+    let listing = || {
+        let mut names: Vec<String> = std::fs::read_dir(&out)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    };
+    let audits = || {
+        count(
+            &db,
+            "SELECT count(*) FROM audit_logs WHERE reason='CSV export requested'",
+        )
+    };
+    let columns = json!(["source_ref", "name", "phone", "cnic", "amount", "notes"]);
+    let report = |title: &str, rows: Value| json!({"title": title, "columns": columns, "rows": rows, "totals_paisa": {}});
+    let rows = json!([
+        [
+            "saved-1",
+            "علی خان",
+            "03001234567",
+            "1234512345671",
+            "-12.50",
+            "Line one\nline two"
+        ],
+        [
+            "saved-2",
+            "=1+1",
+            "+923001234567",
+            "0000000000000",
+            "-1,234.00",
+            "\tTabbed"
+        ],
+        [
+            "saved-3",
+            "@cmd",
+            "'quoted",
+            "-2+3",
+            "O'Brien \"Bhai\"",
+            " =HYPERLINK(\"x\")"
+        ]
+    ]);
+    assert_eq!(
+        c.post("csv/medicines", report("medicines", rows.clone()), 200)
+            .await,
+        "medicines.csv"
+    );
+    let text = std::fs::read_to_string(out.join("medicines.csv")).unwrap();
+    assert!(text.starts_with("\u{feff}\"source_ref\",\"name\""));
+    for cell in [
+        "\"علی خان\"",
+        "\"03001234567\"",
+        "\"1234512345671\"",
+        "\"0000000000000\"",
+        "\"-12.50\"",
+        "\"-1,234.00\"",
+        "\"Line one\nline two\"",
+        "\"'=1+1\"",
+        "\"'+923001234567\"",
+        "\"'\tTabbed\"",
+        "\"'@cmd\"",
+        "\"''quoted\"",
+        "\"'-2+3\"",
+        "\"O'Brien \"\"Bhai\"\"\"",
+        "\"' =HYPERLINK(\"\"x\"\")\"",
+    ] {
+        assert!(text.contains(cell), "{cell} in {text}");
+    }
+    assert_eq!(text.matches("\r\n").count(), 4);
+    assert_eq!(audits().await, 1);
+
+    // Refused requests write no file and no audit entry.
+    let before = listing();
+    for (title, bad_rows) in [
+        ("medicines-short", json!([["saved-1", "only two"]])),
+        ("../escape", rows.clone()),
+        ("with space", rows.clone()),
+        ("", rows.clone()),
+        (&"x".repeat(61)[..], rows.clone()),
+    ] {
+        c.post("csv/medicines", report(title, bad_rows), 400).await;
+    }
+    c.post(
+        "csv/medicines",
+        json!({"title":"empty","columns":[],"rows":[],"totals_paisa":{}}),
+        400,
+    )
+    .await;
+    assert_eq!(listing(), before);
+    assert_eq!(audits().await, 1);
+
+    // Access: no grant is refused, a view grant may export its own module only.
+    let none = c.restricted(&[("medicines", "none")]).await;
+    none.post("csv/medicines", report("denied", rows.clone()), 403)
+        .await;
+    let viewer = c
+        .restricted(&[("medicines", "view"), ("accounting", "none")])
+        .await;
+    viewer
+        .post("csv/accounting", report("denied", rows.clone()), 403)
+        .await;
+    assert_eq!(listing(), before);
+    assert_eq!(audits().await, 1);
+    viewer
+        .post("csv/medicines", report("viewer", rows.clone()), 200)
+        .await;
+    assert_eq!(audits().await, 2);
+
+    // A failed write leaves the earlier file intact and no temporary file behind.
+    std::fs::create_dir(out.join("blocked.csv")).unwrap();
+    let failed = c
+        .send(
+            "POST",
+            "csv/medicines",
+            report("blocked", rows.clone()),
+            "",
+            500,
+        )
+        .await;
+    assert!(failed.is_null());
+    let mut expected = before.clone();
+    expected.extend(["blocked.csv".to_string(), "viewer.csv".to_string()]);
+    expected.sort();
+    assert_eq!(listing(), expected);
+    assert!(out.join("blocked.csv").is_dir());
+    assert_eq!(
+        std::fs::read_to_string(out.join("medicines.csv")).unwrap(),
+        text
     );
 }

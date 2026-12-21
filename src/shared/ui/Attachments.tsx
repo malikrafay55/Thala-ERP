@@ -210,24 +210,42 @@ export function Attachments({
           "image/png,image/jpeg,application/pdf",
         )}
       </div>
-      {ids.map((doc) => (
-        <div className="line" key={doc.id}>
-          {{
-            photo: "Child photo",
-            b_form: "B-Form / CRC scan",
-            identity: "Identity document",
-            referral: "Referral letter",
-          }[doc.purpose] ?? doc.purpose}
-          {names.current.get(doc.id)} · {Math.ceil(doc.bytes / 1024)} KB
-          <Button
-            type="button"
-            variant="ghost"
-            onClick={() => change(ids.filter((x) => x.id !== doc.id))}
-          >
-            Remove
-          </Button>
-        </div>
-      ))}
+      {ids.map((doc) => {
+        const kind =
+            {
+              photo: "Child photo",
+              b_form: "B-Form / CRC scan",
+              identity: "Identity document",
+              referral: "Referral letter",
+            }[doc.purpose] ?? doc.purpose,
+          name = names.current.get(doc.id) ?? doc.original_name ?? "Attachment";
+        return (
+          <div className="line" key={doc.id}>
+            {kind}
+            {" — "}
+            <bdi>{name}</bdi> ({Math.ceil(doc.bytes / 1024)} KB)
+            <Button
+              type="button"
+              variant="ghost"
+              aria-label={"Remove " + kind + " " + name}
+              onClick={(e) => {
+                // Keep keyboard focus in the attachment list after the row goes.
+                const box = e.currentTarget.closest("fieldset");
+                change(ids.filter((x) => x.id !== doc.id));
+                requestAnimationFrame(() =>
+                  box
+                    ?.querySelector<HTMLElement>(
+                      ".line button, input[type=file]",
+                    )
+                    ?.focus(),
+                );
+              }}
+            >
+              Remove
+            </Button>
+          </div>
+        );
+      })}
       {busy && <p>Uploading…</p>}
       {error && <p role="alert">{error}</p>}
     </fieldset>

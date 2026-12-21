@@ -1,5 +1,26 @@
 use thalas::core::db;
 
+#[test]
+fn released_sql_is_immutable() {
+    let hashes = [
+        "af7fd891e6b2068233b78b6fee357a23b15646c917d3f05d5b200bc9fccd53af6e3427a98e378c588088f95862c20289",
+        "54c0e4da59d0f8e48e2787b3c1db69885dd7e083ab5f1325c19c30f0e73db44922dc31ac11d7b4673c6e68fb642fc7b4",
+        "93b86a0fe58dbf01271da17789ccb149f06417e369891b59742c48e4b53244b2bf413a67e5c437e7f0292d2006969bfd",
+        "161770b4aa5cec352da26b62d8210ec9bfb9b2dd8d4f3283075979bc5f535c47fddb617430698c50e90310d803271ece",
+        "af8839b53a43f38454b92907d721249752b88a16db05de10547d53e91e7054b8c8dbeaf939a40fe08620b31fa063e4f4",
+        "3f075467114475b479045ef802094c77a6a53831f629feadeae8546419385a248e5a02601fb9b56ad5e78f7d2642ec7f",
+        "45ad224a19c2e53c249928819bf5ef28a5e5ca82a4caa0cc967b50faf43315c8d436e7251d4aba92fcc6748a96e0725a",
+        "1bfb788841d8984350fd3bd0d08ccf12d5ea2269556d306b1fdff030b6f73dc628d9f14b03a6bafd6da71b246c78fa3a",
+        "b12257ad8e8e9a79e90d310ad5d64031423cdcffd32f74405773280d3c58a78f8dd1042d3af7a0f658f5b9e68ce8700c",
+    ];
+    let released: Vec<_> = sqlx::migrate!()
+        .iter()
+        .take(hashes.len())
+        .map(|migration| hex::encode(&migration.checksum))
+        .collect();
+    assert_eq!(released, hashes);
+}
+
 #[tokio::test]
 async fn review_012_keeps_login_family_location_and_attachment_on_upgrade_and_reopen() {
     upgrade_review(2).await;
@@ -46,7 +67,7 @@ async fn upgrade_review(version: usize) {
     sqlx::query("INSERT INTO villages(id,created_at,updated_at,created_by,tehsil_id,name) VALUES(?,'t','t',?,?,'Synthetic Village')").bind(&v).bind(&user).bind(&t).execute(&mut conn).await.unwrap();
     sqlx::query("INSERT INTO families(id,created_at,updated_at,created_by,family_code,father_name,father_alive,income_paisa,members,earners,affected_children,housing,tier) VALUES(?,'t','t',?,'TF-1','Test Parent',1,0,3,1,1,'rented','partial')").bind(&f).bind(&user).execute(&mut conn).await.unwrap();
     sqlx::query("INSERT INTO patients(id,created_at,updated_at,created_by,reg_no,family_id,full_name,dob,gender,blood_group,village_id,address,phone,lifecycle_status,status_date,diagnosis) VALUES(?,'t','t',?,'TEST-1',?,'Test Child','2019-01-01','female','A+',?,'Test','00000000000','active','2026-01-01','Test')").bind(&p).bind(&user).bind(&f).bind(&v).execute(&mut conn).await.unwrap();
-    let fs = LocalFsStorage(dir.path().join("media"));
+    let fs = LocalFsStorage::new(dir.path().join("media"), &key).unwrap();
     let obj = fs
         .stage(actor, "application/pdf", b"%PDF-synthetic")
         .unwrap();
@@ -223,7 +244,7 @@ async fn upgrade_preserves_verified_media_and_blocks_missing_bytes() {
     sqlx::query("INSERT INTO users(id,created_at,updated_at,created_by,username,password_hash,role,active) VALUES(?1,'t','t',?1,'demo','fixture','super_admin',1)").bind(&a).execute(&mut conn).await.unwrap();
     let staff = thalas::core::id();
     sqlx::query("INSERT INTO staff(id,created_at,updated_at,created_by,staff_code,name,cnic,phone,address,designation,joined_on,status,base_paisa) VALUES(?1,'t','t',?2,'demo','demo','demo','demo','demo','demo','2026-01-01','active',0)").bind(&staff).bind(&a).execute(&mut conn).await.unwrap();
-    let fs = LocalFsStorage(dir.path().join("media"));
+    let fs = LocalFsStorage::new(dir.path().join("media"), &key).unwrap();
     let o = fs
         .stage(actor, "application/pdf", b"%PDF-synthetic")
         .unwrap();

@@ -13,12 +13,9 @@ use axum::{
 async fn aid(
     State(s): State<App>,
     h: HeaderMap,
-    Query(q): Query<ResourceFilter>,
+    Query(q): Query<Filters>,
 ) -> Result<Json<Envelope<Vec<Aid>>>> {
-    let (mut tx, a) = auth::access(&s, &h, "aid", false).await?;
-
-    let rows = service::aid(&mut tx, &a, None, q.patient_id.as_deref()).await?;
-    q.select(rows, "aid", |x| (&x.id, &x.created_at, &x.paid_on))
+    service::page(&s, &h, q).await
 }
 async fn one_aid(State(s): State<App>, h: HeaderMap, Path(key): Path<String>) -> Result<Response> {
     let (mut tx, a) = auth::access(&s, &h, "aid", false).await?;

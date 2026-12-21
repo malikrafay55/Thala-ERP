@@ -60,8 +60,8 @@ pub async fn hits(
     tx: &mut Tx<'_>,
     q: &str,
     family: Option<&str>,
-    limit: u32,
-    offset: u32,
+    limit: i64,
+    after: Option<(&str, &str)>,
 ) -> Result<Vec<PatientHit>> {
     let phone = if q.chars().any(char::is_alphabetic) {
         String::new()
@@ -69,7 +69,7 @@ pub async fn hits(
         super::service::digits(q)
     };
     use crate::modules::locations::models::AREA_LABEL;
-    Ok(sqlx::query_as(&format!("SELECT p.id,p.reg_no,p.full_name,f.father_name,p.village_id,p.blood_group,p.lifecycle_status,p.updated_at,{AREA_LABEL} area,coalesce(s.free_medicines,0) free_medicines,coalesce(s.free_lab_tests,0) free_lab_tests,coalesce(s.blood_transfusion_support,0) blood_transfusion_support,coalesce(s.financial_assistance,0) financial_assistance,(SELECT min(due_on) FROM transfusions r WHERE r.patient_id=p.id AND r.performed_on IS NULL AND r.deleted_at IS NULL) next_due FROM patients p JOIN families f ON p.family_id=f.id JOIN villages v ON v.id=p.village_id JOIN tehsils t ON t.id=v.tehsil_id JOIN districts d ON d.id=t.district_id LEFT JOIN patient_support_history s ON s.id=(SELECT id FROM patient_support_history WHERE patient_id=p.id AND effective_on<=date('now','+5 hours') ORDER BY effective_on DESC,sequence_no DESC LIMIT 1) WHERE p.deleted_at IS NULL AND f.deleted_at IS NULL AND p.family_id=coalesce(?1,p.family_id) AND (instr(lower(p.reg_no),?2)>0 OR instr(lower(p.full_name),?2)>0 OR instr(lower(f.father_name),?2)>0 OR (?3!='' AND (instr(p.phone,?3)>0 OR instr(p.secondary_phone,?3)>0)) OR instr(lower(v.name),?2)>0 OR instr(lower(coalesce(v.sub_area,'')),?2)>0) ORDER BY p.reg_no DESC LIMIT ?4 OFFSET ?5")).bind(family).bind(q.trim().to_lowercase()).bind(phone).bind(limit).bind(offset).fetch_all(&mut **tx).await?)
+    Ok(sqlx::query_as(&format!("SELECT p.id,p.reg_no,p.full_name,f.father_name,p.village_id,p.blood_group,p.lifecycle_status,p.updated_at,{AREA_LABEL} area,coalesce(s.free_medicines,0) free_medicines,coalesce(s.free_lab_tests,0) free_lab_tests,coalesce(s.blood_transfusion_support,0) blood_transfusion_support,coalesce(s.financial_assistance,0) financial_assistance,(SELECT min(due_on) FROM transfusions r WHERE r.patient_id=p.id AND r.performed_on IS NULL AND r.deleted_at IS NULL) next_due FROM patients p JOIN families f ON p.family_id=f.id JOIN villages v ON v.id=p.village_id JOIN tehsils t ON t.id=v.tehsil_id JOIN districts d ON d.id=t.district_id LEFT JOIN patient_support_history s ON s.id=(SELECT id FROM patient_support_history WHERE patient_id=p.id AND effective_on<=date('now','+5 hours') ORDER BY effective_on DESC,sequence_no DESC LIMIT 1) WHERE p.deleted_at IS NULL AND f.deleted_at IS NULL AND p.family_id=coalesce(?1,p.family_id) AND (instr(lower(p.reg_no),?2)>0 OR instr(lower(p.full_name),?2)>0 OR instr(lower(f.father_name),?2)>0 OR (?3!='' AND (instr(p.phone,?3)>0 OR instr(p.secondary_phone,?3)>0)) OR instr(lower(v.name),?2)>0 OR instr(lower(coalesce(v.sub_area,'')),?2)>0) AND (?5 IS NULL OR p.reg_no<?5 OR (p.reg_no=?5 AND p.id>?6)) ORDER BY p.reg_no DESC,p.id LIMIT ?4")).bind(family).bind(q.trim().to_lowercase()).bind(phone).bind(limit).bind(after.map(|a| a.0)).bind(after.map(|a| a.1)).fetch_all(&mut **tx).await?)
 }
 
 pub async fn save_media(
@@ -157,6 +157,26 @@ fn column(module: &str) -> Result<&'static str> {
         "hr" => Ok("staff_id"),
         _ => Err(INVALID),
     }
+}
+pub async fn media_by_record(
+    tx: &mut Tx<'_>,
+    module: &str,
+    ids: &[&str],
+) -> Result<std::collections::HashMap<String, Vec<String>>> {
+    let mut result = std::collections::HashMap::<String, Vec<String>>::new();
+    if ids.is_empty() {
+        return Ok(result);
+    }
+    let field = column(module)?;
+    let sql=format!("SELECT {field},id FROM media WHERE {field} IN (SELECT value FROM json_each(?)) AND deleted_at IS NULL ORDER BY created_at,id");
+    for (record, media) in sqlx::query_as::<_, (String, String)>(&sql)
+        .bind(serde_json::to_string(ids).map_err(|_| INTERNAL)?)
+        .fetch_all(&mut **tx)
+        .await?
+    {
+        result.entry(record).or_default().push(media);
+    }
+    Ok(result)
 }
 pub async fn clinical_ids(tx: &mut Tx<'_>, module: &str, key: &str) -> Result<Vec<String>> {
     Ok(sqlx::query_scalar(&format!(

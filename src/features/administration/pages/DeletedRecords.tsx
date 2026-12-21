@@ -31,9 +31,12 @@ export function DeletedRecords({ superAdmin }: { superAdmin: boolean }) {
     <>
       <h1>Deleted Records</h1>
       <p>
-        Children and donors removed with a reason. They no longer appear in lists, search,
-        alerts, blood demand or the area map. Posted donations and vouchers are never changed.
-        {superAdmin ? " Restore puts a record back exactly as it was." : " Only a Super Admin can restore."}
+        Children and donors removed with a reason. They no longer appear in
+        lists, search, alerts, blood demand or the area map. Posted donations
+        and vouchers are never changed.
+        {superAdmin
+          ? " Restore puts a record back exactly as it was."
+          : " Only a Super Admin can restore."}
       </p>
       <div className="toolbar">
         <label className="w-56">
@@ -47,7 +50,11 @@ export function DeletedRecords({ superAdmin }: { superAdmin: boolean }) {
         </label>
       </div>
       {error && <p role="alert">{error}</p>}
-      {message && <p role="status" className="notice">{message}</p>}
+      {message && (
+        <p role="status" className="notice">
+          {message}
+        </p>
+      )}
       {rows && !shown.length && (
         <div className="panel empty-state">
           <h3>Nothing here</h3>
@@ -87,7 +94,11 @@ export function DeletedRecords({ superAdmin }: { superAdmin: boolean }) {
                       <Button
                         variant="outline"
                         disabled={!!busy || emergency}
-                        title={emergency ? "Unavailable in read-only emergency mode" : undefined}
+                        title={
+                          emergency
+                            ? "Unavailable in read-only emergency mode"
+                            : undefined
+                        }
                         onClick={async () => {
                           setBusy(r.id);
                           setError("");

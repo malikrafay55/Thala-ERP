@@ -11,7 +11,7 @@ Versions 0.1.2 and earlier have no updater key, so they cannot verify a release.
 - **Who sees it.** Only a super administrator. Other roles never see update notices or controls.
 - **Checking.** About five seconds after a super administrator signs in, and every six hours after that, Thalas checks the release feed. It checks only while Windows reports a network connection and checks again when the connection returns. A quiet check never shows errors. If a newer version exists, a single line appears at the top of the workspace with **Review update** and **Not now**. Administrators can turn the background check off under Administration, Backups & license, Software updates. The **Check for updates** button there runs a check on request and reports being offline or a failed check in plain words.
 - **Reviewing.** The review window shows the installed version, the new version, its publish date and its release notes. Nothing is downloaded until the administrator chooses **Install and restart**. **Later** closes the window. Thalas never installs by itself.
-- **Unsaved work.** If any form on screen holds entered values that are not yet saved, Thalas refuses to install and asks the administrator to save or cancel the form first. Search boxes are ignored.
+- **Unsaved work.** If any form on screen holds entered values that are not yet saved, including a registration draft restored after a reload, Thalas refuses to install and asks the administrator to save or cancel the form first. Search boxes are ignored.
 - **Installing.** After confirmation, the desktop shell runs these steps in order. If any step before the installer fails, Thalas keeps running the current version and shows what went wrong.
   1. Confirms the request carries an active super administrator session, the same bearer token the loopback API accepts.
   2. Downloads the installer for exactly the version that was reviewed and verifies its signature. The signature must also carry that version, so an older signed installer cannot be passed off as a newer one.
@@ -40,7 +40,23 @@ Versions 0.1.2 and earlier have no updater key, so they cannot verify a release.
    git push origin v0.1.4
    ```
 
-The release workflow then checks that the tag matches all three versions and that the notes file exists, runs the type check, Rust tests and Clippy, builds the NSIS and MSI installers, signs them, and publishes the GitHub release with `latest.json`. Installed copies see the new version on their next check. A release appears to users only when it is published, not as a draft or prerelease, because the feed always points at the latest published release.
+### Maintenance workflow after v0.1.5
+
+The historical M8 preflight script and seed-demo harness require the original extracted kit and its synthetic preview. They do not verify current installers.
+
+Before cutting a tag, confirm the current main commit has a successful push run of CI. Configure the signing and publication environments on GitHub with restricted release references and independent approval. Move signing secrets into the signing environment. The YAML alone cannot enforce reviewer rules or remove repository-level secret access.
+
+The release workflow has three jobs so that no job holds two privileges at once:
+
+1. **Build** has no secrets and a read-only token. It requires the tag to be the current main commit with a successful push run of CI, runs `node scripts/release-assets.mjs source` (tag, the three versions and the release notes agree, and the tagged commit is an ancestor of `origin/main`), runs the type check, Rust tests and Clippy, and builds the standard NSIS and MSI installers and the Review NSIS installer with the unsigned overlay. The overlay only skips the detached updater signatures; the embedded public keys and feeds are the same.
+2. **Sign** runs in the `signing` environment. It compiles nothing and installs the locked Tauri CLI with package scripts disabled. It repeats the source check, signs each installer with `tauri signer sign --app-version`, one edition's key per step, and then runs `release-assets.mjs standard`, `review` and `seal`. These stage only installers whose signature verifies against that edition's own key, names that file and carries the tagged version, write both feeds, and write `SHA256SUMS` once the set is exactly the eight expected assets.
+3. **Publish** runs in the `publication` environment with the only write token and no signing key. It runs `release-assets.mjs verify`, which re-checks every signature, both feeds and the checksums, and then publishes the nine files.
+
+The eight signed assets are the standard NSIS installer and MSI, the Review NSIS installer, their detached signatures, `latest.json` and `latest-review.json`. Both feeds include the generic Windows fallback and an NSIS entry; the standard feed also carries an MSI entry, so an MSI installation updates through the MSI. Keep the matching installer scope when testing upgrades. `node tests/release.mjs` exercises these checks offline with synthetic installers and throwaway keys.
+
+The checks in the workflow come from the tagged commit itself, so they prevent mistakes, not a deliberate tag on altered source. That protection comes from the repository settings above: who may create `v*` tags, and required reviewers on both environments.
+
+Compare the result of Get-FileHash -Algorithm SHA256 on each downloaded installer with its line in `SHA256SUMS`. This checks file integrity. Windows publisher identity still requires Authenticode. Validate both feeds, installation scopes and the backup before approving distribution. Record the installed version before and after each disposable Windows test and verify reopening the synthetic database.
 
 Do not delete or replace the assets of a published release. If a release is broken, publish a fixed higher version.
 

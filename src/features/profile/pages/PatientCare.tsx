@@ -1,8 +1,9 @@
 import { File } from "../components/File";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Eye, Trash2, UserPlus } from "lucide-react";
 import type { Profile, PatientHit } from "../types";
-import { archive, directory, profile } from "../api";
+import { archive, directory, DIRECTORY_QUERY_MAX, profile } from "../api";
+import { ApiError } from "../../../shared/api/client";
 import { Button } from "../../../shared/ui/button";
 import { ArchiveDialog } from "../../../shared/components/ArchiveDialog";
 import { useEmergency } from "../../../shared/ui/License";
@@ -32,6 +33,7 @@ export function PatientCare({
   start: (family?: string) => void;
   title: (t: string) => void;
 }) {
+  const generation = useRef(0);
   const emergency = useEmergency(),
     [p, set] = useState<Profile>(),
     [rows, list] = useState<PatientHit[]>(),
@@ -58,11 +60,15 @@ export function PatientCare({
     };
   }, [id]);
   useEffect(() => {
+    generation.current++;
+    setNext(null);
     if (id) return;
     let active = true;
+    // A newer query or leaving the list cancels the lookup still in flight.
+    const lookup = new AbortController();
     const timer = setTimeout(
       () =>
-        directory(q.trim())
+        directory(q.trim(), null, lookup.signal)
           .then((r) => {
             if (!active) return;
             list(r.data);
@@ -73,7 +79,9 @@ export function PatientCare({
     );
     return () => {
       active = false;
+      generation.current++;
       clearTimeout(timer);
+      lookup.abort();
     };
   }, [id, q, tick]);
   if (error) return <p role="alert">{error}</p>;
@@ -95,7 +103,10 @@ export function PatientCare({
       <div className="page-head">
         <div>
           <h1>Patients</h1>
-          <p>Every registered child. Search by registration number, name, father, phone or village.</p>
+          <p>
+            Every registered child. Search by registration number, name, father,
+            phone or village.
+          </p>
         </div>
         {edit && !emergency && (
           <Button onClick={() => start()}>
@@ -106,11 +117,12 @@ export function PatientCare({
       </div>
       <div className="toolbar">
         <label className="grow">
-          Search patients
+          Filter patient list
           <input
             type="search"
             value={q}
             placeholder="REG-2026-0001, child, father, phone or village"
+            maxLength={DIRECTORY_QUERY_MAX}
             onChange={(e) => setQ(e.target.value)}
           />
         </label>
@@ -128,7 +140,9 @@ export function PatientCare({
               ? "Check the spelling or search by registration number or phone."
               : "Registered children appear here with their area, status and next transfusion."}
           </p>
-          {edit && !q && !emergency && <Button onClick={() => start()}>Register Child</Button>}
+          {edit && !q && !emergency && (
+            <Button onClick={() => start()}>Register Child</Button>
+          )}
         </div>
       )}
       {!!rows?.length && (
@@ -203,14 +217,22 @@ export function PatientCare({
             <div className="p-4">
               <Button
                 variant="outline"
-                onClick={() =>
-                  directory(q.trim(), next)
+                onClick={() => {
+                  const page = ++generation.current;
+                  void directory(q.trim(), next)
                     .then((r) => {
+                      if (page !== generation.current) return;
                       list((prev) => [...(prev ?? []), ...r.data]);
                       setNext(r.meta.next_cursor);
                     })
-                    .catch((e) => fail(e.message))
-                }
+                    .catch((e) => {
+                      if (page !== generation.current) return;
+                      // A cursor from before a restart: reload the first page.
+                      if (e instanceof ApiError && e.code === "STALE_CURSOR")
+                        refresh((n) => n + 1);
+                      else fail(e.message);
+                    });
+                }}
               >
                 Load more
               </Button>
@@ -225,7 +247,9 @@ export function PatientCare({
           close={() => setTarget(undefined)}
           confirm={async (reason) => {
             await archive(target.id, target.updated_at, reason);
-            tell(`${target.full_name} (${target.reg_no}) was deleted. A Super Admin can restore it from Deleted Records.`);
+            tell(
+              `${target.full_name} (${target.reg_no}) was deleted. A Super Admin can restore it from Deleted Records.`,
+            );
             setTarget(undefined);
             refresh((n) => n + 1);
           }}

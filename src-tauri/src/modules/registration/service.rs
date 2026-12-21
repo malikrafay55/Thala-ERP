@@ -95,6 +95,10 @@ pub async fn access<'a>(s: &'a App, h: &HeaderMap, write: bool) -> Result<(Tx<'a
 pub async fn intake(s: &App, h: &HeaderMap, mut i: Intake) -> Result<Patient> {
     let (mut tx, a) = access(s, h, true).await?;
     let uid = http::key(h)?;
+    let input = serde_json::to_value(&i).map_err(|_| INTERNAL)?;
+    if audit::replay(&mut tx, &a.id, "registration", &uid, "patient", &input).await? {
+        return patient(&mut tx, &uid).await;
+    }
     let p = &mut i.patient;
     validate_patient(&mut tx, p).await?;
     let f = match &mut i.family {
@@ -126,34 +130,24 @@ pub async fn intake(s: &App, h: &HeaderMap, mut i: Intake) -> Result<Patient> {
     }
     let code = repo::code(&mut tx, "REG", &a.id).await?;
     let patient = repo::insert_patient(&mut tx, &uid, &a.id, &code, &f.id, p).await?;
-    audit::log(
-        &mut tx,
-        &a.id,
-        "registration",
-        &uid,
-        "CREATE",
-        Some("patient"),
-    )
-    .await?;
     link(&mut tx, &a.id, &uid, &i.media_ids).await?;
     support(&mut tx, &a.id, &uid, &i.support, true).await?;
     tx.commit().await?;
     Ok(patient)
 }
-pub async fn edit_family(s: &App, h: &HeaderMap, uid: &str, mut f: FamilyInput) -> Result<Family> {
+pub async fn edit_family(
+    s: &App,
+    h: &HeaderMap,
+    uid: &str,
+    change: FamilyChange,
+) -> Result<Family> {
+    let mut f = change.family;
     let (mut tx, a) = access(s, h, true).await?;
-    http::revision(h, &family(&mut tx, uid).await?.updated_at)?;
+    let before = family(&mut tx, uid).await?;
+    http::revision(h, &before.updated_at)?;
     validate_family(&mut f)?;
     let updated = repo::update_family(&mut tx, uid, &f).await?;
-    audit::log(
-        &mut tx,
-        &a.id,
-        "registration",
-        uid,
-        "UPDATE",
-        Some("shared family"),
-    )
-    .await?;
+    audit::correction(&mut tx, &a.id, uid, change.reason.trim(), &before).await?;
     tx.commit().await?;
     Ok(updated)
 }
@@ -179,11 +173,25 @@ pub async fn lifecycle(s: &App, h: &HeaderMap, uid: &str, i: Lifecycle) -> Resul
     let (mut tx, a) = access(s, h, true).await?;
     let p = patient(&mut tx, uid).await?;
     http::revision(h, &p.updated_at)?;
+    let reason = i
+        .status_note
+        .as_deref()
+        .map(str::trim)
+        .filter(|r| !r.is_empty())
+        .ok_or(INVALID)?;
     validate_status(&i.lifecycle_status, &i.status_date, &p.dob)?;
     if i.lifecycle_status != "active" {
         crate::modules::demand::service::release(&mut tx, &a.id, uid, true).await?
     }
     let row = repo::apply_status(&mut tx, &i, uid).await?;
+    audit::correction(
+        &mut tx,
+        &a.id,
+        uid,
+        reason,
+        &serde_json::json!({"lifecycle_status":p.lifecycle_status,"status_date":p.status_date,"status_note":p.status_note}),
+    )
+    .await?;
     audit::log(
         &mut tx,
         &a.id,
@@ -440,7 +448,7 @@ pub async fn correct(
     tx.commit().await?;
     Ok(row)
 }
-pub use repo::{clinical_doc, clinical_ids};
+pub use repo::{clinical_doc, clinical_ids, media_by_record};
 pub fn owner(p: &str) -> Result<(&'static str, &'static str)> {
     match p {
         "photo" | "identity" | "b_form" | "referral" => Ok(("registration", "patient")),

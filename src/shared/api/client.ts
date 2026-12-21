@@ -4,6 +4,7 @@ declare global {
     __CLINIC__?: {
       url: string;
       setup: string;
+      sessionKey?: string;
       review?: boolean;
       licenseConfigured?: boolean;
     };
@@ -20,6 +21,8 @@ const messages: Record<string, string> = {
     "The batch is expired or has too few units. Check current stock.",
   RULE_VIOLATION:
     "Check the batch source, dates, payment account and fund policy. Nothing was saved.",
+  OPEN_TRANSFUSION_CONFLICT:
+    "An appointment already exists. Complete that booking or check the due date before importing.",
   MISMATCH_WARNING:
     "Blood groups differ. Verify the external record and enter an acknowledgment.",
   REVISION_REQUIRED: "Refresh the record before making this change.",
@@ -32,7 +35,17 @@ const messages: Record<string, string> = {
   CONFLICT: "This name is already used or the record has linked entries.",
   STALE_VERSION: "This entry changed. Refresh and try again.",
   RATE_LIMITED: "Too many attempts. Wait a minute before trying again.",
+  INVALID_CURSOR: "The list position is no longer valid. Reload the list.",
+  STALE_CURSOR: "The list changed after a restart. Reload the list.",
 };
+/** A failed API call; `code` is the server's error code when it sent one. */
+export class ApiError extends Error {
+  readonly code?: string;
+  constructor(message: string, code?: string) {
+    super(message);
+    this.code = code;
+  }
+}
 let token = "";
 export function authorize(value: string) {
   token = value;
@@ -45,6 +58,7 @@ export async function request<T>(
   data?: unknown,
   revision?: string,
   submissionId?: string,
+  signal?: AbortSignal,
 ): Promise<Envelope<T>> {
   const config = window.__CLINIC__;
   if (!config)
@@ -62,6 +76,7 @@ export async function request<T>(
     headers,
     body: data instanceof FormData ? data : JSON.stringify(data),
     cache: "no-store",
+    signal,
   });
   const body = await r.json().catch(() => null);
   if (body?.error?.code === "EMERGENCY_MODE")
@@ -77,27 +92,63 @@ export async function request<T>(
   }
 
   if (!r.ok)
-    throw Error(
+    throw new ApiError(
       messages[body?.error?.code] ?? "Unable to complete the request.",
+      typeof body?.error?.code === "string" ? body.error.code : undefined,
     );
+  if (!body || typeof body !== "object" || !("data" in body))
+    throw Error("Unexpected response. Check the record before retrying.");
   if (method !== "GET" && !path.startsWith("/auth/"))
     window.dispatchEvent(new Event("records-changed"));
   return body;
 }
-export async function all<T>(path: string) {
-  const rows: T[] = [];
-  let cursor: string | null = null;
-  do {
-    const r: Envelope<T[]> = await request<T[]>(
-      path +
-        (path.includes("?") ? "&" : "?") +
-        "limit=100" +
-        (cursor ? "&cursor=" + cursor : ""),
-    );
-    rows.push(...r.data);
-    cursor = r.meta.next_cursor;
-  } while (cursor);
-  return rows;
+/** Most pages one `all` call follows: 1,000 pages of 100 rows. */
+export const MAX_PAGES = 1000;
+/**
+ * Every row of a list, following the server's opaque cursors. Stops on abort,
+ * refuses a cursor that repeats and a list longer than MAX_PAGES, and starts
+ * once more from the first page when the server reports the cursor stale
+ * (for example after the application restarted mid-list).
+ */
+export async function all<T>(path: string, signal?: AbortSignal) {
+  for (let attempt = 0; ; attempt++) {
+    const rows: T[] = [];
+    const used = new Set<string>();
+    let cursor: string | null = null;
+    try {
+      for (let page = 0; ; page++) {
+        if (page >= MAX_PAGES)
+          throw new ApiError(
+            "This list is too long to load at once. Narrow the filters and try again.",
+            "TOO_MANY_PAGES",
+          );
+        const r: Envelope<T[]> = await request<T[]>(
+          path +
+            (path.includes("?") ? "&" : "?") +
+            "limit=100" +
+            (cursor ? "&cursor=" + encodeURIComponent(cursor) : ""),
+          "GET",
+          undefined,
+          undefined,
+          undefined,
+          signal,
+        );
+        rows.push(...r.data);
+        cursor = r.meta.next_cursor;
+        if (!cursor) return rows;
+        if (used.has(cursor))
+          throw new ApiError(
+            "Unexpected response. Check the record before retrying.",
+            "REPEATED_CURSOR",
+          );
+        used.add(cursor);
+      }
+    } catch (e) {
+      if (attempt === 0 && e instanceof ApiError && e.code === "STALE_CURSOR")
+        continue;
+      throw e;
+    }
+  }
 }
 
 export async function media(id: string) {

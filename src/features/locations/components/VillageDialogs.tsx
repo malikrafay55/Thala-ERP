@@ -1,5 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import type { AreaSummary, Location, MergeResult } from "../../../shared/api/generated";
+import type {
+  AreaSummary,
+  Location,
+  MergeResult,
+} from "../../../shared/api/generated";
 import { request } from "../../../shared/api/client";
 import { Button } from "../../../shared/ui/button";
 
@@ -32,6 +36,7 @@ function Dialog({
     <dialog
       ref={ref}
       className="panel dialog"
+      aria-label={title}
       onCancel={(e) => {
         e.preventDefault();
         if (!busy) close();
@@ -47,7 +52,12 @@ function Dialog({
         {children}
         {error && <p role="alert">{error}</p>}
         <footer>
-          <Button type="button" variant="outline" disabled={busy} onClick={close}>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={busy}
+            onClick={close}
+          >
             Cancel
           </Button>
           <Button variant={danger ? "danger" : "default"} disabled={busy}>
@@ -82,7 +92,9 @@ export function VillageDialog({
   );
   return (
     <Dialog
-      title={village ? `Rename ${village.name}` : `Add village to ${tehsil.name}`}
+      title={
+        village ? `Rename ${village.name}` : `Add village to ${tehsil.name}`
+      }
       close={close}
       busy={busy}
       error={error}
@@ -128,7 +140,9 @@ export function VillageDialog({
           maxLength={120}
           value={sub}
           required={sameName.length > 0}
-          placeholder={sameName.length ? "Required to tell the villages apart" : "Optional"}
+          placeholder={
+            sameName.length ? "Required to tell the villages apart" : "Optional"
+          }
           onChange={(e) => setSub(e.target.value)}
         />
       </label>
@@ -138,7 +152,8 @@ export function VillageDialog({
           {sameName
             .map((v) => (v.sub_area ? `${v.name} (${v.sub_area})` : v.name))
             .join(", ")}
-          . Add a qualifier so staff can tell them apart, or cancel and select the existing village.
+          . Add a qualifier so staff can tell them apart, or cancel and select
+          the existing village.
         </p>
       )}
     </Dialog>
@@ -157,10 +172,11 @@ export function MergeDialog({
   close: () => void;
   saved: (r: MergeResult) => void;
 }) {
-  const label = (v: AreaSummary) => (v.sub_area ? `${v.name} (${v.sub_area})` : v.name);
+  const label = (v: AreaSummary) =>
+    v.sub_area ? `${v.name} (${v.sub_area})` : v.name;
   const [target, setTarget] = useState(
-    options.find((v) => normal(v.name) === normal(source.name))?.id ?? "",
-  ),
+      options.find((v) => normal(v.name) === normal(source.name))?.id ?? "",
+    ),
     [reason, setReason] = useState(""),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
@@ -176,11 +192,15 @@ export function MergeDialog({
         setBusy(true);
         setError("");
         try {
-          const r = await request<MergeResult>("/locations/villages/merge", "POST", {
-            source_village_id: source.id,
-            target_village_id: target,
-            reason: reason.trim(),
-          });
+          const r = await request<MergeResult>(
+            "/locations/villages/merge",
+            "POST",
+            {
+              source_village_id: source.id,
+              target_village_id: target,
+              reason: reason.trim(),
+            },
+          );
           saved(r.data);
         } catch (e) {
           setError((e as Error).message);
@@ -189,12 +209,17 @@ export function MergeDialog({
       }}
     >
       <p>
-        Every child, blood donor and NGO donor recorded in <strong>{label(source)}</strong> moves to
-        the village you keep. {label(source)} is then retired. This is recorded in the audit log.
+        Every child, blood donor and NGO donor recorded in{" "}
+        <strong>{label(source)}</strong> moves to the village you keep.{" "}
+        {label(source)} is then retired. This is recorded in the audit log.
       </p>
       <label>
         Keep this village
-        <select required value={target} onChange={(e) => setTarget(e.target.value)}>
+        <select
+          required
+          value={target}
+          onChange={(e) => setTarget(e.target.value)}
+        >
           <option value="" disabled>
             Select the correct village
           </option>

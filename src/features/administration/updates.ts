@@ -85,7 +85,9 @@ export async function checkForUpdate(quiet = false) {
   const previous = state;
   publish({ phase: "checking" });
   try {
-    const result = await invoke<UpdateCheck>("check_for_update", { token: bearer() });
+    const result = await invoke<UpdateCheck>("check_for_update", {
+      token: bearer(),
+    });
     publish({ phase: "done", result, checkedAt: Date.now() });
   } catch (code) {
     if (quiet) publish(previous);

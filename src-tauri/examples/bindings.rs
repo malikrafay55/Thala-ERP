@@ -111,6 +111,7 @@ fn main() {
         Suggestion::decl(),
         Meta::decl(),
         FamilyInput::decl(),
+        FamilyChange::decl(),
         Family::decl(),
         PatientInput::decl(),
         Patient::decl(),

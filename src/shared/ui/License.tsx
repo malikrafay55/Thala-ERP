@@ -15,11 +15,34 @@ export function useBrand() {
 }
 export function Seal() {
   const brand = useBrand();
-  return brand?.logo_url ? (
+  const [image, show] = useState<string>();
+  useEffect(() => {
+    if (brand?.logo_url !== "/branding/logo") return;
+    const controller = new AbortController();
+    let url: string | undefined;
+    void fetch(window.__CLINIC__!.url + brand.logo_url, {
+      signal: controller.signal,
+      cache: "no-store",
+      redirect: "error",
+    })
+      .then(async (response) => {
+        if (!response.ok) return;
+        const blob = await response.blob();
+        if (controller.signal.aborted || blob.type !== "image/png") return;
+        url = URL.createObjectURL(blob);
+        show(url);
+      })
+      .catch(() => {});
+    return () => {
+      controller.abort();
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [brand?.logo_url]);
+  return image && brand?.logo_url ? (
     <img
       className="w-12 h-12 inline-block object-contain"
       alt="Organization logo"
-      src={window.__CLINIC__?.url + brand.logo_url}
+      src={image}
     />
   ) : null;
 }

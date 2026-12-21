@@ -44,7 +44,16 @@ async fn lab_test_types(
 ) -> Result<Json<Envelope<Vec<LabTestType>>>> {
     let (mut tx, a) = auth::access(&s, &h, "labs", false).await?;
     let rows = service::lab_test_types(&mut tx, &a, None).await?;
-    q.list(rows, |_| "", |_| "", false)
+    q.list(
+        &s,
+        &a,
+        "lab-test-types",
+        rows,
+        |_| "",
+        |_| "",
+        false,
+        |r| vec![r.id.clone()],
+    )
 }
 async fn lab_test_type(
     State(s): State<App>,
@@ -75,7 +84,16 @@ async fn lab_metrics(
 ) -> Result<Json<Envelope<Vec<LabMetric>>>> {
     let (mut tx, a) = auth::access(&s, &h, "labs", false).await?;
     let rows = service::lab_metrics(&mut tx, &a, None).await?;
-    q.list(rows, |_| "", |_| "", false)
+    q.list(
+        &s,
+        &a,
+        "lab-metrics",
+        rows,
+        |_| "",
+        |_| "",
+        false,
+        |r| vec![r.id.clone()],
+    )
 }
 async fn lab_metric(
     State(s): State<App>,
@@ -106,7 +124,16 @@ async fn lab_orders(
 ) -> Result<Json<Envelope<Vec<LabOrder>>>> {
     let (mut tx, a) = auth::access(&s, &h, "labs", false).await?;
     let rows = service::lab_orders(&mut tx, &a, q.patient_id.as_deref(), None).await?;
-    q.list(rows, |r| &r.due_on, |_| "", true)
+    q.list(
+        &s,
+        &a,
+        "lab-orders",
+        rows,
+        |r| &r.due_on,
+        |_| "",
+        true,
+        |r| vec![r.due_on.clone(), r.created_at.clone(), r.id.clone()],
+    )
 }
 async fn lab_order(
     State(s): State<App>,
@@ -135,9 +162,7 @@ async fn lab_reports(
     h: HeaderMap,
     Query(q): Query<ClinicalFilter>,
 ) -> Result<Json<Envelope<Vec<LabReport>>>> {
-    let (mut tx, a) = auth::access(&s, &h, "labs", false).await?;
-    let rows = service::lab_reports(&mut tx, &a, q.patient_id.as_deref(), None).await?;
-    q.list(rows, |r| &r.test_date, |_| "", true)
+    service::clinical_page(&s, &h, q).await
 }
 async fn lab_report(
     State(s): State<App>,

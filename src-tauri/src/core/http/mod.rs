@@ -1,4 +1,4 @@
-use super::error::*;
+use super::{auth::Actor, error::*};
 use axum::{
     http::HeaderMap,
     response::{IntoResponse, Response},
@@ -51,6 +51,7 @@ pub fn key(h: &HeaderMap) -> Result<String> {
     Ok(id.to_string())
 }
 #[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
 pub struct Filter {
     pub limit: Option<u32>,
     pub cursor: Option<u32>,
@@ -96,17 +97,11 @@ pub struct ClinicalFilter {
     from: Option<String>,
     to: Option<String>,
     status: Option<String>,
-    limit: Option<u32>,
-    cursor: Option<u32>,
+    limit: Option<usize>,
+    cursor: Option<String>,
 }
 impl ClinicalFilter {
-    pub fn list<T: Serialize>(
-        &self,
-        mut rows: Vec<T>,
-        date: impl Fn(&T) -> &str,
-        state: impl Fn(&T) -> &str,
-        dated: bool,
-    ) -> Result<Json<Envelope<Vec<T>>>> {
+    fn validate(&self, dated: bool) -> Result<()> {
         if !dated
             && (self.patient_id.is_some()
                 || self.from.is_some()
@@ -125,20 +120,63 @@ impl ClinicalFilter {
         {
             return Err(INVALID);
         }
+        Ok(())
+    }
+    /// Seek position for an event list ordered by event date descending, creation
+    /// stamp descending, then id ascending. The cursor is bound to the endpoint,
+    /// every filter and the signed-in user.
+    pub(crate) fn seek(&self, s: &crate::App, a: &Actor, scope: &str) -> Result<Seek> {
+        self.validate(true)?;
+        Seek::new(
+            s,
+            a,
+            scope,
+            &(&self.patient_id, &self.from, &self.to, &self.status),
+            self.cursor.as_deref(),
+            self.limit,
+            3,
+        )
+    }
+    pub(crate) fn criteria(&self) -> (Option<&str>, Option<&str>, Option<&str>) {
+        (
+            self.from.as_deref(),
+            self.to.as_deref(),
+            self.status.as_deref(),
+        )
+    }
+    /// Pages a list the service already holds in its documented order.
+    /// Dated lists resume after the cursor's (date, created_at, id) tuple, so rows
+    /// added or removed on earlier pages never shift later pages. Undated catalogs
+    /// resume after the cursor row and report a stale cursor if it was removed.
+    #[allow(clippy::too_many_arguments)]
+    pub fn list<T: Serialize>(
+        &self,
+        s: &crate::App,
+        a: &Actor,
+        scope: &str,
+        mut rows: Vec<T>,
+        date: impl Fn(&T) -> &str,
+        state: impl Fn(&T) -> &str,
+        dated: bool,
+        keys: impl Fn(&T) -> Vec<String>,
+    ) -> Result<Json<Envelope<Vec<T>>>> {
+        self.validate(dated)?;
+        let seek = if dated {
+            self.seek(s, a, scope)?
+        } else {
+            Seek::new(s, a, scope, &(), self.cursor.as_deref(), self.limit, 1)?
+        };
         rows.retain(|x| {
             self.from.as_deref().is_none_or(|d| date(x) >= d)
                 && self.to.as_deref().is_none_or(|d| date(x) <= d)
                 && self.status.as_deref().is_none_or(|v| state(x) == v)
         });
-        let f = Filter {
-            limit: self.limit,
-            cursor: self.cursor,
-            ..Default::default()
+        let rows = if dated {
+            seek.descending(rows, &keys)
+        } else {
+            seek.positioned(rows, &keys)?
         };
-        Ok(page(
-            rows.into_iter().skip(f.start() as usize).collect(),
-            &f,
-        ))
+        seek.finish(rows, keys)
     }
 }
 pub fn correction<T: serde::de::DeserializeOwned>(
@@ -265,6 +303,272 @@ impl ResourceFilter {
             result.meta.next_cursor = result.data.last().map(token);
         }
         Ok(result)
+    }
+}
+/// Malformed, tampered, cross-endpoint, cross-filter or cross-user cursor.
+pub const BAD_CURSOR: Error = Error(400, "INVALID_CURSOR");
+/// Cursor from an earlier run of the application, an older format, or older
+/// than a session. The client restarts the list from its first page.
+pub const STALE_CURSOR: Error = Error(410, "STALE_CURSOR");
+const CURSOR_FORMAT: u8 = 1;
+const CURSOR_LIFETIME_SECS: i64 = 12 * 60 * 60;
+const CURSOR_MAX_LEN: usize = 1024;
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CursorToken {
+    v: u8,
+    r: String,
+    t: i64,
+    k: Vec<String>,
+    s: String,
+}
+/// Seek pagination: the cursor carries the last row's whole sort tuple, id last,
+/// signed with a key that only lives as long as this run of the application and
+/// bound to the endpoint, its filters and the user. It holds no names or free
+/// text. Authorization is not stored in it: every page is a normal request that
+/// passes the caller's current session and grants again.
+pub(crate) struct Seek {
+    pub limit: usize,
+    after: Option<Vec<String>>,
+    signer: ring::hmac::Key,
+    run: String,
+    binding: Vec<u8>,
+    arity: usize,
+    now: i64,
+}
+impl Seek {
+    pub fn new(
+        s: &crate::App,
+        a: &Actor,
+        scope: &str,
+        filters: &impl Serialize,
+        cursor: Option<&str>,
+        limit: Option<usize>,
+        arity: usize,
+    ) -> Result<Self> {
+        Self::at(
+            &s.key,
+            &a.id,
+            scope,
+            filters,
+            cursor,
+            limit,
+            arity,
+            chrono::Utc::now().timestamp(),
+        )
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn at(
+        secret: &[u8; 32],
+        user: &str,
+        scope: &str,
+        filters: &impl Serialize,
+        cursor: Option<&str>,
+        limit: Option<usize>,
+        arity: usize,
+        now: i64,
+    ) -> Result<Self> {
+        use sha2::{Digest, Sha256};
+        let limit = limit.unwrap_or(25);
+        if !(1..=100).contains(&limit) {
+            return Err(INVALID);
+        }
+        let derive = |label: &[u8]| {
+            Sha256::new()
+                .chain_update(label)
+                .chain_update(secret)
+                .finalize()
+        };
+        let mut seek = Self {
+            limit,
+            after: None,
+            signer: ring::hmac::Key::new(ring::hmac::HMAC_SHA256, &derive(b"list cursor key")),
+            run: hex::encode(&derive(b"list cursor run")[..8]),
+            binding: serde_json::to_vec(&(scope, filters, user)).map_err(|_| INTERNAL)?,
+            arity,
+            now,
+        };
+        if let Some(raw) = cursor {
+            seek.after = Some(seek.open(raw)?);
+        }
+        Ok(seek)
+    }
+    fn message(&self, issued: i64, keys: &[String]) -> Result<Vec<u8>> {
+        serde_json::to_vec(&(CURSOR_FORMAT, &self.run, issued, keys, &self.binding))
+            .map_err(|_| INTERNAL)
+    }
+    fn open(&self, raw: &str) -> Result<Vec<String>> {
+        use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine};
+        if raw.is_empty() || raw.len() > CURSOR_MAX_LEN {
+            return Err(BAD_CURSOR);
+        }
+        let token: CursorToken = B64
+            .decode(raw)
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .ok_or(BAD_CURSOR)?;
+        if token.v != CURSOR_FORMAT
+            || token.r != self.run
+            || self.now - token.t > CURSOR_LIFETIME_SECS
+            || token.t - self.now > 300
+        {
+            return Err(STALE_CURSOR);
+        }
+        let tag = B64.decode(&token.s).map_err(|_| BAD_CURSOR)?;
+        if token.k.len() != self.arity {
+            return Err(BAD_CURSOR);
+        }
+        ring::hmac::verify(&self.signer, &self.message(token.t, &token.k)?, &tag)
+            .map_err(|_| BAD_CURSOR)?;
+        Ok(token.k)
+    }
+    fn seal(&self, keys: Vec<String>) -> Result<String> {
+        use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine};
+        if keys.len() != self.arity {
+            return Err(INTERNAL);
+        }
+        let tag = ring::hmac::sign(&self.signer, &self.message(self.now, &keys)?);
+        let token = CursorToken {
+            v: CURSOR_FORMAT,
+            r: self.run.clone(),
+            t: self.now,
+            s: B64.encode(tag.as_ref()),
+            k: keys,
+        };
+        let raw = B64.encode(serde_json::to_vec(&token).map_err(|_| INTERNAL)?);
+        if raw.len() > CURSOR_MAX_LEN {
+            return Err(INTERNAL);
+        }
+        Ok(raw)
+    }
+    /// Sort key `i` of the row the previous page ended on, for SQL binding.
+    pub fn after(&self, i: usize) -> Option<&str> {
+        self.after
+            .as_ref()
+            .and_then(|k| k.get(i))
+            .map(String::as_str)
+    }
+    /// SQL row limit: one extra row tells whether another page exists.
+    pub fn fetch(&self) -> i64 {
+        self.limit as i64 + 1
+    }
+    /// Rows strictly after the cursor in descending key order, id ascending last.
+    pub fn descending<T>(&self, rows: Vec<T>, keys: &impl Fn(&T) -> Vec<String>) -> Vec<T> {
+        let Some(after) = &self.after else {
+            return rows.into_iter().take(self.limit + 1).collect();
+        };
+        rows.into_iter()
+            .filter(|r| {
+                let k = keys(r);
+                let last = k.len() - 1;
+                k.iter()
+                    .zip(after)
+                    .enumerate()
+                    .map(|(i, (x, y))| if i == last { x.cmp(y) } else { y.cmp(x) })
+                    .find(|o| o.is_ne())
+                    .is_some_and(|o| o.is_gt())
+            })
+            .take(self.limit + 1)
+            .collect()
+    }
+    /// Rows after the cursor row in the order given; a removed cursor row is stale.
+    pub fn positioned<T>(&self, rows: Vec<T>, keys: &impl Fn(&T) -> Vec<String>) -> Result<Vec<T>> {
+        let offset = match &self.after {
+            None => 0,
+            Some(after) => {
+                rows.iter()
+                    .position(|r| keys(r).last() == after.last())
+                    .ok_or(STALE_CURSOR)?
+                    + 1
+            }
+        };
+        Ok(rows.into_iter().skip(offset).take(self.limit + 1).collect())
+    }
+    /// Trims the extra row and issues the cursor for the last returned row.
+    pub fn finish<T: Serialize>(
+        &self,
+        mut rows: Vec<T>,
+        keys: impl Fn(&T) -> Vec<String>,
+    ) -> Result<Json<Envelope<Vec<T>>>> {
+        let more = rows.len() > self.limit;
+        rows.truncate(self.limit);
+        let mut out = ok(rows);
+        if more {
+            let last = keys(out.data.last().ok_or(INTERNAL)?);
+            out.meta.next_cursor = Some(self.seal(last)?);
+        }
+        Ok(out)
+    }
+}
+/// Seek position for aid and voucher lists: (date or created_at) descending, id ascending.
+pub(crate) struct SeekPage {
+    pub limit: usize,
+    pub date_order: bool,
+    pub after: Option<(String, String)>,
+    seek: Seek,
+}
+impl SeekPage {
+    pub fn new(s: &crate::App, a: &Actor, scope: &str, f: &Filters) -> Result<Self> {
+        if !matches!(f.sort.as_deref(), None | Some("created_at" | "date")) {
+            return Err(INVALID);
+        }
+        let mut filters = f.clone();
+        let cursor = filters.cursor.take();
+        let limit = filters.limit.take();
+        let seek = Seek::new(s, a, scope, &filters, cursor.as_deref(), limit, 2)?;
+        Ok(Self {
+            limit: seek.limit,
+            date_order: f.sort.as_deref() == Some("date"),
+            after: seek
+                .after(0)
+                .zip(seek.after(1))
+                .map(|(a, b)| (a.into(), b.into())),
+            seek,
+        })
+    }
+    pub fn finish<T: Serialize>(
+        &self,
+        rows: Vec<T>,
+        fields: impl Fn(&T) -> (&str, &str, &str),
+    ) -> Result<Json<Envelope<Vec<T>>>> {
+        self.seek.finish(rows, |r| {
+            let (id, created, date) = fields(r);
+            vec![
+                if self.date_order { date } else { created }.to_owned(),
+                id.to_owned(),
+            ]
+        })
+    }
+}
+/// Patient directory lookup: free text is bounded and the cursor binds the
+/// normalised query, the user and the (reg_no descending, id) position.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DirectoryFilter {
+    pub q: Option<String>,
+    limit: Option<usize>,
+    cursor: Option<String>,
+}
+/// Longest accepted directory query, in characters.
+pub const DIRECTORY_QUERY_MAX: usize = 100;
+impl DirectoryFilter {
+    pub fn query(&self) -> Result<String> {
+        let q = self.q.as_deref().unwrap_or("").trim();
+        if q.chars().count() > DIRECTORY_QUERY_MAX {
+            return Err(INVALID);
+        }
+        Ok(q.to_lowercase())
+    }
+    pub(crate) fn seek(&self, s: &crate::App, a: &Actor) -> Result<Seek> {
+        Seek::new(
+            s,
+            a,
+            "patients",
+            &self.query()?,
+            self.cursor.as_deref(),
+            self.limit,
+            2,
+        )
     }
 }
 #[derive(Default, serde::Deserialize, serde::Serialize, Clone)]
@@ -422,5 +726,173 @@ pub enum Patch<T> {
 impl<'de, T: Deserialize<'de>> Deserialize<'de> for Patch<T> {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
         Option::<T>::deserialize(d).map(Patch::Set)
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const SECRET: [u8; 32] = [7; 32];
+    const NOW: i64 = 1_700_000_000;
+    fn seek(user: &str, filters: &str, cursor: Option<&str>, now: i64) -> Result<Seek> {
+        Seek::at(
+            &SECRET,
+            user,
+            "transfusions",
+            &filters,
+            cursor,
+            Some(2),
+            3,
+            now,
+        )
+    }
+    fn issued(keys: [&str; 3]) -> String {
+        let s = seek("user-a", "patient-1", None, NOW).unwrap();
+        s.seal(keys.map(String::from).to_vec()).unwrap()
+    }
+    fn code(r: Result<Seek>) -> &'static str {
+        r.err().map(|e| e.1).unwrap_or("OK")
+    }
+    #[test]
+    fn cursors_round_trip_only_for_the_same_binding_run_and_lifetime() {
+        let raw = issued(["2024-01-01", "2024-01-01T00:00:00Z", "id-9"]);
+        let s = seek("user-a", "patient-1", Some(&raw), NOW + 60).unwrap();
+        assert_eq!(
+            (s.after(0), s.after(1), s.after(2), s.after(3)),
+            (
+                Some("2024-01-01"),
+                Some("2024-01-01T00:00:00Z"),
+                Some("id-9"),
+                None
+            )
+        );
+        assert!(!raw.contains("patient-1") && !raw.contains("user-a"));
+        // Another user, another filter, another endpoint or another arity.
+        assert_eq!(
+            code(seek("user-b", "patient-1", Some(&raw), NOW)),
+            "INVALID_CURSOR"
+        );
+        assert_eq!(
+            code(seek("user-a", "patient-2", Some(&raw), NOW)),
+            "INVALID_CURSOR"
+        );
+        let other = Seek::at(
+            &SECRET,
+            "user-a",
+            "consultations",
+            &"patient-1",
+            Some(&raw),
+            None,
+            3,
+            NOW,
+        );
+        assert_eq!(code(other), "INVALID_CURSOR");
+        let short = Seek::at(
+            &SECRET,
+            "user-a",
+            "transfusions",
+            &"patient-1",
+            Some(&raw),
+            None,
+            2,
+            NOW,
+        );
+        assert_eq!(code(short), "INVALID_CURSOR");
+        // Lifetime: twelve hours, and never from the future beyond clock skew.
+        assert_eq!(
+            code(seek("user-a", "patient-1", Some(&raw), NOW + 12 * 3600)),
+            "OK"
+        );
+        assert_eq!(
+            code(seek("user-a", "patient-1", Some(&raw), NOW + 12 * 3600 + 1)),
+            "STALE_CURSOR"
+        );
+        assert_eq!(
+            code(seek("user-a", "patient-1", Some(&raw), NOW - 301)),
+            "STALE_CURSOR"
+        );
+        // A different run key (application restart) makes it stale, not forged.
+        let restarted = Seek::at(
+            &[8; 32],
+            "user-a",
+            "transfusions",
+            &"patient-1",
+            Some(&raw),
+            None,
+            3,
+            NOW,
+        );
+        assert_eq!(code(restarted), "STALE_CURSOR");
+        // Limits keep their documented range.
+        for limit in [0, 101] {
+            let r = Seek::at(&SECRET, "u", "s", &(), None, Some(limit), 1, NOW);
+            assert_eq!(code(r), "INVALID_INPUT");
+        }
+    }
+    #[test]
+    fn malformed_altered_or_older_format_cursors_are_refused() {
+        use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine};
+        let raw = issued(["2024-01-01", "2024-01-01", "id-9"]);
+        let mut token: serde_json::Value =
+            serde_json::from_slice(&B64.decode(&raw).unwrap()).unwrap();
+        let encode = |t: &serde_json::Value| B64.encode(t.to_string());
+        let mut moved = token.clone();
+        moved["k"][2] = "id-1".into();
+        let mut renewed = token.clone();
+        renewed["t"] = (NOW + 100).into();
+        let mut extra = token.clone();
+        extra["x"] = 1.into();
+        for bad in [
+            "".to_string(),
+            "25".into(),
+            "!!!".into(),
+            B64.encode("[1,2,3]"),
+            "A".repeat(1025),
+            encode(&moved),
+            encode(&renewed),
+            encode(&extra),
+        ] {
+            assert_eq!(
+                code(seek("user-a", "patient-1", Some(&bad), NOW)),
+                "INVALID_CURSOR",
+                "{bad:.24}"
+            );
+        }
+        token["v"] = 2.into();
+        assert_eq!(
+            code(seek("user-a", "patient-1", Some(&encode(&token)), NOW)),
+            "STALE_CURSOR"
+        );
+    }
+    #[test]
+    fn in_memory_pages_resume_strictly_after_the_cursor_tuple() {
+        let rows: Vec<[&str; 3]> = vec![
+            ["2024-01-03", "b", "1"],
+            ["2024-01-02", "b", "2"],
+            ["2024-01-02", "a", "1"],
+            ["2024-01-02", "a", "3"],
+            ["2024-01-01", "z", "0"],
+        ];
+        let keys = |r: &[&str; 3]| r.map(String::from).to_vec();
+        let raw = issued(["2024-01-02", "a", "1"]);
+        let s = seek("user-a", "patient-1", Some(&raw), NOW).unwrap();
+        // The cursor row itself may be gone; position comes from the tuple alone.
+        let mut without = rows.clone();
+        without.remove(2);
+        for list in [rows.clone(), without] {
+            assert_eq!(
+                s.descending(list, &keys),
+                vec![["2024-01-02", "a", "3"], ["2024-01-01", "z", "0"]]
+            );
+        }
+        let ids = |r: &[&str; 3]| vec![r[2].to_string()];
+        let one = Seek::at(&SECRET, "u", "c", &(), None, Some(2), 1, NOW).unwrap();
+        let raw = one.seal(vec!["2".into()]).unwrap();
+        let one = Seek::at(&SECRET, "u", "c", &(), Some(&raw), Some(2), 1, NOW).unwrap();
+        assert_eq!(one.positioned(rows.clone(), &ids).unwrap().len(), 3);
+        let gone: Vec<_> = rows.into_iter().filter(|r| r[2] != "2").collect();
+        assert_eq!(
+            one.positioned(gone, &ids).err().map(|e| e.1),
+            Some("STALE_CURSOR")
+        );
     }
 }

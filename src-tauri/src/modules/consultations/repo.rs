@@ -1,5 +1,21 @@
 use super::models::*;
 use crate::core::{error::*, *};
+pub async fn clinical_page(
+    tx: &mut Tx<'_>,
+    q: &http::ClinicalFilter,
+    seek: &http::Seek,
+) -> Result<Vec<Consultation>> {
+    let (from, to, status) = q.criteria();
+    Ok(sqlx::query_as("SELECT * FROM doctor_consultations WHERE deleted_at IS NULL
+        AND (?1 IS NULL OR patient_id=?1) AND (?2 IS NULL OR coalesce(completed_on,scheduled_on)>=?2)
+        AND (?3 IS NULL OR coalesce(completed_on,scheduled_on)<=?3) AND (?4 IS NULL OR status=?4)
+        AND (?5 IS NULL OR coalesce(completed_on,scheduled_on)<?5 OR (coalesce(completed_on,scheduled_on)=?5
+            AND (created_at<?6 OR (created_at=?6 AND id>?7))))
+        ORDER BY coalesce(completed_on,scheduled_on) DESC,created_at DESC,id LIMIT ?8")
+        .bind(q.patient_id.as_deref()).bind(from).bind(to).bind(status)
+        .bind(seek.after(0)).bind(seek.after(1)).bind(seek.after(2))
+        .bind(seek.fetch()).fetch_all(&mut **tx).await?)
+}
 pub async fn doctor_consultations(
     tx: &mut Tx<'_>,
     key: Option<&str>,
@@ -18,7 +34,13 @@ pub async fn save_doctor_consultation(
     Ok(())
 }
 
-pub async fn supersede(tx: &mut Tx<'_>, patient: &str, day: &str) -> Result<Vec<String>> {
-    Ok(sqlx::query_scalar("UPDATE doctor_consultations SET deleted_at=?1,updated_at=?1 WHERE patient_id=?2 AND deleted_at IS NULL AND status='scheduled' AND scheduled_on<=?3 RETURNING id")
-        .bind(now()).bind(patient).bind(day).fetch_all(&mut **tx).await?)
+/// Closes scheduled visits of the same doctor, facility and purpose that a completion replaces:
+/// those due on or before the completion day, and the booking it names by date when it is early.
+pub async fn supersede(
+    tx: &mut Tx<'_>,
+    visit: &ConsultationInput,
+    day: &str,
+) -> Result<Vec<String>> {
+    Ok(sqlx::query_scalar("UPDATE doctor_consultations SET deleted_at=?1,updated_at=?1 WHERE patient_id=?2 AND deleted_at IS NULL AND status='scheduled' AND (scheduled_on<=?3 OR scheduled_on=?7) AND trim(doctor)=trim(?4) COLLATE NOCASE AND trim(facility)=trim(?5) COLLATE NOCASE AND trim(purpose)=trim(?6) COLLATE NOCASE RETURNING id")
+        .bind(now()).bind(&visit.patient_id).bind(day).bind(&visit.doctor).bind(&visit.facility).bind(&visit.purpose).bind(&visit.scheduled_on).fetch_all(&mut **tx).await?)
 }
