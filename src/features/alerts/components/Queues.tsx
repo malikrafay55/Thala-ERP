@@ -85,6 +85,14 @@ export function Queues({ p, target }: { p: Access; target?: string }) {
         : x.source.kind
       : "stock";
   const filtered = rows.filter((x) => !queue || kind(x) === queue);
+  const other = [
+    ...new Set(
+      filtered
+        .map((x) => x.bucket)
+        .filter((name) => !levels.some((level) => level.includes(name))),
+    ),
+  ];
+  if (other.length) levels.push(other);
   const source = (x: AlertRow) =>
     available.find(([q]) => q === kind(x))?.[1] ?? "";
   return (
@@ -151,7 +159,7 @@ export function Queues({ p, target }: { p: Access; target?: string }) {
             key={i}
           >
             <h3>
-              {titles[i]}{" "}
+              {i === 3 ? "Other alerts" : titles[i]}{" "}
               <span>
                 ({filtered.filter((x) => level.includes(x.bucket)).length})
               </span>

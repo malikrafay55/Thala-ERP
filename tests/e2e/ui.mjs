@@ -517,6 +517,8 @@ async function run({ page, browser, button, credentials, out }) {
       }),
       source: { kind: "stock", id: "future-bucket" },
       bucket: "future_bucket",
+      summary: "Synthetic uncategorized alert",
+      patient_id: null,
     });
     await r.fulfill({ json: body });
   });
@@ -524,6 +526,9 @@ async function run({ page, browser, button, credentials, out }) {
   await page
     .getByRole("heading", { name: /Alerts/ })
     .first()
+    .waitFor();
+  await page
+    .getByText("Synthetic uncategorized alert", { exact: true })
     .waitFor();
   await page.unroute("**/api/v1/alerts?**");
   assert.equal(
@@ -618,7 +623,7 @@ async function run({ page, browser, button, credentials, out }) {
   await dialog.getByText("Employee Signature").waitFor();
   assert.match(
     await dialog.locator("h2").first().innerText(),
-    /^Salary slip, \d{4}-\d\d \(draft\), PKR, Senior Thalassemia Counsellor and Programme Coordinator, CNIC 12345-0000000-0$/,
+    /^Salary slip, \d{4}-\d\d \(draft\), PKR — current staff details, Senior Thalassemia Counsellor and Programme Coordinator, CNIC 12345-0000000-0$/,
   );
   pdfs["salary-slip.pdf"] = await printTo("salary-slip.pdf", 1);
   await page.keyboard.press("Escape");
