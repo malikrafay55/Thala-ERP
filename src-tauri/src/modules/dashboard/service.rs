@@ -247,6 +247,51 @@ pub async fn output(s: &App, h: &HeaderMap, template: &str, r: OutputRequest) ->
             out.notes.push(format!("Amount in words: {words}"));
             Ok(out)
         }
+        // A cash book entry: money spent, money received or a move between accounts.
+        "voucher" if r.format == "a4" => {
+            let x = ledger::voucher(s, h, r.id.as_deref().ok_or(INVALID)?).await?;
+            let kind = match x.kind.as_str() {
+                "expense" => "Payment voucher",
+                "income" => "Money received",
+                "noncash" => "Donation in kind",
+                _ => "Move between accounts",
+            };
+            let cancelled = x.void_reason.is_some();
+            let title = format!(
+                "{}{kind} {}",
+                if cancelled { "Cancelled: " } else { "" },
+                x.voucher_no.trim()
+            );
+            let party = match x.kind.as_str() {
+                "expense" => "Paid to",
+                "income" | "noncash" => "Received from",
+                _ => "Details",
+            };
+            let words = text::amount_words(x.amount_paisa);
+            let mut out = printed(
+                vec![table(
+                    title,
+                    &format!("Date|{party}|Kind of spending|Account|Fund|PKR"),
+                    vec![vec![
+                        text::date(&x.posted_on),
+                        x.payee.unwrap_or_default(),
+                        x.category.unwrap_or_default(),
+                        x.account.unwrap_or_else(|| "In kind".into()),
+                        text::label(&x.fund),
+                        pkr(x.amount_paisa),
+                    ]],
+                )],
+                None,
+            );
+            out.notes.push(format!("Amount in words: {words}"));
+            if let Some(n) = x.notes.filter(|n| !n.trim().is_empty()) {
+                out.notes.push(format!("Notes: {}", n.trim()));
+            }
+            if let Some(reason) = x.void_reason {
+                out.notes.push(format!("Cancelled: {}", reason.trim()));
+            }
+            Ok(out)
+        }
         "statement" if r.format == "a4" => {
             let x = giving::statement(s, h, r.id.as_deref().ok_or(INVALID)?, f).await?;
             let mut report = table(

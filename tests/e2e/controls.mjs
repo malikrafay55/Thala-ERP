@@ -119,7 +119,7 @@ export async function controls({
   await click("Payment setup");
   assert.equal(await button("Add account").count(), 0);
   await click("Cash book");
-  assert.equal(await button("Add expense").count(), 0);
+  assert.equal(await button("Add money spent").count(), 0);
   await click("Donors");
   assert.equal(await button("Add donor").count(), 0);
   await click("Deleted records");
@@ -186,13 +186,18 @@ export async function controls({
   await click("Payment setup");
   await button("Add account").waitFor();
   await click("Cash book");
-  await button("Add expense").waitFor();
+  await button("Add money spent").waitFor();
   await click("Donors");
   await button("Add donor").waitFor();
   console.log(
     "PASS entry controls locked in emergency and restored after signed activation",
   );
-  await click("A4 receipt");
+  await page
+    .getByRole("table", { name: "Recent donations" })
+    .getByRole("button", { name: /^More for receipt / })
+    .first()
+    .click();
+  await page.getByRole("menuitem", { name: "Print receipt" }).click();
   await page
     .locator(".paper header")
     .filter({ hasText: "Synthetic Foundation" })

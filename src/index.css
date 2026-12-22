@@ -297,6 +297,10 @@
   [data-sonner-toaster] {
     display: none !important;
   }
+  /* A print preview on the page body (usePrintPreview) prints alone. */
+  body:has(> [data-print-preview]) > :not([data-print-preview]) {
+    display: none !important;
+  }
 }
 
 /* Form fields shared by sheets and screens: a plain sentence under a field that needs

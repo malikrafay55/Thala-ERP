@@ -1,3 +1,4 @@
+import { ORIGIN } from "./origin.mjs";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -54,7 +55,7 @@ async function run({ page, browser, button, credentials, out }) {
       headers: {
         authorization: bearer,
         "idempotency-key": crypto.randomUUID(),
-        origin: "http://localhost:5173",
+        origin: ORIGIN,
       },
       data,
     });
@@ -352,6 +353,13 @@ async function run({ page, browser, button, credentials, out }) {
     await page.keyboard.type("Muhammad Abdul");
     const firstHit = page.getByRole("option").filter({ hasText: name }).first();
     await firstHit.waitFor();
+    // The list marks its first option selected one render after the hits
+    // arrive; wait for that before Enter (a slow machine shows the gap).
+    await page
+      .getByRole("option", { selected: true })
+      .filter({ hasText: name })
+      .first()
+      .waitFor();
     assert.equal(await firstHit.getAttribute("aria-selected"), "true");
     await page.keyboard.press("Enter");
     await page.getByRole("heading", { name }).waitFor();
@@ -642,17 +650,18 @@ async function run({ page, browser, button, credentials, out }) {
     await dialog.waitFor({ state: "hidden" });
   }
   await go("Salaries");
-  await page.getByRole("button", { name: "A4 salary sheet" }).click();
-  let dialog = page.getByRole("dialog", { name: "A4 salary sheet preview" });
+  await page.getByRole("button", { name: "Print salary sheet" }).click();
+  let dialog = page.getByRole("dialog", {
+    name: /^Salary sheet for .* preview$/,
+  });
   await dialog.waitFor();
   pdfs["payroll-sheet.pdf"] = await printTo("payroll-sheet.pdf", 2);
   await page.keyboard.press("Escape");
   await page
-    .locator("tbody tr")
-    .filter({ hasText: "Exceptionally Long Name" })
-    .getByRole("button", { name: "Salary slip" })
+    .getByRole("button", { name: /^More for Synthetic Staff Member With An/ })
     .click();
-  dialog = page.getByRole("dialog", { name: "Salary slip preview" });
+  await page.getByRole("menuitem", { name: "Salary slip" }).click();
+  dialog = page.getByRole("dialog", { name: /^Salary slip for .* preview$/ });
   await dialog.waitFor();
   await dialog.getByText("Employee Signature").waitFor();
   assert.match(
@@ -708,7 +717,7 @@ async function run({ page, browser, button, credentials, out }) {
   // Print paper stays white in dark mode.
   await theme("Dark");
   await go("Salaries");
-  await page.getByRole("button", { name: "A4 salary sheet" }).click();
+  await page.getByRole("button", { name: "Print salary sheet" }).click();
   const paper = page.locator(".paper").first();
   await paper.waitFor();
   assert.equal(
@@ -763,7 +772,7 @@ async function run({ page, browser, button, credentials, out }) {
         headers: {
           authorization: bearer,
           "idempotency-key": crypto.randomUUID(),
-          origin: "http://localhost:5173",
+          origin: ORIGIN,
           ...options.headers,
         },
       }),
@@ -879,7 +888,7 @@ async function run({ page, browser, button, credentials, out }) {
       headers: {
         authorization: bearer,
         "if-match": user.updated_at,
-        origin: "http://localhost:5173",
+        origin: ORIGIN,
       },
       data: grants,
     },
@@ -892,7 +901,7 @@ async function run({ page, browser, button, credentials, out }) {
     (config) => (window.__CLINIC__ = config),
     await page.evaluate(() => window.__CLINIC__),
   );
-  await viewer.goto("http://localhost:5173");
+  await viewer.goto(ORIGIN);
   await viewer.locator('[name="username"]').fill("ui-viewer");
   await viewer.locator('[name="password"]').fill("example-only-222");
   await viewer.getByRole("button", { name: "Sign in", exact: true }).click();

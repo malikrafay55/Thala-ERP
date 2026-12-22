@@ -45,7 +45,13 @@ async fn main() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let host = listener.local_addr().unwrap().to_string();
     println!("{host} {}", s.setup);
-    axum::serve(listener, thalas::router(s, host, "http://localhost:5173"))
+    // Matches the Vite port the e2e modes use (E2E_PORT, default 5173).
+    let origin: &'static str = format!(
+        "http://localhost:{}",
+        std::env::var("E2E_PORT").unwrap_or_else(|_| "5173".into())
+    )
+    .leak();
+    axum::serve(listener, thalas::router(s, host, origin))
         .await
         .unwrap()
 }

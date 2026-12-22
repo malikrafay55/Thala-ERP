@@ -1,3 +1,4 @@
+import { ORIGIN } from "./origin.mjs";
 import { QA_PUBLIC, controls } from "./controls.mjs";
 import { finance } from "./finance.mjs";
 import { csvName } from "./csv.mjs";
@@ -90,7 +91,7 @@ try {
     await fill("password", "example-only-222");
   };
   // The first load waits for Vite to prepare the dependencies of a fresh install.
-  await page.goto("http://localhost:5173", { timeout: 120000 });
+  await page.goto(ORIGIN, { timeout: 120000 });
   await button("Create account").waitFor();
   await page.screenshot({ path: ".tools/setup.png" });
   await credentials("demo-admin");
@@ -144,6 +145,8 @@ try {
     if (process.env.TEST_UI) {
       const { exerciseUi } = await import("./ui.mjs");
       await exerciseUi({ page, browser, button, credentials });
+      const { exerciseM5 } = await import("./m5.mjs");
+      await exerciseM5({ page, browser });
       break workflows;
     }
     if (process.env.TEST_ALL_CSV) {
@@ -896,7 +899,13 @@ try {
       await archive("Test donor entered twice");
       await page.getByText(/Demo blood donor was deleted/).waitFor();
       await click("Donors");
-      await click("Delete Synthetic donor");
+      await page
+        .locator("main tbody tr")
+        .filter({ hasText: "Synthetic donor" })
+        .first()
+        .getByRole("button", { name: "More for Synthetic donor" })
+        .click();
+      await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
       await page
         .locator(DIALOG)
         .getByText(/recorded donation/)
@@ -904,8 +913,8 @@ try {
       await archive("Test donor entered twice");
       await click("Cash book");
       await page
-        .locator("td.income")
-        .filter({ hasText: /PKR 7,700\.55/ })
+        .locator("[data-money=in]")
+        .filter({ hasText: /^7,700\.55$/ })
         .waitFor();
       await click("Deleted records");
       const deleted = page.locator("main tbody tr");
@@ -1038,10 +1047,20 @@ try {
       );
       await click("Cash book");
       await page
-        .locator("td.income")
-        .filter({ hasText: /PKR 7,700\.55/ })
+        .locator("[data-money=in]")
+        .filter({ hasText: /^7,700\.55$/ })
         .waitFor();
-      assert.equal(await button("Void").count(), 0);
+      // Edit grant without void: no Cancel entry in the row menu.
+      await page
+        .getByRole("button", { name: /^More for receipt / })
+        .first()
+        .click();
+      await page.getByRole("menuitem", { name: "Print receipt" }).waitFor();
+      assert.equal(
+        await page.getByRole("menuitem", { name: "Cancel entry" }).count(),
+        0,
+      );
+      await page.keyboard.press("Escape");
       for (const label of ["Salaries", "Staff", "Donors", "Attendance"])
         assert.equal(await canOpen(page, label), false, label);
       console.log(

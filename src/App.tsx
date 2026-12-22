@@ -41,6 +41,15 @@ const AreaMap = lazy(async () => ({
 import { Ledger, PaymentSetup } from "./features/accounting";
 import { Giving } from "./features/donations";
 import { Team, AttendanceGrid, Payroll } from "./features/hr";
+/** Money and staff screens on the new layout (not the 0.1.6 legacy styles). */
+const MONEY_SCREENS = new Set([
+  "cash_book",
+  "payment_setup",
+  "financial_donors",
+  "staff",
+  "attendance",
+  "payroll",
+]);
 
 type Place = {
   screen?: Screen;
@@ -402,9 +411,15 @@ export default function App() {
       case "staff":
         return <Team write={canEdit(p, "hr")} />;
       case "attendance":
-        return <AttendanceGrid write={canEdit(p, "hr")} />;
+        return (
+          <AttendanceGrid
+            write={canEdit(p, "hr")}
+            superAdmin={superAdmin}
+            salaries={() => navigate("payroll")}
+          />
+        );
       case "payroll":
-        return <Payroll write={canEdit(p, "hr")} />;
+        return <Payroll write={canEdit(p, "hr")} superAdmin={superAdmin} />;
       case "payment_setup":
         return <PaymentSetup edit={canEdit(p, "accounting")} />;
       case "users":
@@ -627,7 +642,10 @@ export default function App() {
             back={back}
             search={can(p, "profile")}
             strips={strips}
-            legacy={!(screen === "patients" && !place.patient)}
+            legacy={
+              !(screen === "patients" && !place.patient) &&
+              !MONEY_SCREENS.has(screen ?? "")
+            }
             lock={() => {
               lockByHand(true);
               lock(true);

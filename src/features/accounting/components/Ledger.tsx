@@ -1,286 +1,661 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import type { ColumnDef } from "@tanstack/react-table";
+import {
+  ChevronDown,
+  ChevronRight,
+  FileText,
+  MoreHorizontal,
+} from "lucide-react";
+import { toast } from "sonner";
 import { Button } from "../../../shared/ui/button";
-import { FormSheet } from "../../../shared/ui/FormSheet";
-import { field, today, val } from "../../../shared/ui/Care";
-import { request, all } from "../../../shared/api/client";
+import { Input } from "../../../shared/ui/input";
+import { Label } from "../../../shared/ui/label";
 import {
-  type Access,
-  can,
-  edit,
-  useRows,
-  usePages,
-  Output,
-  Area,
-  groups,
-  query,
   Select,
-} from "../../../shared/ui/Operations";
-
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "../../../shared/ui/select";
 import {
-  money,
-  paisa,
-  amount,
-  funds,
-  opt,
-  post,
-  Photo,
-} from "../../../shared/ui/Finance";
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "../../../shared/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "../../../shared/ui/dropdown-menu";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "../../../shared/ui/table";
+import { DataTable } from "../../../shared/ui/DataTable";
+import { FormSheet } from "../../../shared/ui/FormSheet";
+import { ImageViewer, type ViewerItem } from "../../../shared/ui/ImageViewer";
+import { ScreenHeader, Notice } from "../../../shared/ui/ScreenHeader";
+import { usePrintPreview } from "../../../shared/ui/PrintPreview";
+import { useEmergency } from "../../../shared/ui/License";
+import { field, today, val } from "../../../shared/ui/Care";
+import { type Access, edit, query } from "../../../shared/ui/Operations";
+import { amount, paisa, post } from "../../../shared/ui/Finance";
+import { media, request } from "../../../shared/api/client";
+import { useList } from "../../../shared/hooks/useList";
+import {
+  formatDate,
+  formatDateTime,
+  formatMonth,
+  joinParts,
+} from "../../../shared/format";
+import { figure, rupees } from "../../../shared/format/figures";
+import { cn } from "../../../shared/ui/utils";
 import type {
-  Voucher,
   Balance,
   ExpenseCategory,
   LedgerAccount,
+  Voucher,
   VoucherInput,
 } from "../../../shared/api/generated";
-export function Ledger({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
-  const [date, set] = useState(today()),
-    [fund, choose] = useState(""),
-    [account_id, account] = useState(""),
-    [transfer, move] = useState(false),
-    [add, open] = useState(false),
-    [item, select] = useState<Voucher>(),
-    [bill, show] = useState("");
-  const list = usePages<Voucher>(
-      "/vouchers" + query({ fund, account_id, to: date, sort: "date" }),
-    ),
-    balances = useRows<Balance>("/balances" + query({ as_of: date })),
-    accounts = useRows<LedgerAccount>("/accounts", true),
-    categories = useRows<ExpenseCategory>("/expense-categories", true);
-  function refresh() {
-    list.refresh();
-    balances.refresh();
-    open(false);
-    move(false);
-    select(undefined);
+
+const FUNDS: [string, string][] = [
+  ["general", "General"],
+  ["sadaqah", "Sadaqah"],
+  ["zakat", "Zakat"],
+];
+const fundName = (f: string) => FUNDS.find(([v]) => v === f)?.[1] ?? f;
+const ALL = "all";
+
+/** Money in counts up, money out counts down; an in-kind gift touches no account. */
+function delta(v: Voucher) {
+  if (v.void_reason || v.kind === "noncash") return 0;
+  return v.kind === "expense" || v.kind === "transfer_out"
+    ? -v.amount_paisa
+    : v.amount_paisa;
+}
+const isIn = (v: Voucher) =>
+  v.kind === "income" || v.kind === "transfer_in" || v.kind === "noncash";
+
+/** "2026-12" plus the 23 months before it, newest first. */
+function recentMonths(current: string) {
+  const [y, m] = current.split("-").map(Number);
+  return Array.from({ length: 24 }, (_, i) => {
+    const d = new Date(Date.UTC(y, m - 1 - i, 1));
+    return d.toISOString().slice(0, 7);
+  });
+}
+function monthBounds(month: string) {
+  const [y, m] = month.split("-").map(Number);
+  const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const before = new Date(Date.UTC(y, m - 1, 0)).toISOString().slice(0, 10);
+  return { first: month + "-01", last: `${month}-${last}`, before };
+}
+
+/** What the entry was for, in one line, and the grey line under it. */
+function describe(v: Voucher): { main: string; sub: string } {
+  const payrollMonth = /^Payroll (\d{4}-\d{2})$/.exec(v.payee ?? "")?.[1];
+  if (v.payroll_id)
+    return {
+      main: joinParts([
+        "Salaries",
+        payrollMonth ? formatMonth(payrollMonth) : v.payee,
+      ]),
+      sub: "From approved salaries, cannot be changed here",
+    };
+  if (v.kind === "transfer_in" || v.kind === "transfer_out") {
+    const where = (v.payee ?? "").replace(/^(To|From) /, (w) =>
+      w.toLowerCase(),
+    );
+    return {
+      main: joinParts(["Moved " + where.trim(), v.notes]),
+      sub: "Move between accounts",
+    };
   }
-  const sum = (id?: string, f?: string) =>
-    balances.rows
-      .filter((b) => (!id || b.account_id === id) && (!f || b.fund === f))
-      .reduce((n, b) => n + b.balance_paisa, 0);
-  const columns = ["general", "sadaqah", "zakat", undefined];
-  const cells = (id?: string) =>
-    columns.map((f) => {
-      const n = sum(id, f);
-      return (
-        <td className={n ? "" : "muted"} key={f ?? "all"}>
-          {money(n)}
-        </td>
-      );
-    });
-  const options: [string, string][] = funds.map((x) => [
-    x,
-    x[0].toUpperCase() + x.slice(1),
-  ]);
+  if (v.kind === "income")
+    return { main: joinParts(["Donation", v.payee, v.notes]), sub: "" };
+  if (v.kind === "noncash")
+    return {
+      main: joinParts(["Donation in kind", v.payee, v.notes]),
+      sub: "Not counted in any account",
+    };
+  return { main: joinParts([v.payee, v.notes]), sub: v.category ?? "" };
+}
+
+type Line = { id: string; v?: Voucher; balance: number; date: string };
+
+/** A bill's small picture (or a file mark for a PDF); reports its type for the viewer. */
+function BillThumb({
+  id,
+  label,
+  onOpen,
+  onType,
+}: {
+  id: string;
+  label: string;
+  onOpen: () => void;
+  onType: (id: string, mime: string) => void;
+}) {
+  const [file, setFile] = useState<{ url: string; mime: string }>();
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let live = true,
+      url = "";
+    media(id)
+      .then((blob) => {
+        if (!live) return;
+        url = URL.createObjectURL(blob);
+        setFile({ url, mime: blob.type });
+        onType(id, blob.type);
+      })
+      .catch(() => live && setFailed(true));
+    return () => {
+      live = false;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [id]);
   return (
-    <>
-      <h1>Cash Book</h1>
-      {balances.rows.some((b) => b.balance_paisa < 0) && (
-        <section role="status" className="panel p-3">
-          <strong>Negative balances to review as of {date}</strong>
-          <ul>
-            {balances.rows
-              .filter((b) => b.balance_paisa < 0)
-              .map((b) => (
-                <li key={b.account_id + b.fund}>
-                  {b.account}, {b.fund} fund: {money(b.balance_paisa)}
-                </li>
-              ))}
-          </ul>
-        </section>
+    <button
+      type="button"
+      aria-label={label}
+      title={failed ? "This bill could not be loaded" : label}
+      onClick={onOpen}
+      className="inline-flex size-10 shrink-0 items-center justify-center overflow-hidden rounded border border-image-border bg-image-backdrop text-muted-foreground hover:ring-2 hover:ring-ring/40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+    >
+      {file && file.mime.startsWith("image/") ? (
+        <img
+          src={file.url}
+          alt=""
+          className="size-full object-cover"
+          draggable={false}
+        />
+      ) : (
+        <FileText className="size-4" aria-hidden />
       )}
-      <div className="metrics">
-        {[undefined, "zakat", "sadaqah", "general"].map((f, i) => (
-          <div key={i}>
-            {
-              ["Total Available", "Zakat Fund", "Sadaqah Fund", "General Fund"][
-                i
-              ]
-            }
-            <strong>{money(sum(undefined, f))}</strong>
-            {i === 1 && <small>Eligible patient care only</small>}
-          </div>
-        ))}
-      </div>
-      <div className="scroll-table matrix">
-        <table>
-          <thead>
-            <tr>
-              <th>Account</th>
-              <th>General</th>
-              <th>Sadaqah</th>
-              <th>Zakat</th>
-              <th>Account Total</th>
-            </tr>
-          </thead>
-          <tbody>
-            {accounts.rows.map((a) => (
-              <tr key={a.id}>
-                <th>{a.name}</th>
-                {cells(a.id)}
-              </tr>
-            ))}
-          </tbody>
-          <tfoot>
-            <tr>
-              <th>Fund Totals</th>
-              {cells()}
-            </tr>
-          </tfoot>
-        </table>
-      </div>
-      <div className="flex gap-3 items-end flex-wrap">
-        <label>
-          As of
-          <input
-            type="date"
-            value={date}
-            onChange={(e) => set(e.target.value)}
-          />
-        </label>
-        <Select
-          label="Filter account"
-          name="account_filter"
-          items={accounts.rows.map(opt)}
-          blank="All accounts"
-          value={account_id}
-          change={account}
-        />
-        <Select
-          label="Filter fund"
-          name="fund_filter"
-          items={options}
-          blank="All funds"
-          value={fund}
-          change={choose}
-        />
-        {edit(p, "accounting") && (
-          <>
-            <Button onClick={() => open(true)}>Add expense</Button>
-            <Button variant="outline" onClick={() => move(true)}>
-              Transfer between accounts
-            </Button>
-          </>
-        )}
-      </div>
-      {list.error || balances.error || accounts.error || categories.error}
-      {transfer && (
-        <FormSheet
-          title="Transfer between accounts"
-          close={() => move(false)}
-          save={async (f) => {
-            await post("/accounting/transfers", f, {
-              transfer_date: val(f, "transfer_date"),
-              from_account_id: val(f, "from_account_id"),
-              to_account_id: val(f, "to_account_id"),
-              fund_type: val(f, "fund_type"),
-              amount_pkr: val(f, "amount"),
-              notes: val(f, "notes") || null,
-            });
-            refresh();
-          }}
+    </button>
+  );
+}
+
+/** Cash book: one ledger for the month with the balance after each entry. */
+export function Ledger({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
+  const emergency = useEmergency();
+  const now = today();
+  const thisMonth = now.slice(0, 7);
+  const [month, setMonth] = useState(thisMonth);
+  const [account, setAccount] = useState(ALL);
+  const [fund, setFund] = useState(ALL);
+  const [open, setOpen] = useState<"" | "add" | "move">("");
+  const [showBalances, setShowBalances] = useState(false);
+  const [cancelling, setCancelling] = useState<Voucher>();
+  const [viewer, setViewer] = useState<{ v: Voucher; index: number }>();
+  const [mimes, setMimes] = useState<Record<string, string>>({});
+  const print = usePrintPreview();
+  const { first, last, before } = monthBounds(month);
+  const accountId = account === ALL ? "" : account;
+  const fundId = fund === ALL ? "" : fund;
+
+  const vouchers = useList<Voucher[]>(
+    "/vouchers" +
+      query({
+        from: first,
+        to: last,
+        account_id: accountId,
+        fund: fundId,
+        sort: "date",
+      }),
+  );
+  const opening = useList<Balance[]>("/balances?as_of=" + before, false);
+  // Balances at the end of the month shown (today while it is still running).
+  const closingDay = last < now ? last : now;
+  const closing = useList<Balance[]>("/balances?as_of=" + closingDay, false);
+  // Below zero is checked on today's balances, whatever month is shown.
+  const current = useList<Balance[]>("/balances?as_of=" + now, false);
+  const accounts = useList<LedgerAccount[]>("/accounts");
+  const categories = useList<ExpenseCategory[]>("/expense-categories");
+
+  const canAdd = edit(p, "accounting") && !emergency;
+  const canCancel = p.accounting === "full_void" && !emergency;
+
+  function refresh() {
+    vouchers.refresh();
+    opening.refresh();
+    closing.refresh();
+    current.refresh();
+  }
+
+  const pick = (rows: Balance[] | undefined) =>
+    (rows ?? [])
+      .filter(
+        (b) =>
+          (!accountId || b.account_id === accountId) &&
+          (!fundId || b.fund === fundId),
+      )
+      .reduce((n, b) => n + b.balance_paisa, 0);
+  const start = pick(opening.data);
+
+  const { lines, received, spent } = useMemo(() => {
+    const rows = [...(vouchers.data ?? [])].sort(
+      (a, b) =>
+        a.posted_on.localeCompare(b.posted_on) ||
+        a.created_at.localeCompare(b.created_at) ||
+        a.voucher_no.localeCompare(b.voucher_no),
+    );
+    let balance = start,
+      received = 0,
+      spent = 0;
+    const lines: Line[] = [
+      { id: "opening", balance: start, date: first },
+      ...rows.map((v) => {
+        const d = delta(v);
+        balance += d;
+        if (d > 0) received += d;
+        else spent -= d;
+        return { id: v.id, v, balance, date: v.posted_on };
+      }),
+    ];
+    return { lines, received, spent };
+  }, [vouchers.data, start, first]);
+
+  const negatives = (current.data ?? []).filter((b) => b.balance_paisa < 0);
+  const accountRows = accounts.data ?? [];
+  const previousMonth = formatMonth(before.slice(0, 7)).split(" ")[0];
+
+  const columns = useMemo<ColumnDef<Line, unknown>[]>(
+    () => [
+      {
+        id: "date",
+        header: "Date",
+        enableSorting: false,
+        meta: { className: "whitespace-nowrap" },
+        cell: ({ row: { original: l } }) => formatDate(l.date),
+      },
+      {
+        id: "receipt",
+        header: "Receipt",
+        enableSorting: false,
+        meta: { className: "whitespace-nowrap tabular-nums" },
+        cell: ({ row: { original: l } }) => l.v?.voucher_no.trim() ?? "",
+      },
+      {
+        id: "details",
+        header: "Details",
+        enableSorting: false,
+        meta: { className: "min-w-56" },
+        cell: ({ row: { original: l } }) => {
+          if (!l.v)
+            return (
+              <span className="text-muted-foreground">
+                Balance brought forward from {previousMonth}
+              </span>
+            );
+          const d = describe(l.v);
+          return (
+            <div className="leading-snug">
+              <div className={cn(l.v.void_reason && "line-through")}>
+                {d.main}
+              </div>
+              {l.v.void_reason ? (
+                <div className="text-sm text-muted-foreground">
+                  {"Cancelled" +
+                    (l.v.voided_at
+                      ? " on " + formatDateTime(l.v.voided_at).split(",")[0]
+                      : "") +
+                    ": " +
+                    l.v.void_reason.trim()}
+                </div>
+              ) : (
+                d.sub && (
+                  <div className="text-sm text-muted-foreground">{d.sub}</div>
+                )
+              )}
+            </div>
+          );
+        },
+      },
+      {
+        id: "account",
+        header: "Account",
+        enableSorting: false,
+        meta: { className: "whitespace-nowrap" },
+        cell: ({ row: { original: l } }) =>
+          l.v && (
+            <div className="leading-snug">
+              <div>{l.v.account ?? "In kind"}</div>
+              <div className="text-sm text-muted-foreground">
+                {fundName(l.v.fund)} fund
+              </div>
+            </div>
+          ),
+      },
+      {
+        id: "in",
+        header: "Money in",
+        enableSorting: false,
+        meta: { numeric: true, className: "whitespace-nowrap" },
+        cell: ({ row: { original: l } }) =>
+          l.v &&
+          isIn(l.v) && (
+            <span
+              data-money="in"
+              className={cn(
+                l.v.void_reason
+                  ? "text-muted-foreground line-through"
+                  : l.v.kind === "noncash"
+                    ? "text-muted-foreground"
+                    : "text-ok",
+              )}
+            >
+              {figure(l.v.amount_paisa)}
+            </span>
+          ),
+      },
+      {
+        id: "out",
+        header: "Money out",
+        enableSorting: false,
+        meta: { numeric: true, className: "whitespace-nowrap" },
+        cell: ({ row: { original: l } }) =>
+          l.v &&
+          !isIn(l.v) && (
+            <span
+              data-money="out"
+              className={cn(
+                l.v.void_reason && "text-muted-foreground line-through",
+              )}
+            >
+              {figure(l.v.amount_paisa)}
+            </span>
+          ),
+      },
+      {
+        id: "balance",
+        header: "Balance",
+        enableSorting: false,
+        meta: { numeric: true, className: "whitespace-nowrap" },
+        cell: ({ row: { original: l } }) =>
+          l.v?.void_reason ? (
+            <span className="text-muted-foreground">Cancelled</span>
+          ) : l.v?.kind === "noncash" ? null : (
+            <span
+              className={cn(
+                "font-medium",
+                l.balance < 0 && "font-semibold text-danger",
+              )}
+            >
+              {figure(l.balance)}
+            </span>
+          ),
+      },
+      {
+        id: "bill",
+        header: () => <span className="block text-center">Bill</span>,
+        enableSorting: false,
+        meta: { className: "w-16" },
+        cell: ({ row: { original: l } }) =>
+          l.v && l.v.media_ids.length > 0 ? (
+            <span className="inline-flex items-center gap-1">
+              <BillThumb
+                id={l.v.media_ids[0]}
+                label={"Open bill for receipt " + l.v.voucher_no.trim()}
+                onOpen={() => setViewer({ v: l.v!, index: 0 })}
+                onType={(id, mime) =>
+                  setMimes((m) => (m[id] ? m : { ...m, [id]: mime }))
+                }
+              />
+              {l.v.media_ids.length > 1 && (
+                <span className="text-xs text-muted-foreground">
+                  and {l.v.media_ids.length - 1} more
+                </span>
+              )}
+            </span>
+          ) : null,
+      },
+      {
+        id: "actions",
+        header: () => <span className="sr-only">More</span>,
+        enableSorting: false,
+        meta: { className: "w-12 text-right" },
+        cell: ({ row: { original: l } }) => {
+          const v = l.v;
+          if (!v) return null;
+          const cancellable =
+            canCancel &&
+            !v.void_reason &&
+            !v.payroll_id &&
+            (!v.kind.startsWith("transfer_") || superAdmin);
+          const receipt = v.voucher_no.trim();
+          return (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={"More for receipt " + receipt}
+                >
+                  <MoreHorizontal className="size-4" aria-hidden />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-48">
+                {print.available && (
+                  <DropdownMenuItem
+                    onSelect={() =>
+                      v.donation_id
+                        ? void print.open(
+                            "receipt",
+                            v.donation_id,
+                            "Receipt " + receipt,
+                          )
+                        : void print.open("voucher", v.id, "Receipt " + receipt)
+                    }
+                  >
+                    Print receipt
+                  </DropdownMenuItem>
+                )}
+                {v.media_ids.length > 0 && (
+                  <DropdownMenuItem onSelect={() => setViewer({ v, index: 0 })}>
+                    Open bill
+                  </DropdownMenuItem>
+                )}
+                {cancellable && (
+                  <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem
+                      variant="destructive"
+                      onSelect={() => setCancelling(v)}
+                    >
+                      Cancel entry
+                    </DropdownMenuItem>
+                  </>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          );
+        },
+      },
+    ],
+    [canCancel, superAdmin, previousMonth, print.available],
+  );
+
+  const loadError =
+    vouchers.error ||
+    opening.error ||
+    accounts.error ||
+    categories.error ||
+    print.error;
+  const monthName = formatMonth(month);
+  const viewerItems: ViewerItem[] =
+    viewer?.v.media_ids.map((id, i, ids) => ({
+      id,
+      mime: mimes[id] ?? "image/jpeg",
+      title:
+        "Bill for " +
+        viewer.v.voucher_no.trim() +
+        (ids.length > 1 ? `, ${i + 1} of ${ids.length}` : ""),
+      detail: joinParts([
+        describe(viewer.v).main,
+        formatDate(viewer.v.posted_on),
+        rupees(viewer.v.amount_paisa),
+      ]),
+    })) ?? [];
+
+  return (
+    <div className="mx-auto grid max-w-6xl gap-4">
+      <ScreenHeader
+        title="Cash book"
+        description="Every rupee in and out, with the balance after each entry."
+        actions={
+          canAdd && (
+            <>
+              <Button variant="outline" onClick={() => setOpen("move")}>
+                Move money between accounts
+              </Button>
+              <Button onClick={() => setOpen("add")}>Add money spent</Button>
+            </>
+          )
+        }
+      />
+      {negatives.length > 0 && (
+        <Notice
+          tone="danger"
+          title="Balance below zero. Check these before adding more spending."
         >
-          {field("transfer_date", "Transfer date", "date", false, today())}
-          <Select
-            label="From account"
-            name="from_account_id"
-            items={accounts.rows.map(opt)}
-          />
-          <Select
-            label="To account"
-            name="to_account_id"
-            items={accounts.rows.map(opt)}
-          />
-          <Select label="Fund" name="fund_type" items={options} />
-          {amount("amount", "Transfer")}
-          {field("notes", "Notes", "text", true)}
-        </FormSheet>
-      )}
-      <h2>Voucher History</h2>
-      <div className="scroll-table">
-        <table>
-          <thead>
-            <tr>
-              {[
-                "Date",
-                "Voucher #",
-                "Type",
-                "Party & Description",
-                "Account",
-                "Fund",
-                "Amount",
-                "Actions",
-              ].map((h) => (
-                <th key={h}>{h}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {list.rows.map((x) => (
-              <tr key={x.id} className={x.void_reason ? "voided muted" : ""}>
-                <td>{x.posted_on}</td>
-                <td className="font-mono">{x.voucher_no}</td>
-                <td>
-                  <span className={"badge capitalize " + x.kind}>
-                    {x.kind.split("_")[0]}
-                  </span>
-                </td>
-                <td>
-                  {[x.payee, x.category, x.notes].filter(Boolean).join(", ")}
-                </td>
-                <td>{x.account ?? "In kind"}</td>
-                <td>
-                  <span className={"badge capitalize " + x.fund}>{x.fund}</span>
-                </td>
-                <td className={"text-right whitespace-nowrap " + x.kind}>
-                  {["expense", "transfer_out"].includes(x.kind)
-                    ? "− "
-                    : x.kind === "noncash"
-                      ? ""
-                      : "+ "}
-                  {money(x.amount_paisa)}
-                </td>
-                <td>
-                  {x.void_reason ? (
-                    <strong>
-                      {" "}
-                      Voided: {x.void_reason}{" "}
-                      {x.voided_at && new Date(x.voided_at).toLocaleString()}
-                    </strong>
-                  ) : x.payroll_id ? (
-                    <span>Linked to payroll, locked</span>
-                  ) : (
-                    p.accounting === "full_void" &&
-                    (!x.kind.startsWith("transfer_") || superAdmin) && (
-                      <Button variant="outline" onClick={() => select(x)}>
-                        Void
-                      </Button>
-                    )
-                  )}
-                  {x.media_ids.map((id, i) => (
-                    <div key={id}>
-                      <Button
-                        variant="outline"
-                        onClick={() => show(id === bill ? "" : id)}
-                      >
-                        Bill {i + 1}
-                      </Button>
-                      {bill === id && <Photo bill id={id} />}
-                    </div>
-                  ))}
-                </td>
-              </tr>
+          <ul>
+            {negatives.map((b) => (
+              <li key={b.account_id + b.fund}>
+                {b.account}, {fundName(b.fund)} fund: {rupees(b.balance_paisa)}
+              </li>
             ))}
-          </tbody>
-        </table>
+          </ul>
+        </Notice>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        <Select value={account} onValueChange={setAccount}>
+          <SelectTrigger className="w-48" aria-label="Account">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={ALL}>All accounts</SelectItem>
+            {accountRows.map((a) => (
+              <SelectItem key={a.id} value={a.id}>
+                {a.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <Select value={fund} onValueChange={setFund}>
+          <SelectTrigger className="w-40" aria-label="Fund">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={ALL}>All funds</SelectItem>
+            {FUNDS.map(([v, t]) => (
+              <SelectItem key={v} value={v}>
+                {t} fund
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <Select value={month} onValueChange={setMonth}>
+          <SelectTrigger className="w-48" aria-label="Month">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {recentMonths(thisMonth).map((m) => (
+              <SelectItem key={m} value={m}>
+                {formatMonth(m)}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
       </div>
-      {list.more}
-      {add && (
+      {loadError && (
+        <p role="alert" className="text-danger">
+          {loadError}
+        </p>
+      )}
+      <div className="grid gap-1">
+        <p className="text-body text-muted-foreground" data-cash-summary>
+          {vouchers.data && opening.data ? (
+            <>
+              Started {month === thisMonth ? "the month" : monthName} with{" "}
+              <span className="font-medium text-foreground">
+                {rupees(start)}
+              </span>
+              , received{" "}
+              <span className="font-medium text-foreground">
+                {rupees(received)}
+              </span>
+              , spent{" "}
+              <span className="font-medium text-foreground">
+                {rupees(spent)}
+              </span>
+              , balance {month === thisMonth ? "now" : "at the end"}{" "}
+              <span
+                className={cn(
+                  "font-semibold text-foreground",
+                  start + received - spent < 0 && "text-danger",
+                )}
+              >
+                {rupees(start + received - spent)}
+              </span>
+              . Zakat is spent on eligible patient care only.
+            </>
+          ) : (
+            "Loading the month…"
+          )}
+        </p>
+        <div>
+          <button
+            type="button"
+            onClick={() => setShowBalances((s) => !s)}
+            aria-expanded={showBalances}
+            className="inline-flex items-center gap-1 rounded text-sm font-medium text-primary hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+          >
+            {showBalances ? (
+              <ChevronDown className="size-4" aria-hidden />
+            ) : (
+              <ChevronRight className="size-4" aria-hidden />
+            )}
+            Balance in each account and fund
+          </button>
+        </div>
+      </div>
+      {showBalances && (
+        <Balances rows={closing.data} day={closingDay} accounts={accountRows} />
+      )}
+      <DataTable
+        label={"Cash book, " + monthName}
+        columns={columns}
+        data={vouchers.data && opening.data ? lines : undefined}
+        getRowId={(l) => l.id}
+        loading={vouchers.loading || opening.loading}
+        pageSize={50}
+      />
+      <p className="text-sm text-muted-foreground">
+        {lines.length === 1 && vouchers.data
+          ? `No entries in ${monthName} yet. `
+          : ""}
+        Amounts in PKR. Cancelled entries stay in the book crossed out and do
+        not count.
+      </p>
+
+      {open === "add" && (
         <FormSheet
-          title="Add expense"
-          close={() => open(false)}
+          title="Add money spent"
+          description="It gets the next receipt number when it is saved."
+          submitLabel="Save entry"
           purpose="bill"
+          close={() => setOpen("")}
           save={async (f, media_ids) => {
-            await post("/vouchers", f, {
+            const r = await post<Voucher>("/vouchers", f, {
               posted_on: val(f, "posted_on"),
               account_id: val(f, "account_id"),
               fund: val(f, "fund"),
@@ -290,58 +665,297 @@ export function Ledger({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
               amount_paisa: paisa(f, "amount"),
               media_ids,
             } satisfies VoucherInput);
+            toast.success("Saved", {
+              description: `${r.data.voucher_no.trim()}, ${rupees(r.data.amount_paisa)} to ${r.data.payee ?? ""}, is in the cash book.`,
+            });
+            setOpen("");
             refresh();
           }}
         >
-          {field("posted_on", "Paid on", "date", false, today())}
-          {amount("amount", "Expense")}
-          {field("payee", "Payee")}
-          <Select
-            label="Account"
-            name="account_id"
-            items={accounts.rows.map(opt)}
-          />
-          <Select label="Fund" name="fund" items={options} />
-          <Select
-            label="Category"
+          {field("posted_on", "Paid on", "date", false, now)}
+          <div className="grid grid-cols-2 gap-4 max-sm:grid-cols-1">
+            {amount("amount", "Amount")}
+            {field("payee", "Paid to")}
+          </div>
+          <div className="grid grid-cols-2 gap-4 max-sm:grid-cols-1">
+            <NativeSelect
+              label="Paid from"
+              name="account_id"
+              items={accountRows.map((a) => [a.id, a.name])}
+              placeholder="Choose account"
+            />
+            <NativeSelect label="Fund" name="fund" items={FUNDS} />
+          </div>
+          <NativeSelect
+            label="What kind of spending"
             name="category_id"
-            items={categories.rows.map(
-              (x) =>
-                [x.id, x.name + (x.zakat_allowed ? "" : " (No Zakat)")] as [
-                  string,
-                  string,
-                ],
-            )}
+            placeholder="Choose kind of spending"
+            items={(categories.data ?? []).map((c) => [
+              c.id,
+              c.name + (c.zakat_allowed ? "" : " (not from Zakat)"),
+            ])}
           />
           {field("notes", "Notes", "text", true)}
         </FormSheet>
       )}
-      {item && (
+      {open === "move" && (
         <FormSheet
-          title={"Void " + item.voucher_no + ", " + money(item.amount_paisa)}
-          close={() => select(undefined)}
+          title="Move money between accounts"
+          description="The money stays in the same fund."
+          submitLabel="Move money"
+          close={() => setOpen("")}
           save={async (f) => {
-            await request(
-              "/vouchers/" + item.id + "/void",
-              "POST",
-              { reason: val(f, "reason") },
-              item.updated_at,
-            );
+            await post("/accounting/transfers", f, {
+              transfer_date: val(f, "transfer_date"),
+              from_account_id: val(f, "from_account_id"),
+              to_account_id: val(f, "to_account_id"),
+              fund_type: val(f, "fund_type"),
+              amount_pkr: val(f, "amount"),
+              notes: val(f, "notes") || null,
+            });
+            toast.success("Saved", { description: "The money is moved." });
+            setOpen("");
             refresh();
           }}
         >
-          <p>
-            This permanently reverses the posting and preserves its history.
-          </p>
-          {item.aid_id && (
-            <p role="alert">
-              This will also mark the linked patient financial aid payment as
-              void.
-            </p>
-          )}
-          {field("reason", "Reason for void")}
+          {field("transfer_date", "Moved on", "date", false, now)}
+          <NativeSelect
+            label="From account"
+            name="from_account_id"
+            placeholder="Choose account"
+            items={accountRows.map((a) => [a.id, a.name])}
+          />
+          <NativeSelect
+            label="To account"
+            name="to_account_id"
+            placeholder="Choose account"
+            items={accountRows.map((a) => [a.id, a.name])}
+          />
+          <NativeSelect label="Fund" name="fund_type" items={FUNDS} />
+          {amount("amount", "Amount")}
+          {field("notes", "Notes", "text", true)}
         </FormSheet>
       )}
-    </>
+      {cancelling && (
+        <CancelEntry
+          v={cancelling}
+          close={() => setCancelling(undefined)}
+          done={() => {
+            toast("Receipt " + cancelling.voucher_no.trim() + " cancelled", {
+              description: "It stays in the book, crossed out.",
+            });
+            setCancelling(undefined);
+            refresh();
+          }}
+        />
+      )}
+      {viewer && (
+        <ImageViewer
+          items={viewerItems}
+          index={viewer.index}
+          onIndexChange={(index) => setViewer({ ...viewer, index })}
+          open
+          onOpenChange={(o) => !o && setViewer(undefined)}
+        />
+      )}
+      {print.preview}
+    </div>
+  );
+}
+
+/** A plain select for forms in a sheet (the form reads it by name). */
+function NativeSelect({
+  label,
+  name,
+  items,
+  placeholder,
+}: {
+  label: string;
+  name: string;
+  items: [string, string][];
+  placeholder?: string;
+}) {
+  return (
+    <label>
+      {label}
+      <select name={name} required defaultValue="">
+        {placeholder ? (
+          <option value="" disabled>
+            {placeholder}
+          </option>
+        ) : null}
+        {items.map(([v, t]) => (
+          <option key={v} value={v}>
+            {t}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+/** Balance of every account in every fund, with totals, at the end of the month shown. */
+function Balances({
+  rows,
+  day,
+  accounts,
+}: {
+  rows: Balance[] | undefined;
+  day: string;
+  accounts: LedgerAccount[];
+}) {
+  const head = "h-10 px-3 text-sm font-medium text-muted-foreground";
+  const at = (id: string | undefined, f: string | undefined) =>
+    (rows ?? [])
+      .filter((b) => (!id || b.account_id === id) && (!f || b.fund === f))
+      .reduce((n, b) => n + b.balance_paisa, 0);
+  const cell = (n: number, strong = false) => (
+    <TableCell
+      className={cn(
+        "px-3 py-2 text-right tabular-nums",
+        strong && "font-semibold",
+        n < 0 && "text-danger",
+      )}
+    >
+      {figure(n)}
+    </TableCell>
+  );
+  return (
+    <div className="max-w-2xl overflow-x-auto rounded-lg border bg-card">
+      <Table
+        aria-label={"Balance in each account and fund on " + formatDate(day)}
+      >
+        <TableHeader className="bg-muted/50">
+          <TableRow className="hover:bg-transparent">
+            <TableHead className={head}>Account</TableHead>
+            {FUNDS.map(([v, t]) => (
+              <TableHead key={v} className={cn(head, "text-right")}>
+                {t}
+              </TableHead>
+            ))}
+            <TableHead className={cn(head, "text-right")}>Total</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {accounts.map((a) => (
+            <TableRow key={a.id} className="hover:bg-transparent">
+              <TableCell className="px-3 py-2">{a.name}</TableCell>
+              {FUNDS.map(([f]) => cell(at(a.id, f)))}
+              {cell(at(a.id, undefined), true)}
+            </TableRow>
+          ))}
+          <TableRow className="bg-muted/30 hover:bg-muted/30">
+            <TableCell className="px-3 py-2 font-medium">
+              All accounts
+            </TableCell>
+            {FUNDS.map(([f]) => cell(at(undefined, f), true))}
+            {cell(at(undefined, undefined), true)}
+          </TableRow>
+        </TableBody>
+      </Table>
+      <p className="border-t px-3 py-2 text-sm text-muted-foreground">
+        On {formatDate(day)}. Amounts in PKR.
+      </p>
+    </div>
+  );
+}
+
+/** Cancel an entry with a reason: it stays in the book crossed out. */
+function CancelEntry({
+  v,
+  close,
+  done,
+}: {
+  v: Voucher;
+  close: () => void;
+  done: () => void;
+}) {
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const receipt = v.voucher_no.trim();
+  async function go() {
+    if (!reason.trim()) {
+      setError("Write why it is being cancelled.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      await request(
+        "/vouchers/" + v.id + "/void",
+        "POST",
+        { reason: reason.trim() },
+        v.updated_at,
+      );
+      done();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Dialog open onOpenChange={(o) => !o && !busy && close()}>
+      <DialogContent className="sm:max-w-lg">
+        <form
+          noValidate
+          className="grid gap-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void go();
+          }}
+        >
+          <DialogHeader>
+            <DialogTitle>
+              Cancel {receipt}, {rupees(v.amount_paisa)}
+            </DialogTitle>
+            <DialogDescription>
+              The entry stays in the book, crossed out, and stops counting
+              toward the balance. This cannot be undone.
+              {v.aid_id &&
+                " The linked payment on the child's record is cancelled too."}
+              {v.kind.startsWith("transfer_") &&
+                " Both sides of the move are cancelled."}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-1.5">
+            <Label htmlFor="cancel-reason">Why is it being cancelled</Label>
+            <Input
+              id="cancel-reason"
+              name="reason"
+              value={reason}
+              maxLength={500}
+              autoComplete="off"
+              aria-invalid={!!error || undefined}
+              aria-describedby={error ? "cancel-error" : undefined}
+              onChange={(e) => {
+                setReason(e.target.value);
+                setError("");
+              }}
+              placeholder="For example, entered twice"
+            />
+            {error && (
+              <p id="cancel-error" role="alert" className="text-sm text-danger">
+                {error}
+              </p>
+            )}
+          </div>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={busy}
+              onClick={close}
+            >
+              Keep entry
+            </Button>
+            <Button type="submit" variant="danger" disabled={busy}>
+              {busy ? "Cancelling…" : "Cancel entry"}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }
