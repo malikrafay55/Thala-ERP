@@ -339,5 +339,27 @@ async function reviewShots(page, self) {
     await shot("change-password");
     await page.keyboard.press("Escape");
   }
+  // Smallest supported desktop: every Settings screen fits 1280x720 without
+  // sideways scrolling.
+  mode = "fit-1280";
   await page.emulateMedia({ colorScheme: "light" });
+  await page.setViewportSize({ width: 1280, height: 720 });
+  for (const [screen, name] of [
+    ["Users and permissions", "users"],
+    ["Backups and licence", "backups"],
+    ["Audit log", "audit-log"],
+    ["Deleted records", "deleted-records"],
+    ["Clinic settings", "clinic-settings"],
+    ["Lab tests", "lab-tests"],
+    ["Data import and export", "data-import-export"],
+  ]) {
+    await navTo(page, screen);
+    await settle(screen);
+    const wide = await page.evaluate(
+      () => document.documentElement.scrollWidth > window.innerWidth,
+    );
+    assert.equal(wide, false, screen + " scrolls sideways at 1280x720");
+    await shot(name);
+  }
+  await page.setViewportSize({ width: 1366, height: 768 });
 }
