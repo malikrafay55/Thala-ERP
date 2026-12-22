@@ -54,7 +54,7 @@ pub async fn status<T: serde::Serialize>(
         .execute(&mut **tx).await?;
     Ok(())
 }
-/// The CREATE entry of a record, by record id alone (index audit_record, migration 018).
+/// The CREATE entry of a record, by record id alone (index audit_record, migration 016).
 pub const CREATE_ENTRY: &str =
     "SELECT created_by,changes_json FROM audit_logs WHERE record_id=? AND action='CREATE' LIMIT 1";
 pub async fn replay<T: serde::Serialize>(

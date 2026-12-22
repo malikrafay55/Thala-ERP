@@ -42,7 +42,7 @@ pub async fn audit(tx: &mut Tx<'_>, f: &Filter, admin: bool) -> Result<Vec<Audit
     Ok(rows)
 }
 /// The audit list query. Without a search the newest entries are read through index audit_recent
-/// (migration 018) and only the requested page is labelled.
+/// (migration 016) and only the requested page is labelled.
 pub(super) fn audit_sql(search: bool) -> String {
     let (inner_page, outer_page) = if search {
         ("", "LIMIT ?7 OFFSET ?8")

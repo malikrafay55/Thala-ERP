@@ -341,7 +341,7 @@ async fn upgrade_013_in_memory() {
     );
 }
 
-/// 018: recognising a repeated save reads one audit entry through an index, not the whole log.
+/// 016: recognising a repeated save reads one audit entry through an index, not the whole log.
 #[tokio::test]
 async fn repeated_save_lookup_uses_the_record_index() {
     use sqlx::Connection;
@@ -366,9 +366,9 @@ async fn repeated_save_lookup_uses_the_record_index() {
     );
 }
 
-// ---- 0.1.7 upgrade: migrations 010-015 on a populated 0.1.6 database ----
+// ---- 0.1.7 upgrade: migrations 010-016 on a populated 0.1.6 database ----
 
-/// Tables whose rows must survive 010-015 unchanged in every column they had in 0.1.6.
+/// Tables whose rows must survive 010-016 unchanged in every column they had in 0.1.6.
 const KEPT: [&str; 16] = [
     "staff_attendance",
     "payroll_runs",
