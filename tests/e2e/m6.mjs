@@ -112,7 +112,12 @@ export async function exerciseSettings({ page, api }) {
   // Audit log: area filter and readable entries.
   await navTo(page, "Audit log");
   const table = page.getByRole("table", { name: "Audit log" });
-  await table.locator("tbody tr").first().waitFor();
+  // Wait for real entries, not the loading placeholder rows.
+  await table
+    .locator("tbody tr")
+    .filter({ hasText: /\d{4}, \d{1,2}:\d{2} (am|pm)/ })
+    .first()
+    .waitFor();
   const headers = (await table.locator("thead th").allInnerTexts()).map((t) =>
     t.trim(),
   );
@@ -182,7 +187,8 @@ export async function exerciseSettings({ page, api }) {
   assert.equal(settings.slip_reminder, "Bring this slip to every visit.");
   assert.equal(settings.hb_reference_g_dl, null);
   await page.reload();
-  await page.getByRole("heading", { name: "Patients" }).waitFor();
+  // Today's list is the landing screen since 0.1.7 M4.
+  await page.getByRole("heading", { name: "Today", exact: true }).waitFor();
   await navTo(page, "Clinic settings");
   await page.getByRole("heading", { name: "Clinic settings" }).waitFor();
   assert.equal(await page.locator("#weekly-off").inputValue(), "friday");
@@ -281,7 +287,11 @@ async function reviewShots(page, self) {
     await page.evaluate(() => window.scrollTo(0, 0));
     await navTo(page, "Backups and licence");
     await settle("Backups and licence");
-    await page.locator("main tbody tr").first().waitFor();
+    await page
+      .locator("main tbody tr")
+      .filter({ hasNotText: "Loading" })
+      .first()
+      .waitFor();
     await shot("backups");
     await page.getByRole("button", { name: /^Backup destinations/ }).click();
     await page.getByRole("button", { name: /^Support diagnostics/ }).click();
