@@ -1313,6 +1313,40 @@
     gap: 12px;
     margin-bottom: 14px;
   }
+  /* Where the map is: a single line, current level in plain text, earlier levels as links. */
+  .map-crumbs ol {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    font-size: 0.9rem;
+    color: var(--muted-foreground);
+  }
+  .map-crumbs li + li::before {
+    content: "/";
+    margin-right: 6px;
+    color: var(--muted-foreground);
+  }
+  .map-crumbs button {
+    color: var(--primary);
+    font-weight: 600;
+    border-radius: 4px;
+    padding: 0 2px;
+  }
+  .map-crumbs button:hover {
+    text-decoration: underline;
+  }
+  .map-crumbs button:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+  .map-crumbs [aria-current="page"] {
+    color: var(--foreground);
+    font-weight: 600;
+  }
   .segmented {
     display: inline-flex;
     flex-wrap: wrap;
@@ -1373,10 +1407,15 @@
   .map-canvas .area[tabindex] {
     cursor: pointer;
   }
-  .map-canvas .area[tabindex]:hover,
-  .map-canvas .area[tabindex]:focus-visible {
+  .map-canvas .area[tabindex]:hover {
     stroke: var(--primary);
     stroke-width: 2.5;
+    outline: none;
+  }
+  /* Keyboard focus: a thick ring-coloured edge on the shape itself, never a box. */
+  .map-canvas .area[tabindex]:focus-visible {
+    stroke: var(--ring);
+    stroke-width: 3.5;
     outline: none;
   }
   .map-canvas .area.idle {
@@ -1396,8 +1435,39 @@
     stroke: var(--primary);
     stroke-width: 2;
   }
+  .map-canvas svg,
   .map-canvas svg :focus {
     outline: none;
+  }
+  .map-back {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin: 0 0 8px -4px;
+    padding: 4px 6px;
+    border-radius: 6px;
+    font-size: 0.9rem;
+    font-weight: 600;
+    color: var(--primary);
+  }
+  .map-back:hover {
+    background: var(--muted);
+  }
+  .map-back:focus-visible,
+  .count-link:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+  .count-link {
+    font-weight: 650;
+    color: var(--primary);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    border-radius: 4px;
+    padding: 0 2px;
+  }
+  .count-link:hover {
+    text-decoration-thickness: 2px;
   }
   .map-label {
     font-size: 14px;
@@ -1416,7 +1486,6 @@
   .map-tooltip {
     position: absolute;
     z-index: 6;
-    transform: translate(12px, 12px);
     pointer-events: none;
     background: var(--card);
     border: 1px solid var(--input);
@@ -1551,11 +1620,8 @@
     min-width: 0;
   }
   .sub-area {
-    font-size: 0.78rem;
-    padding: 1px 7px;
-    border-radius: 6px;
-    background: var(--info-surface);
-    color: var(--info-text);
+    font-size: 0.8rem;
+    color: var(--muted-foreground);
   }
   .village-counts {
     display: flex;

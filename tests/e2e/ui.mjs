@@ -858,6 +858,9 @@ async function run({ page, browser, button, credentials, out }) {
     await page.emulateMedia({ colorScheme: "light" });
   }
 
+  const { exerciseM4 } = await import("./m4.mjs");
+  await exerciseM4({ page, base, bearer: () => bearer });
+
   // A saved CSV file shows a toast as well as the status line.
   await go("Data import and export");
   await page.locator(".csv-desk select").selectOption("medicines");

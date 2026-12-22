@@ -96,8 +96,8 @@ try {
   await page.screenshot({ path: ".tools/setup.png" });
   await credentials("demo-admin");
   await click("Create account");
-  // Lands on Patients. Districts and tehsils are pre-seeded; add a village from the area map.
-  await page.getByRole("heading", { name: "Patients" }).waitFor();
+  // Lands on Today. Districts and tehsils are pre-seeded; add a village from the area map.
+  await page.getByRole("heading", { name: /^(Today|Patients)$/ }).waitFor();
   workflows: {
     if (process.env.TEST_NATIVE_CSV) {
       await click("Dashboard");
@@ -264,8 +264,8 @@ try {
           .click();
     };
     await openArea("Kotli", "Kotli");
-    await click("← Back to Kotli District");
-    await click("← Back to All AJK Districts");
+    await click("Back to Kotli");
+    await click("Back to all districts");
     await openArea("Kotli", "Kotli");
     await click("Add village");
     await page.getByLabel("Village name").fill("Demo Village");
@@ -459,28 +459,39 @@ try {
       await click("Log donation");
       await fill("donated_on", "2024-01-01");
       await click("Save record");
-      await page
-        .locator(".facts div")
-        .filter({ hasText: "Last donation" })
-        .getByText("2024-01-01", { exact: true })
-        .waitFor();
-      await click("Change status");
+      const donorRow = page
+        .locator("main tbody tr")
+        .filter({ hasText: "Demo blood donor" });
+      await donorRow.getByText("1 Jan 2024", { exact: true }).waitFor();
+      const donorMenu = async (item) => {
+        await page
+          .getByRole("button", { name: "More for Demo blood donor" })
+          .click();
+        await page.getByRole("menuitem", { name: item, exact: true }).click();
+      };
+      await donorMenu("Change status");
       await dialog
         .locator("[name=status]")
         .selectOption("temporarily_deferred");
       await fill("reason", "Demo deferral");
       await click("Save record");
-      await page.getByText("Temporarily Deferred", { exact: true }).waitFor();
-      await click("Change status");
+      await donorRow.getByText("Deferred", { exact: true }).waitFor();
+      // A deferred donor shows no "Now" and cannot have a donation logged.
+      assert(await button("Log donation").isDisabled());
+      await donorMenu("Change status");
       await dialog.locator("[name=status]").selectOption("eligible");
       await fill("reason", "Manual clearance");
       await click("Save record");
-      await page.getByText("Eligible today", { exact: true }).waitFor();
+      await donorRow.getByText("Ready now", { exact: true }).waitFor();
       await click("Blood demand");
       await click("B+");
       await click("Assign to child");
       await click("Blood arranged");
-      await page.getByText("Blood Arranged", { exact: true }).last().waitFor();
+      await page
+        .locator("main li")
+        .getByText(/^Blood arranged/)
+        .last()
+        .waitFor();
       await page.screenshot({ path: ".tools/m5-board.png", fullPage: true });
       await click("Weekly sheet");
       await page.locator(".paper").waitFor();
@@ -496,17 +507,20 @@ try {
       await page.pdf({ path: ".tools/m5-weekly.pdf", preferCSSPageSize: true });
       await click("Close preview");
       await page.getByRole("button", { name: /^Alerts, / }).click();
-      await click("Open alerts and reminders");
-      await page
-        .getByRole("tab", { name: /All Alerts/, selected: true })
-        .waitFor();
+      await click("Open today's list");
+      await page.getByRole("heading", { name: "Today", exact: true }).waitFor();
       await click("Alerts and reminders");
-      await page.getByRole("tab", { name: /Transfusions/ }).click();
+      await page.getByRole("tab", { name: "Transfusions" }).click();
       await click("Parent contacted");
       await fill("notes", "Demo call");
       await click("Save record");
       await page.getByText(/Demo call/).waitFor();
-      await click("Reschedule");
+      await page
+        .locator("main li")
+        .filter({ hasText: "Demo call" })
+        .getByRole("button", { name: /^More for / })
+        .click();
+      await page.getByRole("menuitem", { name: "Reschedule" }).click();
       await fill(
         "due_on",
         new Date(Date.now() + 3 * 86400000 + 18000000)
@@ -515,10 +529,11 @@ try {
       );
       await fill("reason", "Demo change");
       await click("Save record");
+      // Moved three days ahead: the row now reads as a weekday, not overdue.
       await page
-        .locator(".bucket h3")
-        .filter({ hasText: "Upcoming" })
-        .getByText("(1)")
+        .locator("main li")
+        .filter({ hasText: "Demo call" })
+        .getByText(/^(Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day, /)
         .waitFor();
       await click("Dashboard");
       await page.getByText("30-Day Blood Demand").waitFor();
@@ -803,15 +818,18 @@ try {
         await page
           .getByText(new RegExp("Batch " + batch))
           .waitFor({ state: "attached" });
-        const batches = page.locator(".scroll-table details").first();
+        const batches = page
+          .locator("main tbody tr")
+          .filter({ hasText: "Demo supply" })
+          .locator("details");
         if (!(await batches.evaluate((d) => d.open)))
           await batches.locator("summary").click();
         await page.getByText(new RegExp("Batch " + batch)).waitFor();
       }
       assert.equal(
         await page
-          .locator(".scroll-table .badge")
-          .filter({ hasText: "Expires within 60 days" })
+          .locator("main details li")
+          .getByText("Expires within 60 days")
           .count(),
         1,
       );
@@ -838,10 +856,16 @@ try {
         .waitFor();
       await click("Stock");
       await page
-        .locator(".scroll-table .badge")
-        .filter({ hasText: "Low Stock" })
+        .locator("main tbody tr")
+        .filter({ hasText: "Demo supply" })
+        .getByText("Low stock", { exact: true })
         .waitFor();
-      await page.locator(".scroll-table details summary").first().click();
+      const supply = page
+        .locator("main tbody tr")
+        .filter({ hasText: "Demo supply" })
+        .locator("details");
+      if (!(await supply.evaluate((d) => d.open)))
+        await supply.locator("summary").click();
       await page.getByText(/Batch DEMO-60.*0 of 2 left/).waitFor();
       await openChild("Synthetic Two");
       await addMenu("Medicine");
@@ -1006,10 +1030,9 @@ try {
         .waitFor({ state: "detached" });
       await click("Blood donors");
       await page
-        .locator("main")
-        .getByRole("button", { name: "Delete", exact: true })
-        .first()
+        .getByRole("button", { name: "More for Demo blood donor" })
         .click();
+      await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
       await archive("Test donor entered twice");
       await page.getByText(/Demo blood donor was deleted/).waitFor();
       await click("Donors");
@@ -1097,7 +1120,7 @@ try {
     await click("Sign out");
     await credentials("backup-manager");
     await click("Sign in");
-    await page.getByRole("heading", { name: "Patients" }).waitFor();
+    await page.getByRole("heading", { name: /^(Today|Patients)$/ }).waitFor();
     await click("Backups and licence");
     await page.getByRole("heading", { name: "Backups & License" }).waitFor();
     assert.equal(
@@ -1111,7 +1134,7 @@ try {
     await click("Sign out");
     await credentials("demo-manager");
     await click("Sign in");
-    await page.getByRole("heading", { name: "Patients" }).waitFor();
+    await page.getByRole("heading", { name: /^(Today|Patients)$/ }).waitFor();
     for (const hidden of [
       "Users and permissions",
       "Audit log",

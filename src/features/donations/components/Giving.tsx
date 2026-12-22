@@ -39,12 +39,15 @@ export function Giving({
   remove,
   locations,
   addVillages,
+  village,
 }: {
   write: boolean;
   /** Full void on donations or Super Admin. */
   remove: boolean;
   locations: boolean;
   addVillages: boolean;
+  /** A village picked on the area map narrows the donor list until cleared. */
+  village?: { village_id: string; name: string };
 }) {
   const emergency = useEmergency(),
     [id, set] = useState(""),
@@ -55,8 +58,13 @@ export function Giving({
     [place, setPlace] = useState<Region>(noRegion),
     [q, search] = useState(""),
     [target, setTarget] = useState<{ donor: FinancialDonor; gifts: number }>(),
-    [notice, tell] = useState("");
-  const donors = useRows<FinancialDonor>("/financial-donors?sort=name", true),
+    [notice, tell] = useState(""),
+    [from, setFrom] = useState(village);
+  const donors = useRows<FinancialDonor>(
+      "/financial-donors?sort=name" +
+        (from ? "&village_id=" + encodeURIComponent(from.village_id) : ""),
+      true,
+    ),
     gifts = useRows<Donation>(
       "/donations" + query({ donor_id: id, sort: "date" }),
       true,
@@ -108,6 +116,14 @@ export function Giving({
         )}
       </div>
       {donors.error || gifts.error || due.error || accounts.error}
+      {from && (
+        <p role="status">
+          Donors from {from.name}.{" "}
+          <Button variant="link" onClick={() => setFrom(undefined)}>
+            Show all villages
+          </Button>
+        </p>
+      )}
       {notice && (
         <p className="notice" role="status">
           {notice}

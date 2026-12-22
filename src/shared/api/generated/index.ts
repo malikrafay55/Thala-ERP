@@ -90,9 +90,49 @@ export type DemandRow = { group: string, active: number, unscheduled: number, ov
 export type DemandChild = { patient_id: string, reg_no: string, name: string, blood_group: string, village_id: string, district_id: string, tehsil_id: string, area: string, supported: boolean, due_on: string | null, last_hb: number | null, bags: number, estimated: boolean, arrangement_status: string, transfusion_id: string | null, assigned_donor_id: string | null, updated_at: string | null, };
 export type Arrangement = { arrangement_status: string, assigned_donor_id: string | null, reason: string | null, };
 export type AlertSource = { kind: string, id: string, };
-export type AlertRow = { source: AlertSource, medicine_id: string | null, due_on: string | null, bucket: string, summary: string, patient_id: string | null, updated_at: string, contacts: Array<Reminder>, };
+export type AlertRow = { source: AlertSource, medicine_id: string | null, due_on: string | null, bucket: string, summary: string, patient_id: string | null, updated_at: string, contacts: Array<Reminder>, 
+/**
+ * Child's full name, or the medicine's name with its strength.
+ */
+name: string | null, 
+/**
+ * Child's registration number.
+ */
+reg_no: string | null, 
+/**
+ * What is due in plain words: "Transfusion", "Checkup with Dr X", "Lab test: CBC".
+ */
+label: string | null, blood_group: string | null, 
+/**
+ * Village and tehsil of the child.
+ */
+place: string | null, 
+/**
+ * Latest photo of the child; only with registration view (owner module of identity media).
+ */
+photo_id: string | null, 
+/**
+ * Parent's phone on the registration; only with registration view.
+ */
+phone: string | null, 
+/**
+ * Stock rows: batch number of an expiring or expired batch.
+ */
+batch_no: string | null, 
+/**
+ * Stock rows: units left (in the batch, or of the item when stock is low).
+ */
+remaining: number | null, 
+/**
+ * Low stock rows: the item's low-stock threshold.
+ */
+threshold: number | null, };
 export type AlertSummary = { critical_count: number, warning_count: number, upcoming_count: number, total_count: number, transfusions: number, consultations: number, lab_tests: number, medicine_stock: number, preview: Array<AlertPreview>, };
-export type AlertPreview = { title: string, queue: string, severity: string, target: string, };
+export type AlertPreview = { title: string, 
+/**
+ * What is due and when, in words: "Transfusion overdue 3 days", "Out of stock".
+ */
+detail: string, queue: string, severity: string, target: string, };
 export type Reminder = { id: string, created_at: string, updated_at: string, created_by: string, transfusion_id: string | null, consultation_id: string | null, lab_order_id: string | null, contacted_at: string, notes: string | null, };
 export type Contact = { source: AlertSource, notes: string | null, };
 export type Reschedule = { source: AlertSource, due_on: string, reason: string, };

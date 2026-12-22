@@ -1,31 +1,39 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Button } from "../../../shared/ui/button";
 import { FormSheet } from "../../../shared/ui/FormSheet";
+import { DateField } from "../../../shared/ui/DateField";
+import { Label } from "../../../shared/ui/label";
 import { field, today, val } from "../../../shared/ui/Care";
-import { request, all } from "../../../shared/api/client";
+import { request } from "../../../shared/api/client";
 import {
   type Access,
   can,
   edit,
   useRows,
   Output,
-  Area,
-  groups,
   query,
-  Select,
 } from "../../../shared/ui/Operations";
 import { empty } from "../../../shared/ui/Operations";
+import {
+  AreaFilter,
+  FilterSelect,
+  PageHeader,
+} from "../../../shared/ui/Filters";
+import { Tabs, TabsList, TabsTrigger } from "../../../shared/ui/tabs";
 import { labelOf, type Choice } from "../../../shared/ui/vocab";
-const arrangementStatus: Choice[] = [
-  ["pending", "Pending"],
-  ["donor_committed", "Donor Committed"],
-  ["blood_arranged", "Blood Arranged"],
-];
+import { formatDate, plural } from "../../../shared/format";
+import { cn } from "../../../shared/ui/utils";
 import type {
   DemandRow,
   DemandChild,
   BloodDonor,
 } from "../../../shared/api/generated";
+
+const arrangementStatus: Choice[] = [
+  ["pending", "Waiting for a donor"],
+  ["donor_committed", "Donor agreed"],
+  ["blood_arranged", "Blood arranged"],
+];
 /** First group with active or upcoming demand, so the board opens where the work is. */
 export function busiest(rows: DemandRow[]) {
   const due = (r: DemandRow) =>
@@ -37,6 +45,27 @@ export function busiest(rows: DemandRow[]) {
     "A+"
   );
 }
+
+type Num = Exclude<keyof DemandRow, "group" | "shortage">;
+/** Columns of the demand table: field, header, and what the header means. */
+const COLUMNS: [Num, string, string][] = [
+  ["active", "Children", "Active children with this blood group"],
+  ["unscheduled", "Not booked", "Active children with no transfusion booked"],
+  ["overdue", "Overdue", "Booked transfusions already past their date"],
+  ["today_to_7", "Today to 7 days", "Due from today to 7 days ahead"],
+  ["day_8_to_14", "8 to 14 days", "Due 8 to 14 days ahead"],
+  ["day_15_to_30", "15 to 30 days", "Due 15 to 30 days ahead"],
+  ["gross_bags", "Bags needed", "Bags for every booking in the window"],
+  [
+    "remaining_bags",
+    "Not yet arranged",
+    "Bags still needed after blood was arranged",
+  ],
+  ["ready", "Eligible donors", "Donors who can give today"],
+  ["unassigned", "Unassigned", "Eligible donors not yet assigned to a child"],
+];
+
+/** Blood demand by group with a Total row. `choose` makes the group cells selectable. */
 export function Grid({
   rows,
   choose,
@@ -46,43 +75,48 @@ export function Grid({
   choose?: (v: string) => void;
   selected?: string;
 }) {
+  const total = COLUMNS.map(([k]) => rows.reduce((n, r) => n + r[k], 0));
+  const cell = "px-2 py-2 text-right tabular-nums";
   return (
-    <div className="overflow-auto panel my-3">
-      <table className="data demand-grid">
-        <thead>
-          <tr>
-            {[
-              "Group",
-              "Active",
-              "Unscheduled",
-              "Overdue",
-              "0–7",
-              "8–14",
-              "15–30",
-              "Gross bags",
-              "Remaining",
-              "Ready",
-              "Unassigned",
-              "Risk",
-            ].map((x) => (
-              <th className="p-2" key={x}>
-                {x}
+    <div className="overflow-x-auto rounded-lg border">
+      <table className="w-full min-w-[760px] text-sm">
+        <caption className="sr-only">Blood demand by blood group</caption>
+        <thead className="bg-muted/50 text-muted-foreground">
+          <tr className="border-b">
+            <th scope="col" className="px-3 py-2 text-left font-medium">
+              Blood group
+            </th>
+            {COLUMNS.map(([k, h, hint]) => (
+              <th
+                key={k}
+                scope="col"
+                title={hint}
+                className="px-2 py-2 text-right align-bottom leading-tight font-medium"
+              >
+                {h}
               </th>
             ))}
+            <th scope="col" className="px-3 py-2 text-left font-medium">
+              Cover
+            </th>
           </tr>
         </thead>
         <tbody>
           {rows.map((r) => (
             <tr
               key={r.group}
-              className={r.group === selected ? "selected" : undefined}
-              aria-selected={choose ? r.group === selected : undefined}
+              className={cn(
+                "border-b",
+                r.group === selected && "bg-accent text-accent-foreground",
+              )}
             >
-              <td className="p-2">
+              <th scope="row" className="px-3 py-1.5 text-left font-semibold">
                 {choose ? (
                   <Button
-                    variant={r.group === selected ? "default" : "outline"}
+                    variant="ghost"
+                    size="sm"
                     aria-pressed={r.group === selected}
+                    className="w-14 justify-start font-semibold hover:bg-transparent hover:underline"
                     onClick={() => choose(r.group)}
                   >
                     {r.group}
@@ -90,41 +124,55 @@ export function Grid({
                 ) : (
                   r.group
                 )}
-              </td>
-              {[
-                r.active,
-                r.unscheduled,
-                r.overdue,
-                r.today_to_7,
-                r.day_8_to_14,
-                r.day_15_to_30,
-                r.gross_bags,
-                r.remaining_bags,
-                r.ready,
-                r.unassigned,
-              ].map((n, i) => (
-                <td className="p-2" key={i}>
-                  {n}
+              </th>
+              {COLUMNS.map(([k]) => (
+                <td key={k} className={cell}>
+                  {r[k]}
                 </td>
               ))}
-              <td className="p-2">
-                <span className={"badge " + (r.shortage ? "warning" : "")}>
-                  {r.shortage ? "Shortage" : "Covered"}
-                </span>
+              <td
+                className={cn(
+                  "px-3 py-2 whitespace-nowrap",
+                  r.shortage ? "font-semibold text-danger" : "text-ok",
+                )}
+              >
+                {r.shortage ? "Short of donors" : "Covered"}
               </td>
             </tr>
           ))}
         </tbody>
+        {rows.length > 0 && (
+          <tfoot className="bg-muted/50 font-semibold">
+            <tr>
+              <th scope="row" className="px-3 py-2 text-left">
+                Total
+              </th>
+              {total.map((n, i) => (
+                <td key={i} className={cell}>
+                  {n}
+                </td>
+              ))}
+              <td className="px-3 py-2 whitespace-nowrap">
+                {plural(
+                  rows.filter((r) => r.shortage).length,
+                  "group short",
+                  "groups short",
+                )}
+              </td>
+            </tr>
+          </tfoot>
+        )}
       </table>
     </div>
   );
 }
+
 export function Board({ p }: { p: Access }) {
   const [area, set] = useState(empty),
     [window, win] = useState("30"),
     [from, a] = useState(today),
     [to, b] = useState(today),
-    [support, toggle] = useState(false),
+    [support, toggle] = useState(""),
     [picked, pick] = useState(""),
     [id, choose] = useState(""),
     [error, fail] = useState(""),
@@ -135,7 +183,7 @@ export function Board({ p }: { p: Access }) {
     ...area,
     window,
     ...(window === "custom" ? { from, to } : {}),
-    supported_only: String(support),
+    supported_only: String(!!support),
     bucket,
     arrangement_status: status,
   };
@@ -155,6 +203,7 @@ export function Board({ p }: { p: Access }) {
       ? base + "/donors" + query({ patient_id: child?.patient_id ?? "" })
       : "",
   );
+  const write = edit(p, "demand");
   async function arrange(
     x: DemandChild,
     arrangement_status: string,
@@ -179,194 +228,266 @@ export function Board({ p }: { p: Access }) {
       pool.refresh();
     }
   }
+  const sheetFilters = {
+    ...Object.fromEntries(Object.entries(area).filter(([, v]) => v)),
+    supported_only: !!support,
+  };
   return (
-    <>
-      <h1>Blood Demand</h1>
-      <div className="flex flex-wrap gap-2 items-end">
-        <Select
-          label="Window"
+    <div className="mx-auto grid max-w-6xl gap-5">
+      <PageHeader
+        title="Blood demand"
+        description="How many bags each blood group needs, and which donors can cover them."
+        actions={
+          <>
+            <Output
+              template="weekly"
+              label="Weekly sheet"
+              filters={sheetFilters}
+            />
+            <Output
+              template="weekly"
+              label="Copy weekly summary"
+              filters={sheetFilters}
+              text
+            />
+          </>
+        }
+      />
+      <div className="flex flex-wrap items-end gap-3">
+        <FilterSelect
+          label="Period"
           name="window"
+          value={window}
+          onChange={win}
           items={[
             ["7", "Next 7 days"],
             ["14", "Next 14 days"],
             ["30", "Next 30 days"],
-            ["custom", "Custom dates"],
+            ["custom", "Choose dates"],
           ]}
-          value={window}
-          change={win}
         />
         {window === "custom" && (
           <>
-            <label>
-              From
-              <input
-                type="date"
-                value={from}
-                onChange={(e) => a(e.target.value)}
-              />
-            </label>
-            <label>
-              Through
-              <input
-                type="date"
-                value={to}
-                onChange={(e) => b(e.target.value)}
-              />
-            </label>
+            <div className="grid gap-1.5">
+              <Label
+                htmlFor="demand-from"
+                className="text-sm text-muted-foreground"
+              >
+                From
+              </Label>
+              <DateField id="demand-from" value={from} onChange={a} />
+            </div>
+            <div className="grid gap-1.5">
+              <Label
+                htmlFor="demand-to"
+                className="text-sm text-muted-foreground"
+              >
+                Through
+              </Label>
+              <DateField id="demand-to" value={to} onChange={b} />
+            </div>
           </>
         )}
-        {can(p, "locations") && <Area value={area} change={set} />}
-        <label className="check">
-          <input
-            type="checkbox"
-            checked={support}
-            onChange={(e) => toggle(e.target.checked)}
-          />
-          Transfusion-supported only
-        </label>
-        <Output
-          template="weekly"
-          label="Weekly sheet"
-          filters={{
-            ...Object.fromEntries(Object.entries(area).filter(([, v]) => v)),
-            supported_only: support,
-          }}
-        />
-        <Output
-          template="weekly"
-          label="Copy weekly summary"
-          filters={{
-            ...Object.fromEntries(Object.entries(area).filter(([, v]) => v)),
-            supported_only: support,
-          }}
-          text
-        />
+        {can(p, "locations") && <AreaFilter value={area} change={set} />}
+        <Tabs
+          value={support}
+          onValueChange={toggle}
+          className="max-w-full min-w-0"
+        >
+          <TabsList aria-label="Children" className="h-auto flex-wrap">
+            <TabsTrigger value="" className="px-3">
+              All children
+            </TabsTrigger>
+            <TabsTrigger value="supported" className="px-3">
+              Transfusion support only
+            </TabsTrigger>
+          </TabsList>
+        </Tabs>
       </div>
       {grid.error}
       <Grid rows={grid.rows} choose={pick} selected={group} />
-      <div className="flex flex-wrap gap-3 items-end">
-        <h2>{group} Arrangements</h2>
-        <Select
-          name="bucket"
-          label="Due"
-          blank="Selected window"
-          items={[
-            ["overdue", "Overdue"],
-            ["today_to_7", "Today to 7 days"],
-            ["day_8_to_14", "8 to 14 days"],
-            ["day_15_to_30", "15 to 30 days"],
-            ["unscheduled", "Unscheduled"],
-          ]}
-          value={bucket}
-          change={filter}
-        />
-        <Select
-          name="arrangement"
-          label="Status"
-          blank="All"
-          value={status}
-          change={select}
-          items={arrangementStatus}
-        />
-      </div>
-      {error && <p role="alert">{error}</p>}
-      <div className="grid lg:grid-cols-2 gap-3 mt-4">
-        <section className="panel p-4">
-          <h3>Children</h3>
-          {kids.error}
-          {!child && (
-            <p className="empty-state">
-              No children in this group need blood in the selected window.
-            </p>
-          )}
-          {kids.rows.map((x) => (
-            <div className="event" key={x.patient_id}>
-              <Button
-                variant={x === child ? "default" : "outline"}
-                onClick={() => choose(x.patient_id)}
-              >
-                {x.name} ({x.reg_no})
-              </Button>
-              <p>{x.area}</p>
-              <p>
-                Due {x.due_on ?? "unscheduled"}, Hb{" "}
-                {x.last_hb ?? "not recorded"}, {x.bags}{" "}
-                {x.bags === 1 ? "bag" : "bags"}
-                {x.estimated ? " (estimated)" : ""}
+      <section className="grid gap-4" aria-label={group + " arrangements"}>
+        <div className="flex flex-wrap items-end gap-x-6 gap-y-3 border-b pb-3">
+          <h2 className="mr-auto text-title font-semibold">
+            {group} arrangements
+          </h2>
+          <FilterSelect
+            label="Due"
+            name="bucket"
+            value={bucket}
+            onChange={filter}
+            all="Whole period"
+            items={[
+              ["overdue", "Overdue"],
+              ["today_to_7", "Today to 7 days"],
+              ["day_8_to_14", "8 to 14 days"],
+              ["day_15_to_30", "15 to 30 days"],
+              ["unscheduled", "Not booked"],
+            ]}
+          />
+          <FilterSelect
+            label="Status"
+            name="arrangement"
+            value={status}
+            onChange={select}
+            all="Any status"
+            items={arrangementStatus}
+          />
+        </div>
+        {error && (
+          <p role="alert" className="text-danger">
+            {error}
+          </p>
+        )}
+        <div className="grid gap-6 lg:grid-cols-2">
+          <div className="grid content-start gap-2">
+            <h3 className="font-semibold">Children</h3>
+            {kids.error}
+            {!child && (
+              <p className="text-sm text-muted-foreground">
+                No {group} children need blood in this period.
               </p>
-              <strong>
-                {labelOf(arrangementStatus, x.arrangement_status)}
-              </strong>
-              {x.assigned_donor_id && (
-                <p>
-                  Assigned to{" "}
-                  {directory.rows.find((d) => d.id === x.assigned_donor_id)
-                    ?.name ?? "a donor"}
-                </p>
-              )}
-              {edit(p, "demand") && x.arrangement_status !== "pending" && (
-                <>
-                  {x.arrangement_status === "donor_committed" && (
-                    <Button onClick={() => arrange(x, "blood_arranged")}>
-                      Blood arranged
-                    </Button>
-                  )}
-                  <Button
-                    variant="outline"
-                    className="ml-2"
-                    onClick={() => ask(x)}
+            )}
+            <ul className="border-t">
+              {kids.rows.map((x) => {
+                const donor = x.assigned_donor_id
+                  ? (directory.rows.find((d) => d.id === x.assigned_donor_id)
+                      ?.name ?? "a donor")
+                  : "";
+                return (
+                  <li
+                    key={x.patient_id}
+                    className={cn(
+                      "grid gap-2 border-b px-2 py-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center",
+                      x === child && "bg-accent/60",
+                    )}
                   >
-                    Release
-                  </Button>
-                </>
-              )}
-            </div>
-          ))}
-        </section>
-        <section className="panel p-4">
-          <h3>Available Donors{child && " for " + child.name}</h3>
-          {pool.error}
-          {!pool.error && !pool.rows.length && (
-            <p className="muted">
-              No available {group} donors. All eligible donors may already be
-              assigned.
-            </p>
-          )}
-          {pool.rows.map((x) => (
-            <div className="event" key={x.id}>
-              <strong>{x.name}</strong>
-              <p>{x.phone}</p>
-              <p>{x.area}</p>
-              <div className="actions">
-                {edit(p, "demand") &&
-                  child?.transfusion_id &&
-                  child.arrangement_status === "pending" && (
-                    <Button
-                      onClick={() => arrange(child, "donor_committed", x.id)}
-                    >
-                      Assign to child
-                    </Button>
-                  )}
-                <Output
-                  template="donor-request"
-                  text
-                  id={x.id}
-                  label="Copy WhatsApp request"
-                />
-              </div>
-            </div>
-          ))}
-        </section>
-      </div>
+                    <div className="min-w-0 text-sm">
+                      <button
+                        type="button"
+                        aria-pressed={x === child}
+                        onClick={() => choose(x.patient_id)}
+                        className="text-left font-semibold text-foreground hover:underline focus-visible:underline focus-visible:outline-none"
+                      >
+                        {x.name}{" "}
+                        <span className="font-normal text-muted-foreground tabular-nums">
+                          {x.reg_no}
+                        </span>
+                      </button>
+                      <div className="text-muted-foreground">{x.area}</div>
+                      <div>
+                        {x.due_on
+                          ? "Due " + formatDate(x.due_on)
+                          : "Not booked"}
+                        , Hb {x.last_hb ?? "not recorded"},{" "}
+                        {plural(x.bags, "bag", "bags")}
+                        {x.estimated ? " (estimated)" : ""}
+                      </div>
+                      <div
+                        className={cn(
+                          "font-semibold",
+                          x.arrangement_status === "blood_arranged"
+                            ? "text-ok"
+                            : x.arrangement_status === "pending"
+                              ? "text-warn"
+                              : "text-foreground",
+                        )}
+                      >
+                        {labelOf(arrangementStatus, x.arrangement_status)}
+                        {donor && (
+                          <span className="font-normal text-muted-foreground">
+                            , {donor}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    {write && x.arrangement_status !== "pending" && (
+                      <div className="flex flex-wrap justify-end gap-2">
+                        {x.arrangement_status === "donor_committed" && (
+                          <Button
+                            size="sm"
+                            onClick={() => arrange(x, "blood_arranged")}
+                          >
+                            Blood arranged
+                          </Button>
+                        )}
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => ask(x)}
+                        >
+                          Release
+                        </Button>
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+          <div className="grid content-start gap-2">
+            <h3 className="font-semibold">
+              Available donors{child && " for " + child.name}
+            </h3>
+            {pool.error}
+            {!pool.error && !pool.rows.length && (
+              <p className="text-sm text-muted-foreground">
+                No {group} donors are free. Every eligible donor may already be
+                assigned.
+              </p>
+            )}
+            <ul className="border-t">
+              {pool.rows.map((x) => (
+                <li
+                  key={x.id}
+                  className="grid gap-2 border-b px-2 py-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center"
+                >
+                  <div className="min-w-0 text-sm">
+                    <div className="font-semibold text-foreground">
+                      {x.name}
+                    </div>
+                    <div className="tabular-nums">{x.phone}</div>
+                    <div className="text-muted-foreground">{x.area}</div>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-end gap-2">
+                    {write &&
+                      child?.transfusion_id &&
+                      child.arrangement_status === "pending" && (
+                        <Button
+                          size="sm"
+                          onClick={() =>
+                            arrange(child, "donor_committed", x.id)
+                          }
+                        >
+                          Assign to child
+                        </Button>
+                      )}
+                    <Output
+                      template="donor-request"
+                      text
+                      id={x.id}
+                      label="Copy WhatsApp request"
+                    />
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      </section>
       {release && (
         <FormSheet
           title="Release arrangement"
+          description={
+            release.name +
+            ". The donor is freed and the child goes back to waiting for a donor."
+          }
           close={() => ask(undefined)}
           save={(f) => arrange(release, "pending", undefined, val(f, "reason"))}
         >
           {field("reason", "Reason")}
         </FormSheet>
       )}
-    </>
+    </div>
   );
 }

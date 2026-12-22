@@ -83,6 +83,7 @@ export function PatientCare({
   remove,
   start,
   title,
+  village,
 }: {
   id: string;
   select: (v: string, visit?: boolean) => void;
@@ -95,6 +96,8 @@ export function PatientCare({
   remove: boolean;
   start: (family?: string) => void;
   title: (t: string) => void;
+  /** A village picked on the area map narrows the list until cleared. */
+  village?: { village_id: string; name: string };
 }) {
   const generation = useRef(0);
   const emergency = useEmergency(),
@@ -105,7 +108,8 @@ export function PatientCare({
     [status, setStatus] = useState(""),
     [error, fail] = useState(""),
     [target, setTarget] = useState<PatientHit>(),
-    [tick, refresh] = useState(0);
+    [tick, refresh] = useState(0),
+    [place, setPlace] = useState(village);
   const today = isoToday();
   useEffect(() => {
     if (!id) return;
@@ -134,7 +138,13 @@ export function PatientCare({
     const lookup = new AbortController();
     const timer = setTimeout(
       () =>
-        directory(q.trim(), null, lookup.signal, status || undefined)
+        directory(
+          q.trim(),
+          null,
+          lookup.signal,
+          status || undefined,
+          place?.village_id,
+        )
           .then((r) => {
             if (!active) return;
             list(r.data);
@@ -149,13 +159,19 @@ export function PatientCare({
       clearTimeout(timer);
       lookup.abort();
     };
-  }, [id, q, status, tick]);
+  }, [id, q, status, tick, place]);
 
   async function loadMore() {
     if (!next) return;
     const page = ++generation.current;
     try {
-      const r = await directory(q.trim(), next, undefined, status || undefined);
+      const r = await directory(
+        q.trim(),
+        next,
+        undefined,
+        status || undefined,
+        place?.village_id,
+      );
       if (page !== generation.current) return;
       list((prev) => [...(prev ?? []), ...r.data]);
       setNext(r.meta.next_cursor);
@@ -314,7 +330,7 @@ export function PatientCare({
       />
     );
   }
-  const filtered = !!q.trim() || !!status;
+  const filtered = !!q.trim() || !!status || !!place;
   return (
     <div className="mx-auto grid max-w-6xl gap-4">
       <div className="flex flex-wrap items-end justify-between gap-4">
@@ -359,6 +375,18 @@ export function PatientCare({
             ))}
           </TabsList>
         </Tabs>
+        {place && (
+          <p className="flex items-center gap-2 text-sm text-muted-foreground">
+            Children from {place.name}
+            <Button
+              variant="link"
+              size="sm"
+              onClick={() => setPlace(undefined)}
+            >
+              Show all villages
+            </Button>
+          </p>
+        )}
       </div>
       <DataTable
         label="Patients"

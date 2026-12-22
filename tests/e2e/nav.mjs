@@ -11,6 +11,7 @@ export const GROUPS = [
 ];
 /** Every screen and the destination it sits under. */
 export const SCREENS = {
+  "Today's list": "Today",
   "Alerts and reminders": "Today",
   Dashboard: "Today",
   "Patient list": "Patients",

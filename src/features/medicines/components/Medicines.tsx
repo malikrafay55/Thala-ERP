@@ -1,6 +1,19 @@
 import { FundWarning } from "../../../shared/ui/FundWarning";
 import { useEffect, useState } from "react";
+import type { ColumnDef } from "@tanstack/react-table";
+import { MoreHorizontal, Package, Search } from "lucide-react";
 import { Button } from "../../../shared/ui/button";
+import { Input } from "../../../shared/ui/input";
+import { DataTable } from "../../../shared/ui/DataTable";
+import { EmptyState } from "../../../shared/ui/states";
+import { FilterSelect, PageHeader } from "../../../shared/ui/Filters";
+import { useEmergency } from "../../../shared/ui/License";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "../../../shared/ui/dropdown-menu";
 import { FormSheet } from "../../../shared/ui/FormSheet";
 import { field, today, val, type Props } from "../../../shared/ui/Care";
 import type {
@@ -17,6 +30,8 @@ import { inventory } from "../api";
 import { formatDate, formatMonth, plural } from "../../../shared/format";
 import { SectionTitle, SimpleTable } from "../../profile/components/parts";
 type Item = Medicine & Stock;
+const strength = (m: Medicine) =>
+  m.strength.trim().toUpperCase() === "N/A" ? "" : m.strength.trim();
 const label = (m: Medicine) =>
   [m.name, m.strength.trim().toUpperCase() === "N/A" ? "" : m.strength]
     .filter(Boolean)
@@ -71,26 +86,60 @@ function useItems() {
   }, [version]);
   return { rows, error, refresh: () => bump((n) => n + 1) };
 }
+/** Stock level in words and colour, never a badge. */
+function Level({ m }: { m: Item }) {
+  if (!m.remaining)
+    return <span className="font-semibold text-danger">Out of stock</span>;
+  if (m.low) return <span className="font-semibold text-warn">Low stock</span>;
+  return <span className="text-ok">Enough stock</span>;
+}
 export function Inventory({
   edit,
   receive,
+  show,
+  batch,
 }: {
   edit: boolean;
+  /** Item whose Receive stock form opens at once. */
   receive?: string;
+  /** Item to show with its batches open. */
+  show?: string;
+  /** Batch to point at (View batch from Today or Alerts). */
+  batch?: string;
 }) {
+  const emergency = useEmergency(),
+    write = edit && !emergency;
   const { rows, error, refresh } = useItems(),
     [mode, open] = useState(""),
     [current, choose] = useState<Item>(),
     [q, search] = useState(""),
-    [filter, select] = useState("all");
+    [filter, select] = useState("all"),
+    [opened, setOpened] = useState<string[]>([]);
   const [pending, clear] = useState(receive);
+  const [pointed, setPointed] = useState(batch);
   useEffect(() => {
     const item = rows?.find((m) => m.id === pending);
-    if (edit && item) {
+    if (write && item) {
       start("Receive stock", item);
       clear(undefined);
     }
-  }, [rows, pending, edit]);
+  }, [rows, pending, write]);
+  // View batch: open the item's batches and bring the batch into view.
+  useEffect(() => {
+    if (!rows) return;
+    const item = rows.find(
+      (m) => m.id === show || m.batches.some((b) => b.id === pointed),
+    );
+    if (!item) return;
+    setOpened((o) => (o.includes(item.id) ? o : [...o, item.id]));
+    const id = pointed ? "batch-" + pointed : "item-" + item.id;
+    const t = setTimeout(() => {
+      const el = document.getElementById(id);
+      el?.scrollIntoView({ block: "center" });
+      el?.focus();
+    });
+    return () => clearTimeout(t);
+  }, [rows, show, pointed]);
   function start(action: string, item?: Item) {
     choose(item);
     open(action);
@@ -111,6 +160,9 @@ export function Inventory({
         input,
         undefined,
         val(f, "submission_id"),
+      );
+      setOpened((o) =>
+        o.includes(input.medicine_id) ? o : [...o, input.medicine_id],
       );
     } else if (mode === "Retire item" && current) {
       await request(
@@ -149,7 +201,7 @@ export function Inventory({
     (m) =>
       (label(m) + " " + m.batches.map((b) => b.batch_no).join(" "))
         .toLowerCase()
-        .includes(q.toLowerCase()) &&
+        .includes(q.trim().toLowerCase()) &&
       (filter === "all" ||
         (filter === "low"
           ? m.low
@@ -157,198 +209,252 @@ export function Inventory({
             ? m.expired_ids.length
             : m.expiring_ids.length)),
   );
-  return (
-    <section className="panel p-5 my-4">
-      <h2>Medicine & consumable stock</h2>
-      <div className="metrics inventory">
-        {[
-          "Catalog Items",
-          "Low Stock",
-          "Expiring ≤ 60 Days",
-          "Expired Batches",
-        ].map((x, i) => (
-          <button
-            key={x}
-            onClick={() => select(["all", "low", "expiring", "expired"][i])}
-          >
-            {x}
-            <strong>
-              {[
-                rows?.length,
-                rows?.filter((m) => m.low).length,
-                rows?.flatMap((m) => m.expiring_ids).length,
-                rows?.flatMap((m) => m.expired_ids).length,
-              ][i] ?? 0}
-            </strong>
-          </button>
-        ))}
-      </div>
-      <div className="flex flex-wrap gap-2 items-end my-3">
-        <label>
-          Find medicine, strength or batch
-          <input value={q} onChange={(e) => search(e.target.value)} />
-        </label>
-        <label>
-          Show
-          <select value={filter} onChange={(e) => select(e.target.value)}>
-            <option value="all">All items</option>
-            <option value="low">Low stock</option>
-            <option value="expiring">Expiring within 60 days</option>
-            <option value="expired">Expired</option>
-          </select>
-        </label>
-        {edit && (
-          <>
-            <Button onClick={() => start("Add item")}>Add item</Button>
-            <Button
-              disabled={!rows?.length}
-              onClick={() => start("Receive stock")}
-            >
-              Receive stock
-            </Button>
-          </>
-        )}
-        <Button variant="outline" onClick={refresh}>
-          Refresh
-        </Button>
-      </div>
-      {error && <p role="alert">{error}</p>}
-      {shown?.length === 0 && <p>No matching items.</p>}
-      <div className="scroll-table">
-        <table>
-          <thead>
-            <tr>
-              {[
-                "Medicine / Consumable",
-                "Available vs. Threshold",
-                "Next Expiry & Batches",
-                "Status",
-                "Actions",
-              ].map((h) => (
-                <th key={h}>{h}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {shown?.map((m) => {
-              const active = m.batches
-                .filter((b) => b.remaining > 0)
-                .sort((a, b) => a.expires_on.localeCompare(b.expires_on));
-              const next = active[0]?.expires_on;
-              const days = (Date.parse(next) - Date.parse(today())) / 86400000;
-              return (
-                <tr key={m.id}>
-                  <td>
-                    <strong>{m.name}</strong>{" "}
-                    {m.strength.trim() &&
-                      m.strength.trim().toUpperCase() !== "N/A" && (
-                        <span className="badge">{m.strength}</span>
+  const todayIso = today();
+  const columns: ColumnDef<Item, unknown>[] = [
+    {
+      id: "name",
+      accessorFn: (m) => label(m),
+      header: "Item",
+      cell: ({ row: { original: m } }) => (
+        <div id={"item-" + m.id} tabIndex={-1} className="min-w-0 outline-none">
+          <div className="font-semibold text-foreground">
+            {m.name}
+            {strength(m) && <span className="font-normal"> {strength(m)}</span>}
+          </div>
+          <div className="text-sm text-muted-foreground">{m.unit}</div>
+        </div>
+      ),
+    },
+    {
+      id: "stock",
+      accessorFn: (m) => m.remaining,
+      header: "Stock level",
+      cell: ({ row: { original: m } }) => (
+        <div className="leading-tight whitespace-nowrap">
+          <div className="tabular-nums">
+            {m.remaining.toLocaleString("en-PK")} available
+          </div>
+          <div className="text-sm">
+            <Level m={m} />
+            <span className="text-muted-foreground">
+              , low at {m.low_threshold}
+            </span>
+          </div>
+        </div>
+      ),
+    },
+    {
+      id: "batches",
+      enableSorting: false,
+      header: "Batches and expiry",
+      cell: ({ row: { original: m } }) => {
+        const active = m.batches
+          .filter((b) => b.remaining > 0)
+          .sort((a, b) => a.expires_on.localeCompare(b.expires_on));
+        const next = active[0]?.expires_on;
+        const days = next
+          ? Math.round((Date.parse(next) - Date.parse(todayIso)) / 86400000)
+          : 0;
+        const isOpen = opened.includes(m.id);
+        return (
+          <div className="min-w-0 text-sm" onClick={(e) => e.stopPropagation()}>
+            {next && (
+              <div>
+                Next expiry {formatDate(next)}
+                {days < 0 ? (
+                  <span className="font-semibold text-danger">, expired</span>
+                ) : days <= 60 ? (
+                  <span className="font-semibold text-warn">
+                    , in {plural(days, "day", "days")}
+                  </span>
+                ) : null}
+              </div>
+            )}
+            {m.batches.length > 0 ? (
+              <details
+                open={isOpen}
+                onToggle={(e) => {
+                  const on = (e.currentTarget as HTMLDetailsElement).open;
+                  setOpened((o) =>
+                    on
+                      ? o.includes(m.id)
+                        ? o
+                        : [...o, m.id]
+                      : o.filter((x) => x !== m.id),
+                  );
+                }}
+              >
+                <summary className="cursor-pointer text-muted-foreground hover:text-foreground">
+                  {plural(active.length, "active batch", "active batches")}
+                  {m.batches.length > active.length &&
+                    ", " +
+                      plural(
+                        m.batches.length - active.length,
+                        "used up",
+                        "used up",
                       )}
-                    <br />
-                    {m.unit}
-                  </td>
-                  <td>
-                    <b>{m.remaining}</b> / {m.low_threshold} threshold
-                    <progress
-                      className="block"
-                      style={{
-                        accentColor: !m.remaining
-                          ? "var(--danger-text)"
-                          : m.low
-                            ? "var(--warn-text)"
-                            : "var(--ok-text)",
-                      }}
-                      value={m.remaining}
-                      max={Math.max(1, m.remaining, m.low_threshold * 2)}
-                    />
-                  </td>
-                  <td>
-                    {next ?? ""}{" "}
-                    {days <= 60 && (
-                      <span className="badge">
-                        {days < 0 ? "Expired" : "Expires in " + days + "d"}
-                      </span>
-                    )}
-                    <details>
-                      <summary>
-                        {active.length} active of {m.batches.length} batches
-                      </summary>
-                      {m.batches.map((b) => (
-                        <p key={b.id}>
-                          Batch {b.batch_no} ({source(b.source)}), received{" "}
-                          {b.received_on}, {b.remaining} of {b.received} left,
-                          expires {b.expires_on}{" "}
-                          {m.expired_ids.includes(b.id) ? (
-                            <span className="badge warning">
-                              Expired, excluded
-                            </span>
-                          ) : m.expiring_ids.includes(b.id) ? (
-                            <span className="badge bg-amber-100! text-amber-950!">
-                              Expires within 60 days
-                            </span>
-                          ) : null}
-                        </p>
-                      ))}
-                    </details>
-                  </td>
-                  <td>
-                    <span
-                      className={
-                        "badge " +
-                        (!m.remaining
-                          ? "critical"
-                          : m.low || m.expiring_ids.length
-                            ? "watch"
-                            : "healthy")
-                      }
-                    >
-                      {!m.remaining
-                        ? "Out of Stock"
-                        : m.low
-                          ? "Low Stock"
-                          : m.expiring_ids.length
-                            ? "Expiring Soon"
-                            : "In Stock"}
-                    </span>
-                  </td>
-                  <td>
-                    {edit && (
-                      <>
-                        <Button
-                          variant="outline"
-                          onClick={() => start("Receive stock", m)}
-                        >
-                          + Receive
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          onClick={() => start("Edit item", m)}
-                        >
-                          Edit item
-                        </Button>
-                        {!m.batches.some((b) => b.remaining) && (
-                          <Button
-                            variant="ghost"
-                            onClick={() => start("Retire item", m)}
-                          >
-                            Retire item
-                          </Button>
-                        )}
-                      </>
-                    )}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+                </summary>
+                <ul className="mt-1 grid gap-1">
+                  {[...m.batches]
+                    .sort((a, b) => a.expires_on.localeCompare(b.expires_on))
+                    .map((b) => (
+                      <li
+                        key={b.id}
+                        id={"batch-" + b.id}
+                        tabIndex={-1}
+                        className={
+                          "rounded px-1 outline-none focus-visible:ring-2 focus-visible:ring-ring " +
+                          (b.id === pointed ? "bg-accent" : "")
+                        }
+                      >
+                        Batch {b.batch_no} ({source(b.source).toLowerCase()}),
+                        received {formatDate(b.received_on)}, {b.remaining} of{" "}
+                        {b.received} left, expires {formatDate(b.expires_on)}
+                        {m.expired_ids.includes(b.id) ? (
+                          <span className="font-semibold text-danger">
+                            . Expired, not used
+                          </span>
+                        ) : m.expiring_ids.includes(b.id) ? (
+                          <span className="font-semibold text-warn">
+                            . Expires within 60 days
+                          </span>
+                        ) : null}
+                      </li>
+                    ))}
+                </ul>
+              </details>
+            ) : (
+              <span className="text-muted-foreground">No batches yet</span>
+            )}
+          </div>
+        );
+      },
+    },
+    {
+      id: "actions",
+      enableSorting: false,
+      header: () => <span className="block text-right">Actions</span>,
+      meta: { className: "w-px whitespace-nowrap text-right" },
+      cell: ({ row: { original: m } }) =>
+        write ? (
+          <div
+            className="flex items-center justify-end gap-1"
+            onClick={(e) => e.stopPropagation()}
+            onKeyDown={(e) => e.stopPropagation()}
+          >
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => start("Receive stock", m)}
+            >
+              Receive
+            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={"More for " + label(m)}
+                >
+                  <MoreHorizontal className="size-4" aria-hidden />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-44">
+                <DropdownMenuItem onSelect={() => start("Edit item", m)}>
+                  Edit item
+                </DropdownMenuItem>
+                {!m.batches.some((b) => b.remaining) && (
+                  <DropdownMenuItem onSelect={() => start("Retire item", m)}>
+                    Retire item
+                  </DropdownMenuItem>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        ) : null,
+    },
+  ];
+  return (
+    <div className="mx-auto grid max-w-6xl gap-4">
+      <PageHeader
+        title="Medicine stock"
+        description="Medicines and supplies on hand, batch by batch. Expired batches are never issued."
+        actions={
+          write && (
+            <>
+              <Button variant="outline" onClick={() => start("Add item")}>
+                Add item
+              </Button>
+              <Button
+                disabled={!rows?.length}
+                onClick={() => start("Receive stock")}
+              >
+                Receive stock
+              </Button>
+            </>
+          )
+        }
+      />
+      <div className="flex flex-wrap items-end gap-3">
+        <div className="grid w-full min-w-0 gap-1.5 sm:w-96">
+          <label
+            htmlFor="stock-search"
+            className="text-sm text-muted-foreground"
+          >
+            Find medicine, strength or batch
+          </label>
+          <div className="relative">
+            <Search
+              className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
+              aria-hidden
+            />
+            <Input
+              id="stock-search"
+              type="search"
+              value={q}
+              onChange={(e) => {
+                search(e.target.value);
+                setPointed(undefined);
+              }}
+              className="h-9 pl-9"
+            />
+          </div>
+        </div>
+        <FilterSelect
+          label="Show"
+          name="show"
+          value={filter}
+          onChange={select}
+          items={[
+            ["all", "All items"],
+            ["low", "Low stock"],
+            ["expiring", "Expiring within 60 days"],
+            ["expired", "Expired batches"],
+          ]}
+        />
       </div>
+      <DataTable
+        label="Medicine stock"
+        columns={columns}
+        data={shown}
+        getRowId={(m) => m.id}
+        loading={!rows && !error}
+        error={error || undefined}
+        onRetry={refresh}
+        filtered={!!q.trim() || filter !== "all"}
+        empty={
+          <EmptyState icon={Package} title="No stock items yet">
+            Add each medicine or supply once, then receive its batches.
+          </EmptyState>
+        }
+        noResults="No items match. Check the spelling or choose All items."
+      />
       {mode && (
         <FormSheet title={mode} close={() => open("")} save={save}>
           {mode === "Receive stock" ? (
             <>
               <label>
-                Catalog item
+                Item
                 <select name="medicine_id" defaultValue={current?.id} required>
                   {rows?.map((m) => (
                     <option key={m.id} value={m.id}>
@@ -378,7 +484,7 @@ export function Inventory({
                       <label key={k}>
                         {
                           [
-                            "Medicine or consumable",
+                            "Medicine or supply",
                             "Strength or size (N/A if none)",
                             "Dispensing unit",
                           ][i]
@@ -407,7 +513,7 @@ export function Inventory({
           )}
         </FormSheet>
       )}
-    </section>
+    </div>
   );
 }
 export function IssueLog({ p }: { p: Profile }) {

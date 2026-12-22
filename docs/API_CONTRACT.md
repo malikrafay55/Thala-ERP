@@ -158,6 +158,7 @@ GET /demand/{group}/children demand.V → {patient,due_on,last_hb,bags,estimated
 GET /demand/{group}/donors demand.V + blood_donors.V ?patient_id → BloodDonor[]
 POST /demand/{id}/arrangement demand.E {arrangement_status,assigned_donor_id?,reason?} → Transfusion
 GET /alerts alerts.V ?queue,bucket,support → {source,due_on,bucket,summary,patient_id?}[]
+AlertRow (v0.1.7) also carries readable fields so Today and the alerts list never parse `summary`: name (child, or medicine with strength), reg_no, label ("Transfusion", "Checkup with Dr X", "Lab test: CBC"), blood_group, place (village, tehsil), photo_id and phone (both only with registration.V, else null), batch_no and remaining for batch rows, remaining and threshold for low-stock rows. `summary` uses ", " between village and tehsil, and a low-stock summary reads "Iron syrup: 4 left, low at 5". AlertSummary.preview titles read "Name (REG), transfusion", "Item, batch B1 expires 3 Jan 2027" or "Item: 4 left"; each preview also has `detail`, what is due and when in words: "Transfusion overdue 3 days", "Checkup with Dr X due today", "Expires in 20 days, 2 units left", "Low stock, low at 5" or "Out of stock".
 POST /alerts/contact alerts.E {source,notes} → Reminder
 POST /alerts/reschedule alerts.E + source.E {source,due_on,reason} → updated source
 GET /dashboard dashboard.V ?month → {active,by_support,overdue,transfusions,demand,finance_paisa?}

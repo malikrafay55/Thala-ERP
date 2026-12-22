@@ -31,7 +31,7 @@ import { Label } from "./shared/ui/label";
 import { authorize, bearer } from "./shared/api/client";
 import { can, edit as canEdit } from "./shared/ui/Operations";
 import { Dashboard } from "./features/dashboard";
-import { Queues } from "./features/alerts";
+import { Queues, Today } from "./features/alerts";
 import { Board } from "./features/demand";
 import { Donors } from "./features/blood_donors";
 import { lazy, Suspense } from "react";
@@ -49,6 +49,12 @@ type Place = {
   /** Open the profile straight on Record visit (transfusion form). */
   visit?: boolean;
   medicine?: string;
+  /** Stock: open the receive form for `medicine` (else just show it). */
+  receive?: boolean;
+  /** Stock: the batch to show, from Today or Alerts (View batch). */
+  batch?: string;
+  /** A village picked on the area map: filters Patients, Blood donors and Donors. */
+  village?: Region & { name: string };
   alert?: string;
   /** Family to link when registering a sibling. */
   family?: string;
@@ -57,6 +63,7 @@ type Place = {
 };
 
 import { privateSession } from "./shared/api/privateSession";
+import type { Region } from "./shared/ui/Operations";
 import { ScreenBoundary } from "./shared/ui/ScreenBoundary";
 import { leaveThen } from "./shared/ui/leave";
 const workspace =
@@ -89,6 +96,14 @@ function retire(token: string) {
     cache: "no-store",
   }).catch(() => {});
 }
+/** Screens drawn on the shared tokens only, outside the 0.1.6 layout styles. */
+const MODERN: Screen[] = [
+  "today",
+  "alerts",
+  "blood_donors",
+  "demand",
+  "medicines",
+];
 export default function App() {
   const [checking, checkBoot] = useState(!!privateSession.getItem(workspace)),
     // A lock survives a reload: the password is needed again before any
@@ -143,7 +158,9 @@ export default function App() {
   useEffect(() => {
     const stock = (e: Event) => {
       const medicine = (e as CustomEvent).detail;
-      leaveThen(() => go({ screen: "medicines", medicine }));
+      leaveThen(() =>
+        go({ screen: "medicines", medicine, receive: !!medicine }),
+      );
     };
     window.addEventListener("open-stock", stock);
     return () => window.removeEventListener("open-stock", stock);
@@ -151,7 +168,7 @@ export default function App() {
   useEffect(() => {
     const focus = (e: Event) =>
       go((prev) =>
-        prev.screen === "alerts"
+        prev.screen === "alerts" || prev.screen === "today"
           ? { ...prev, alert: (e as CustomEvent).detail }
           : prev,
       );
@@ -344,6 +361,13 @@ export default function App() {
   };
   const register = (family?: string, from?: string) =>
     go({ screen: "register", family: family ?? "", from });
+  const stock = (medicine?: string, batch?: string, receive?: boolean) =>
+    leaveThen(() => go({ screen: "medicines", medicine, batch, receive }));
+  const byVillage = (screen: Screen, village: Region & { name: string }) =>
+    leaveThen(() => {
+      setTitle("");
+      go({ screen, village });
+    });
   function page() {
     switch (screen) {
       case "patients":
@@ -358,6 +382,7 @@ export default function App() {
             remove={superAdmin || p.registration === "full_void"}
             start={(family) => register(family, place.patient)}
             title={setTitle}
+            village={place.patient ? undefined : place.village}
           />
         );
       case "register":
@@ -379,20 +404,44 @@ export default function App() {
         );
       case "medicines":
         return (
-          <Inventory receive={place.medicine} edit={canEdit(p, "medicines")} />
+          <Inventory
+            receive={place.receive ? place.medicine : undefined}
+            show={place.receive ? undefined : place.medicine}
+            batch={place.batch}
+            edit={canEdit(p, "medicines")}
+          />
         );
       case "dashboard":
         return <Dashboard p={p} />;
+      case "today":
+        return (
+          <Today
+            key={place.alert}
+            target={place.alert}
+            p={p}
+            open={openPatient}
+            stock={stock}
+            register={canEdit(p, "registration") ? () => register() : undefined}
+          />
+        );
       case "alerts":
-        return <Queues key={place.alert} target={place.alert} p={p} />;
+        return (
+          <Queues
+            key={place.alert}
+            target={place.alert}
+            p={p}
+            open={openPatient}
+            stock={stock}
+          />
+        );
       case "demand":
         return <Board p={p} />;
       case "blood_donors":
-        return <Donors p={p} superAdmin={superAdmin} />;
+        return <Donors p={p} superAdmin={superAdmin} village={place.village} />;
       case "area_map":
         return (
           <Suspense fallback={<p role="status">Loading map…</p>}>
-            <AreaMap p={p} superAdmin={superAdmin} />
+            <AreaMap p={p} superAdmin={superAdmin} open={byVillage} />
           </Suspense>
         );
       case "cash_book":
@@ -404,6 +453,7 @@ export default function App() {
             remove={superAdmin || p.donations === "full_void"}
             locations={can(p, "locations")}
             addVillages={canEdit(p, "locations")}
+            village={place.village}
           />
         );
       case "staff":
@@ -634,7 +684,11 @@ export default function App() {
             back={back}
             search={can(p, "profile")}
             strips={strips}
-            legacy={screen !== "patients" && screen !== "register"}
+            legacy={
+              screen !== "patients" &&
+              screen !== "register" &&
+              !(screen && MODERN.includes(screen))
+            }
             lock={() => {
               lockByHand(true);
               lock(true);

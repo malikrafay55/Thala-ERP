@@ -1,11 +1,12 @@
 import {
   type CSSProperties,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
-import { GitMerge, Pencil, Plus } from "lucide-react";
+import { ChevronLeft, GitMerge, Pencil, Plus } from "lucide-react";
 import type {
   AreaSummary,
   Location,
@@ -13,7 +14,13 @@ import type {
 } from "../../../shared/api/generated";
 import { request } from "../../../shared/api/client";
 import { Button } from "../../../shared/ui/button";
-import { type Access, edit as canEdit } from "../../../shared/ui/Operations";
+import {
+  type Access,
+  type Region,
+  can,
+  edit as canEdit,
+} from "../../../shared/ui/Operations";
+import type { Screen } from "../../../shared/layout/navigation";
 import { useEmergency } from "../../../shared/ui/License";
 import { ajkMap, ajkMapAttribution, type MapShape } from "../data/ajkMapData";
 import { VillageDialog, MergeDialog } from "../components/VillageDialogs";
@@ -33,19 +40,19 @@ const metrics: {
   },
   {
     key: "donors",
-    label: "Blood Donors",
+    label: "Blood donors",
     unit: "blood donors",
     read: (a) => a.blood_donors_total,
   },
   {
     key: "ngo",
-    label: "NGO Donors",
+    label: "NGO donors",
     unit: "NGO donors",
     read: (a) => a.financial_donors_count,
   },
   {
     key: "demand",
-    label: "Blood Demand",
+    label: "Blood demand",
     unit: "children due in 30 days",
     read: (a) => a.upcoming_blood_demand_30d,
   },
@@ -58,8 +65,9 @@ const base = (s: string) => normal(s.replace(/\(.*?\)/g, ""));
 function sameName(a: string, b: string) {
   return normal(a) === normal(b) || base(a) === base(b);
 }
+// A figure this account may not see is left blank.
 const fmt = (n: number | null | undefined) =>
-  n == null ? "—" : n.toLocaleString("en-PK");
+  n == null ? "" : n.toLocaleString("en-PK");
 const count = (n: number | null | undefined, one: string, many: string) =>
   `${fmt(n)} ${n === 1 ? one : many}`;
 
@@ -92,9 +100,43 @@ function scale(values: number[]) {
   };
 }
 
-function Tooltip({ area, x, y }: { area: AreaSummary; x: number; y: number }) {
+/** Hover card for an area, kept inside the map box on every side. */
+function Tooltip({
+  area,
+  x,
+  y,
+  bounds,
+}: {
+  area: AreaSummary;
+  x: number;
+  y: number;
+  bounds: { width: number; height: number };
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [at, place] = useState({ left: x, top: y });
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const w = el.offsetWidth,
+      h = el.offsetHeight,
+      gap = 8;
+    // Prefer below and right of the pointer; flip when it would leave the box.
+    let left = x + 14,
+      top = y + 14;
+    if (left + w > bounds.width - gap) left = x - w - 14;
+    if (top + h > bounds.height - gap) top = y - h - 14;
+    place({
+      left: Math.max(gap, Math.min(left, bounds.width - w - gap)),
+      top: Math.max(gap, Math.min(top, bounds.height - h - gap)),
+    });
+  }, [x, y, bounds.width, bounds.height, area.id]);
   return (
-    <div className="map-tooltip" style={{ left: x, top: y }} role="tooltip">
+    <div
+      ref={ref}
+      className="map-tooltip"
+      style={{ left: at.left, top: at.top }}
+      role="tooltip"
+    >
       <strong>{area.name}</strong>
       <dl>
         <div>
@@ -102,19 +144,19 @@ function Tooltip({ area, x, y }: { area: AreaSummary; x: number; y: number }) {
           <dd>{fmt(area.active_children)}</dd>
         </div>
         <div>
-          <dt>Blood Donors</dt>
+          <dt>Blood donors</dt>
           <dd>{fmt(area.blood_donors_total)}</dd>
         </div>
         <div>
-          <dt>Eligible Today</dt>
+          <dt>Can give today</dt>
           <dd>{fmt(area.blood_donors_eligible_today)}</dd>
         </div>
         <div>
-          <dt>NGO Donors</dt>
+          <dt>NGO donors</dt>
           <dd>{fmt(area.financial_donors_count)}</dd>
         </div>
         <div>
-          <dt>Donations PKR</dt>
+          <dt>Donations, PKR</dt>
           <dd>{fmt(area.total_donations_pkr)}</dd>
         </div>
       </dl>
@@ -122,8 +164,17 @@ function Tooltip({ area, x, y }: { area: AreaSummary; x: number; y: number }) {
   );
 }
 
-/** Blood Bank & Alerts → AJK Area Map. Fully offline: shapes ship with the app. */
-export function AreaMap({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
+/** Blood bank, AJK area map. Fully offline: shapes ship with the app. */
+export function AreaMap({
+  p,
+  superAdmin,
+  open,
+}: {
+  p: Access;
+  superAdmin: boolean;
+  /** Opens Patients, Blood donors or Donors filtered to one village. */
+  open?: (screen: Screen, village: Region & { name: string }) => void;
+}) {
   const emergency = useEmergency(),
     write = canEdit(p, "locations") && !emergency,
     [data, setData] = useState<MapSummary>(),
@@ -131,7 +182,12 @@ export function AreaMap({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
     [metric, setMetric] = useState<Metric>("children"),
     [district, setDistrict] = useState(""),
     [tehsil, setTehsil] = useState(""),
-    [hover, setHover] = useState<{ area: AreaSummary; x: number; y: number }>(),
+    [hover, setHover] = useState<{
+      area: AreaSummary;
+      x: number;
+      y: number;
+      bounds: { width: number; height: number };
+    }>(),
     [villageQuery, setVillageQuery] = useState(""),
     [dialog, setDialog] = useState<
       | { kind: "add" }
@@ -189,11 +245,16 @@ export function AreaMap({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
   function show(e: React.MouseEvent | React.FocusEvent, area: AreaSummary) {
     const r = box.current?.getBoundingClientRect();
     if (!r) return;
+    // Keyboard focus: beside the focused shape rather than a fixed corner.
+    const target = (e.target as Element).getBoundingClientRect();
     const pt =
       "clientX" in e
-        ? { x: e.clientX - r.left + 14, y: e.clientY - r.top + 14 }
-        : { x: r.width / 2, y: 16 };
-    setHover({ area, ...pt });
+        ? { x: e.clientX - r.left, y: e.clientY - r.top }
+        : {
+            x: target.left - r.left + target.width / 2,
+            y: target.top - r.top + target.height / 2,
+          };
+    setHover({ area, ...pt, bounds: { width: r.width, height: r.height } });
   }
   const pad = (b: [number, number, number, number], k = 0.08) => {
     const [x, y, w, h] = b,
@@ -254,11 +315,24 @@ export function AreaMap({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
 
   return (
     <>
+      {d && (
+        <button
+          type="button"
+          className="map-back"
+          onClick={() => {
+            setTehsil("");
+            if (!t) setDistrict("");
+          }}
+        >
+          <ChevronLeft size={16} aria-hidden />
+          {t ? "Back to " + d.name : "Back to all districts"}
+        </button>
+      )}
       <div className="page-head">
         <div>
-          <h1>AJK Area Map</h1>
+          <h1>AJK area map</h1>
           <p>
-            Where children, blood donors and NGO donors live. Click a district,
+            Where children, blood donors and NGO donors live. Choose a district,
             then a tehsil, to reach its villages. Works offline.
           </p>
         </div>
@@ -287,17 +361,6 @@ export function AreaMap({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
             </button>
           ))}
         </div>
-        {d && (
-          <Button
-            variant="outline"
-            onClick={() => {
-              setTehsil("");
-              if (!t) setDistrict("");
-            }}
-          >
-            ← Back to {t ? d.name + " District" : "All AJK Districts"}
-          </Button>
-        )}
         <nav aria-label="Map level" className="crumbs map-crumbs">
           <ol>
             <li>
@@ -308,26 +371,26 @@ export function AreaMap({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
                     setTehsil("");
                   }}
                 >
-                  All AJK Districts
+                  All districts
                 </button>
               ) : (
-                <span aria-current="page">All AJK Districts</span>
+                <span aria-current="page">All districts</span>
               )}
             </li>
             {d && (
               <li>
                 {level > 2 ? (
                   <button onClick={() => setTehsil("")}>
-                    {d.name} District
+                    {d.name} district
                   </button>
                 ) : (
-                  <span aria-current="page">{d.name} District</span>
+                  <span aria-current="page">{d.name} district</span>
                 )}
               </li>
             )}
             {t && (
               <li>
-                <span aria-current="page">{t.name} Tehsil</span>
+                <span aria-current="page">{t.name} tehsil</span>
               </li>
             )}
           </ol>
@@ -341,7 +404,7 @@ export function AreaMap({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
             <svg
               viewBox={viewBox}
               role="group"
-              aria-label={`Map of ${t?.name ?? d?.name ?? "Azad Jammu & Kashmir"}`}
+              aria-label={`Map of ${t?.name ?? d?.name ?? "Azad Jammu and Kashmir"}`}
             >
               {ajkMap.districts.map((s) => {
                 const a = ajk.find(
@@ -421,7 +484,7 @@ export function AreaMap({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
                           sameName(s.source, x.name),
                       ),
                     )}
-                    style={labelSize(14)}
+                    style={labelSize(17)}
                   >
                     {s.name.replace(/\s*\(.*\)/, "")}
                   </text>
@@ -442,13 +505,13 @@ export function AreaMap({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
                             sameName(s.source, x.name),
                         ),
                       )}
-                      style={labelSize(13)}
+                      style={labelSize(15)}
                     >
                       {s.name.replace(/\s*\(.*\)/, "")}
                     </text>
                   ))}
             </svg>
-            {hover && <Tooltip {...hover} />}
+            {hover && <Tooltip key={hover.area.id} {...hover} />}
             {level < 3 && (
               <div className="legend" aria-label={"Legend: " + m.unit}>
                 <span className="legend-title">{m.label}</span>
@@ -460,7 +523,7 @@ export function AreaMap({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
                       className="swatch"
                       style={{ background: sc.color(l.to) }}
                     />
-                    {l.from === l.to ? l.from : `${l.from}–${l.to}`}
+                    {l.from === l.to ? l.from : `${l.from} to ${l.to}`}
                   </span>
                 ))}
               </div>
@@ -501,7 +564,7 @@ export function AreaMap({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
                         <span className="bar-label">
                           {a.name}
                           {level === 2 && !tShapeOf(a.name) && (
-                            <small> (no boundary)</small>
+                            <small> (not drawn)</small>
                           )}
                         </span>
                         <span className="bar-track" aria-hidden>
@@ -520,7 +583,7 @@ export function AreaMap({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
                           "blood donor",
                           "blood donors",
                         )}{" "}
-                        ({fmt(a.blood_donors_eligible_today)} eligible today),{" "}
+                        ({fmt(a.blood_donors_eligible_today)} can give today),{" "}
                         {count(
                           a.financial_donors_count,
                           "NGO donor",
@@ -578,18 +641,59 @@ export function AreaMap({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
                         )}
                       </div>
                       <dl className="village-counts">
-                        <div>
-                          <dt>Children</dt>
-                          <dd>{fmt(v.active_children)}</dd>
-                        </div>
-                        <div>
-                          <dt>Blood donors</dt>
-                          <dd>{fmt(v.blood_donors_total)}</dd>
-                        </div>
-                        <div>
-                          <dt>NGO donors</dt>
-                          <dd>{fmt(v.financial_donors_count)}</dd>
-                        </div>
+                        {(
+                          [
+                            [
+                              "Children",
+                              v.active_children,
+                              "patients",
+                              "profile",
+                              "child",
+                              "children",
+                            ],
+                            [
+                              "Blood donors",
+                              v.blood_donors_total,
+                              "blood_donors",
+                              "blood_donors",
+                              "blood donor",
+                              "blood donors",
+                            ],
+                            [
+                              "NGO donors",
+                              v.financial_donors_count,
+                              "financial_donors",
+                              "donations",
+                              "NGO donor",
+                              "NGO donors",
+                            ],
+                          ] as const
+                        ).map(([label, n, screen, module, one, many]) => (
+                          <div key={label}>
+                            <dt>{label}</dt>
+                            <dd>
+                              {open && n != null && can(p, module) && t && d ? (
+                                <button
+                                  type="button"
+                                  className="count-link"
+                                  aria-label={`Show ${count(n, one, many)} from ${v.name}`}
+                                  onClick={() =>
+                                    open(screen, {
+                                      district_id: d.id,
+                                      tehsil_id: t.id,
+                                      village_id: v.id,
+                                      name: v.name,
+                                    })
+                                  }
+                                >
+                                  {fmt(n)}
+                                </button>
+                              ) : (
+                                fmt(n)
+                              )}
+                            </dd>
+                          </div>
+                        ))}
                       </dl>
                       <div className="village-actions">
                         {write && (
@@ -616,7 +720,7 @@ export function AreaMap({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
                             }
                           >
                             <GitMerge size={14} aria-hidden />
-                            Merge Duplicate
+                            Merge duplicate
                           </Button>
                         )}
                       </div>
@@ -627,7 +731,7 @@ export function AreaMap({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
             )}
             {out && (
               <section className="panel outside">
-                <h2>Outside AJK & Overseas Diaspora</h2>
+                <h2>Outside AJK and overseas</h2>
                 <dl className="facts">
                   <div>
                     <dt>Children</dt>
@@ -642,7 +746,7 @@ export function AreaMap({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
                     <dd>{fmt(out.financial_donors_count)}</dd>
                   </div>
                   <div>
-                    <dt>Donations PKR</dt>
+                    <dt>Donations, PKR</dt>
                     <dd>{fmt(out.total_donations_pkr)}</dd>
                   </div>
                 </dl>

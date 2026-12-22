@@ -164,11 +164,12 @@ function AlertsBell({
                           : "text-muted-foreground")
                     }
                   >
-                    {x.severity === "critical"
-                      ? "Needs action now"
-                      : x.severity === "warning"
-                        ? "Due today or running low"
-                        : "Coming up"}
+                    {x.detail ||
+                      (x.severity === "critical"
+                        ? "Needs action now"
+                        : x.severity === "warning"
+                          ? "Due today or running low"
+                          : "Coming up")}
                   </span>
                 </button>
               </li>
@@ -184,7 +185,7 @@ function AlertsBell({
               review();
             }}
           >
-            Open alerts and reminders
+            Open today's list
           </Button>
         </div>
       </PopoverContent>
@@ -470,8 +471,13 @@ export function Shell({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
+  // The bell opens Today's list (the alerts list when this account has no Today).
   const review = (target?: string) => {
-    navigate("alerts");
+    navigate(
+      groups.some((g) => g.items.some((i) => i.id === "today"))
+        ? "today"
+        : "alerts",
+    );
     if (target)
       window.dispatchEvent(new CustomEvent("alert-target", { detail: target }));
   };
