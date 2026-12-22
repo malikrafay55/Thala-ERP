@@ -2,10 +2,25 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { navTo } from "./nav.mjs";
+
+/** Today in Karachi, as the desk writes it into file names. */
+const today = () => new Date(Date.now() + 18000000).toISOString().slice(0, 10);
+/**
+ * The file name the desk saves for the chosen dataset: its plain name, the
+ * kind of file and today's date, such as "Medicines_template_2026-12-22.csv".
+ */
+export async function csvName(select, kind = "") {
+  const label = (await select.locator("option:checked").textContent()).trim();
+  return (
+    [label, kind, today()].filter(Boolean).join(" ").replace(/\s+/g, "_") +
+    ".csv"
+  );
+}
 
 export async function exerciseCsv(page, dir) {
+  await navTo(page, "Data import and export");
   const panel = page.locator(".csv-desk");
-  await panel.locator("summary").click();
   const choose = panel.locator("select");
   const paths = await choose
     .locator("option")
@@ -18,7 +33,7 @@ export async function exerciseCsv(page, dir) {
     if (path === "attendance")
       await panel.locator("[type=month]").fill("2025-01");
     await button("Download template").click();
-    const file = path + "-template.csv";
+    const file = await csvName(choose, "template");
     await panel.getByText("Saved " + file, { exact: true }).waitFor();
     let text = (await readFile(join(dir, file), "utf8"))
       .replace("EXAMPLE-REMOVE", "qa-" + path)
@@ -61,8 +76,9 @@ export async function exerciseCsv(page, dir) {
       continue;
     }
     await button("Download records").click();
-    await panel.getByText("Saved " + path + ".csv", { exact: true }).waitFor();
-    const saved = await readFile(join(dir, path + ".csv"), "utf8");
+    const records = await csvName(choose);
+    await panel.getByText("Saved " + records, { exact: true }).waitFor();
+    const saved = await readFile(join(dir, records), "utf8");
     assert(saved.includes('"saved-'), path);
     await upload(text);
     assert(await button("Confirm import").isDisabled(), path);
@@ -151,8 +167,9 @@ export async function exerciseCsvEdges(page, dir) {
   await button("Confirm import").click();
   await panel.getByText(/Import complete/).waitFor();
   await button("Download records").click();
-  await panel.getByText("Saved medicines.csv", { exact: true }).waitFor();
-  const exported = await readFile(join(dir, "medicines.csv"));
+  const medicinesFile = await csvName(choose);
+  await panel.getByText("Saved " + medicinesFile, { exact: true }).waitFor();
+  const exported = await readFile(join(dir, medicinesFile));
   assert.equal(exported.subarray(0, 3).toString("hex"), "efbbbf");
   for (const cell of ['"دوائی الف"', '"دوائی ب"', '"گولیاں"'])
     assert(exported.toString().includes(cell), cell);
@@ -197,11 +214,10 @@ export async function exerciseCsvEdges(page, dir) {
   await button("Confirm import").click();
   await panel.getByText(/Import complete/).waitFor();
   await button("Download records").click();
-  await panel
-    .getByText("Saved financial-donors.csv", { exact: true })
-    .waitFor();
+  const donorsFile = await csvName(choose);
+  await panel.getByText("Saved " + donorsFile, { exact: true }).waitFor();
   assert(
-    (await readFile(join(dir, "financial-donors.csv"), "utf8")).includes(
+    (await readFile(join(dir, donorsFile), "utf8")).includes(
       '"Kept Donor","03001234567"',
     ),
   );
@@ -221,8 +237,8 @@ export async function exerciseCsvEdges(page, dir) {
   await button("Confirm import").click();
   await panel.getByText(/Import complete/).waitFor();
   await button("Download records").click();
-  await panel.getByText("Saved medicines.csv", { exact: true }).waitFor();
-  const guarded = await readFile(join(dir, "medicines.csv"), "utf8");
+  await panel.getByText("Saved " + medicinesFile, { exact: true }).waitFor();
+  const guarded = await readFile(join(dir, medicinesFile), "utf8");
   for (const cell of [
     '"\'=HYPERLINK(""http://example.invalid"",""x"")"',
     '"\'+1"',
@@ -301,7 +317,10 @@ export async function exerciseCsvEdges(page, dir) {
     assert.equal((await results())[0] !== "Pending", true);
     await button("Export unsaved rows").click();
     await panel.getByText(/Unsaved rows exported/).waitFor();
-    const unsaved = await readFile(join(dir, "vouchers-unsaved.csv"), "utf8");
+    const unsaved = await readFile(
+      join(dir, await csvName(choose, "unsaved rows")),
+      "utf8",
+    );
     assert.equal(unsaved.trim().split("\r\n").length, 5, "all four unsaved");
     await upload(vouchers);
     assert.deepEqual(await results(), [
@@ -323,7 +342,10 @@ export async function exerciseCsvEdges(page, dir) {
     ]);
     await button("Export unsaved rows").click();
     await panel.getByText(/Unsaved rows exported/).waitFor();
-    const rest = await readFile(join(dir, "vouchers-unsaved.csv"), "utf8");
+    const rest = await readFile(
+      join(dir, await csvName(choose, "unsaved rows")),
+      "utf8",
+    );
     assert.equal(rest.trim().split("\r\n").length, 3);
     assert(rest.includes('"csv-v3"') && rest.includes('"csv-v4"'));
     assert(!rest.includes('"csv-v2"'));

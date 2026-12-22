@@ -1,4 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { GitMerge, Pencil, Plus } from "lucide-react";
 import type {
   AreaSummary,
@@ -44,14 +50,9 @@ const metrics: {
     read: (a) => a.upcoming_blood_demand_30d,
   },
 ];
-const shades = [
-  "#eef3f3",
-  "#cfe7e2",
-  "#9fd0c6",
-  "#5fae9f",
-  "#2b8475",
-  "#0f5a4e",
-];
+// Theme tokens (--map-0 lightest count to --map-5 highest), so the map
+// follows dark mode.
+const shades = [0, 1, 2, 3, 4, 5].map((i) => "var(--map-" + i + ")");
 const normal = (s: string) => s.trim().toLowerCase();
 const base = (s: string) => normal(s.replace(/\(.*?\)/g, ""));
 function sameName(a: string, b: string) {
@@ -354,7 +355,9 @@ export function AreaMap({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
                       key={s.name}
                       d={s.d}
                       className="area"
-                      fill={sc.color(m.read(a))}
+                      style={
+                        { "--area-fill": sc.color(m.read(a)) } as CSSProperties
+                      }
                       {...focusable(a, s.name)}
                     />
                   ) : (
@@ -394,7 +397,11 @@ export function AreaMap({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
                         key={s.name}
                         d={s.d}
                         className="area"
-                        fill={sc.color(m.read(a))}
+                        style={
+                          {
+                            "--area-fill": sc.color(m.read(a)),
+                          } as CSSProperties
+                        }
                         {...focusable(a, s.name)}
                       />
                     ) : (

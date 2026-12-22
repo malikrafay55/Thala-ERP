@@ -18,7 +18,7 @@ export async function finance({
     });
     await click("Close preview");
   }
-  await click("Payment Setup");
+  await click("Payment setup");
   await click("Add account");
   await fill("account_name", "ZZ Synthetic bank");
   await choose("kind", "bank");
@@ -40,7 +40,7 @@ export async function finance({
   await saveRecord();
   await page.getByText(/Synthetic revised/).waitFor({ state: "hidden" });
   console.log("PASS category create, edit and retirement");
-  await click("Financial Donors");
+  await click("Donors");
   await click("Add donor");
   await fill("name", "Synthetic donor");
   await choose("kind", "monthly");
@@ -55,7 +55,7 @@ export async function finance({
   await saveRecord();
   await pdf("A4 receipt", "receipt", "7,700.55");
   await pdf("Annual statement", "statement", "Annual donations");
-  await click("Cash Book");
+  await click("Cash book");
   await page
     .locator("td.income")
     .filter({ hasText: /PKR 7,700\.55/ })
@@ -102,7 +102,7 @@ export async function finance({
   await fill("reason", "Demo duplicate");
   await saveRecord();
   await page.getByText(/Voided: Demo duplicate/).waitFor();
-  await click("Staff Directory");
+  await click("Staff");
   await click("Add staff");
   for (const [k, v] of Object.entries({
     name: "Synthetic staff",
@@ -124,7 +124,7 @@ export async function finance({
     .selectOption("half_day");
   await click("Save attendance");
   await page.getByText("Attendance saved").waitFor();
-  await click("Payroll");
+  await click("Salaries");
   await click("Create draft");
   await saveRecord();
   await page.getByText(/Check pay for 1 half day/).waitFor();
@@ -151,7 +151,7 @@ export async function finance({
     await page.getByRole("button", { name: "Save attendance" }).count(),
     0,
   );
-  await click("Cash Book");
+  await click("Cash book");
   await page
     .locator("td.expense")
     .filter({ hasText: /PKR 5,200\.00/ })
@@ -165,7 +165,7 @@ export async function finance({
     .waitFor();
   await pdf("A4 report", "summary", "2,500.55");
   // Undo the approval (Super Admin, reason required): attendance opens again.
-  await click("Payroll");
+  await click("Salaries");
   await click("Undo approval");
   await fill("reason", "Wrong half day");
   await page

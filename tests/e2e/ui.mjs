@@ -2,15 +2,20 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import {
+  GROUPS,
+  SCREENS,
+  listScreens,
+  navTo,
+  openNav,
+  openPatient,
+  searchPatient,
+  sidebar,
+  userMenu,
+} from "./nav.mjs";
 
-const WIDE = { width: 1280, height: 800 };
+const WIDE = { width: 1366, height: 768 };
 const NARROW = { width: 390, height: 844 };
-const WORKSPACES = [
-  "Patient Care",
-  "Blood Bank & Alerts",
-  "NGO Finance & HR",
-  "Administration",
-];
 const LONG_TOKEN =
   "Sector-G-11/3-Extended-Block-Without-Any-Spaces-1234567890-ABCDEFGHIJ";
 
@@ -55,20 +60,18 @@ async function run({ page, browser, button, credentials, out }) {
     assert(r.ok(), method + " " + path + " " + JSON.stringify(body));
     return body.data;
   };
-  const nav = (name) =>
-    page.locator("aside").getByRole("button", { name, exact: true }).click();
-  const openNav = async () => {
-    if ((page.viewportSize()?.width ?? 1280) < 800)
-      await page.getByRole("button", { name: "Open navigation" }).click();
-  };
+  const nav = (name) => navTo(page, name);
   const closeNav = async () => {
     await page.keyboard.press("Escape");
+    await sidebar(page).waitFor({ state: "hidden" });
+    await page.waitForFunction(
+      () =>
+        document.activeElement?.getAttribute("aria-label") ===
+        "Open navigation",
+    );
     assert.match(await focused(), /^Open navigation$/, "menu returns focus");
   };
-  const go = async (name) => {
-    await openNav();
-    await nav(name);
-  };
+  const go = nav;
   const focused = () =>
     page.evaluate(() => {
       const el = document.activeElement;
@@ -173,10 +176,7 @@ async function run({ page, browser, button, credentials, out }) {
     });
 
   // Any screen load carries the session token the seeding calls reuse.
-  await page
-    .locator("aside")
-    .getByRole("button", { name: "Dashboard", exact: true })
-    .click();
+  await go("Dashboard");
   await page.waitForLoadState("networkidle");
   assert(bearer, "session token seen");
   // Synthetic data with long fields, through the same API the screens use.
@@ -297,19 +297,16 @@ async function run({ page, browser, button, credentials, out }) {
   for (const viewport of [WIDE, NARROW]) {
     await page.setViewportSize(viewport);
     const tag = viewport.width + "px";
-    // Four workspaces; every screen fits the width; search and backup status
-    // stay pinned at the top after scrolling.
-    await openNav();
-    if (viewport === NARROW)
-      assert.match(await focused(), /^Patients$/, "menu takes focus");
-    const headings = await page
-      .locator("aside nav h2")
-      .evaluateAll((xs) => xs.map((x) => x.textContent.trim()));
-    assert.deepEqual(headings, WORKSPACES, tag);
-    const screens = await page
-      .locator("aside nav button")
-      .evaluateAll((xs) => xs.map((x) => x.getAttribute("aria-label")));
-    if (viewport === NARROW) await closeNav();
+    // Six destinations; every screen fits the width; the header with search,
+    // alerts and backup status stays pinned at the top after scrolling.
+    if (viewport === NARROW) {
+      await openNav(page);
+      assert.match(await focused(), /^Today$/, "menu takes focus");
+      await closeNav();
+    }
+    const { groups, screens } = await listScreens(page);
+    assert.deepEqual(groups, GROUPS, tag);
+    assert(screens.length >= 19, tag + " screens " + screens.length);
     for (const screen of screens) {
       await go(screen);
       await page.locator("main h1, main h2").first().waitFor();
@@ -323,11 +320,15 @@ async function run({ page, browser, button, credentials, out }) {
       });
       assert.equal(await overflow(), "", screen + " fits " + tag);
       await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
-      const search = await page.getByLabel("Search patients").boundingBox();
-      assert(search && search.y >= 0 && search.y < 120, screen + " search");
-      const backups = await page.locator(".backups").boundingBox();
-      assert(backups && backups.y < 200, screen + " backup status " + tag);
-      if (/Patients|Dashboard|Cash Book|Payroll/.test(screen))
+      const search = await page
+        .getByRole("button", { name: /^(Search patients|Go to a screen)/ })
+        .boundingBox();
+      assert(search && search.y >= 0 && search.y < 80, screen + " search");
+      const backups = await page
+        .getByRole("button", { name: /^Backup status/ })
+        .boundingBox();
+      assert(backups && backups.y < 80, screen + " backup status " + tag);
+      if (/Patient list|Dashboard|Cash book|Salaries/.test(screen))
         await page.screenshot({
           path: join(out, tag + "-" + screen.replace(/\W+/g, "-") + ".png"),
         });
@@ -335,20 +336,21 @@ async function run({ page, browser, button, credentials, out }) {
     console.log(
       "PASS " +
         tag +
-        ": four workspaces, " +
+        ": six destinations, " +
         screens.length +
         " screens without horizontal overflow, search and backup status pinned",
     );
 
-    // Keyboard only: search, open the child, open and leave a dialog.
+    // Keyboard only: Ctrl+K search, open the child, open and leave a dialog.
     await go("Patients");
     await page.locator("main h1").waitFor();
     await page.evaluate(() => document.activeElement?.blur());
-    await tabTo(/^Search patients$/);
+    await page.keyboard.press("Control+k");
+    await page.getByRole("combobox", { name: "Search patients" }).waitFor();
     await page.keyboard.type("Muhammad Abdul");
-    await page.locator(".search button").first().waitFor();
-    await page.keyboard.press("Tab");
-    assert.match(await focused(), name);
+    const firstHit = page.getByRole("option").filter({ hasText: name }).first();
+    await firstHit.waitFor();
+    assert.equal(await firstHit.getAttribute("aria-selected"), "true");
     await page.keyboard.press("Enter");
     await page.getByRole("heading", { name }).waitFor();
     await tabTo(/^Transfusions$/);
@@ -412,19 +414,28 @@ async function run({ page, browser, button, credentials, out }) {
         ": print preview is a named modal, focus kept inside, Escape returns focus",
     );
 
-    // Password dialog: name, Escape, focus back to its opener.
-    await openNav();
-    const opener = page
-      .locator("aside")
-      .getByRole("button", { name: "Password", exact: true });
-    await opener.focus();
+    // Password dialog from the account menu by keyboard: name, Escape, focus
+    // back to the menu button.
+    await openNav(page);
+    // Keep the pointer away from where the menu opens, as a keyboard user would.
+    await page.mouse.move(viewport.width - 5, viewport.height - 5);
+    await page.getByRole("button", { name: /^Account menu/ }).focus();
+    await page.keyboard.press("Enter");
+    await page
+      .getByRole("menuitem", { name: "Change password", exact: true })
+      .waitFor();
+    for (let i = 0; i < 8; i++) {
+      if (/^Change password$/.test(await focused())) break;
+      await page.keyboard.press("ArrowDown");
+      await page.waitForTimeout(60);
+    }
+    assert.match(await focused(), /^Change password$/);
     await page.keyboard.press("Enter");
     const password = page.getByRole("dialog", { name: "Change password" });
     await password.waitFor();
     await page.keyboard.press("Escape");
     await password.waitFor({ state: "hidden" });
-    if (viewport === WIDE) assert.match(await focused(), /^Password$/);
-    else if (await page.locator("aside.open").count()) await closeNav();
+    if (viewport === WIDE) assert.match(await focused(), /^Account menu/);
     console.log(
       "PASS " + tag + ": password dialog named, Escape closes, focus returns",
     );
@@ -432,7 +443,7 @@ async function run({ page, browser, button, credentials, out }) {
   await page.setViewportSize(WIDE);
 
   // Dirty registration: leaving asks first; staying keeps the typed value.
-  await go("Register Child");
+  await go("Register child");
   await page.locator("[name=full_name]").fill("Unsaved synthetic child");
   page.once("dialog", (d) => d.dismiss());
   await nav("Patients");
@@ -441,12 +452,12 @@ async function run({ page, browser, button, credentials, out }) {
     "Unsaved synthetic child",
   );
   page.once("dialog", (d) => d.accept());
-  await nav("Medicine Stock");
+  await nav("Stock");
   await page
     .getByRole("heading", { name: /Medicine/ })
     .first()
     .waitFor();
-  await go("Register Child");
+  await go("Register child");
   await page.getByText(/Unsaved registration draft restored/).waitFor();
   await page.getByRole("button", { name: "Discard draft" }).click();
   console.log(
@@ -485,12 +496,17 @@ async function run({ page, browser, button, credentials, out }) {
 
   // Empty and error states are written out; an unknown alert bucket and a
   // screen that fails to draw do not blank the application.
-  await page.getByLabel("Search patients").fill("zz-no-such-child");
+  await page.keyboard.press("Control+k");
   await page
+    .getByRole("combobox", { name: "Search patients" })
+    .fill("zz-no-such-child");
+  await page
+    .getByRole("dialog")
     .getByRole("status")
     .getByText("No patient records found", { exact: true })
     .waitFor();
-  await page.getByLabel("Search patients").fill("");
+  await page.getByText(/No child matches/).waitFor();
+  await page.keyboard.press("Escape");
   await page.getByLabel("Filter patient list").fill("zz-no-such-child");
   await page.getByText("No matching children", { exact: true }).waitFor();
   await page.getByLabel("Filter patient list").fill("");
@@ -500,7 +516,7 @@ async function run({ page, browser, button, credentials, out }) {
       json: { error: { code: "INTERNAL", message: "x", request_id: "r" } },
     }),
   );
-  await go("Medicine Stock");
+  await go("Stock");
   await page.getByRole("alert").first().waitFor();
   await page.unroute("**/api/v1/medicines?**");
   await page.route("**/api/v1/alerts?**", async (r) => {
@@ -522,7 +538,7 @@ async function run({ page, browser, button, credentials, out }) {
     });
     await r.fulfill({ json: body });
   });
-  await go("Alerts & Reminders");
+  await go("Alerts and reminders");
   await page
     .getByRole("heading", { name: /Alerts/ })
     .first()
@@ -543,7 +559,9 @@ async function run({ page, browser, button, credentials, out }) {
   await go("Dashboard");
   await page.getByText("This screen could not be displayed").waitFor();
   await page.unroute("**/api/v1/dashboard?**");
-  assert(await page.getByLabel("Search patients").isVisible());
+  assert(
+    await page.getByRole("button", { name: /^Search patients/ }).isVisible(),
+  );
   await page.getByRole("button", { name: "Try this screen again" }).click();
   await page.getByText("30-Day Blood Demand").waitFor();
   console.log(
@@ -588,8 +606,7 @@ async function run({ page, browser, button, credentials, out }) {
     assert(pages >= minPages, file + " pages " + pages);
     return pages;
   };
-  await page.getByLabel("Search patients").fill("Muhammad Abdul");
-  await page.locator(".search button").first().click();
+  await (await searchPatient(page, "Muhammad Abdul")).click();
   await page.getByRole("heading", { name }).waitFor();
   await page.getByText("Print / Save PDF").click();
   const pdfs = {};
@@ -607,7 +624,7 @@ async function run({ page, browser, button, credentials, out }) {
     await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "hidden" });
   }
-  await go("Payroll");
+  await go("Salaries");
   await page.getByRole("button", { name: "A4 salary sheet" }).click();
   let dialog = page.getByRole("dialog", { name: "A4 salary sheet preview" });
   await dialog.waitFor();
@@ -633,6 +650,179 @@ async function run({ page, browser, button, credentials, out }) {
         .map(([k, v]) => k + " " + v + "p")
         .join(", "),
   );
+
+  // Theme: Dark and Light from the account menu apply at once and survive a
+  // reload; Same as Windows follows the system setting live.
+  await page.setViewportSize(WIDE);
+  const isDark = () =>
+    page.evaluate(() => document.documentElement.classList.contains("dark"));
+  const theme = async (label) => {
+    await page.getByRole("button", { name: /^Account menu/ }).click();
+    await page.getByRole("menuitemradio", { name: label, exact: true }).click();
+    await page.keyboard.press("Escape");
+  };
+  await page.emulateMedia({ colorScheme: "light" });
+  await go("Patients");
+  assert.equal(await isDark(), false, "light by default");
+  await theme("Dark");
+  assert.equal(await isDark(), true, "dark at once");
+  const background = () =>
+    page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+  assert.equal(await background(), "rgb(16, 23, 24)");
+  await page.reload();
+  await page.locator("main h1").first().waitFor();
+  assert.equal(await isDark(), true, "dark after reload");
+  assert.equal(
+    await page.evaluate(() => localStorage.getItem("thalas-theme")),
+    "dark",
+  );
+  await theme("Same as Windows");
+  assert.equal(await isDark(), false, "follows light Windows");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.waitForFunction(() =>
+    document.documentElement.classList.contains("dark"),
+  );
+  assert.equal(
+    await page.evaluate(() => localStorage.getItem("thalas-theme")),
+    null,
+  );
+  await theme("Light");
+  assert.equal(await isDark(), false, "light while Windows is dark");
+  // Print paper stays white in dark mode.
+  await theme("Dark");
+  await go("Salaries");
+  await page.getByRole("button", { name: "A4 salary sheet" }).click();
+  const paper = page.locator(".paper").first();
+  await paper.waitFor();
+  assert.equal(
+    await paper.evaluate((el) => getComputedStyle(el).backgroundColor),
+    "rgb(255, 255, 255)",
+  );
+  await page.keyboard.press("Escape");
+  await theme("Same as Windows");
+  await page.emulateMedia({ colorScheme: "light" });
+  console.log(
+    "PASS theme: Dark and Light apply at once and persist across reload, Same as Windows follows the system, print paper stays white",
+  );
+
+  // Ctrl+K: Go to jumps to a screen; Escape returns focus to the opener.
+  await go("Patients");
+  const opener = page.getByRole("button", { name: /^Search patients/ });
+  await opener.focus();
+  await page.keyboard.press("Enter");
+  const palette = page.getByRole("combobox", { name: "Search patients" });
+  await palette.waitFor();
+  await page.keyboard.press("Escape");
+  await palette.waitFor({ state: "hidden" });
+  assert.match(await focused(), /^Search patients/);
+  await page.keyboard.press("Control+k");
+  await palette.fill("cash");
+  await page
+    .getByRole("option", { name: /^Cash book/ })
+    .first()
+    .click();
+  await page
+    .getByRole("heading", { name: /Cash Book/i })
+    .first()
+    .waitFor();
+  assert.equal(
+    await sidebar(page).locator("[aria-current=page]").first().innerText(),
+    "Cash book",
+  );
+  await openPatient(page, "Muhammad Abdul");
+  console.log(
+    "PASS Ctrl+K: finds a child and opens the profile, Go to opens a screen, Escape returns focus",
+  );
+
+  // Shell screenshots of every screen in both themes for review, plus the
+  // overlays and the sidebar at short heights (only when asked for).
+  if (process.env.M2_SHOTS) {
+    const slug = (t) => t.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+    const settle = async () => {
+      await page.locator("main h1, main h2").first().waitFor();
+      await page.waitForLoadState("networkidle");
+      await page.evaluate(() => window.scrollTo(0, 0));
+    };
+    for (const mode of ["light", "dark"]) {
+      const dir = join(process.env.M2_SHOTS, mode);
+      await mkdir(dir, { recursive: true });
+      const shot = (file) =>
+        page.screenshot({ path: join(dir, file + ".png") });
+      await page.setViewportSize(WIDE);
+      await page.emulateMedia({ colorScheme: mode });
+      for (const screen of Object.keys(SCREENS)) {
+        await go(screen);
+        await settle();
+        await shot(slug(screen));
+        // A restored registration draft would ask before leaving.
+        const discard = page.getByRole("button", { name: "Discard draft" });
+        if (await discard.count()) await discard.click();
+      }
+      await openPatient(page, "Muhammad Abdul");
+      await settle();
+      await shot("patient-profile");
+      await page.keyboard.press("Control+k");
+      await page.getByRole("combobox", { name: "Search patients" }).fill("mu");
+      await page.getByRole("option").first().waitFor();
+      // Let open and close animations finish before each overlay shot.
+      await page.waitForTimeout(400);
+      await shot("overlay-ctrl-k");
+      await page.keyboard.press("Escape");
+      await page.getByRole("button", { name: /^Alerts/ }).click();
+      await page.locator("[data-slot=popover-content]").waitFor();
+      await page.waitForTimeout(400);
+      await shot("overlay-alerts");
+      await page.keyboard.press("Escape");
+      await page.waitForTimeout(400);
+      await page.getByRole("button", { name: /^Account menu/ }).click();
+      await page.getByRole("menu").waitFor();
+      await page.waitForTimeout(400);
+      await shot("overlay-account-menu");
+      await page.keyboard.press("Escape");
+      await go("Data import and export");
+      await page.locator(".csv-desk select").selectOption("medicines");
+      await page.getByRole("button", { name: "Download records" }).click();
+      await page.locator("[data-sonner-toast]").first().waitFor();
+      await page.waitForTimeout(400);
+      await shot("overlay-toast");
+      await go("Patient list");
+      await settle();
+      await sidebar(page).getByRole("button", { name: "Patients" }).focus();
+      await page.keyboard.press("Tab");
+      await shot("focus-visible");
+      await page.getByRole("button", { name: "Collapse navigation" }).click();
+      await page.waitForTimeout(400);
+      await shot("sidebar-collapsed");
+      await page.getByRole("button", { name: "Expand navigation" }).click();
+      // The tallest destination open at short laptop heights: the account
+      // menu at the foot must stay on screen.
+      for (const height of [768, 720]) {
+        await page.setViewportSize({ width: 1366, height });
+        await go("Payment setup");
+        await settle();
+        const foot = await page
+          .getByRole("button", { name: /^Account menu/ })
+          .boundingBox();
+        assert(
+          foot && foot.y + foot.height <= height,
+          "account menu on screen",
+        );
+        await shot("sidebar-money-" + height);
+      }
+    }
+    await page.setViewportSize(WIDE);
+    await page.emulateMedia({ colorScheme: "light" });
+  }
+
+  // A saved CSV file shows a toast as well as the status line.
+  await go("Data import and export");
+  await page.locator(".csv-desk select").selectOption("medicines");
+  await page.getByRole("button", { name: "Download records" }).click();
+  await page
+    .locator("[data-sonner-toast]")
+    .filter({ hasText: /Saved Medicines_\d{4}-\d{2}-\d{2}\.csv/ })
+    .waitFor();
+  console.log("PASS toast after a CSV save on Data import and export");
 
   // Restricted controls on a narrow screen: a manager with view-only stock
   // and no patient access sees no patient screens, no write buttons and no
@@ -675,16 +865,22 @@ async function run({ page, browser, button, credentials, out }) {
     .getByRole("heading", { name: /Medicine/ })
     .first()
     .waitFor();
-  await viewer.getByRole("button", { name: "Open navigation" }).click();
-  const visible = await viewer
-    .locator("aside nav button")
-    .evaluateAll((xs) => xs.map((x) => x.getAttribute("aria-label")));
-  assert.deepEqual(visible, ["Medicine Stock"]);
-  await viewer.keyboard.press("Escape");
-  assert(await viewer.getByLabel("Search patients").isDisabled());
   for (const label of [/^Add medicine/i, /^Receive stock/i, /^Issue/i])
     assert.equal(await viewer.getByRole("button", { name: label }).count(), 0);
-  await viewer.locator(".csv-desk summary").click();
+  const visible = await listScreens(viewer);
+  assert.deepEqual(visible.groups, ["Stock", "Settings"]);
+  assert.deepEqual(visible.screens, ["Stock", "Data import and export"]);
+  // Ctrl+K still jumps to screens; patient search is off for this account.
+  await viewer.getByRole("button", { name: /^Go to a screen/ }).click();
+  await viewer
+    .getByText("Patient search is turned off for this account.")
+    .waitFor();
+  assert.equal(
+    await viewer.getByRole("combobox", { name: "Search patients" }).count(),
+    0,
+  );
+  await viewer.keyboard.press("Escape");
+  await navTo(viewer, "Data import and export");
   await viewer.locator(".csv-desk select").waitFor();
   assert.deepEqual(
     await viewer
@@ -701,7 +897,7 @@ async function run({ page, browser, button, credentials, out }) {
   await viewer.screenshot({ path: join(out, "390px-restricted.png") });
   await context.close();
   console.log(
-    "PASS restricted view-only manager at 390 px: one screen, search disabled, no write buttons, export-only CSV",
+    "PASS restricted view-only manager at 390 px: stock and data screens only, patient search off, no write buttons, export-only CSV",
   );
   if (process.env.UI_EVIDENCE_DIR) console.log("UI evidence in " + out);
 }

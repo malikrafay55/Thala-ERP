@@ -129,7 +129,7 @@ pub async fn save_table(s: &App, h: &HeaderMap, module: &str, r: Report) -> Resu
         return Err(INVALID);
     }
     drop(auth::access(s, h, module, false).await?);
-    // Dataset exports keep their dataset key as the name so files re-import by name.
+    // The desk sends a plain-words title with the date ("Medicines_template_2026-12-22").
     let path = &csv_destination(s, export_name::file(&[&r.title], "csv")).await?;
     log_export(s, h, module).await?;
     storage::write_csv(path, csv(&r).as_bytes()).map_err(|_| Error(500, "CSV_WRITE"))?;

@@ -1,5 +1,6 @@
 import { generateKeyPairSync, sign } from "node:crypto";
 import assert from "node:assert/strict";
+import { canOpen, sidebar } from "./nav.mjs";
 const { publicKey, privateKey } = generateKeyPairSync("ed25519");
 export const QA_PUBLIC = publicKey
   .export({ format: "der", type: "spki" })
@@ -34,7 +35,7 @@ export async function controls({
   credentials,
   openArea,
 }) {
-  await click("Backups & License");
+  await click("Backups and licence");
   await click("↓ Back up to Local");
   await page
     .locator("tr")
@@ -90,15 +91,17 @@ export async function controls({
       buffer: bytes,
     });
     await reloaded;
-    await button("Users & Permissions").waitFor();
+    await sidebar(page)
+      .getByRole("button", { name: "Settings", exact: true })
+      .waitFor();
   }
   await activate(46 * 86400);
   await page
     .getByText(/Read-only emergency mode/)
     .first()
     .waitFor();
-  // Users & Permissions stays listed for Super Admin in emergency mode.
-  await button("Users & Permissions").waitFor();
+  // Users and permissions stays listed for Super Admin in emergency mode.
+  assert(await canOpen(page, "Users and permissions"));
   await openArea("Kotli", "Kotli");
   await page
     .locator(".villages")
@@ -111,15 +114,15 @@ export async function controls({
       .count(),
     0,
   );
-  await click("Blood Donors");
+  await click("Blood donors");
   assert.equal(await button("Add blood donor").count(), 0);
-  await click("Payment Setup");
+  await click("Payment setup");
   assert.equal(await button("Add account").count(), 0);
-  await click("Cash Book");
+  await click("Cash book");
   assert.equal(await button("Add expense").count(), 0);
-  await click("Financial Donors");
+  await click("Donors");
   assert.equal(await button("Add donor").count(), 0);
-  await click("Deleted Records");
+  await click("Deleted records");
   assert.equal(
     await page
       .locator("main button:enabled")
@@ -130,7 +133,7 @@ export async function controls({
   await page.evaluate(() => {
     window.__CLINIC__.licenseConfigured = false;
   });
-  await click("Backups & License");
+  await click("Backups and licence");
   await page.getByText("Activation unavailable").waitFor();
   assert.equal(await page.locator('input[accept=".lic"]').count(), 0);
   await page.evaluate(() => {
@@ -170,22 +173,22 @@ export async function controls({
     assert.equal(r.status(), 403);
     assert.equal((await r.json()).error.code, "EMERGENCY_MODE");
   }
-  await click("Backups & License");
+  await click("Backups and licence");
   await activate(0);
   await openArea("Kotli", "Kotli");
   await button("Add village").waitFor();
-  await click("Blood Donors");
+  await click("Blood donors");
   await button("Add blood donor").waitFor();
   await click("Patients");
   await page
     .locator("main")
     .getByRole("button", { name: "Register Child", exact: true })
     .waitFor();
-  await click("Payment Setup");
+  await click("Payment setup");
   await button("Add account").waitFor();
-  await click("Cash Book");
+  await click("Cash book");
   await button("Add expense").waitFor();
-  await click("Financial Donors");
+  await click("Donors");
   await button("Add donor").waitFor();
   console.log(
     "PASS entry controls locked in emergency and restored after signed activation",

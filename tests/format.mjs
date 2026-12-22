@@ -1,0 +1,73 @@
+// Unit tests for the shared display helpers: one date format, counts, units,
+// joined parts and the export file name mirror of core/export_name.rs.
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import {
+  formatDate,
+  formatDateTime,
+  formatMonth,
+  isoToday,
+} from "../src/shared/format/date.ts";
+import { joinParts, plural, units } from "../src/shared/format/text.ts";
+import {
+  exportFile,
+  exportStem,
+  STEM_MAX,
+} from "../src/shared/format/exportName.ts";
+
+assert.equal(formatDate("2026-12-22"), "22 Dec 2026");
+assert.equal(formatDate("2026-01-05"), "5 Jan 2026");
+assert.equal(formatDate("2026-12-22T10:40:00Z"), "22 Dec 2026");
+assert.equal(formatDate("2026-02-30"), "2026-02-30");
+assert.equal(formatDate("not a date"), "not a date");
+assert.equal(formatDate(null), "");
+assert.equal(formatDate(""), "");
+assert.equal(
+  formatDateTime("Tue 2026-12-22 3:40 PM PKT (UTC+05:00)"),
+  "22 Dec 2026, 3:40 pm",
+);
+assert.equal(
+  formatDateTime("Fri 2027-01-01 12:05 AM PKT (UTC+05:00)"),
+  "1 Jan 2027, 12:05 am",
+);
+assert.equal(formatDateTime("2026-12-22T10:40:00Z"), "22 Dec 2026, 3:40 pm");
+// 19:30 UTC is already the next day in Karachi.
+assert.equal(formatDateTime("2026-12-31T19:30:00Z"), "1 Jan 2027, 12:30 am");
+assert.equal(formatDateTime("2026-12-22"), "22 Dec 2026");
+assert.equal(formatMonth("2026-12"), "December 2026");
+assert.equal(formatMonth("2026-13"), "2026-13");
+assert.equal(isoToday(Date.parse("2026-12-21T19:00:00Z")), "2026-12-22");
+console.log("PASS dates read 22 Dec 2026 in Karachi time");
+
+assert.equal(plural(1, "day", "days"), "1 day");
+assert.equal(plural(0, "batch", "batches"), "0 batches");
+assert.equal(plural(3, "child", "children"), "3 children");
+assert.equal(units(1, "units"), "1 unit");
+assert.equal(units(2, "units"), "2 units");
+assert.equal(units(1.5, "units"), "1.5 units");
+assert.equal(units(250, "ml"), "250 ml");
+assert.equal(
+  joinParts(["House 4,", " ", "Kotli", "AJK"]),
+  "House 4, Kotli, AJK",
+);
+assert.equal(joinParts(["", ",", null, undefined]), "");
+console.log("PASS counts, units and joined parts read naturally");
+
+const vectors = JSON.parse(
+  await readFile(
+    new URL("./fixtures/export-names.json", import.meta.url),
+    "utf8",
+  ),
+);
+for (const c of vectors.cases)
+  assert.equal(exportStem(c.parts), c.name, JSON.stringify(c.parts));
+assert.equal(
+  exportFile(["Children by Area", "2026-12-22"], "csv"),
+  "Children_by_Area_2026-12-22.csv",
+);
+assert.equal(Array.from(exportStem(["ب".repeat(300)])).length, STEM_MAX);
+console.log(
+  "PASS export file names match the shared vectors (" +
+    vectors.cases.length +
+    " cases)",
+);

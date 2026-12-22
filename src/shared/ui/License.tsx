@@ -13,7 +13,7 @@ export function useBrand() {
   }, []);
   return brand;
 }
-export function Seal() {
+export function Seal({ className = "w-12 h-12" }: { className?: string }) {
   const brand = useBrand();
   const [image, show] = useState<string>();
   useEffect(() => {
@@ -40,7 +40,7 @@ export function Seal() {
   }, [brand?.logo_url]);
   return image && brand?.logo_url ? (
     <img
-      className="w-12 h-12 inline-block object-contain"
+      className={className + " inline-block shrink-0 object-contain"}
       alt="Organization logo"
       src={image}
     />

@@ -270,3 +270,7 @@ Recorded 22 Dec 2026. Each default lives in one named constant or clinic setting
 | D10 | Payroll print label for current staff details | Footnote: "Names and staff codes are as they are in staff records today." |
 | D11 | Who may use Change donor | blood_donors full_void, which Super Admin holds |
 | D12 | Hb reference line and typing range check | Empty clinic settings: no chart line and no range check until a clinician sets them |
+
+## v0.1.7 navigation change approved by the owner
+
+On 22 Dec 2026 the owner approved the redesigned shell from the reviewed prototype. The sidebar now has six destinations instead of the four workspaces: Today (Alerts and reminders, Dashboard), Patients (Patient list, Register child), Blood bank (Blood demand, Blood donors, Area map), Stock, Money and staff (Cash book, Attendance, Salaries, Donors, Staff, Payment setup) and Settings (Users and permissions, Backups and licence, Audit log, Deleted records, Data import and export). Every 0.1.6 screen keeps its permission rule and stays reachable. The CSV desk moved from the top of every screen to Settings, Data import and export. AGENTS.md and the UI end-to-end checks were updated in the same change.

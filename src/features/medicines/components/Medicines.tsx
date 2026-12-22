@@ -250,10 +250,10 @@ export function Inventory({
                       className="block"
                       style={{
                         accentColor: !m.remaining
-                          ? "#b91c1c"
+                          ? "var(--danger-text)"
                           : m.low
-                            ? "#d97706"
-                            : "#047857",
+                            ? "var(--warn-text)"
+                            : "var(--ok-text)",
                       }}
                       value={m.remaining}
                       max={Math.max(1, m.remaining, m.low_threshold * 2)}

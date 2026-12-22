@@ -7,6 +7,7 @@ import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { extname, join, normalize } from "node:path";
 import { signedGrant } from "./controls.mjs";
+import { navTo, sidebar, userMenu } from "./nav.mjs";
 
 const PASSWORD = "example-only-222";
 const CHILD = "Private Session Child";
@@ -38,8 +39,10 @@ function clean(state, secrets, label) {
   assert.deepEqual(state.dbs, [], label + ": IndexedDB");
   assert.deepEqual(state.caches, [], label + ": Cache Storage");
   assert.equal(state.cookie, "", label + ": cookies");
-  for (const k of Object.keys(state.local))
-    assert.equal(k, "thalas.updates.check-at-startup", label + ": " + k);
+  // The theme choice (light, dark or same as Windows) is not sensitive.
+  for (const [k, v] of Object.entries(state.local))
+    if (k === "thalas-theme") assert.match(v, /^(light|dark)$/, label);
+    else assert.equal(k, "thalas.updates.check-at-startup", label + ": " + k);
   for (const [k, v] of Object.entries(state.session)) {
     assert(k.startsWith("thalas:"), label + ": " + k);
     assert.match(v, /^[A-Za-z0-9+/]+=*$/, label + ": not ciphertext");
@@ -67,8 +70,7 @@ export async function exerciseSession({
       tokens.add(current);
     }
   });
-  const nav = (name) =>
-    page.locator("aside").getByRole("button", { name, exact: true }).click();
+  const nav = (name) => navTo(page, name);
   const secrets = () => [CHILD, DIAGNOSIS, CNIC, PASSWORD, ...tokens];
   const status = (token, path = "/auth/me") =>
     page.evaluate(
@@ -102,13 +104,13 @@ export async function exerciseSession({
   await page.reload();
   await page.getByRole("heading", { name: "Patients" }).waitFor();
 
-  await click("Users & Permissions");
+  await click("Users and permissions");
   await credentials("session-clerk");
   await click("Add user");
   await page.locator(".line").filter({ hasText: "session-clerk" }).waitFor();
 
   // Draft with sensitive synthetic values.
-  await nav("Register Child");
+  await nav("Register child");
   await fill("full_name", CHILD);
   await fill("father_cnic", CNIC);
   await page.locator("[name=diagnosis_preset]").selectOption("Other");
@@ -124,7 +126,7 @@ export async function exerciseSession({
   // A reload in the same launch restores the draft.
   page.once("dialog", (d) => d.accept());
   await page.reload();
-  await nav("Register Child");
+  await nav("Register child");
   await page.getByText(/Unsaved registration draft restored/).waitFor();
   assert.equal(await page.locator("[name=full_name]").inputValue(), CHILD);
   clean(await storage(page), secrets(), "reload");
@@ -133,15 +135,19 @@ export async function exerciseSession({
   );
 
   // Idle lock at 15 minutes hides the screen and survives a reload.
-  const unlock = page.getByRole("dialog", { name: "Unlock session" });
+  const unlock = page.getByRole("dialog", { name: "Screen locked" });
   await page.clock.fastForward("14:00");
   await page.waitForTimeout(200);
   assert.equal(await unlock.count(), 0, "not locked before 15 minutes");
   await page.clock.fastForward("01:30");
   await unlock.waitFor();
-  for (const hidden of ["aside", "[name=full_name]", "main"])
+  for (const hidden of [
+    sidebar(page),
+    page.locator("[name=full_name]"),
+    page.locator("main"),
+  ])
     assert.equal(
-      await page.locator(hidden).first().isVisible(),
+      await hidden.first().isVisible(),
       false,
       hidden + " visible while locked",
     );
@@ -150,7 +156,7 @@ export async function exerciseSession({
   await page.reload();
   await unlock.waitFor();
   await page.waitForTimeout(500);
-  assert.equal(await page.locator("aside").count(), 0, "reload unlocked");
+  assert.equal(await sidebar(page).count(), 0, "reload unlocked");
   assert.equal(await unlock.isVisible(), true);
   await unlock.locator("input[name=password]").fill("wrong-password-1");
   await unlock.getByRole("button", { name: "Continue" }).click();
@@ -159,7 +165,7 @@ export async function exerciseSession({
   await unlock.locator("input[name=password]").fill(PASSWORD);
   await unlock.getByRole("button", { name: "Continue" }).click();
   await unlock.waitFor({ state: "hidden" });
-  await page.locator("aside").waitFor();
+  await sidebar(page).waitFor();
   await page.getByRole("heading", { name: "Patients" }).waitFor();
   assert.notEqual(current, replaced);
   await expectStatus(status, replaced, 401, "replaced session still valid");
@@ -168,7 +174,7 @@ export async function exerciseSession({
   );
 
   // Update refusal: the restored draft counts as unsaved work.
-  await nav("Register Child");
+  await nav("Register child");
   await page.getByText(/Unsaved registration draft restored/).waitFor();
   await page.clock.fastForward("00:06");
   await click("Review update");
@@ -205,7 +211,7 @@ export async function exerciseSession({
   );
 
   // Sign-out removes the session and drafts; the next user sees none of it.
-  await nav("Register Child");
+  await nav("Register child");
   await fill("full_name", CHILD);
   await page.waitForFunction(() =>
     Object.keys(sessionStorage).some((k) => k.includes(":registration:")),
@@ -221,7 +227,7 @@ export async function exerciseSession({
   await credentials("session-clerk");
   await click("Sign in");
   await page.getByRole("heading", { name: "Patients" }).waitFor();
-  await nav("Register Child");
+  await nav("Register child");
   await page.locator("[name=full_name]").waitFor();
   assert.equal(await page.locator("[name=full_name]").inputValue(), "");
   assert.equal(
@@ -232,7 +238,7 @@ export async function exerciseSession({
 
   // Password change signs this user out everywhere.
   const clerkToken = current;
-  await page.getByRole("button", { name: "Password", exact: true }).click();
+  await userMenu(page, "Change password");
   const change = page.getByRole("dialog", { name: "Change password" });
   await change.locator("[name=old]").fill(PASSWORD);
   await change.locator("[name=new]").fill("example-only-333");
@@ -283,9 +289,9 @@ export async function exerciseSession({
     [api, admin],
   );
   assert.equal(code, 200);
-  await nav("Register Child");
+  await nav("Register child");
   await unlock.waitFor();
-  assert.equal(await page.locator("aside").first().isVisible(), false);
+  assert.equal(await sidebar(page).isVisible(), false);
   await unlock.getByRole("button", { name: "Sign out" }).click();
   await button("Sign in").waitFor();
   state = await storage(page);
@@ -300,7 +306,7 @@ export async function exerciseSession({
   await credentials("demo-admin");
   await click("Sign in");
   await page.getByRole("heading", { name: "Patients" }).waitFor();
-  await nav("Register Child");
+  await nav("Register child");
   await fill("full_name", CHILD);
   await page.waitForFunction(() =>
     Object.keys(sessionStorage).some((k) => k.includes(":registration:")),
@@ -367,8 +373,10 @@ async function packagedCsp({ browser, server, host, setup }) {
     }
   });
   await new Promise((r) => site.listen(5173, "localhost", r));
+  // Windows set to dark: the packaged build follows it before first paint.
   const context = await browser.newContext({
     viewport: { width: 1280, height: 800 },
+    colorScheme: "dark",
   });
   try {
     const page = await context.newPage();
@@ -400,6 +408,13 @@ async function packagedCsp({ browser, server, host, setup }) {
     await page.locator('[name="password"]').fill(PASSWORD);
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
     await page.getByRole("heading", { name: "Patients" }).waitFor();
+    assert.equal(
+      await page.evaluate(() =>
+        document.documentElement.classList.contains("dark"),
+      ),
+      true,
+      "follows the Windows dark setting",
+    );
     const imported = await page.evaluate(
       async ([url, t, bytes]) => {
         const form = new FormData();
@@ -427,11 +442,12 @@ async function packagedCsp({ browser, server, host, setup }) {
       ),
       true,
     );
-    for (const screen of ["Dashboard", "Register Child", "Backups & License"]) {
-      await page
-        .locator("aside")
-        .getByRole("button", { name: screen, exact: true })
-        .click();
+    for (const screen of [
+      "Dashboard",
+      "Register child",
+      "Backups and licence",
+    ]) {
+      await navTo(page, screen);
       await page.waitForLoadState("networkidle");
     }
     assert.deepEqual(await page.evaluate(() => window.__csp), []);
@@ -453,7 +469,7 @@ async function packagedCsp({ browser, server, host, setup }) {
     assert(blocked.seen.some((v) => v.startsWith("script-src")));
     assert(blocked.seen.some((v) => v.startsWith("connect-src")));
     console.log(
-      "PASS packaged CSP: sign-in, logo, dashboard, registration and backups load with no violation; inline script and remote requests blocked",
+      "PASS packaged CSP: sign-in, logo, theme script, dashboard, registration and backups load with no violation; inline script and remote requests blocked",
     );
   } finally {
     await context.close();

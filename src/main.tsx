@@ -3,6 +3,8 @@ import App from "./App";
 import "./index.css";
 import { Component, type ReactNode } from "react";
 import { restoreSession } from "./shared/api/privateSession";
+import { ThemeProvider } from "./shared/theme";
+import { Toaster } from "./shared/ui/sonner";
 
 class Boundary extends Component<{ children: ReactNode }> {
   state = { failed: false };
@@ -27,9 +29,12 @@ const root = createRoot(document.getElementById("root")!);
 void restoreSession().then(
   () =>
     root.render(
-      <Boundary>
-        <App />
-      </Boundary>,
+      <ThemeProvider>
+        <Boundary>
+          <App />
+        </Boundary>
+        <Toaster position="bottom-right" closeButton />
+      </ThemeProvider>,
     ),
   () =>
     root.render(

@@ -1,11 +1,14 @@
 import {
-  HeartPulse,
-  Droplets,
-  Wallet,
+  Boxes,
+  CalendarCheck,
+  Droplet,
   Settings,
+  Users,
+  Wallet,
   type LucideIcon,
 } from "lucide-react";
 import type { Session } from "../api/generated";
+import { datasets } from "../api/csv";
 
 export type Screen =
   | "patients"
@@ -25,7 +28,8 @@ export type Screen =
   | "users"
   | "backups"
   | "audit"
-  | "deleted";
+  | "deleted"
+  | "data";
 
 type Access = { permissions: Session["permissions"]; role: string };
 const view = (a: Access, m: string) =>
@@ -39,106 +43,129 @@ export type Item = {
   label: string;
   allowed: (a: Access) => boolean;
 };
+/** One sidebar destination. A group with one screen opens it directly. */
 export type Group = { name: string; icon: LucideIcon; items: Item[] };
 
-/** Sidebar tree. Each workspace lists its screens in the order staff use them. */
+/**
+ * The six sidebar destinations (owner approval of the redesign, 22 Dec 2026)
+ * and every screen under them, in the order staff use them. Each screen keeps
+ * the permission rule it had in the four-workspace sidebar of 0.1.6.
+ */
 export const groups: Group[] = [
   {
-    name: "Patient Care",
-    icon: HeartPulse,
+    name: "Today",
+    icon: CalendarCheck,
     items: [
       {
-        id: "patients",
-        label: "Patients",
-        allowed: (a) => view(a, "profile") || write(a, "registration"),
+        id: "alerts",
+        label: "Alerts and reminders",
+        allowed: (a) => view(a, "alerts"),
       },
-      {
-        id: "register",
-        label: "Register Child",
-        allowed: (a) => write(a, "registration"),
-      },
-      {
-        id: "medicines",
-        label: "Medicine Stock",
-        allowed: (a) => view(a, "medicines"),
-      },
-    ],
-  },
-  {
-    name: "Blood Bank & Alerts",
-    icon: Droplets,
-    items: [
       {
         id: "dashboard",
         label: "Dashboard",
         allowed: (a) => view(a, "dashboard"),
       },
+    ],
+  },
+  {
+    name: "Patients",
+    icon: Users,
+    items: [
       {
-        id: "alerts",
-        label: "Alerts & Reminders",
-        allowed: (a) => view(a, "alerts"),
+        id: "patients",
+        label: "Patient list",
+        allowed: (a) => view(a, "profile") || write(a, "registration"),
       },
       {
+        id: "register",
+        label: "Register child",
+        allowed: (a) => write(a, "registration"),
+      },
+    ],
+  },
+  {
+    name: "Blood bank",
+    icon: Droplet,
+    items: [
+      {
         id: "demand",
-        label: "Blood Demand",
+        label: "Blood demand",
         allowed: (a) => view(a, "demand"),
       },
       {
         id: "blood_donors",
-        label: "Blood Donors",
+        label: "Blood donors",
         allowed: (a) => view(a, "blood_donors"),
       },
       {
         id: "area_map",
-        label: "AJK Area Map",
+        label: "Area map",
         allowed: (a) => view(a, "locations"),
       },
     ],
   },
   {
-    name: "NGO Finance & HR",
+    name: "Stock",
+    icon: Boxes,
+    items: [
+      {
+        id: "medicines",
+        label: "Stock",
+        allowed: (a) => view(a, "medicines"),
+      },
+    ],
+  },
+  {
+    name: "Money and staff",
     icon: Wallet,
     items: [
       {
         id: "cash_book",
-        label: "Cash Book",
+        label: "Cash book",
         allowed: (a) => view(a, "accounting"),
       },
+      { id: "attendance", label: "Attendance", allowed: (a) => view(a, "hr") },
+      { id: "payroll", label: "Salaries", allowed: (a) => view(a, "hr") },
       {
         id: "financial_donors",
-        label: "Financial Donors",
+        label: "Donors",
         allowed: (a) => view(a, "donations"),
       },
-      { id: "staff", label: "Staff Directory", allowed: (a) => view(a, "hr") },
-      { id: "attendance", label: "Attendance", allowed: (a) => view(a, "hr") },
-      { id: "payroll", label: "Payroll", allowed: (a) => view(a, "hr") },
+      { id: "staff", label: "Staff", allowed: (a) => view(a, "hr") },
       {
         id: "payment_setup",
-        label: "Payment Setup",
+        label: "Payment setup",
         allowed: (a) => view(a, "accounting"),
       },
     ],
   },
   {
-    name: "Administration",
+    name: "Settings",
     icon: Settings,
     items: [
       // Always listed for Super Admin, including read-only emergency mode.
-      { id: "users", label: "Users & Permissions", allowed: superAdmin },
+      { id: "users", label: "Users and permissions", allowed: superAdmin },
       {
         id: "backups",
-        label: "Backups & License",
+        label: "Backups and licence",
         allowed: (a) => superAdmin(a) || write(a, "administration"),
       },
       {
         id: "audit",
-        label: "Audit Log",
+        label: "Audit log",
         allowed: (a) => view(a, "administration"),
       },
       {
         id: "deleted",
-        label: "Deleted Records",
+        label: "Deleted records",
         allowed: (a) => view(a, "administration"),
+      },
+      {
+        // Listed for anyone who may export at least one CSV dataset.
+        id: "data",
+        label: "Data import and export",
+        allowed: (a) => datasets.some((d) => view(a, d.module)),
       },
     ],
   },
@@ -156,6 +183,9 @@ export function locate(screen: Screen) {
   }
   return undefined;
 }
+/** A group lists its screens under it when it has more than one in the full tree. */
+export const hasScreens = (name: string) =>
+  (groups.find((g) => g.name === name)?.items.length ?? 0) > 1;
 /** Patients is the landing screen; otherwise the first screen this account may open. */
 export function landing(a: Access): Screen | undefined {
   const open = allowedGroups(a).flatMap((g) => g.items.map((i) => i.id));
