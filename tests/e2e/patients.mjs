@@ -235,7 +235,7 @@ export async function exercisePatients({ page, browser, api, raw, village }) {
     ["Open", "Record visit", "Delete"],
   );
   await page.getByRole("menuitem", { name: "Record visit" }).click();
-  const visit = page.getByRole("dialog", { name: /transfusion/i });
+  const visit = page.getByRole("dialog", { name: "Record visit" });
   await visit.waitFor();
   await page.keyboard.press("Escape");
   await visit.waitFor({ state: "hidden" });
@@ -313,8 +313,11 @@ export async function exercisePatients({ page, browser, api, raw, village }) {
   const hit = await searchPatient(page, "Ayesha Synthetic");
   await hit.click();
   await page.getByRole("heading", { name: /Ayesha Synthetic Bibi/ }).waitFor();
-  await page.getByRole("button", { name: "Documents", exact: true }).click();
-  await page.getByRole("button", { name: "View", exact: true }).first().click();
+  await page.getByRole("tab", { name: /^Documents/ }).click();
+  await page
+    .getByRole("button", { name: /^Open portrait\.png/ })
+    .first()
+    .click();
   const viewer = page.locator("[data-image-viewer]");
   await viewer.locator("img").waitFor();
   assert.equal(

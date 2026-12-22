@@ -1,14 +1,16 @@
 import { useState } from "react";
 import { FormSheet } from "../../../shared/ui/FormSheet";
-import {
-  field,
-  Trend,
-  today,
-  val,
-  num,
-  type Props,
-} from "../../../shared/ui/Care";
+import { field, today, val, num, type Props } from "../../../shared/ui/Care";
 import { Button } from "../../../shared/ui/button";
+import { ChevronDown } from "lucide-react";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "../../../shared/ui/dropdown-menu";
+import { formatDate } from "../../../shared/format";
+import { SectionTitle, SimpleTable } from "../../profile/components/parts";
 import { request } from "../../../shared/api/client";
 import type {
   Profile,
@@ -175,163 +177,241 @@ export function Labs({
     show(undefined);
     await saved();
   }
+  const category = (id: string) => p.categories.find((c) => c.id === id)?.name;
+  const metricOrder = (id: string) => p.metrics.findIndex((m) => m.id === id);
+  const reports = [...(p.reports ?? [])].sort((a, b) =>
+    b.test_date.localeCompare(a.test_date),
+  );
+  const openOrders = (p.orders ?? []).filter((o) => !o.report_id);
+  const n = picked.length;
+  async function compare() {
+    try {
+      fail("");
+      show(
+        (
+          await request<Comparison[]>(
+            "/patients/" +
+              patient_id +
+              "/lab-comparison?report_ids=" +
+              picked.join(","),
+          )
+        ).data,
+      );
+    } catch {
+      fail(
+        "Choose 2 to 5 different dates of one test whose readings use the same units.",
+      );
+    }
+  }
   return (
-    <>
-      <h2>Lab reports</h2>
-      {edit && (
-        <div className="flex gap-2 flex-wrap my-3">
-          {["Order test", "Add metric", "Add category"].map((x) => (
-            <Button key={x} variant="outline" onClick={() => open(x)}>
-              {x}
+    <section aria-labelledby="lab-reports">
+      <SectionTitle
+        id="lab-reports"
+        aside={
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={n < 2 || n > 5}
+              onClick={() => void compare()}
+            >
+              Compare 2–5 dates ({n} selected)
             </Button>
+            {edit && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="outline" size="sm">
+                    Lab tests
+                    <ChevronDown className="size-4" aria-hidden />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-48">
+                  {["Order test", "Add metric", "Add category"].map((x) => (
+                    <DropdownMenuItem key={x} onSelect={() => open(x)}>
+                      {x}
+                    </DropdownMenuItem>
+                  ))}
+                  {p.metrics.some((m) => !m.deleted_at) && (
+                    <DropdownMenuItem onSelect={() => open("Manage metrics")}>
+                      Edit or retire a metric
+                    </DropdownMenuItem>
+                  )}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
+          </div>
+        }
+      >
+        Lab reports
+      </SectionTitle>
+      {openOrders.length > 0 && (
+        <ul className="mb-3 grid gap-1 text-body">
+          {openOrders.map((o) => (
+            <li key={o.id}>
+              {category(o.test_type_id) ?? "Test"} ordered for{" "}
+              {formatDate(o.due_on)},{" "}
+              <span className="text-warn">not received yet</span>.
+            </li>
           ))}
+        </ul>
+      )}
+      <SimpleTable
+        label="Lab reports"
+        empty="No lab reports yet."
+        head={["Compare", "Date", "Test", "Readings", "Files", ""]}
+        rowKeys={reports.map((r) => r.id)}
+        rows={reports.map((r) => [
+          <input
+            type="checkbox"
+            className="size-4 accent-primary"
+            aria-label={"Compare " + formatDate(r.test_date)}
+            checked={picked.includes(r.id)}
+            onChange={(e) => {
+              show(undefined);
+              fail("");
+              pick(
+                e.target.checked
+                  ? [...picked, r.id]
+                  : picked.filter((x) => x !== r.id),
+              );
+            }}
+          />,
+          <span className="whitespace-nowrap">{formatDate(r.test_date)}</span>,
+          <span>
+            {category(r.test_type_id)}
+            <span className="block text-sm text-muted-foreground">
+              {r.lab_name}
+            </span>
+          </span>,
+          r.values.length ? (
+            <span>
+              {[...r.values]
+                .sort(
+                  (a, b) => metricOrder(a.metric_id) - metricOrder(b.metric_id),
+                )
+                .map((v) => {
+                  const m = p.metrics.find((x) => x.id === v.metric_id);
+                  return (
+                    (m ? m.name + " " : "") + v.value + (m ? " " + m.unit : "")
+                  );
+                })
+                .join(", ")}
+              {r.notes && (
+                <span className="block text-sm text-muted-foreground">
+                  {r.notes}
+                </span>
+              )}
+            </span>
+          ) : (
+            <span className="text-muted-foreground">
+              {r.notes || "File only, no readings typed"}
+            </span>
+          ),
+          view(r.media_ids),
+          edit ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="whitespace-nowrap"
+              onClick={() => {
+                set(r);
+                choose(r.test_type_id);
+              }}
+            >
+              Edit readings
+            </Button>
+          ) : null,
+        ])}
+      />
+      {error && (
+        <p role="alert" className="mt-2 text-sm text-danger">
+          {error}
+        </p>
+      )}
+      {rows && (
+        <div className="mt-4">
+          <h3 className="mb-2 font-semibold">Readings side by side</h3>
+          {!rows.length ? (
+            <p className="text-muted-foreground">
+              No typed readings on these dates.
+            </p>
+          ) : (
+            <SimpleTable
+              label="Readings side by side"
+              head={["Reading", ...dates.map((d) => formatDate(d))]}
+              rows={p.metrics
+                .filter((m) => rows.some((x) => x.metric_id === m.id))
+                .map((m) => [
+                  <span className="whitespace-nowrap">{metricName(m)}</span>,
+                  ...dates.map((d) => {
+                    const x = rows.find(
+                      (x) => x.metric_id === m.id && x.date === d,
+                    );
+                    if (!x) return null;
+                    return (
+                      <span
+                        className={
+                          x.flag === "low" || x.flag === "high"
+                            ? "font-semibold text-danger"
+                            : undefined
+                        }
+                      >
+                        {x.value}
+                        {x.flag === "low"
+                          ? " low"
+                          : x.flag === "high"
+                            ? " high"
+                            : ""}
+                      </span>
+                    );
+                  }),
+                ])}
+            />
+          )}
         </div>
       )}
-      {edit && (
-        <details>
-          <summary>Manage metrics</summary>
+      {mode === "Manage metrics" && (
+        <FormSheet
+          title="Edit or retire a metric"
+          submitLabel="Close"
+          close={reset}
+          save={async () => reset()}
+        >
           {p.categories.map((c) => (
-            <section key={c.id}>
-              <h3>{c.name}</h3>
+            <section key={c.id} className="grid gap-2">
+              <h3 className="font-semibold">{c.name}</h3>
               {p.metrics
                 .filter((m) => m.test_type_id === c.id && !m.deleted_at)
                 .map((m) => (
-                  <div key={m.id} className="line">
-                    <strong>{metricName(m)}</strong>
-                    {["Edit", "Retire"].map((action) => (
-                      <Button
-                        key={action}
-                        variant="outline"
-                        onClick={() => {
-                          selectMetric(m);
-                          open(action + " metric");
-                        }}
-                      >
-                        {action}
-                      </Button>
-                    ))}
+                  <div
+                    key={m.id}
+                    className="flex items-center justify-between gap-2"
+                  >
+                    <span>{metricName(m)}</span>
+                    <span className="flex gap-2">
+                      {["Edit", "Retire"].map((action) => (
+                        <Button
+                          key={action}
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          aria-label={action + " " + metricName(m)}
+                          onClick={() => {
+                            selectMetric(m);
+                            open(action + " metric");
+                          }}
+                        >
+                          {action}
+                        </Button>
+                      ))}
+                    </span>
                   </div>
                 ))}
             </section>
           ))}
-        </details>
+        </FormSheet>
       )}
-      <LabLog
-        p={p}
-        controls={(r) => (
-          <>
-            <div className="flex flex-wrap gap-2 items-center">
-              <label className="flex gap-1">
-                <input
-                  className="w-auto!"
-                  type="checkbox"
-                  checked={picked.includes(r.id)}
-                  onChange={(e) => {
-                    show(undefined);
-                    fail("");
-                    pick(
-                      e.target.checked
-                        ? [...picked, r.id]
-                        : picked.filter((x) => x !== r.id),
-                    );
-                  }}
-                />
-                Compare {r.test_date}
-              </label>
-              {edit && (
-                <Button
-                  variant="outline"
-                  onClick={() => {
-                    set(r);
-                    choose(r.test_type_id);
-                  }}
-                >
-                  Edit readings
-                </Button>
-              )}
-            </div>
-            {view(r.media_ids)}
-          </>
-        )}
-      />
-      <Button
-        disabled={picked.length < 2 || picked.length > 5}
-        onClick={async () => {
-          try {
-            fail("");
-            show(
-              (
-                await request<Comparison[]>(
-                  "/patients/" +
-                    patient_id +
-                    "/lab-comparison?report_ids=" +
-                    picked.join(","),
-                )
-              ).data,
-            );
-          } catch {
-            fail(
-              "Select 2–5 distinct dates for one category with matching units.",
-            );
-          }
-        }}
-      >
-        Compare 2–5 dates
-      </Button>
-      {error && <p role="alert">{error}</p>}
-      {rows && (
-        <div className="overflow-auto">
-          <table className="w-full text-left">
-            <thead>
-              <tr>
-                <th>Metric</th>
-                {dates.map((d) => (
-                  <th className="p-2 whitespace-nowrap" key={d}>
-                    {d}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {p.metrics
-                .filter((m) => rows.some((x) => x.metric_id === m.id))
-                .map((m) => (
-                  <tr key={m.id}>
-                    <th>{metricName(m)}</th>
-                    {dates.map((d) => {
-                      const x = rows.find(
-                        (x) => x.metric_id === m.id && x.date === d,
-                      );
-                      return (
-                        <td
-                          className={
-                            x?.flag && x.flag !== "within"
-                              ? "warning p-2"
-                              : "p-2"
-                          }
-                          key={d}
-                        >
-                          {x?.value} {x?.flag}
-                        </td>
-                      );
-                    })}
-                  </tr>
-                ))}
-            </tbody>
-          </table>
-          {!rows.length && <p>No typed readings.</p>}
-          {p.metrics.map((m) => (
-            <Trend
-              key={m.id}
-              title={metricName(m)}
-              points={rows
-                .filter((x) => x.metric_id === m.id)
-                .map((x) => [x.date, x.value])}
-            />
-          ))}
-        </div>
-      )}
-      {(add || mode || row) && (
+      {(add || (mode && mode !== "Manage metrics") || row) && (
         <FormSheet
           title={mode || (row ? "Edit readings" : "External lab report")}
           close={reset}
@@ -465,6 +545,6 @@ export function Labs({
           )}
         </FormSheet>
       )}
-    </>
+    </section>
   );
 }

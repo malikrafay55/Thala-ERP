@@ -41,9 +41,12 @@ function validDay(y: number, m: number, d: number) {
   );
 }
 
-/** "2026-12-22" (or a longer ISO string) to "22 Dec 2026". Other text is returned unchanged. */
+/** "2026-12-22" (or a longer ISO string) to "22 Dec 2026". Other text is returned unchanged.
+ *  A timestamp ("2026-12-22T19:30:00Z") reads as its calendar day in Karachi. */
 export function formatDate(value: string | null | undefined): string {
   if (!value) return "";
+  const t = /^\d{4}-\d{2}-\d{2}T/.test(value) ? instant(value) : undefined;
+  if (t !== undefined) value = new Date(t + KARACHI_MS).toISOString();
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(value);
   if (!m) return value;
   const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];

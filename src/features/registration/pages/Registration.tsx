@@ -1,54 +1,176 @@
 import { privateSession } from "../../../shared/api/privateSession";
-import type { Document as Doc } from "../../../shared/api/generated";
-import { Attachments } from "../../../shared/ui/Attachments";
+import type {
+  Document as Doc,
+  PatientHit,
+} from "../../../shared/api/generated";
 import { values } from "../components/fields";
+import { RegisterPhoto } from "../components/RegisterPhoto";
 import { decimalPkr } from "../../../shared/api/money";
-import { useRef, useState, useEffect } from "react";
+import { useRef, useState, useEffect, type ReactNode } from "react";
+import { Check } from "lucide-react";
 import { Button } from "../../../shared/ui/button";
 import { confirmAction } from "../../../shared/ui/ConfirmDialog";
+import { clearError, showError } from "../../../shared/ui/FormSheet";
+import { DateField } from "../../../shared/ui/DateField";
+import { FileDrop, type Uploaded } from "../../../shared/ui/FileDrop";
 import type { LeaveDetail } from "../../../shared/ui/leave";
 import { families as loadFamilies, submit } from "../api";
+import { search } from "../../profile/api";
 import type { Family, Intake } from "../types";
 import {
   LocationCascader,
   noRegion,
   type Region,
 } from "../../../shared/components/LocationCascader";
-import { ChoiceField, DiagnosisField, Field } from "../../../shared/ui/Fields";
+import { DiagnosisField } from "../../../shared/ui/Fields";
 import {
   bloodGroups,
   fatherStatus,
   genders,
   housing,
   labelOf,
-  lifecycles,
   screening,
   splenectomy,
   supportPackages,
   tiers,
+  type Choice,
 } from "../../../shared/ui/vocab";
+import { cn } from "../../../shared/ui/utils";
+import { plural } from "../../../shared/format";
 
 const today = () => new Date(Date.now() + 18000000).toISOString().slice(0, 10);
+const STEPS = ["Child", "Family", "Medical"] as const;
+/** Date boxes are controlled here so a restored draft can refill them. */
+type Dates = { dob: string; diagnosed_on: string; effective_on: string };
+const emptyDates = (): Dates => ({
+  dob: "",
+  diagnosed_on: "",
+  effective_on: today(),
+});
+/** Papers staff can attach while registering (patient-owned purposes). */
+const PAPERS: Choice[] = [
+  ["b_form", "B-Form or CRC scan"],
+  ["identity", "Identity document"],
+  ["referral", "Referral letter"],
+];
 
-function Section({
-  n,
-  title,
+/** A labelled control in the 0.1.6 field style; "(optional)" in plain grey after the words. */
+function F({
+  label,
+  optional,
+  hint,
+  wide,
   children,
 }: {
-  n: number;
-  title: string;
-  children: React.ReactNode;
+  label: string;
+  optional?: boolean;
+  hint?: ReactNode;
+  wide?: boolean;
+  children: ReactNode;
 }) {
   return (
-    <section className="panel form-section" aria-labelledby={"section-" + n}>
-      <h2 id={"section-" + n}>
-        <span className="step">{n}</span>
-        {title}
-      </h2>
-      <div className="form-grid">{children}</div>
-    </section>
+    <label className={cn("min-w-0", wide && "sm:col-span-2")}>
+      {label}
+      {optional && (
+        <span className="font-normal text-muted-foreground"> (optional)</span>
+      )}
+      {children}
+      {hint && (
+        <small className="mt-1 block font-normal text-muted-foreground">
+          {hint}
+        </small>
+      )}
+    </label>
   );
 }
+function Pick({
+  name,
+  items,
+  value,
+  placeholder,
+  required = true,
+  onChange,
+}: {
+  name: string;
+  items: Choice[];
+  value?: string;
+  placeholder?: string;
+  required?: boolean;
+  onChange?: (v: string) => void;
+}) {
+  return (
+    <select
+      name={name}
+      required={required}
+      defaultValue={value ?? ""}
+      onChange={(e) => onChange?.(e.target.value)}
+    >
+      {(placeholder || !value) && (
+        <option value="" disabled={required}>
+          {placeholder ?? "Choose"}
+        </option>
+      )}
+      {items.map(([v, text]) => (
+        <option key={v} value={v}>
+          {text}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+/** Step names as plain numbered text; a finished step gets a tick. Each opens its step. */
+function Steps({
+  current,
+  done,
+  go,
+}: {
+  current: number;
+  done: boolean[];
+  go: (n: number) => void;
+}) {
+  return (
+    <nav aria-label="Registration steps" className="mb-6 border-b pb-4">
+      <ol className="flex flex-wrap items-center gap-x-8 gap-y-2">
+        {STEPS.map((s, i) => {
+          const n = i + 1;
+          const state = n === current ? "current" : done[i] ? "done" : "todo";
+          return (
+            <li key={s}>
+              <button
+                type="button"
+                onClick={() => go(n)}
+                aria-current={state === "current" ? "step" : undefined}
+                aria-label={`${n}. ${s}${state === "done" ? ", done" : ""}`}
+                className={cn(
+                  "flex items-baseline gap-2 rounded-sm text-body outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  state === "current" && "font-semibold text-foreground",
+                  state === "done" && "text-ok",
+                  state === "todo" && "text-muted-foreground",
+                )}
+              >
+                <span className="tabular-nums">{n}.</span>
+                <span>{s}</span>
+                {state === "done" && (
+                  <Check className="size-4 self-center" aria-hidden />
+                )}
+              </button>
+            </li>
+          );
+        })}
+        <li className="ml-auto text-sm text-muted-foreground">
+          Step {current} of 3
+        </li>
+      </ol>
+    </nav>
+  );
+}
+
+type Control = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
+const controlsIn = (root: Element | null | undefined) =>
+  Array.from(
+    root?.querySelectorAll<Control>("input, select, textarea") ?? [],
+  ).filter((el) => el.type !== "hidden" && el.type !== "file");
 
 export function Registration({
   owner,
@@ -71,7 +193,9 @@ export function Registration({
     f: string;
     area: Region;
     aid: boolean;
-    dob: string;
+    dob?: string;
+    dates?: Dates;
+    step?: number;
   };
   const [draft, restore] = useState<Draft | null>(() => {
     try {
@@ -87,10 +211,20 @@ export function Registration({
     [area, setArea] = useState<Region>(draft?.area ?? noRegion),
     [err, fail] = useState(""),
     [busy, wait] = useState(false),
-    [docs, setDocs] = useState<Doc[]>([]),
-    [pending, setPending] = useState(false),
-    [dob, setDob] = useState(draft?.dob ?? ""),
-    [aid, setAid] = useState(draft?.aid ?? false);
+    [photo, setPhoto] = useState<Doc>(),
+    [papers, setPapers] = useState<Uploaded[]>([]),
+    [paper, setPaper] = useState("b_form"),
+    [photoBusy, setPhotoBusy] = useState(false),
+    [papersBusy, setPapersBusy] = useState(false),
+    [dates, setDates] = useState<Dates>(
+      draft?.dates ?? { ...emptyDates(), dob: draft?.dob ?? "" },
+    ),
+    [aid, setAid] = useState(draft?.aid ?? false),
+    [step, setStep] = useState(draft?.step ?? 1),
+    [done, setDone] = useState([false, false, false]),
+    [name, setName] = useState(""),
+    [twins, setTwins] = useState<PatientHit[]>([]);
+  const pending = photoBusy || papersBusy;
 
   useEffect(() => {
     loadFamilies()
@@ -103,6 +237,7 @@ export function Registration({
     dirty = useRef(false),
     leaving = useRef(false),
     timer = useRef<number>(0);
+  const stepRefs = useRef<(HTMLDivElement | null)[]>([]);
   function discard() {
     clearTimeout(timer.current);
     dirty.current = false;
@@ -126,17 +261,23 @@ export function Registration({
           el.name !== "confirm_duplicate",
       )
       .map((el) => [el.name, el.value, el.checked]);
-    privateSession.setItem(key, JSON.stringify({ fields, f, area, aid, dob }));
+    privateSession.setItem(
+      key,
+      JSON.stringify({ fields, f, area, aid, dates, step }),
+    );
   }
   const saveRef = useRef(saveDraft);
   saveRef.current = saveDraft;
+  const later = () => {
+    clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => saveRef.current(), 0);
+  };
   useEffect(() => {
     if (draft) {
       dirty.current = true;
       link(draft.f);
       setArea(draft.area);
       setAid(draft.aid);
-      setDob(draft.dob);
     }
     const leave = (e: Event) => {
       if (dirty.current && !leaving.current) {
@@ -146,7 +287,7 @@ export function Registration({
         void confirmAction({
           title: "Leave registration?",
           description:
-            "Unsaved fields will be kept for this session. Reattach files when you return.",
+            "Unsaved fields will be kept for this session. Add the photo and papers again when you return.",
           confirmLabel: "Leave",
           cancelLabel: "Stay",
         }).then((yes) => {
@@ -175,8 +316,8 @@ export function Registration({
   }, []);
   useEffect(() => {
     if (!draft) return;
-    for (const [name, value, checked] of draft.fields) {
-      const el = ref.current?.elements.namedItem(name);
+    for (const [field, value, checked] of draft.fields) {
+      const el = ref.current?.elements.namedItem(field);
       if (el instanceof HTMLInputElement) {
         if (el.type === "checkbox") el.checked = !!checked;
         else if (el.type !== "file") el.value = value;
@@ -186,421 +327,646 @@ export function Registration({
       )
         el.value = value;
     }
+    setName(initial("full_name") ?? "");
     // Restored values are unsaved work: announce them the way typing does,
     // so an update or sign-out treats the form as holding entries.
     ref.current?.dispatchEvent(new Event("input", { bubbles: true }));
   }, [draft]);
+  // Dates and steps change outside form events; keep the draft current.
+  useEffect(() => {
+    if (dirty.current) later();
+  }, [dates, step, aid]);
+
+  // Duplicate warning while typing: a registered child with the same name.
+  useEffect(() => {
+    const q = name.trim();
+    if (q.length < 3) return setTwins([]);
+    const ask = new AbortController();
+    const t = setTimeout(
+      () =>
+        search(q, ask.signal)
+          .then((r) =>
+            setTwins(
+              r.data.filter(
+                (x) =>
+                  x.full_name.trim().toLowerCase().replace(/\s+/g, " ") ===
+                  q.toLowerCase().replace(/\s+/g, " "),
+              ),
+            ),
+          )
+          .catch(() => undefined),
+      350,
+    );
+    return () => {
+      clearTimeout(t);
+      ask.abort();
+    };
+  }, [name]);
+
   const linked = families.find((x) => x.id === f);
-  const years = dob
+  const sibling = !!family;
+  const years = dates.dob
     ? Number(today().slice(0, 4)) -
-      Number(dob.slice(0, 4)) -
-      Number(today().slice(5) < dob.slice(5))
+      Number(dates.dob.slice(0, 4)) -
+      Number(today().slice(5) < dates.dob.slice(5))
     : null;
 
+  /** Checks one step's fields; shows a sentence under each problem and focuses the first. */
+  function check(n: number, focus = true) {
+    const root = stepRefs.current[n - 1];
+    const list = controlsIn(root);
+    list.forEach(clearError);
+    const bad = list.filter((el) => !el.disabled && !el.validity.valid);
+    bad.forEach(showError);
+    if (bad.length && focus) bad[0].focus();
+    return bad.length === 0;
+  }
+  function go(n: number) {
+    setStep(n);
+    window.scrollTo?.({ top: 0 });
+  }
+  function next() {
+    if (!check(step)) return;
+    setDone((d) => d.map((x, i) => (i === step - 1 ? true : x)));
+    go(step + 1);
+  }
+
+  const date = (k: keyof Dates) => (v: string) => {
+    dirty.current = true;
+    setDates((d) => ({ ...d, [k]: v }));
+  };
+
   return (
-    <form
-      key={generation}
-      ref={ref}
-      className="registration"
-      onChange={(e) => {
-        dirty.current = true;
-        clearTimeout(timer.current);
-        timer.current = window.setTimeout(() => saveRef.current(), 0);
-        if (
-          err.includes("duplicate") &&
-          (e.target as HTMLElement).getAttribute("name") !== "confirm_duplicate"
-        )
-          fail("");
-      }}
-      onSubmit={async (e) => {
-        e.preventDefault();
-        if (pending || busy) return;
-        const data = new FormData(e.currentTarget);
-        wait(true);
-        try {
-          const v = values(data);
-          const body: Intake = {
-            ...v,
-            family: f ? { id: f } : v.family,
-            media_ids: docs.map((d) => d.id),
-            confirm_duplicate: data.has("confirm_duplicate"),
-          };
-          const saved = (await submit(body)).data.id;
-          discard();
-          finish(saved);
-        } catch (e) {
-          fail((e as Error).message);
-        } finally {
-          wait(false);
-        }
-      }}
-    >
+    <div className="mx-auto max-w-3xl">
+      <div className="pb-5">
+        <h1 className="text-2xl font-semibold tracking-tight">
+          {sibling ? "Register a brother or sister" : "Register child"}
+        </h1>
+        <p className="mt-1 text-body text-muted-foreground">
+          {sibling
+            ? "Family details are shared with the brother or sister already registered."
+            : "Fill in what you know. You can add the rest later from the child's profile."}
+        </p>
+      </div>
       {draft && (
-        <p className="notice">
-          Unsaved registration draft restored. Reattach files if needed.{" "}
+        <div
+          role="status"
+          className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-md border border-info-border bg-info-surface px-3 py-2 text-body"
+        >
+          <span>
+            Unsaved registration draft restored. Add the photo and papers again
+            if needed.
+          </span>
           <Button
             type="button"
+            variant="outline"
+            size="sm"
             onClick={() => {
               discard();
               reset((n) => n + 1);
               link(family);
               setArea(noRegion);
               setAid(false);
-              setDob("");
-              setDocs([]);
+              setDates(emptyDates());
+              setPhoto(undefined);
+              setPapers([]);
+              setName("");
+              setStep(1);
+              setDone([false, false, false]);
             }}
           >
             Discard draft
           </Button>
-        </p>
-      )}
-      <div className="page-head">
-        <div>
-          <h1>{family ? "Register Sibling" : "Register Child"}</h1>
-          <p>
-            Required fields are checked when you save. Anything else can be
-            added later from the profile.
-          </p>
         </div>
-      </div>
+      )}
+      <Steps current={step} done={done} go={go} />
+      <form
+        key={generation}
+        ref={ref}
+        noValidate
+        className="legacy"
+        onChange={(e) => {
+          dirty.current = true;
+          later();
+          if (
+            err.includes("duplicate") &&
+            (e.target as HTMLElement).getAttribute("name") !==
+              "confirm_duplicate"
+          )
+            fail("");
+        }}
+        onInput={(e) => {
+          dirty.current = true;
+          clearError(e.target as Element);
+          if ((e.target as HTMLInputElement).name === "full_name")
+            setName((e.target as HTMLInputElement).value);
+        }}
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (step < 3) return next();
+          if (pending || busy) return;
+          // Every step is checked before saving; the first step with a problem opens.
+          for (const n of [1, 2, 3])
+            if (!check(n, false)) {
+              go(n);
+              setTimeout(() => check(n));
+              return;
+            }
+          const data = new FormData(e.currentTarget);
+          wait(true);
+          try {
+            const v = values(data);
+            const body: Intake = {
+              ...v,
+              family: f ? { id: f } : v.family,
+              media_ids: [
+                ...(photo ? [photo.id] : []),
+                ...papers.map((d) => d.id),
+              ],
+              confirm_duplicate: data.has("confirm_duplicate"),
+            };
+            const saved = (await submit(body)).data.id;
+            discard();
+            finish(saved);
+          } catch (e) {
+            fail((e as Error).message);
+          } finally {
+            wait(false);
+          }
+        }}
+      >
+        {/* Lifecycle starts as active on the registration day (set by the clinic, not typed). */}
+        <input type="hidden" name="lifecycle_status" value="active" />
+        <input type="hidden" name="status_date" value={today()} />
 
-      <Section n={1} title="Child Details">
-        <Field name="full_name" label="Full Name" required maxLength={120} />
-        <Field
-          name="dob"
-          label="Date of Birth"
-          type="date"
-          required
-          max={today()}
-          onChange={(e) => setDob(e.target.value)}
-          hint={years != null && years >= 0 ? `Age ${years} years` : undefined}
-        />
-        <ChoiceField
-          name="gender"
-          label="Gender"
-          items={genders}
-          placeholder="Select gender"
-        />
-        <ChoiceField
-          name="blood_group"
-          label="Blood Group"
-          items={bloodGroups}
-          placeholder="Select blood group"
-        />
-        <Field name="b_form" label="B-Form / CRC" maxLength={40} />
-        <ChoiceField
-          name="lifecycle_status"
-          label="Lifecycle Status"
-          items={lifecycles}
-          value="active"
-        />
-        <Field
-          name="status_date"
-          label="Status Date"
-          type="date"
-          required
-          value={today()}
-          max={today()}
-        />
-        <Field name="status_note" label="Status Note" maxLength={300} />
-        <Attachments ids={docs} change={setDocs} pending={setPending} />
-      </Section>
-
-      <Section n={2} title="Area & Contact">
-        {locations ? (
-          <LocationCascader
-            value={area}
-            change={(region) => {
-              setArea(region);
-              if (dirty.current) {
-                clearTimeout(timer.current);
-                timer.current = window.setTimeout(() => saveRef.current(), 0);
-              }
+        <div
+          ref={(el) => {
+            stepRefs.current[0] = el;
+          }}
+          hidden={step !== 1}
+          aria-label="Child"
+          role="group"
+          className="grid gap-x-6 gap-y-5 sm:grid-cols-2"
+        >
+          <F label="Child's full name">
+            <input
+              name="full_name"
+              dir="auto"
+              required
+              maxLength={120}
+              defaultValue=""
+            />
+          </F>
+          <F label="Boy or girl">
+            <Pick name="gender" items={genders} placeholder="Choose" />
+          </F>
+          {twins.length > 0 && (
+            <div
+              role="alert"
+              className="rounded-md border border-warn-border bg-warn-surface px-4 py-3 text-body sm:col-span-2"
+            >
+              <p>
+                <span className="font-semibold text-warn">
+                  {twins.length === 1
+                    ? "A child with this name is already registered:"
+                    : "Children with this name are already registered:"}
+                </span>{" "}
+                {twins
+                  .map(
+                    (t) =>
+                      `${t.full_name}, ${t.reg_no}${t.father_name ? ", father " + t.father_name : ""}${t.area ? ", " + t.area : ""}`,
+                  )
+                  .join("; ")}
+                .
+              </p>
+              <p className="mt-1">
+                <Button
+                  type="button"
+                  variant="link"
+                  className="h-auto p-0"
+                  onClick={() => finish(twins[0].id)}
+                >
+                  Open that record
+                </Button>{" "}
+                or carry on if this is a different child. You will be asked to
+                confirm before saving.
+              </p>
+            </div>
+          )}
+          <F
+            label="Date of birth"
+            hint={
+              years != null && years >= 0
+                ? `${plural(years, "year", "years")} old`
+                : undefined
+            }
+          >
+            <DateField
+              name="dob"
+              required
+              value={dates.dob}
+              onChange={date("dob")}
+              className="mt-1.5"
+            />
+          </F>
+          <F label="Blood group">
+            <Pick name="blood_group" items={bloodGroups} placeholder="Choose" />
+          </F>
+          <RegisterPhoto
+            name={name}
+            photo={photo}
+            change={(d) => {
+              dirty.current = true;
+              setPhoto(d);
             }}
-            defaultDistrict="Kotli"
-            allowCreate={addVillages}
+            pending={setPhotoBusy}
           />
-        ) : (
-          <p className="col-span-full" role="alert">
-            Location access is required to choose the child's village. Ask an
-            administrator to grant Locations view.
-          </p>
-        )}
-        <Field
-          name="address"
-          label="Address"
-          required
-          maxLength={300}
-          className="wide"
-        />
-        <Field name="phone" label="Phone" type="tel" required />
-        <Field name="secondary_phone" label="Secondary Phone" type="tel" />
-      </Section>
-
-      <Section n={3} title="Family & Household">
-        <label className="wide">
-          Link to an existing family
-          <select value={f} onChange={(e) => link(e.target.value)}>
-            <option value="">New family</option>
-            {families.map((x) => (
-              <option key={x.id} value={x.id}>
-                {x.family_code}, {x.father_name}
-              </option>
-            ))}
-          </select>
-        </label>
-        {linked && (
-          <div className="col-span-full linked-family">
-            <h3>
-              {linked.father_name} ({linked.family_code})
-            </h3>
-            <p>
-              This registration shares the household below. Changes to it apply
-              to all siblings.
+          {locations ? (
+            <LocationCascader
+              value={area}
+              change={(region) => {
+                setArea(region);
+                if (dirty.current) later();
+              }}
+              defaultDistrict="Kotli"
+              allowCreate={addVillages}
+            />
+          ) : (
+            <p className="sm:col-span-2" role="alert">
+              Location access is needed to choose the child's village. Ask an
+              administrator to allow viewing Locations.
             </p>
-            <dl className="details">
-              <div>
-                <dt>Father</dt>
-                <dd>
-                  {linked.father_name},{" "}
-                  {linked.father_alive ? "Alive" : "Deceased"}
-                </dd>
-              </div>
-              <div>
-                <dt>Father CNIC</dt>
-                <dd>{linked.father_cnic ?? "Not recorded"}</dd>
-              </div>
-              <div>
-                <dt>Mother</dt>
-                <dd>{linked.mother_name ?? "Not recorded"}</dd>
-              </div>
-              <div>
-                <dt>Monthly Income (PKR)</dt>
-                <dd>{decimalPkr(linked.income_paisa, true)}</dd>
-              </div>
-              <div>
-                <dt>Household</dt>
-                <dd>
-                  {linked.members} members, {linked.earners} earning
-                </dd>
-              </div>
-              <div>
-                <dt>Housing</dt>
-                <dd>{labelOf(housing, linked.housing)}</dd>
-              </div>
-              <div>
-                <dt>Financial Tier</dt>
-                <dd>{labelOf(tiers, linked.tier)}</dd>
-              </div>
-            </dl>
-          </div>
-        )}
-        {!f && (
-          <>
-            <Field
-              name="father_name"
-              label="Father Name"
-              required
-              maxLength={120}
-            />
-            <ChoiceField
-              name="father_alive"
-              label="Father Status"
-              items={fatherStatus}
-              value="alive"
-            />
-            <Field
-              name="father_cnic"
-              label="Father CNIC"
-              placeholder="13 digits"
-              maxLength={15}
-            />
-            <Field
-              name="occupation"
-              label="Father Occupation"
-              maxLength={120}
-            />
-            <Field name="work_details" label="Work Details" maxLength={200} />
-            <Field name="mother_name" label="Mother Name" maxLength={120} />
-            <Field
-              name="mother_occupation"
-              label="Mother Occupation"
-              maxLength={120}
-            />
-            <Field
-              name="income_pkr"
-              label="Monthly Income (PKR)"
-              type="number"
-              required
-              min={0}
-              step="0.01"
-            />
-            <Field
-              name="members"
-              label="Household Members"
-              type="number"
-              required
-              min={1}
-            />
-            <Field
-              name="earners"
-              label="Earning Members"
-              type="number"
-              required
-              min={0}
-            />
-            <Field
-              name="affected_children"
-              label="Affected Children"
-              type="number"
-              required
-              min={0}
-            />
-            <ChoiceField
-              name="housing"
-              label="Housing"
-              items={housing}
-              placeholder="Select housing"
-            />
-            <ChoiceField
-              name="tier"
-              label="Financial Tier"
-              items={tiers}
-              placeholder="Select tier"
-            />
-            <Field
-              name="verification_notes"
-              label="Verification Notes"
-              maxLength={300}
-              className="wide"
-            />
-          </>
-        )}
-      </Section>
+          )}
+          <F label="Home address" wide>
+            <input name="address" dir="auto" required maxLength={300} />
+          </F>
+          <F
+            label="Phone to call"
+            hint="We call this number when a transfusion is due."
+          >
+            <input name="phone" type="tel" required />
+          </F>
+          <F label="Second phone" optional>
+            <input name="secondary_phone" type="tel" />
+          </F>
+          <F
+            label="B-Form number"
+            optional
+            hint="13 digits, from the NADRA B-Form."
+          >
+            <input name="b_form" maxLength={40} />
+          </F>
+        </div>
 
-      <Section n={4} title="Support & Medical History">
-        <fieldset className="support-strip col-span-full">
-          <legend>Support package</legend>
-          {supportPackages.map(([k, label]) => (
-            <label key={k} className="check">
+        <div
+          ref={(el) => {
+            stepRefs.current[1] = el;
+          }}
+          hidden={step !== 2}
+          aria-label="Family"
+          role="group"
+          className="grid gap-8"
+        >
+          <div className="grid gap-x-6 gap-y-5 sm:grid-cols-2">
+            <F
+              label="Family"
+              wide
+              hint={
+                sibling
+                  ? undefined
+                  : "Choose a family already registered to share its household details."
+              }
+            >
+              <select value={f} onChange={(e) => link(e.target.value)}>
+                <option value="">New family</option>
+                {families.map((x) => (
+                  <option key={x.id} value={x.id}>
+                    {x.family_code}, {x.father_name}
+                  </option>
+                ))}
+              </select>
+            </F>
+            {linked && (
+              <div className="rounded-md border px-4 py-4 text-body sm:col-span-2">
+                <p className="font-semibold">
+                  Family details are shared with {linked.father_name}'s family (
+                  {linked.family_code}).
+                </p>
+                <p className="mt-1 text-muted-foreground">
+                  A change from any linked child's record updates them all.
+                </p>
+                <dl className="mt-3 grid grid-cols-[minmax(9rem,auto)_1fr] gap-x-6 gap-y-1.5">
+                  {(
+                    [
+                      [
+                        "Father",
+                        linked.father_name +
+                          (linked.father_alive ? "" : ", deceased"),
+                      ],
+                      ["Father's CNIC", linked.father_cnic ?? "Not recorded"],
+                      ["Mother", linked.mother_name ?? "Not recorded"],
+                      [
+                        "Monthly income",
+                        "Rs " + decimalPkr(linked.income_paisa, true),
+                      ],
+                      [
+                        "Household",
+                        `${plural(linked.members, "person", "people")}, ${linked.earners} earning`,
+                      ],
+                      ["Housing", labelOf(housing, linked.housing)],
+                      ["Support level", labelOf(tiers, linked.tier)],
+                    ] as [string, string][]
+                  ).map(([k, v]) => (
+                    <div key={k} className="contents">
+                      <dt className="text-muted-foreground">{k}</dt>
+                      <dd>{v}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </div>
+            )}
+            {!f && (
+              <>
+                <F label="Father's name">
+                  <input
+                    name="father_name"
+                    dir="auto"
+                    required
+                    maxLength={120}
+                  />
+                </F>
+                <F label="Father is">
+                  <Pick
+                    name="father_alive"
+                    items={fatherStatus}
+                    value="alive"
+                  />
+                </F>
+                <F label="Father's CNIC" optional hint="13 digits.">
+                  <input name="father_cnic" maxLength={15} />
+                </F>
+                <F label="Father's work" optional>
+                  <input name="occupation" dir="auto" maxLength={120} />
+                </F>
+                <F label="Where he works" optional>
+                  <input name="work_details" dir="auto" maxLength={200} />
+                </F>
+                <F label="Mother's name" optional>
+                  <input name="mother_name" dir="auto" maxLength={120} />
+                </F>
+                <F label="Mother's work" optional>
+                  <input name="mother_occupation" dir="auto" maxLength={120} />
+                </F>
+              </>
+            )}
+          </div>
+          {!f && (
+            <fieldset className="m-0 grid gap-x-6 gap-y-5 border-0 p-0 sm:grid-cols-2">
+              <legend className="mb-3 text-base font-semibold">
+                Household
+              </legend>
+              <F label="Monthly family income (Rs)">
+                <input
+                  name="income_pkr"
+                  type="number"
+                  required
+                  min={0}
+                  step="0.01"
+                />
+              </F>
+              <F label="Housing">
+                <Pick name="housing" items={housing} placeholder="Choose" />
+              </F>
+              <F label="People in the household">
+                <input name="members" type="number" required min={1} />
+              </F>
+              <F label="People earning">
+                <input name="earners" type="number" required min={0} />
+              </F>
+              <F label="Children with thalassemia">
+                <input
+                  name="affected_children"
+                  type="number"
+                  required
+                  min={0}
+                />
+              </F>
+              <F label="Support level">
+                <Pick name="tier" items={tiers} placeholder="Choose" />
+              </F>
+              <F label="Notes from the home visit" optional wide>
+                <input name="verification_notes" dir="auto" maxLength={300} />
+              </F>
+            </fieldset>
+          )}
+        </div>
+
+        <div
+          ref={(el) => {
+            stepRefs.current[2] = el;
+          }}
+          hidden={step !== 3}
+          aria-label="Medical"
+          role="group"
+          className="grid gap-8"
+        >
+          <div className="grid gap-x-6 gap-y-5 sm:grid-cols-2">
+            <DiagnosisField
+              value={initial("diagnosis_other") || initial("diagnosis_preset")}
+            />
+            <F label="Date diagnosed" optional>
+              <DateField
+                name="diagnosed_on"
+                value={dates.diagnosed_on}
+                onChange={date("diagnosed_on")}
+                className="mt-1.5"
+              />
+            </F>
+            <F label="Hospital where diagnosed" optional>
+              <input name="diagnosis_center" dir="auto" maxLength={150} />
+            </F>
+            <F label="Spleen removed">
+              <Pick name="splenectomy" items={splenectomy} value="unknown" />
+            </F>
+            <F
+              label="Allergies"
+              optional
+              hint="Medicines or foods the child reacts to. Write None if the parent says there are none."
+            >
+              <input name="allergies" dir="auto" maxLength={200} />
+            </F>
+            <F label="Treatment before coming here" optional>
+              <input name="previous_treatments" dir="auto" maxLength={300} />
+            </F>
+            <F label="Hepatitis B">
+              <Pick name="hep_b" items={screening} value="unknown" />
+            </F>
+            <F label="Hepatitis C">
+              <Pick name="hep_c" items={screening} value="unknown" />
+            </F>
+            <F label="HIV">
+              <Pick name="hiv" items={screening} value="unknown" />
+            </F>
+            <F label="Clinical notes" optional wide>
+              <input name="clinical_notes" dir="auto" maxLength={500} />
+            </F>
+          </div>
+          <fieldset className="m-0 grid gap-x-6 gap-y-4 border-0 p-0 sm:grid-cols-2">
+            <legend className="mb-3 text-base font-semibold">
+              Support from the centre
+            </legend>
+            {supportPackages.map(([k, label]) => (
+              <label key={k} className="flex items-center gap-2 font-normal">
+                <input
+                  type="checkbox"
+                  name={k}
+                  className="m-0 size-4 w-auto! accent-primary"
+                  onChange={
+                    k === "financial_assistance"
+                      ? (e) => setAid(e.target.checked)
+                      : undefined
+                  }
+                />
+                {label.charAt(0) + label.slice(1).toLowerCase()}
+              </label>
+            ))}
+            <F
+              label="Monthly stipend (Rs)"
+              optional
+              hint={
+                aid
+                  ? "Leave empty if none."
+                  : "Tick Financial assistance to set a stipend."
+              }
+            >
+              <input
+                name="monthly_stipend_pkr"
+                type="number"
+                min={0}
+                disabled={!aid}
+              />
+            </F>
+            <F label="Support starts">
+              <DateField
+                name="effective_on"
+                required
+                value={dates.effective_on}
+                onChange={date("effective_on")}
+                className="mt-1.5"
+              />
+            </F>
+            <F label="Reason">
+              <input
+                name="reason"
+                required
+                maxLength={200}
+                defaultValue="Initial assessment"
+              />
+            </F>
+            <F label="Support notes" optional>
+              <input name="notes" dir="auto" maxLength={300} />
+            </F>
+          </fieldset>
+          <div className="grid gap-2">
+            <span className="text-base font-semibold">
+              Papers{" "}
+              <span className="text-sm font-normal text-muted-foreground">
+                (optional)
+              </span>
+            </span>
+            <p className="text-sm text-muted-foreground">
+              B-Form or CRC scan, identity document, referral letter. They are
+              kept under Documents.
+            </p>
+            <label className="max-w-xs">
+              What are these files
+              <select
+                value={paper}
+                onChange={(e) => setPaper(e.target.value)}
+                data-paper-purpose
+              >
+                {PAPERS.map(([v, l]) => (
+                  <option key={v} value={v}>
+                    {l}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <FileDrop
+              key={generation}
+              label="Add scans or photos of the papers"
+              purpose={paper}
+              ownerKind="patient"
+              value={papers}
+              onChange={(next) => {
+                dirty.current = true;
+                setPapers(next);
+              }}
+              onBusy={setPapersBusy}
+            />
+          </div>
+          {err && (
+            <p
+              role="alert"
+              className="rounded-md border border-danger-border bg-danger-surface px-3 py-2 text-sm text-danger"
+            >
+              {err}
+            </p>
+          )}
+          {err.includes("duplicate") && (
+            <label className="flex items-center gap-2 font-normal">
               <input
                 type="checkbox"
-                name={k}
-                onChange={
-                  k === "financial_assistance"
-                    ? (e) => setAid(e.target.checked)
-                    : undefined
-                }
+                name="confirm_duplicate"
+                required
+                className="m-0 size-4 w-auto! accent-primary"
               />
-              {label}
+              This is a different child. Register anyway.
             </label>
-          ))}
-        </fieldset>
-        <Field
-          name="monthly_stipend_pkr"
-          label="Monthly Stipend (PKR)"
-          type="number"
-          min={0}
-          disabled={!aid}
-          hint={
-            aid ? undefined : "Enable Financial Assistance to set a stipend"
-          }
-        />
-        <Field
-          name="effective_on"
-          label="Support Effective From"
-          type="date"
-          required
-          value={today()}
-        />
-        <Field
-          name="reason"
-          label="Assessment Reason"
-          required
-          value="Initial assessment"
-          maxLength={200}
-        />
-        <Field name="notes" label="Support Notes" maxLength={300} />
-        <DiagnosisField
-          value={initial("diagnosis_other") || initial("diagnosis_preset")}
-        />
-        <Field
-          name="diagnosed_on"
-          label="Diagnosis Date"
-          type="date"
-          max={today()}
-        />
-        <Field
-          name="diagnosis_center"
-          label="Diagnosis Centre"
-          maxLength={150}
-        />
-        <Field
-          name="previous_treatments"
-          label="Previous Treatments"
-          maxLength={300}
-        />
-        <Field name="allergies" label="Allergies" maxLength={200} />
-        <ChoiceField
-          name="splenectomy"
-          label="Splenectomy"
-          items={splenectomy}
-          value="unknown"
-        />
-        <ChoiceField
-          name="hep_b"
-          label="Hep B"
-          items={screening}
-          value="unknown"
-        />
-        <ChoiceField
-          name="hep_c"
-          label="Hep C"
-          items={screening}
-          value="unknown"
-        />
-        <ChoiceField name="hiv" label="HIV" items={screening} value="unknown" />
-        <Field
-          name="clinical_notes"
-          label="Clinical Notes"
-          maxLength={500}
-          className="wide"
-        />
-      </Section>
+          )}
+        </div>
 
-      {err && <p role="alert">{err}</p>}
-      {err.includes("duplicate") && (
-        <label className="check">
-          <input type="checkbox" name="confirm_duplicate" required />
-          This is a different child. Register anyway.
-        </label>
-      )}
-      <footer className="form-actions">
-        <Button
-          type="button"
-          variant="outline"
-          onClick={async () => {
-            if (
-              dirty.current &&
-              !(await confirmAction({
-                title: "Discard this unsaved registration?",
-                description: "The fields you typed will be cleared.",
-                confirmLabel: "Discard",
-                cancelLabel: "Keep editing",
-                destructive: true,
-              }))
-            )
-              return;
-            discard();
-            finish("");
-          }}
-        >
-          Cancel
-        </Button>
-        <Button disabled={busy || pending || (!!f && !linked)}>
-          {busy ? "Saving…" : "Save Registration"}
-        </Button>
-      </footer>
-    </form>
+        <footer className="sticky bottom-0 z-10 mt-8 -mb-2 flex items-center justify-between gap-3 border-t bg-background py-3">
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={async () => {
+              if (step > 1) return go(step - 1);
+              if (
+                dirty.current &&
+                !(await confirmAction({
+                  title: "Discard this unsaved registration?",
+                  description: "The fields you typed will be cleared.",
+                  confirmLabel: "Discard",
+                  cancelLabel: "Keep editing",
+                  destructive: true,
+                }))
+              )
+                return;
+              discard();
+              finish("");
+            }}
+          >
+            {step > 1 ? "Back" : "Cancel"}
+          </Button>
+          {step < 3 ? (
+            <Button type="submit">
+              {step === 1 ? "Next: Family" : "Next: Medical"}
+            </Button>
+          ) : (
+            <Button
+              type="submit"
+              disabled={busy || pending || (!!f && !linked)}
+            >
+              {busy
+                ? "Saving…"
+                : sibling
+                  ? "Register sibling"
+                  : "Register child"}
+            </Button>
+          )}
+        </footer>
+      </form>
+    </div>
   );
 }

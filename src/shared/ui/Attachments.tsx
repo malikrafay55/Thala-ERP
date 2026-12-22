@@ -28,7 +28,8 @@ export function useMedia(id?: string) {
   }, [id]);
   return state?.id === id ? state : undefined;
 }
-async function resize(image: ImageBitmap | HTMLVideoElement) {
+/** A photo or camera frame as a JPEG of at most 1080 px on its long side. */
+export async function resize(image: ImageBitmap | HTMLVideoElement) {
   const w = image instanceof HTMLVideoElement ? image.videoWidth : image.width,
     h = image instanceof HTMLVideoElement ? image.videoHeight : image.height;
   if (!w || !h) throw Error("Wait for the camera image.");

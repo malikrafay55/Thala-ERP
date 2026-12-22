@@ -114,6 +114,13 @@ export default function App() {
     [password, edit] = useState(false),
     opener = useRef<Element | null>(null),
     [error, fail] = useState("");
+  // The profile names itself once loaded and is not reloaded when the same child is opened
+  // again, so its title is kept in that case.
+  const shown = useRef<string | undefined>(undefined);
+  shown.current = place.screen === "patients" ? place.patient : undefined;
+  const titleFor = (patient?: string) => {
+    if (!patient || patient !== shown.current) setTitle("");
+  };
   // Return focus to the Password button when its dialog closes.
   useEffect(() => {
     const back = opener.current;
@@ -126,7 +133,7 @@ export default function App() {
     function open(e: Event) {
       const patient = (e as CustomEvent<string>).detail;
       leaveThen(() => {
-        setTitle("");
+        titleFor(patient);
         go({ screen: "patients", patient });
       });
     }
@@ -315,8 +322,8 @@ export default function App() {
     : [];
   let back: Crumb | undefined;
   if (screen === "patients" && place.patient) {
+    // The profile carries its own "Patients" link above its header (prototype 12, 62).
     trail.push({ label: title || "Patient profile" });
-    back = { label: "Back to patients", go: () => navigate("patients") };
   } else if (
     screen === "register" &&
     place.family !== undefined &&
@@ -330,7 +337,7 @@ export default function App() {
     };
   }
   const openPatient = (id: string, visit?: boolean) => {
-    setTitle("");
+    titleFor(id);
     go(
       id ? { screen: "patients", patient: id, visit } : { screen: "patients" },
     );
@@ -627,7 +634,7 @@ export default function App() {
             back={back}
             search={can(p, "profile")}
             strips={strips}
-            legacy={!(screen === "patients" && !place.patient)}
+            legacy={screen !== "patients" && screen !== "register"}
             lock={() => {
               lockByHand(true);
               lock(true);

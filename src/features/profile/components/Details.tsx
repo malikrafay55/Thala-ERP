@@ -32,7 +32,7 @@ export const details = (obj: object) =>
       ].includes(k),
   );
 export const formatCnic = (n?: string | null) =>
-  n?.replace(/^(\d{5})(\d{7})(\d)$/, "$1-$2-$3") ?? "—";
+  n?.replace(/^(\d{5})(\d{7})(\d)$/, "$1-$2-$3") ?? "Not recorded";
 export function Details({ record }: { record: object }) {
   return (
     <dl className="details">
@@ -61,10 +61,12 @@ export function Details({ record }: { record: object }) {
                         "housing",
                         "tier",
                       ].includes(k)
-                    ? String(v ?? "—")
-                        .replaceAll("_", " ")
-                        .replace(/\b\w/g, (c) => c.toUpperCase())
-                    : String(v ?? "—")}
+                    ? v == null
+                      ? "Not recorded"
+                      : String(v)
+                          .replaceAll("_", " ")
+                          .replace(/\b\w/g, (c) => c.toUpperCase())
+                    : String(v ?? "Not recorded")}
           </dd>
         </div>
       ))}

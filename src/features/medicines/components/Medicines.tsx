@@ -14,6 +14,8 @@ import type {
 } from "../../../shared/api/generated";
 import { request } from "../../../shared/api/client";
 import { inventory } from "../api";
+import { formatDate, formatMonth, plural } from "../../../shared/format";
+import { SectionTitle, SimpleTable } from "../../profile/components/parts";
 type Item = Medicine & Stock;
 const label = (m: Medicine) =>
   [m.name, m.strength.trim().toUpperCase() === "N/A" ? "" : m.strength]
@@ -568,43 +570,88 @@ export function Medicines({ p, add, close, saved }: Props) {
     refresh();
     await saved();
   }
+  const issued = [...(p.issues ?? [])].sort((a, b) =>
+    b.issued_on.localeCompare(a.issued_on),
+  );
   return (
-    <>
-      <h2>Medicines</h2>
-      {p.editable.includes("medicines") && (
-        <Button
-          variant="outline"
-          onClick={async () => {
-            try {
-              fail("");
-              refresh();
-              const target = today().slice(0, 7);
-              period(target);
-              const items = (
-                await request<IssueInput[]>(path + "-preview?month=" + target)
-              ).data;
-              if (!items.length)
-                fail("No medicines issued last calendar month.");
-              else
-                set(
-                  items.map((item) => ({
-                    ...item,
-                    lineId: crypto.randomUUID(),
-                  })),
-                );
-            } catch (e) {
-              fail((e as Error).message);
-            }
-          }}
-        >
-          Repeat Last Month's Medicines
-        </Button>
+    <section aria-labelledby="medicines-given">
+      <SectionTitle
+        id="medicines-given"
+        aside={
+          p.editable.includes("medicines") && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={async () => {
+                try {
+                  fail("");
+                  refresh();
+                  const target = today().slice(0, 7);
+                  period(target);
+                  const items = (
+                    await request<IssueInput[]>(
+                      path + "-preview?month=" + target,
+                    )
+                  ).data;
+                  if (!items.length)
+                    fail("No medicines issued last calendar month.");
+                  else
+                    set(
+                      items.map((item) => ({
+                        ...item,
+                        lineId: crypto.randomUUID(),
+                      })),
+                    );
+                } catch (e) {
+                  fail((e as Error).message);
+                }
+              }}
+            >
+              Repeat last month's medicines
+            </Button>
+          )
+        }
+      >
+        Medicines given
+      </SectionTitle>
+      {(error || problem) && (
+        <p role="alert" className="mb-3 text-sm text-danger">
+          {error || problem}
+        </p>
       )}
-      {(error || problem) && <p role="alert">{error || problem}</p>}
-      <IssueLog p={p} />
+      <SimpleTable
+        label="Medicines given"
+        empty="No medicines given yet."
+        head={[
+          "Medicine",
+          "Dose",
+          "Given on",
+          "Amount given",
+          "Lasts",
+          "Paid from",
+        ]}
+        rowKeys={issued.map((r) => r.id)}
+        rows={issued.map((r) => [
+          <span>
+            {r.name} {r.strength}
+            <span className="block text-sm text-muted-foreground">
+              Batch {r.batch_no}, given by {r.issuer}
+            </span>
+          </span>,
+          r.dosage,
+          <span className="whitespace-nowrap">{formatDate(r.issued_on)}</span>,
+          r.quantity + " " + r.unit,
+          plural(r.duration_days, "day", "days"),
+          source(r.funding),
+        ])}
+      />
       {(add || preview) && (
         <FormSheet
-          title={preview ? "Review repeat for " + month : "Issue medicine"}
+          title={
+            preview
+              ? "Repeat medicines for " + formatMonth(month)
+              : "Give medicine"
+          }
           close={() => {
             set(undefined);
             close();
@@ -630,6 +677,7 @@ export function Medicines({ p, add, close, saved }: Props) {
                       <Button
                         type="button"
                         variant="subtleDanger"
+                        className="whitespace-nowrap"
                         onClick={() => set(preview.filter((_, j) => j !== i))}
                         disabled={preview.length === 1}
                       >
@@ -643,6 +691,6 @@ export function Medicines({ p, add, close, saved }: Props) {
           )}
         </FormSheet>
       )}
-    </>
+    </section>
   );
 }

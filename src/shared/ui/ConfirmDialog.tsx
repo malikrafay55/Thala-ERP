@@ -48,7 +48,16 @@ export function ConfirmDialog({
 }) {
   return (
     <AlertDialog open={open} onOpenChange={(o) => !busy && onOpenChange(o)}>
-      <AlertDialogContent onCloseAutoFocus={onCloseAutoFocus}>
+      <AlertDialogContent
+        onCloseAutoFocus={onCloseAutoFocus}
+        onKeyDown={(e) => {
+          // Radix listens for Escape only after the new layer re-renders as the top one. A key
+          // pressed in that gap (focus is already on Keep editing) went to the layer below or
+          // nowhere and was lost. Escape inside the dialog always answers no; a second close
+          // from Radix in the usual case changes nothing.
+          if (e.key === "Escape" && !busy) onOpenChange(false);
+        }}
+      >
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>
           {description ? (

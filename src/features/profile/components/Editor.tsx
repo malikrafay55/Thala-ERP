@@ -9,7 +9,8 @@ import type {
 import { request } from "../../../shared/api/client";
 import { decimalPkr } from "../../../shared/api/money";
 import { Attachments } from "../../../shared/ui/Attachments";
-import { Button } from "../../../shared/ui/button";
+import { FormSheet } from "../../../shared/ui/FormSheet";
+import { DateField } from "../../../shared/ui/DateField";
 import { values } from "../../registration";
 import {
   ChoiceField,
@@ -35,11 +36,11 @@ import {
 } from "../../../shared/ui/vocab";
 export type Mode = "family" | "support" | "lifecycle" | "documents" | "child";
 const titles = {
-  family: "Edit Shared Household",
-  support: "Update Support Status",
-  lifecycle: "Change Lifecycle Status",
-  documents: "Add Documents",
-  child: "Edit Child Details",
+  family: "Edit shared household",
+  support: "Update support",
+  lifecycle: "Change status",
+  documents: "Add documents",
+  child: "Edit child details",
 };
 const today = () => new Date(Date.now() + 18000000).toISOString().slice(0, 10);
 const text = (d: FormData, k: string) => String(d.get(k) ?? "").trim() || null;
@@ -57,9 +58,7 @@ export function Editor({
 }) {
   const c = p.patient,
     fam = p.family,
-    [busy, wait] = useState(false),
     [progress, pending] = useState(false),
-    [error, fail] = useState(""),
     [docs, change] = useState<Doc[]>([]),
     [area, setArea] = useState<Region>({
       ...noRegion,
@@ -67,96 +66,92 @@ export function Editor({
     }),
     [aid, setAid] = useState(!!p.support?.financial_assistance);
   return (
-    <form
-      className="panel form-section my-4"
-      onSubmit={async (e) => {
-        e.preventDefault();
-        if (progress || busy) return;
-        const data = new FormData(e.currentTarget);
+    <FormSheet
+      title={titles[mode]}
+      description={
+        mode === "family"
+          ? `Changes apply to every child linked to ${fam?.family_code}.`
+          : `${c.full_name}, ${c.reg_no}`
+      }
+      submitLabel="Save changes"
+      close={close}
+      className="sm:max-w-[560px]"
+      save={async (data) => {
+        if (progress) throw Error("Wait for the upload to finish.");
+        if (mode === "documents" && !docs.length)
+          throw Error("Add at least one file.");
         const root = "/patients/" + c.id;
-        wait(true);
-        fail("");
-        try {
-          const { family, support } = values(data);
-          if (mode === "family" && fam)
-            await request<Family>(
-              "/families/" + fam.id,
-              "PATCH",
-              {
-                family,
-                reason: String(data.get("reason") ?? ""),
-              } satisfies FamilyChange,
-              fam.updated_at,
-            );
-          else if (mode === "child")
-            await request(
-              root,
-              "PATCH",
-              {
-                full_name: text(data, "full_name"),
-                dob: text(data, "dob"),
-                gender: text(data, "gender"),
-                blood_group: text(data, "blood_group"),
-                b_form: text(data, "b_form"),
-                village_id: area.village_id || c.village_id,
-                address: text(data, "address"),
-                phone: text(data, "phone"),
-                secondary_phone: text(data, "secondary_phone"),
-                diagnosis: diagnosis(data),
-                diagnosed_on: text(data, "diagnosed_on"),
-                diagnosis_center: text(data, "diagnosis_center"),
-                previous_treatments: text(data, "previous_treatments"),
-                allergies: text(data, "allergies"),
-                hep_b: text(data, "hep_b"),
-                hep_c: text(data, "hep_c"),
-                hiv: text(data, "hiv"),
-                splenectomy: text(data, "splenectomy"),
-                clinical_notes: text(data, "clinical_notes"),
-                reason: text(data, "reason"),
-              },
-              c.updated_at,
-            );
-          else if (mode === "documents")
-            await request(
-              root + "/documents",
-              "POST",
-              { media_ids: docs.map((d) => d.id) },
-              c.updated_at,
-            );
-          else if (mode === "support")
-            await request(
-              root + "/support",
-              "POST",
-              support satisfies SupportInput,
-              c.updated_at,
-            );
-          else
-            await request(
-              root + "/lifecycle",
-              "POST",
-              {
-                lifecycle_status: text(data, "lifecycle_status"),
-                status_date: text(data, "status_date"),
-                status_note: text(data, "status_note"),
-              },
-              c.updated_at,
-            );
-          await saved();
-        } catch (e) {
-          fail((e as Error).message);
-        } finally {
-          wait(false);
-        }
+        const { family, support } = values(data);
+        if (mode === "family" && fam)
+          await request<Family>(
+            "/families/" + fam.id,
+            "PATCH",
+            {
+              family,
+              reason: String(data.get("reason") ?? ""),
+            } satisfies FamilyChange,
+            fam.updated_at,
+          );
+        else if (mode === "child")
+          await request(
+            root,
+            "PATCH",
+            {
+              full_name: text(data, "full_name"),
+              dob: text(data, "dob"),
+              gender: text(data, "gender"),
+              blood_group: text(data, "blood_group"),
+              b_form: text(data, "b_form"),
+              village_id: area.village_id || c.village_id,
+              address: text(data, "address"),
+              phone: text(data, "phone"),
+              secondary_phone: text(data, "secondary_phone"),
+              diagnosis: diagnosis(data),
+              diagnosed_on: text(data, "diagnosed_on"),
+              diagnosis_center: text(data, "diagnosis_center"),
+              previous_treatments: text(data, "previous_treatments"),
+              allergies: text(data, "allergies"),
+              hep_b: text(data, "hep_b"),
+              hep_c: text(data, "hep_c"),
+              hiv: text(data, "hiv"),
+              splenectomy: text(data, "splenectomy"),
+              clinical_notes: text(data, "clinical_notes"),
+              reason: text(data, "reason"),
+            },
+            c.updated_at,
+          );
+        else if (mode === "documents")
+          await request(
+            root + "/documents",
+            "POST",
+            { media_ids: docs.map((d) => d.id) },
+            c.updated_at,
+          );
+        else if (mode === "support")
+          await request(
+            root + "/support",
+            "POST",
+            support satisfies SupportInput,
+            c.updated_at,
+          );
+        else
+          await request(
+            root + "/lifecycle",
+            "POST",
+            {
+              lifecycle_status: text(data, "lifecycle_status"),
+              status_date: text(data, "status_date"),
+              status_note: text(data, "status_note"),
+            },
+            c.updated_at,
+          );
+        await saved();
       }}
     >
-      <h2>{titles[mode]}</h2>
-      {mode === "family" && (
-        <p>Changes apply to every child linked to {fam?.family_code}.</p>
-      )}
       {mode === "documents" ? (
         <Attachments ids={docs} change={change} pending={pending} />
       ) : (
-        <div className="form-grid">
+        <div className="grid gap-4 sm:grid-cols-2 [&>.wide]:sm:col-span-2 [&_.col-span-full]:sm:col-span-2">
           {mode === "child" && (
             <>
               <Field
@@ -165,14 +160,15 @@ export function Editor({
                 required
                 value={c.full_name}
               />
-              <Field
-                name="dob"
-                label="Date of Birth"
-                type="date"
-                required
-                value={c.dob}
-                max={today()}
-              />
+              <label>
+                Date of birth
+                <DateField
+                  name="dob"
+                  required={true}
+                  defaultValue={c.dob}
+                  className="mt-1.5"
+                />
+              </label>
               <ChoiceField
                 name="gender"
                 label="Gender"
@@ -208,13 +204,15 @@ export function Editor({
                 value={c.secondary_phone}
               />
               <DiagnosisField value={c.diagnosis} />
-              <Field
-                name="diagnosed_on"
-                label="Diagnosis Date"
-                type="date"
-                value={c.diagnosed_on}
-                max={today()}
-              />
+              <label>
+                Diagnosis date (optional)
+                <DateField
+                  name="diagnosed_on"
+                  required={false}
+                  defaultValue={c.diagnosed_on}
+                  className="mt-1.5"
+                />
+              </label>
               <Field
                 name="diagnosis_center"
                 label="Diagnosis Centre"
@@ -392,13 +390,15 @@ export function Editor({
                 disabled={!aid}
                 value={p.support?.monthly_stipend_pkr}
               />
-              <Field
-                name="effective_on"
-                label="Effective From"
-                type="date"
-                required
-                value={today()}
-              />
+              <label>
+                Support starts
+                <DateField
+                  name="effective_on"
+                  required={true}
+                  defaultValue={today()}
+                  className="mt-1.5"
+                />
+              </label>
               <Field name="reason" label="Reason" required />
               <Field name="notes" label="Notes" />
             </>
@@ -411,14 +411,15 @@ export function Editor({
                 items={lifecycles}
                 value={c.lifecycle_status}
               />
-              <Field
-                name="status_date"
-                label="Status Date"
-                type="date"
-                required
-                value={today()}
-                max={today()}
-              />
+              <label>
+                Since
+                <DateField
+                  name="status_date"
+                  required={true}
+                  defaultValue={today()}
+                  className="mt-1.5"
+                />
+              </label>
               <Field
                 name="status_note"
                 label="Reason for Status Change"
@@ -429,17 +430,6 @@ export function Editor({
           )}
         </div>
       )}
-      {error && <p role="alert">{error}</p>}
-      <footer>
-        <Button type="button" variant="outline" disabled={busy} onClick={close}>
-          Cancel
-        </Button>
-        <Button
-          disabled={busy || progress || (mode === "documents" && !docs.length)}
-        >
-          Save Changes
-        </Button>
-      </footer>
-    </form>
+    </FormSheet>
   );
 }
