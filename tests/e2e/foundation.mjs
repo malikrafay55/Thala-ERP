@@ -149,6 +149,8 @@ try {
       await exerciseUi({ page, browser, button, credentials });
       const { exerciseM5 } = await import("./m5.mjs");
       await exerciseM5({ page, browser });
+      const { exerciseM8 } = await import("./m8.mjs");
+      await exerciseM8({ page, browser });
       break workflows;
     }
     if (process.env.TEST_ALL_CSV) {
@@ -540,7 +542,7 @@ try {
         .getByText(/^(Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day, /)
         .waitFor();
       await click("Dashboard");
-      await page.getByText("30-Day Blood Demand").waitFor();
+      await page.getByText("Blood needed in the next 30 days").waitFor();
       await click("A4 report");
       await page.locator(".paper").waitFor();
       await click("Close preview");

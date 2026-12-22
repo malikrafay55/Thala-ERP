@@ -14,11 +14,12 @@ import {
   logout,
   type Session,
 } from "./features/administration";
-import { CsvDesk } from "./shared/ui/CsvDesk";
+import { CsvDesk, CsvDeskOff } from "./shared/ui/CsvDesk";
 import { ClinicSettings } from "./features/administration/pages/ClinicSettings";
 import { ChangePassword } from "./features/administration/components/ChangePassword";
 import { LabCatalogue } from "./features/labs/pages/LabCatalogue";
 import { Strip } from "./shared/layout/Strip";
+import { BootScreen, NoScreens } from "./shared/layout/BootScreens";
 import { Dialog as DialogPrimitive } from "radix-ui";
 import { Shell, type Crumb } from "./shared/layout/Shell";
 import {
@@ -119,6 +120,8 @@ function retire(token: string) {
 /** Screens drawn on the shared tokens only, outside the 0.1.6 layout styles. */
 const MODERN: Screen[] = [
   "today",
+  "dashboard",
+  "data",
   "alerts",
   "blood_donors",
   "demand",
@@ -312,11 +315,14 @@ export default function App() {
   }, [session, checking, locked, retry]);
   if (session && checking && !locked)
     return (
-      <main className="legacy panel m-8 p-8">
-        Verifying session…{" "}
-        {error && <Button onClick={() => tryAgain(retry + 1)}>Retry</Button>}{" "}
-        <Button onClick={clear}>Sign out</Button>
-      </main>
+      <BootScreen
+        failed={!!error}
+        retry={() => {
+          fail("");
+          tryAgain(retry + 1);
+        }}
+        signOut={clear}
+      />
     );
   if (!session)
     return (
@@ -432,7 +438,19 @@ export default function App() {
           />
         );
       case "dashboard":
-        return <Dashboard p={p} />;
+        return (
+          <Dashboard
+            p={p}
+            allowed={allowed}
+            go={(s, alert) =>
+              leaveThen(() => {
+                setTitle("");
+                go({ screen: s, alert });
+              })
+            }
+            open={(id) => leaveThen(() => openPatient(id))}
+          />
+        );
       case "today":
         return (
           <Today
@@ -509,25 +527,16 @@ export default function App() {
         return <LabCatalogue edit={canEdit(p, "labs")} />;
       case "data":
         return emergency ? (
-          <section className="panel p-6">
-            <h1>Data import and export</h1>
-            <p>
-              Import and export are off in read-only mode. Records stay readable
-              on their own screens.
-            </p>
-          </section>
+          <CsvDeskOff />
         ) : (
           <CsvDesk key={session!.user.id} permissions={p} />
         );
       default:
         return (
-          <section className="panel p-8">
-            <h1>No workspaces available</h1>
-            <p>
-              This account has no permissions yet. Ask your administrator for
-              access.
-            </p>
-          </section>
+          <NoScreens
+            username={session!.user.username}
+            signOut={() => leaveThen(() => void logout().finally(clear))}
+          />
         );
     }
   }
@@ -715,6 +724,7 @@ export default function App() {
             search={can(p, "profile")}
             strips={strips}
             legacy={
+              !!screen &&
               screen !== "patients" &&
               screen !== "register" &&
               !(screen && MODERN.includes(screen)) &&

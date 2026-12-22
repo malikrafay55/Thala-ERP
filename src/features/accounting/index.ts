@@ -1,2 +1,2 @@
 export { PaymentSetup } from "./components/PaymentSetup";
-export { Ledger } from "./components/Ledger";
+export { Ledger, Balances } from "./components/Ledger";

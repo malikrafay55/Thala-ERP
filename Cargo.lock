@@ -4967,6 +4967,7 @@ dependencies = [
  "hex",
  "jsonwebtoken",
  "keyring",
+ "libc",
  "libsqlite3-sys",
  "machine-uid",
  "rand 0.8.8",
