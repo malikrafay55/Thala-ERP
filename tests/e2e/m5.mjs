@@ -398,11 +398,22 @@ export async function exerciseM5({ page, browser }) {
   await cancel.waitFor({ state: "hidden" });
   await page.getByText(/Cancelled on .*: Entered by mistake/).waitFor();
   assert.equal(await lastBalance(), figure(await closing()));
+  assert.equal(await sideways(page), "", "cash book table fits at 1366 px");
   console.log(
     "PASS cash book: money spent with a bill and preview, running balance matches the account balances, below zero flagged, cancel entry with a reason",
   );
 
   if (process.env.M5_SHOTS) await screenshots({ page, go });
+}
+
+/** The table scroller on the screen when it is wider than its box, else "". */
+async function sideways(page) {
+  return page.evaluate(() => {
+    const box = document.querySelector("main table")?.parentElement;
+    return box && box.scrollWidth > box.clientWidth + 1
+      ? box.scrollWidth + " > " + box.clientWidth
+      : "";
+  });
 }
 
 async function screenshots({ page, go }) {
@@ -498,6 +509,15 @@ async function screenshots({ page, go }) {
       .getByRole("button", { name: "Fill working days present" })
       .click();
     await shot("attendance-editing");
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.waitForTimeout(250);
+    assert.equal(
+      await sideways(page),
+      "",
+      "attendance for a 31-day month fits at 1280 px",
+    );
+    await shot("attendance-1280x720");
+    await page.setViewportSize(WIDE);
     const now = karachiToday();
     await page.locator(`th[data-date="${now}"]`).getByRole("button").click();
     await page.waitForTimeout(200);

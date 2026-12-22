@@ -314,7 +314,7 @@ export function AttendanceGrid({
             <ChevronLeft className="size-4" aria-hidden />
           </Button>
           <h2
-            className="w-40 text-center text-lead font-semibold"
+            className="min-w-40 text-center text-lead font-semibold whitespace-nowrap"
             aria-live="polite"
           >
             {formatMonth(month)}
@@ -361,7 +361,7 @@ export function AttendanceGrid({
             <tr className="bg-muted/50">
               <th
                 scope="col"
-                className="sticky left-0 z-10 min-w-44 bg-muted px-3 py-2 text-left font-medium text-muted-foreground"
+                className="sticky left-0 z-10 min-w-40 bg-muted px-3 py-2 text-left font-medium text-muted-foreground"
               >
                 Staff
               </th>
@@ -391,7 +391,7 @@ export function AttendanceGrid({
                     scope="col"
                     data-date={d}
                     className={cn(
-                      "w-6 min-w-6 px-0 py-1 text-center leading-tight font-normal text-muted-foreground",
+                      "w-[21px] min-w-[21px] px-0 py-1 text-center leading-tight font-normal text-muted-foreground",
                       off && "bg-off-surface",
                     )}
                     title={`${DAY_NAME[wd]} ${formatDate(d)}`}
@@ -429,10 +429,10 @@ export function AttendanceGrid({
                 <span className="sr-only">Saved totals</span>
                 <span
                   aria-hidden
-                  className="grid grid-cols-5 gap-x-1 text-center"
+                  className="grid grid-cols-5 gap-x-0.5 text-center"
                 >
                   {TOTALS.map((t) => (
-                    <span key={t.code} title={t.word} className="w-6">
+                    <span key={t.code} title={t.word} className="w-5">
                       {t.code}
                     </span>
                   ))}
@@ -519,13 +519,13 @@ export function AttendanceGrid({
                         <span
                           aria-hidden
                           data-totals
-                          className="grid grid-cols-5 gap-x-1 text-center tabular-nums"
+                          className="grid grid-cols-5 gap-x-0.5 text-center tabular-nums"
                         >
                           {TOTALS.map((k) => (
                             <span
                               key={k.code}
                               className={cn(
-                                "w-6",
+                                "w-5",
                                 t[k.key] === 0 && "text-muted-foreground/60",
                               )}
                             >

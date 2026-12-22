@@ -274,21 +274,21 @@ export function Ledger({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
         id: "date",
         header: "Date",
         enableSorting: false,
-        meta: { className: "whitespace-nowrap" },
+        meta: { className: "px-3 whitespace-nowrap" },
         cell: ({ row: { original: l } }) => formatDate(l.date),
       },
       {
         id: "receipt",
         header: "Receipt",
         enableSorting: false,
-        meta: { className: "whitespace-nowrap tabular-nums" },
+        meta: { className: "px-3 whitespace-nowrap tabular-nums" },
         cell: ({ row: { original: l } }) => l.v?.voucher_no.trim() ?? "",
       },
       {
         id: "details",
         header: "Details",
         enableSorting: false,
-        meta: { className: "min-w-56" },
+        meta: { className: "px-3 min-w-48" },
         cell: ({ row: { original: l } }) => {
           if (!l.v)
             return (
@@ -324,7 +324,7 @@ export function Ledger({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
         id: "account",
         header: "Account",
         enableSorting: false,
-        meta: { className: "whitespace-nowrap" },
+        meta: { className: "px-3 whitespace-nowrap" },
         cell: ({ row: { original: l } }) =>
           l.v && (
             <div className="leading-snug">
@@ -339,7 +339,7 @@ export function Ledger({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
         id: "in",
         header: "Money in",
         enableSorting: false,
-        meta: { numeric: true, className: "whitespace-nowrap" },
+        meta: { numeric: true, className: "px-3 whitespace-nowrap" },
         cell: ({ row: { original: l } }) =>
           l.v &&
           isIn(l.v) && (
@@ -361,7 +361,7 @@ export function Ledger({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
         id: "out",
         header: "Money out",
         enableSorting: false,
-        meta: { numeric: true, className: "whitespace-nowrap" },
+        meta: { numeric: true, className: "px-3 whitespace-nowrap" },
         cell: ({ row: { original: l } }) =>
           l.v &&
           !isIn(l.v) && (
@@ -379,7 +379,7 @@ export function Ledger({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
         id: "balance",
         header: "Balance",
         enableSorting: false,
-        meta: { numeric: true, className: "whitespace-nowrap" },
+        meta: { numeric: true, className: "px-3 whitespace-nowrap" },
         cell: ({ row: { original: l } }) =>
           l.v?.void_reason ? (
             <span className="text-muted-foreground">Cancelled</span>
@@ -398,7 +398,7 @@ export function Ledger({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
         id: "bill",
         header: () => <span className="block text-center">Bill</span>,
         enableSorting: false,
-        meta: { className: "w-16" },
+        meta: { className: "px-3 w-16" },
         cell: ({ row: { original: l } }) =>
           l.v && l.v.media_ids.length > 0 ? (
             <span className="inline-flex items-center gap-1">
@@ -422,7 +422,7 @@ export function Ledger({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
         id: "actions",
         header: () => <span className="sr-only">More</span>,
         enableSorting: false,
-        meta: { className: "w-12 text-right" },
+        meta: { className: "px-3 w-12 text-right" },
         cell: ({ row: { original: l } }) => {
           const v = l.v;
           if (!v) return null;
