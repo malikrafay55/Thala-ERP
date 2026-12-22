@@ -54,6 +54,9 @@ pub async fn status<T: serde::Serialize>(
         .execute(&mut **tx).await?;
     Ok(())
 }
+/// The CREATE entry of a record, by record id alone (index audit_record, migration 018).
+pub const CREATE_ENTRY: &str =
+    "SELECT created_by,changes_json FROM audit_logs WHERE record_id=? AND action='CREATE' LIMIT 1";
 pub async fn replay<T: serde::Serialize>(
     tx: &mut Tx<'_>,
     actor: &str,
@@ -64,9 +67,17 @@ pub async fn replay<T: serde::Serialize>(
 ) -> Result<bool> {
     use super::error::*;
     let snapshot = serde_json::to_string(&(kind, input)).map_err(|_| INTERNAL)?;
-    if let Some((owner,old))=sqlx::query_as::<_,(String,Option<String>)>("SELECT created_by,changes_json FROM audit_logs WHERE record_id=? AND action='CREATE' LIMIT 1").bind(key).fetch_optional(&mut **tx).await?{
-return if owner==actor && old.as_ref()==Some(&snapshot){Ok(true)}else{Err(CONFLICT)}
-}
+    if let Some((owner, old)) = sqlx::query_as::<_, (String, Option<String>)>(CREATE_ENTRY)
+        .bind(key)
+        .fetch_optional(&mut **tx)
+        .await?
+    {
+        return if owner == actor && old.as_ref() == Some(&snapshot) {
+            Ok(true)
+        } else {
+            Err(CONFLICT)
+        };
+    }
     sqlx::query("INSERT INTO audit_logs(id,created_at,updated_at,created_by,module,record_id,action,trace_id,changes_json) VALUES(?1,?2,?2,?3,?4,?5,'CREATE',?6,?7)").bind(id()).bind(now()).bind(actor).bind(module).bind(key).bind(id()).bind(snapshot).execute(&mut **tx).await?;
     Ok(false)
 }
@@ -79,7 +90,13 @@ pub async fn original<T: serde::de::DeserializeOwned>(
     input: &impl serde::Serialize,
 ) -> Result<Option<T>> {
     use super::error::*;
-    let Some((owner,stored))=sqlx::query_as::<_,(String,Option<String>)>("SELECT created_by,changes_json FROM audit_logs WHERE record_id=? AND action='CREATE' LIMIT 1").bind(key).fetch_optional(&mut **tx).await? else{return Ok(None)};
+    let Some((owner, stored)) = sqlx::query_as::<_, (String, Option<String>)>(CREATE_ENTRY)
+        .bind(key)
+        .fetch_optional(&mut **tx)
+        .await?
+    else {
+        return Ok(None);
+    };
     let snapshot = stored.ok_or(CONFLICT)?;
     let (name, request, response): (String, serde_json::Value, T) =
         serde_json::from_str(&snapshot).map_err(|_| CONFLICT)?;

@@ -341,6 +341,31 @@ async fn upgrade_013_in_memory() {
     );
 }
 
+/// 018: recognising a repeated save reads one audit entry through an index, not the whole log.
+#[tokio::test]
+async fn repeated_save_lookup_uses_the_record_index() {
+    use sqlx::Connection;
+    let mut db = sqlx::SqliteConnection::connect("sqlite::memory:")
+        .await
+        .unwrap();
+    sqlx::migrate!().run(&mut db).await.unwrap();
+    let plan: Vec<String> = sqlx::query(&format!(
+        "EXPLAIN QUERY PLAN {}",
+        thalas::core::audit::CREATE_ENTRY
+    ))
+    .bind("any-key")
+    .fetch_all(&mut db)
+    .await
+    .unwrap()
+    .iter()
+    .map(|r| sqlx::Row::get::<String, _>(r, 3))
+    .collect();
+    assert_eq!(
+        plan,
+        ["SEARCH audit_logs USING INDEX audit_record (record_id=?)"]
+    );
+}
+
 // ---- 0.1.7 upgrade: migrations 010-015 on a populated 0.1.6 database ----
 
 /// Tables whose rows must survive 010-015 unchanged in every column they had in 0.1.6.

@@ -85,3 +85,35 @@ async fn audit_page_without_search_equals_the_fully_labelled_list() {
         .iter()
         .all(|r| r.1.starts_with("audit-clerk") || r.2 == "audit-clerk"));
 }
+
+/// Without a search the audit page walks index audit_recent (migration 018) newest first instead
+/// of sorting the whole log, with and without the area filter a restricted manager gets.
+#[tokio::test]
+async fn audit_page_reads_the_newest_entries_through_an_index() {
+    let db = crate::core::db::memory().await.unwrap();
+    for area in [None, Some(r#"["labs"]"#)] {
+        let plan: Vec<String> = sqlx::query(&format!(
+            "EXPLAIN QUERY PLAN {}",
+            super::repo::audit_sql(false)
+        ))
+        .bind(None::<String>)
+        .bind(None::<String>)
+        .bind(None::<String>)
+        .bind(None::<String>)
+        .bind(true)
+        .bind(None::<String>)
+        .bind(26)
+        .bind(0)
+        .bind(area)
+        .fetch_all(&db)
+        .await
+        .unwrap()
+        .iter()
+        .map(|r| sqlx::Row::get::<String, _>(r, 3))
+        .collect();
+        assert!(
+            plan.iter().any(|p| p.contains("USING INDEX audit_recent")),
+            "{plan:?}"
+        );
+    }
+}

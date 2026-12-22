@@ -23,12 +23,33 @@ pub async fn audit(tx: &mut Tx<'_>, f: &Filter, admin: bool) -> Result<Vec<Audit
     // made the screen slow on a clinic with hundreds of thousands of entries. A search matches the
     // labels, so it still labels every entry the filters allow, then pages.
     let search = f.q.as_deref().is_some_and(|q| !q.is_empty());
+    let sql = audit_sql(search);
+    let mut rows: Vec<AuditLog> = sqlx::query_as(&sql)
+        .bind(&f.module)
+        .bind(&f.action)
+        .bind(&f.record_id)
+        .bind(&f.created_by)
+        .bind(admin)
+        .bind(&f.q)
+        .bind(f.limit() + 1)
+        .bind(f.start())
+        .bind(area)
+        .fetch_all(&mut **tx)
+        .await?;
+    for r in &mut rows {
+        crate::core::audit::describe(r);
+    }
+    Ok(rows)
+}
+/// The audit list query. Without a search the newest entries are read through index audit_recent
+/// (migration 018) and only the requested page is labelled.
+pub(super) fn audit_sql(search: bool) -> String {
     let (inner_page, outer_page) = if search {
         ("", "LIMIT ?7 OFFSET ?8")
     } else {
         ("ORDER BY l.created_at DESC,l.id LIMIT ?7 OFFSET ?8", "")
     };
-    let sql = format!("WITH chosen AS (
+    format!("WITH chosen AS (
         SELECT l.* FROM audit_logs l JOIN users u ON l.created_by=u.id
         WHERE l.module=coalesce(?1,l.module) AND l.action=coalesce(?2,l.action)
           AND (?9 IS NULL OR l.module IN (SELECT value FROM json_each(?9)))
@@ -66,23 +87,7 @@ pub async fn audit(tx: &mut Tx<'_>, f: &Filter, admin: bool) -> Result<Vec<Audit
         b.target backup_target,b.operation backup_operation
         FROM chosen l JOIN users u ON l.created_by=u.id LEFT JOIN backup_logs b ON b.id=l.record_id)
         SELECT * FROM entries WHERE instr(lower(actor_label||' '||record_label||' '||coalesce(reason,'')),lower(coalesce(?6,'')))>0
-        ORDER BY created_at DESC,id {outer_page}");
-    let mut rows: Vec<AuditLog> = sqlx::query_as(&sql)
-        .bind(&f.module)
-        .bind(&f.action)
-        .bind(&f.record_id)
-        .bind(&f.created_by)
-        .bind(admin)
-        .bind(&f.q)
-        .bind(f.limit() + 1)
-        .bind(f.start())
-        .bind(area)
-        .fetch_all(&mut **tx)
-        .await?;
-    for r in &mut rows {
-        crate::core::audit::describe(r);
-    }
-    Ok(rows)
+        ORDER BY created_at DESC,id {outer_page}")
 }
 pub async fn password(db: &sqlx::SqlitePool, key: &str) -> Result<String> {
     Ok(sqlx::query_scalar(
