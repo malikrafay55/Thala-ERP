@@ -211,12 +211,8 @@ export async function exerciseM8({ page, browser }) {
       (dark) => document.documentElement.classList.contains("dark") === dark,
       name === "dark",
     );
-    await target.evaluate(
-      () =>
-        new Promise((r) =>
-          requestAnimationFrame(() => requestAnimationFrame(r)),
-        ),
-    );
+    // Buttons fade between themes; let the transition finish.
+    await target.waitForTimeout(400);
   };
   // The CSV toast closes by itself; screenshots are taken without it.
   await page
@@ -238,6 +234,10 @@ export async function exerciseM8({ page, browser }) {
         await page.locator("main h1").first().waitFor();
         await page.waitForLoadState("networkidle");
         await fits(screen + " " + mode + " " + size.width);
+        await page.evaluate(() => {
+          window.scrollTo(0, 0);
+          document.querySelector("main")?.scrollTo(0, 0);
+        });
         if (shots) {
           const dir = join(shots, mode);
           await mkdir(dir, { recursive: true });
