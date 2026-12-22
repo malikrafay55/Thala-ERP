@@ -19,6 +19,8 @@ import {
 assert.equal(formatDate("2026-12-22"), "22 Dec 2026");
 assert.equal(formatDate("2026-01-05"), "5 Jan 2026");
 assert.equal(formatDate("2026-12-22T10:40:00Z"), "22 Dec 2026");
+assert.equal(formatDate("2026-12-22T19:30:00.000000Z"), "23 Dec 2026");
+assert.equal(formatDate("2026-12-22T18:59:59Z"), "22 Dec 2026");
 assert.equal(formatDate("2026-02-30"), "2026-02-30");
 assert.equal(formatDate("not a date"), "not a date");
 assert.equal(formatDate(null), "");

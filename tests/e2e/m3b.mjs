@@ -514,6 +514,21 @@ async function shots(page, child, village) {
     await page.setViewportSize({ width: 1366, height: 768 });
     const shot = async (file, full = false) => {
       await page.waitForTimeout(250);
+      // Sheets and dialogs slide in; take the shot once they have settled.
+      await page
+        .waitForFunction(
+          () =>
+            document
+              .getAnimations()
+              .every(
+                (a) =>
+                  a.playState !== "running" ||
+                  a.effect?.getTiming().iterations === Infinity,
+              ),
+          null,
+          { timeout: 3000 },
+        )
+        .catch(() => undefined);
       await page.screenshot({ path: join(dir, file + ".png"), fullPage: full });
     };
     const tab = (name) =>
@@ -627,7 +642,21 @@ async function shots(page, child, village) {
     await page.getByRole("button", { name: "1. Child" }).click();
     await page.getByRole("button", { name: "Cancel" }).click();
     await answerConfirm(page, "Discard");
+    // Phone width: one way back to the list, no second back button.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openPatient(page, "Ayesha Synthetic Bibi");
+    await page.evaluate(() => window.scrollTo(0, 0));
+    assert.equal(
+      await page
+        .locator("main")
+        .getByRole("button", { name: /Back to patients|^Patients$/ })
+        .count(),
+      1,
+      "one back link on the profile",
+    );
+    await shot("21-profile-390");
   }
+  await page.setViewportSize({ width: 1366, height: 768 });
   await page.emulateMedia({ colorScheme: "light" });
   assert(child && village);
 }

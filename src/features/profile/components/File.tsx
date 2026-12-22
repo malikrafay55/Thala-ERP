@@ -1114,6 +1114,7 @@ export function File({
         photo={photoUrl}
         slip={!!p.family}
         run={printing}
+        inline={false}
       />
     </div>
   );

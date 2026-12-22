@@ -25,6 +25,7 @@ export function Print({
   slip,
   blood,
   run,
+  inline = true,
 }: {
   id: string;
   photo?: string;
@@ -32,6 +33,8 @@ export function Print({
   blood: boolean;
   /** When set, the inline print panel is hidden and each new run opens its preview. */
   run?: PrintRun;
+  /** False when a menu starts every print, so the inline date panel never shows. */
+  inline?: boolean;
 }) {
   const [from, a] = useState(""),
     [to, b] = useState(""),
@@ -96,7 +99,7 @@ export function Print({
           {error}
         </p>
       )}
-      {!run && (
+      {inline && !run && (
         <details className="panel p-4 my-4">
           <summary className="cursor-pointer font-semibold">
             Print / Save PDF
