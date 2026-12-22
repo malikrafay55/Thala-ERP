@@ -1804,6 +1804,62 @@ async fn m5_alerts_reports_and_permissions() {
     assert_eq!(limited.get("alerts/summary", 200).await["total_count"], 0);
 }
 
+/// Today and the alerts list read names, registration numbers and stock figures as fields, not by
+/// parsing the summary; the photo and the parent's phone need registration view.
+#[tokio::test]
+async fn m4_alert_rows_carry_readable_fields() {
+    let (c, _dir, p, _db) = Client::fixture().await;
+    c.post(
+        "transfusions",
+        json!({"patient_id":p,"due_on":day(-2)}),
+        201,
+    )
+    .await;
+    let m = c.item("Readable", 5).await;
+    c.receive(&m, 30, 2, "purchased").await;
+    let rows = c.get("alerts", 200).await;
+    let child = by(&rows, "bucket", "overdue");
+    let profile = c.get(&format!("patients/{p}"), 200).await;
+    assert_eq!(child["name"], profile["patient"]["full_name"]);
+    assert_eq!(child["reg_no"], profile["patient"]["reg_no"]);
+    assert_eq!(child["label"], "Transfusion");
+    assert_eq!(child["blood_group"], profile["patient"]["blood_group"]);
+    assert!(child["place"].as_str().unwrap().contains(", "));
+    assert!(!child["summary"].as_str().unwrap().contains(" / "));
+    assert!(child["phone"].is_string());
+    let batch = by(&rows, "bucket", "expiring");
+    assert_eq!(batch["remaining"], 2);
+    assert!(batch["batch_no"].is_string());
+    assert_eq!(batch["name"], "Readable Demo");
+    let low = by(&rows, "bucket", "low");
+    assert_eq!(
+        (low["remaining"].clone(), low["threshold"].clone()),
+        (json!(2), json!(5))
+    );
+    assert_eq!(low["summary"], "Readable Demo: 2 left, low at 5");
+    let preview = c.get("alerts/summary", 200).await["preview"].clone();
+    let titles: Vec<&str> = preview
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x["title"].as_str().unwrap())
+        .collect();
+    let reg = child["reg_no"].as_str().unwrap();
+    assert!(titles
+        .iter()
+        .any(|t| t.contains(reg) && t.ends_with(", transfusion")));
+    assert!(titles.contains(&"Readable Demo: 2 left"));
+    assert!(titles
+        .iter()
+        .any(|t| t.starts_with("Readable Demo, batch ") && t.contains(" expires ")));
+    // Without registration view the identity fields stay empty; the rest is unchanged.
+    let limited = c.restricted(&[("registration", "none")]).await;
+    let rows = limited.get("alerts", 200).await;
+    let child = by(&rows, "bucket", "overdue");
+    assert!(child["phone"].is_null() && child["photo_id"].is_null());
+    assert_eq!(child["reg_no"], reg);
+}
+
 fn by<'a>(rows: &'a Value, k: &str, v: &str) -> &'a Value {
     rows.as_array().unwrap().iter().find(|x| x[k] == v).unwrap()
 }

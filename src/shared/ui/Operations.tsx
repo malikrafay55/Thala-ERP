@@ -152,6 +152,8 @@ export function usePages<T>(path: string) {
   const next = current?.next;
   return {
     rows: current?.rows ?? [],
+    /** True until the first page of the current filter has arrived or failed. */
+    loading: !current,
     refresh: () => refresh((v) => v + 1),
     error: current?.error ? <p role="alert">{current.error}</p> : null,
     more: next && (
@@ -258,6 +260,10 @@ export function Area({
   );
 }
 export function Table({ r }: { r: Report }) {
+  // A report whose last row is its Total (the weekly blood sheet) shows it as the footer.
+  const last = r.rows[r.rows.length - 1];
+  const total = last?.[0] === "Total" ? last : undefined;
+  const body = total ? r.rows.slice(0, -1) : r.rows;
   return (
     <div className="my-4 overflow-auto print:overflow-visible">
       <h2>{r.title}</h2>
@@ -272,7 +278,7 @@ export function Table({ r }: { r: Report }) {
           </tr>
         </thead>
         <tbody>
-          {r.rows.map((line, i) => (
+          {body.map((line, i) => (
             <tr key={i}>
               {line.map((v, j) => (
                 <td
@@ -291,11 +297,14 @@ export function Table({ r }: { r: Report }) {
             </tr>
           ))}
         </tbody>
-        {r.title === "Children by Area" && (
+        {total && (
           <tfoot>
-            <tr>
-              <th colSpan={3}>Total</th>
-              <th>{r.rows.reduce((sum, x) => sum + Number(x[3]), 0)}</th>
+            <tr className="report-total">
+              {total.map((v, j) => (
+                <th key={j} className="p-2 border-t text-left">
+                  {v}
+                </th>
+              ))}
             </tr>
           </tfoot>
         )}

@@ -16,7 +16,6 @@ const EM_DASH = /\u2014/g;
 const EM_DASH_ALLOWLIST = {
   "src/features/administration/components/Recovery.tsx": 2,
   "src/features/administration/pages/DeletedRecords.tsx": 3,
-  "src/features/locations/pages/AreaMap.tsx": 1,
   "src/features/profile/components/Details.tsx": 3,
   "src/features/profile/print/Print.tsx": 2,
   "src/shared/ui/vocab.ts": 1,

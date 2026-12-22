@@ -1,280 +1,305 @@
-import {
-  AlertTriangle,
-  Clock,
-  CalendarDays,
-  Bell,
-  Package,
-  HeartPulse,
-} from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { CalendarCheck, MoreHorizontal } from "lucide-react";
+import { toast } from "sonner";
+import { request } from "../../../shared/api/client";
+import type { AlertRow, PrintData } from "../../../shared/api/generated";
+import { isoToday } from "../../../shared/format";
 import { Button } from "../../../shared/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "../../../shared/ui/dropdown-menu";
+import { field, val } from "../../../shared/ui/Care";
+import {
+  AreaFilter,
+  FilterSelect,
+  PageHeader,
+} from "../../../shared/ui/Filters";
 import { FormSheet } from "../../../shared/ui/FormSheet";
-import { field, today, val } from "../../../shared/ui/Care";
-import { request, all } from "../../../shared/api/client";
+import { useEmergency } from "../../../shared/ui/License";
 import {
   type Access,
   can,
   edit,
-  useRows,
-  Output,
-  Area,
-  groups,
+  empty,
   query,
-  Select,
 } from "../../../shared/ui/Operations";
-import { empty } from "../../../shared/ui/Operations";
-import type { AlertRow } from "../../../shared/api/generated";
+import { EmptyState, ErrorState, LoadingRows } from "../../../shared/ui/states";
+import { Tabs, TabsList, TabsTrigger } from "../../../shared/ui/tabs";
 import { supportPackages } from "../../../shared/ui/vocab";
-const queueTitles: Record<string, string> = {
-  transfusion: "Transfusions",
-  consultation: "Consultations",
-  lab: "Lab Tests",
-  stock: "Medicine Stock",
+import {
+  byUrgency,
+  callParent,
+  queueOf,
+  urgency,
+  useAlertRows,
+  WorkRow,
+  type Queue,
+} from "./worklist";
+
+const QUEUES: [Queue, string, string][] = [
+  ["transfusion", "Transfusions", "transfusions"],
+  ["consultation", "Checkups", "consultations"],
+  ["lab", "Lab tests", "labs"],
+  ["stock", "Stock", "medicines"],
+];
+const WHEN: [string, string][] = [
+  ["0", "Needs action now"],
+  ["1", "Due today or running low"],
+  ["2", "Coming up"],
+];
+/** The module whose edit right a reschedule needs. */
+const SOURCE: Record<string, string> = {
+  transfusion: "transfusions",
+  consultation: "consultations",
+  lab_order: "labs",
 };
-/** Bucket headers and their accent: red needs action now, amber soon, teal is on the horizon. */
-const bucketTitles: Record<string, [title: string, tone: string]> = {
-  overdue: ["Overdue", "red"],
-  today: ["Due Today", "amber"],
-  next_7: ["Next 7 Days", "teal"],
-  expired: ["Expired", "red"],
-  low: ["Low Stock", "amber"],
-  expiring: ["Expiring Soon", "teal"],
-};
-/** A bucket a newer server adds still renders instead of breaking the screen. */
-const bucket = (name: string) => bucketTitles[name] ?? ["Other", "teal"];
-export function Queues({ p, target }: { p: Access; target?: string }) {
-  const available = (
-    [
-      ["transfusion", "transfusions"],
-      ["consultation", "consultations"],
-      ["lab", "labs"],
-      ["stock", "medicines"],
-    ] as const
-  ).filter(([, m]) => can(p, m));
-  const [queue, select] = useState<string>(""),
-    [area, set] = useState(empty),
-    [support, filter] = useState(""),
+
+/** The WhatsApp reminder for one row, copied for pasting into a chat. */
+async function copyReminder(x: AlertRow) {
+  try {
+    const r = (
+      await request<PrintData>("/outputs/reminder", "POST", {
+        id: x.source.id,
+        filters: { queue: queueOf(x) },
+        format: "text",
+      })
+    ).data;
+    try {
+      await navigator.clipboard.writeText(r.text ?? "");
+      toast.success("Reminder copied. Paste it into WhatsApp.");
+    } catch {
+      toast(r.text ?? "");
+    }
+  } catch (e) {
+    toast.error((e as Error).message);
+  }
+}
+
+/**
+ * Alerts and reminders: every open item in one list, most urgent first. Filters are a
+ * queue Tabs row and Selects; each row has one main action and a menu for the rest.
+ */
+export function Queues({
+  p,
+  target,
+  open,
+  stock,
+}: {
+  p: Access;
+  target?: string;
+  open: (patient: string, visit?: boolean) => void;
+  stock: (medicine?: string, batch?: string, receive?: boolean) => void;
+}) {
+  const emergency = useEmergency();
+  const available = QUEUES.filter(([, , m]) => can(p, m));
+  const [queue, setQueue] = useState(""),
+    [when, setWhen] = useState(""),
+    [area, setArea] = useState(empty),
+    [support, setSupport] = useState(""),
     [row, choose] = useState<AlertRow>(),
-    [mode, open] = useState("");
-  const { rows, error, refresh } = useRows<AlertRow>(
+    [mode, setMode] = useState<"contact" | "reschedule">("contact");
+  const { rows, error, refresh } = useAlertRows(
     "/alerts" + query({ ...area, support }),
   );
-  const [severity, pick] = useState(3);
+  const today = isoToday();
+  const list = useMemo(
+    () =>
+      (rows ?? [])
+        .filter(
+          (x) =>
+            (!queue || queueOf(x) === queue) &&
+            (!when || String(Math.min(2, urgency(x))) === when),
+        )
+        .sort(byUrgency),
+    [rows, queue, when],
+  );
   useEffect(() => {
-    if (target && rows.length) {
-      const el = document.getElementById(target);
-      el?.focus();
-      el?.scrollIntoView({ block: "center" });
-    }
+    if (!target || !rows?.length) return;
+    const el = document.getElementById(target);
+    el?.focus();
+    el?.scrollIntoView({ block: "center" });
   }, [target, rows]);
-  const icons = [AlertTriangle, Clock, CalendarDays, Bell];
-  const levels = [
-    ["overdue", "expired"],
-    ["today", "low"],
-    ["next_7", "expiring"],
-  ];
-  const titles = [
-    "Critical / Overdue & Expired",
-    "Due Today / Low Stock",
-    "Upcoming (7d) / Expiring (60d)",
-    "Total Active Alerts",
-  ];
-  const kind = (x: AlertRow) =>
-    x.patient_id
-      ? x.source.kind === "lab_order"
-        ? "lab"
-        : x.source.kind
-      : "stock";
-  const filtered = rows.filter((x) => !queue || kind(x) === queue);
-  const other = [
-    ...new Set(
-      filtered
-        .map((x) => x.bucket)
-        .filter((name) => !levels.some((level) => level.includes(name))),
-    ),
-  ];
-  if (other.length) levels.push(other);
-  const source = (x: AlertRow) =>
-    available.find(([q]) => q === kind(x))?.[1] ?? "";
-  return (
-    <>
-      <h1>Alerts & Reminders</h1>
-      <div className="metrics">
-        {titles.map((t, i) => (
-          <button key={t} aria-pressed={severity === i} onClick={() => pick(i)}>
-            {icons.map((Icon, n) =>
-              i === n ? <Icon key={n} size={19} /> : null,
-            )}
-            {t}
-            <strong>
-              {i === 3
-                ? filtered.length
-                : filtered.filter((x) => levels[i].includes(x.bucket)).length}
-            </strong>
-          </button>
-        ))}
-      </div>
-      <div
-        className="flex flex-wrap items-end gap-2 my-3"
-        role="tablist"
-        aria-label="Alert queues"
-      >
-        <Button
-          role="tab"
-          aria-selected={!queue}
-          variant={queue ? "outline" : "default"}
-          onClick={() => select("")}
-        >
-          All Alerts ({rows.length})
-        </Button>
-        {available.map(([q]) => (
+  const profile = can(p, "profile"),
+    follow = edit(p, "alerts") && !emergency,
+    receive = edit(p, "medicines") && !emergency;
+  const filtered = !!(
+    queue ||
+    when ||
+    support ||
+    area.district_id ||
+    area.tehsil_id ||
+    area.village_id
+  );
+
+  function childActions(x: AlertRow) {
+    const id = x.patient_id!;
+    const reschedule = follow && edit(p, SOURCE[x.source.kind] ?? "");
+    const start = (m: "contact" | "reschedule") => {
+      setMode(m);
+      choose(x);
+    };
+    const main = follow
+      ? { label: "Parent contacted", run: () => start("contact") }
+      : profile
+        ? { label: "Open profile", run: () => open(id) }
+        : undefined;
+    const menu = (
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
           <Button
-            key={q}
-            role="tab"
-            aria-selected={queue === q}
-            variant={queue === q ? "default" : "outline"}
-            onClick={() => select(q)}
+            variant="ghost"
+            size="icon-sm"
+            aria-label={"More for " + (x.name ?? x.summary)}
           >
-            {queueTitles[q]} ({rows.filter((x) => kind(x) === q).length})
+            <MoreHorizontal className="size-4" aria-hidden />
           </Button>
-        ))}
-      </div>
-      {queue !== "stock" && (
-        <div className="flex flex-wrap gap-3">
-          {can(p, "locations") && <Area value={area} change={set} />}
-          <Select
-            label="Support"
-            name="support"
-            items={supportPackages}
-            value={support}
-            change={filter}
-            blank="All children"
-          />
-        </div>
-      )}
-      {error}
-      {levels.map((level, i) =>
-        severity !== 3 && severity !== i ? null : (
-          <section
-            className={"panel my-3 p-4 bucket bucket-" + bucket(level[0])[1]}
-            key={i}
-          >
-            <h3>
-              {i === 3 ? "Other alerts" : titles[i]}{" "}
-              <span>
-                ({filtered.filter((x) => level.includes(x.bucket)).length})
-              </span>
-            </h3>
-            {!filtered.some((x) => level.includes(x.bucket)) && (
-              <small>All clear</small>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-52">
+          {profile && follow && (
+            <DropdownMenuItem onSelect={() => open(id)}>
+              Open profile
+            </DropdownMenuItem>
+          )}
+          {x.phone && (
+            <DropdownMenuItem onSelect={() => void callParent(x)}>
+              Copy parent's number
+            </DropdownMenuItem>
+          )}
+          {reschedule && (
+            <DropdownMenuItem onSelect={() => start("reschedule")}>
+              Reschedule
+            </DropdownMenuItem>
+          )}
+          {!emergency && (
+            <DropdownMenuItem onSelect={() => void copyReminder(x)}>
+              Copy WhatsApp reminder
+            </DropdownMenuItem>
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    );
+    return { main, menu };
+  }
+
+  return (
+    <div className="mx-auto grid max-w-6xl gap-4">
+      <PageHeader
+        title="Alerts and reminders"
+        description="Everything due within a week or already late, most urgent first."
+      />
+      <div className="flex flex-wrap items-end gap-3">
+        <Tabs
+          value={queue}
+          onValueChange={setQueue}
+          className="max-w-full min-w-0"
+        >
+          <TabsList aria-label="Alert queues" className="h-auto flex-wrap">
+            <TabsTrigger value="" className="px-3">
+              All
+            </TabsTrigger>
+            {available.map(([q, label]) => (
+              <TabsTrigger key={q} value={q} className="px-3">
+                {label}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        </Tabs>
+        <FilterSelect
+          label="When"
+          name="when"
+          value={when}
+          onChange={setWhen}
+          all="Any time"
+          items={WHEN}
+        />
+        {queue !== "stock" && (
+          <>
+            {can(p, "locations") && (
+              <AreaFilter value={area} change={setArea} />
             )}
-            {filtered
-              .filter((x) => level.includes(x.bucket))
-              .map((x) => (
-                <div
-                  tabIndex={-1}
-                  id={"alerts/" + kind(x) + "/" + x.source.id}
-                  className={"event alert-row " + bucket(x.bucket)[1]}
-                  key={x.source.id}
-                >
-                  {x.patient_id ? (
-                    <HeartPulse size={18} />
-                  ) : (
-                    <Package size={18} />
-                  )}
-                  <span className="badge">
-                    {bucket(x.bucket)[0]}{" "}
-                    {x.due_on && x.bucket !== "today"
-                      ? Math.abs(
-                          (Date.parse(x.due_on) - Date.parse(today())) /
-                            86400000,
-                        ) + "d"
-                      : ""}
-                  </span>{" "}
-                  {queueTitles[kind(x)]}: <strong>{x.summary}</strong>
-                  {x.due_on && <p>Due {x.due_on}</p>}
-                  {!x.patient_id && (
-                    <>
-                      <Button
-                        variant="outline"
-                        onClick={() =>
-                          window.dispatchEvent(new CustomEvent("open-stock"))
-                        }
-                      >
-                        View Stock
-                      </Button>
-                      {edit(p, "medicines") && (
-                        <Button
-                          onClick={() =>
-                            window.dispatchEvent(
-                              new CustomEvent("open-stock", {
-                                detail: x.medicine_id,
-                              }),
-                            )
-                          }
-                        >
-                          Receive Stock
-                        </Button>
-                      )}
-                    </>
-                  )}
-                  {x.patient_id && can(p, "profile") && (
-                    <Button
-                      onClick={() =>
-                        window.dispatchEvent(
-                          new CustomEvent("open-patient", {
-                            detail: x.patient_id,
-                          }),
-                        )
+            <FilterSelect
+              label="Support"
+              name="support"
+              value={support}
+              onChange={setSupport}
+              all="All children"
+              items={supportPackages.map(([v, l]) => [
+                v,
+                l.charAt(0) + l.slice(1).toLowerCase(),
+              ])}
+            />
+          </>
+        )}
+      </div>
+      {error && (
+        <ErrorState
+          title="Alerts could not be loaded"
+          message={error}
+          retry={refresh}
+        />
+      )}
+      {!rows && !error && <LoadingRows rows={6} label="Loading alerts" />}
+      {rows && !list.length && (
+        <EmptyState icon={CalendarCheck} title="All clear">
+          {filtered
+            ? "Nothing matches these filters."
+            : "Nothing needs attention."}
+        </EmptyState>
+      )}
+      {list.length > 0 && (
+        <ul aria-label="Alerts" className="border-t">
+          {list.map((x) => {
+            const key = x.source.kind + x.source.id;
+            if (x.patient_id) {
+              const { main, menu } = childActions(x);
+              return (
+                <WorkRow
+                  key={key}
+                  x={x}
+                  today={today}
+                  open={profile ? () => open(x.patient_id!) : undefined}
+                  action={main}
+                  menu={menu}
+                />
+              );
+            }
+            return (
+              <WorkRow
+                key={key}
+                x={x}
+                today={today}
+                action={
+                  x.batch_no
+                    ? {
+                        label: "View batch",
+                        run: () =>
+                          stock(x.medicine_id ?? undefined, x.source.id),
                       }
-                    >
-                      Open Profile
-                    </Button>
-                  )}
-                  {x.patient_id && (
-                    <>
-                      <div className="flex gap-2 flex-wrap">
-                        {edit(p, "alerts") &&
-                          ["contact", "reschedule"].map((m) =>
-                            m === "contact" || edit(p, source(x)) ? (
-                              <Button
-                                variant="outline"
-                                key={m}
-                                onClick={() => {
-                                  choose(x);
-                                  open(m);
-                                }}
-                              >
-                                {m === "contact"
-                                  ? "Parent contacted"
-                                  : "Reschedule"}
-                              </Button>
-                            ) : null,
-                          )}
-                        <Output
-                          template="reminder"
-                          label="Copy WhatsApp"
-                          id={x.source.id}
-                          filters={{ queue: kind(x) }}
-                          text
-                        />
-                      </div>
-                      {x.contacts.map((r) => (
-                        <p key={r.id}>
-                          Contacted {new Date(r.contacted_at).toLocaleString()}:{" "}
-                          {r.notes}
-                        </p>
-                      ))}
-                    </>
-                  )}
-                </div>
-              ))}
-          </section>
-        ),
+                    : receive && x.medicine_id
+                      ? {
+                          label: "Receive stock",
+                          run: () =>
+                            stock(x.medicine_id ?? undefined, undefined, true),
+                        }
+                      : {
+                          label: "View stock",
+                          run: () => stock(x.medicine_id ?? undefined),
+                        }
+                }
+              />
+            );
+          })}
+        </ul>
       )}
       {row && (
         <FormSheet
-          title={row.summary}
+          title={
+            (mode === "contact" ? "Parent contacted: " : "Reschedule: ") +
+            (row.name ?? row.summary)
+          }
           close={() => choose(undefined)}
           save={async (f) => {
             await request(
@@ -294,15 +319,15 @@ export function Queues({ p, target }: { p: Access; target?: string }) {
           }}
         >
           {mode === "contact" ? (
-            field("notes", "Contact notes", "text", true)
+            field("notes", "What the parent said", "text", true)
           ) : (
             <>
-              {field("due_on", "New date", "date", false, row.due_on)}
+              {field("due_on", "New date", "date", false, row.due_on ?? "")}
               {field("reason", "Reason")}
             </>
           )}
         </FormSheet>
       )}
-    </>
+    </div>
   );
 }

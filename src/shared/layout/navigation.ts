@@ -11,6 +11,7 @@ import type { Session } from "../api/generated";
 import { datasets } from "../api/csv";
 
 export type Screen =
+  | "today"
   | "patients"
   | "register"
   | "medicines"
@@ -56,6 +57,11 @@ export const groups: Group[] = [
     name: "Today",
     icon: CalendarCheck,
     items: [
+      {
+        id: "today",
+        label: "Today's list",
+        allowed: (a) => view(a, "alerts"),
+      },
       {
         id: "alerts",
         label: "Alerts and reminders",
@@ -186,8 +192,12 @@ export function locate(screen: Screen) {
 /** A group lists its screens under it when it has more than one in the full tree. */
 export const hasScreens = (name: string) =>
   (groups.find((g) => g.name === name)?.items.length ?? 0) > 1;
-/** Patients is the landing screen; otherwise the first screen this account may open. */
+/** Today's list is the landing screen, then Patients; otherwise the first screen this account may open. */
 export function landing(a: Access): Screen | undefined {
   const open = allowedGroups(a).flatMap((g) => g.items.map((i) => i.id));
-  return open.includes("patients") ? "patients" : open[0];
+  return open.includes("today")
+    ? "today"
+    : open.includes("patients")
+      ? "patients"
+      : open[0];
 }

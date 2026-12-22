@@ -102,7 +102,7 @@ export async function exerciseSession({
   });
   await page.clock.install();
   await page.reload();
-  await page.getByRole("heading", { name: "Patients" }).waitFor();
+  await page.getByRole("heading", { name: /^(Today|Patients)$/ }).waitFor();
 
   await click("Users and permissions");
   await credentials("session-clerk");
@@ -166,7 +166,7 @@ export async function exerciseSession({
   await unlock.getByRole("button", { name: "Continue" }).click();
   await unlock.waitFor({ state: "hidden" });
   await sidebar(page).waitFor();
-  await page.getByRole("heading", { name: "Patients" }).waitFor();
+  await page.getByRole("heading", { name: /^(Today|Patients)$/ }).waitFor();
   assert.notEqual(current, replaced);
   await expectStatus(status, replaced, 401, "replaced session still valid");
   console.log(
@@ -226,7 +226,7 @@ export async function exerciseSession({
   await expectStatus(status, adminToken, 401, "token after sign-out");
   await credentials("session-clerk");
   await click("Sign in");
-  await page.getByRole("heading", { name: "Patients" }).waitFor();
+  await page.getByRole("heading", { name: /^(Today|Patients)$/ }).waitFor();
   await nav("Register child");
   await page.locator("[name=full_name]").waitFor();
   assert.equal(await page.locator("[name=full_name]").inputValue(), "");
@@ -250,6 +250,9 @@ export async function exerciseSession({
   await fill("username", "session-clerk");
   await fill("password", "example-only-333");
   await click("Sign in");
+  await page.getByRole("heading", { name: /^(Today|Patients)$/ }).waitFor();
+  // Open Patients first so Register child is one click once the account is revoked.
+  await nav("Patient list");
   await page.getByRole("heading", { name: "Patients" }).waitFor();
 
   // An administrator deactivates the account while it is open.
@@ -305,7 +308,7 @@ export async function exerciseSession({
   // draft cannot be read and are removed.
   await credentials("demo-admin");
   await click("Sign in");
-  await page.getByRole("heading", { name: "Patients" }).waitFor();
+  await page.getByRole("heading", { name: /^(Today|Patients)$/ }).waitFor();
   await nav("Register child");
   await fill("full_name", CHILD);
   await page.waitForFunction(() =>
@@ -407,7 +410,7 @@ async function packagedCsp({ browser, server, host, setup }) {
     await page.locator('[name="username"]').fill("demo-admin");
     await page.locator('[name="password"]').fill(PASSWORD);
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
-    await page.getByRole("heading", { name: "Patients" }).waitFor();
+    await page.getByRole("heading", { name: /^(Today|Patients)$/ }).waitFor();
     assert.equal(
       await page.evaluate(() =>
         document.documentElement.classList.contains("dark"),
