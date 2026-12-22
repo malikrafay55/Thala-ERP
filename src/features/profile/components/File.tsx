@@ -17,6 +17,7 @@ import { archive, profile } from "../api";
 import type { Profile } from "../types";
 import type { Transfusion } from "../../../shared/api/generated";
 import { Print, type PrintRun } from "../print/Print";
+import { reactionLine } from "../../../shared/print/words";
 import { Editor, type Mode } from "./Editor";
 import { HbChart } from "./HbChart";
 import { DocumentsTab, viewerItem } from "./DocumentsTab";
@@ -65,7 +66,6 @@ import { useEmergency } from "../../../shared/ui/License";
 import {
   housing,
   labelOf,
-  reactions,
   screening,
   splenectomy,
   tiers,
@@ -1108,27 +1108,14 @@ export function File({
           onOpenChange={(o) => !o && setViewer(undefined)}
         />
       )}
-      <Print
-        blood={!!p.transfusions}
-        id={c.id}
-        photo={photoUrl}
-        slip={!!p.family}
-        run={printing}
-        inline={false}
-      />
+      <Print id={c.id} photo={photoUrl} run={printing} />
     </div>
   );
 }
 
 /** Reaction and notes of a recorded transfusion in one plain line. */
 function visitNotes(t: Transfusion) {
-  const reaction =
-    t.reaction === "none"
-      ? "No reaction"
-      : t.reaction
-        ? labelOf(reactions, t.reaction) + " reaction"
-        : "";
-  return joinParts([reaction, t.reaction_notes]);
+  return reactionLine(t.reaction, t.reaction_notes);
 }
 function screenWord(v: string | null) {
   return v && v !== "unknown" ? labelOf(screening, v) : "Not tested";

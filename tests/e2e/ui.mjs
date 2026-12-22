@@ -658,7 +658,7 @@ async function run({ page, browser, button, credentials, out }) {
     const dialog = page.getByRole("dialog", { name: label + " preview" });
     await dialog.waitFor();
     if (label === "Registration slip")
-      await dialog.getByText(/Authorized signature/).waitFor();
+      await dialog.getByText(/Authorised signature/).waitFor();
     pdfs[file] = await printTo(file, min);
     await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "hidden" });
@@ -669,7 +669,7 @@ async function run({ page, browser, button, credentials, out }) {
     name: /^Salary sheet for .* preview$/,
   });
   await dialog.waitFor();
-  pdfs["payroll-sheet.pdf"] = await printTo("payroll-sheet.pdf", 2);
+  pdfs["payroll-sheet.pdf"] = await printTo("payroll-sheet.pdf", 1);
   await page.keyboard.press("Escape");
   await page
     .getByRole("button", { name: /^More for Synthetic Staff Member With An/ })
@@ -677,11 +677,17 @@ async function run({ page, browser, button, credentials, out }) {
   await page.getByRole("menuitem", { name: "Salary slip" }).click();
   dialog = page.getByRole("dialog", { name: /^Salary slip for .* preview$/ });
   await dialog.waitFor();
-  await dialog.getByText("Employee Signature").waitFor();
+  await dialog.getByText("Employee signature").waitFor();
   assert.match(
-    await dialog.locator("h2").first().innerText(),
-    /^Salary slip, [A-Z][a-z]+ \d{4}, draft, Senior Thalassemia Counsellor and Programme Coordinator, CNIC 12345-0000000-0$/,
+    await dialog.locator("h1").first().innerText(),
+    /^Salary slip, [A-Z][a-z]+ \d{4}$/,
   );
+  for (const fact of [
+    "Senior Thalassemia Counsellor and Programme Coordinator",
+    "12345-0000000-0",
+    "Draft",
+  ])
+    await dialog.getByText(fact, { exact: true }).waitFor();
   pdfs["salary-slip.pdf"] = await printTo("salary-slip.pdf", 1);
   await page.keyboard.press("Escape");
   console.log(

@@ -51,6 +51,66 @@ pub fn file(parts: &[&str], extension: &str) -> String {
     format!("{}.{extension}", stem(parts))
 }
 
+/// Parts of the saved PDF name of each printed document, so the Windows "Save as PDF" dialog
+/// offers `Ayesha_Bibi_REG-2026-0001_Complete_File_2026-12-22.pdf`. `fields` holds the named
+/// values the kind uses (missing ones are left out). Mirrored by `printParts` in
+/// `src/shared/format/exportName.ts`; both are checked against `tests/fixtures/print-titles.json`.
+pub fn print_parts(kind: &str, fields: &[(&str, &str)]) -> Vec<String> {
+    let get = |k: &str| {
+        fields
+            .iter()
+            .find(|(name, _)| *name == k)
+            .map(|(_, v)| v.to_string())
+            .unwrap_or_default()
+    };
+    let words = |w: &str| w.to_string();
+    let parts = match kind {
+        "complete_file" => vec![
+            get("name"),
+            get("reg_no"),
+            words("Complete File"),
+            get("date"),
+        ],
+        "donor_copy" => vec![
+            get("name"),
+            get("reg_no"),
+            words("Complete File"),
+            words("Donor Copy"),
+            get("date"),
+        ],
+        "registration_slip" => vec![
+            get("name"),
+            get("reg_no"),
+            words("Registration Slip"),
+            get("date"),
+        ],
+        "transfusion_log" => vec![
+            get("name"),
+            get("reg_no"),
+            words("Transfusion Log"),
+            get("date"),
+        ],
+        "salary_slip" => vec![
+            get("name"),
+            get("staff_code"),
+            words("Salary Slip"),
+            get("month"),
+        ],
+        "payroll_sheet" => vec![words("Payroll Sheet"), get("month")],
+        "receipt" => vec![
+            get("donor"),
+            get("receipt_no"),
+            words("Donation Receipt"),
+            get("date"),
+        ],
+        "annual_statement" => vec![get("donor"), words("Annual Statement"), get("year")],
+        "weekly_blood_sheet" => vec![words("Weekly Blood Sheet"), get("date")],
+        "voucher" => vec![get("kind"), get("voucher_no"), get("date")],
+        _ => vec![get("title"), get("date")],
+    };
+    parts.into_iter().filter(|p| !p.trim().is_empty()).collect()
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -75,6 +135,24 @@ mod tests {
             super::file(&["Children by Area", "2026-12-22"], "csv"),
             "Children_by_Area_2026-12-22.csv"
         );
+        let titles: serde_json::Value =
+            serde_json::from_str(include_str!("../../../tests/fixtures/print-titles.json"))
+                .unwrap();
+        for case in titles["cases"].as_array().unwrap() {
+            let fields: Vec<(&str, &str)> = case["fields"]
+                .as_object()
+                .unwrap()
+                .iter()
+                .map(|(k, v)| (k.as_str(), v.as_str().unwrap()))
+                .collect();
+            let parts = super::print_parts(case["kind"].as_str().unwrap(), &fields);
+            let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
+            assert_eq!(
+                super::stem(&parts),
+                case["name"].as_str().unwrap(),
+                "{case}"
+            );
+        }
         let long = "ب".repeat(300);
         assert_eq!(super::stem(&[&long]).chars().count(), super::STEM_MAX);
     }

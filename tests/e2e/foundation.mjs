@@ -149,6 +149,8 @@ try {
       await exerciseUi({ page, browser, button, credentials });
       const { exerciseM5 } = await import("./m5.mjs");
       await exerciseM5({ page, browser });
+      const { exerciseM7 } = await import("./m7.mjs");
+      await exerciseM7({ page, browser });
       break workflows;
     }
     if (process.env.TEST_ALL_CSV) {
@@ -509,7 +511,7 @@ try {
         "1",
       );
       await page.pdf({ path: ".tools/m5-weekly.pdf", preferCSSPageSize: true });
-      await click("Close preview");
+      await click("Back");
       await page.getByRole("button", { name: /^Alerts, / }).click();
       await click("Open today's list");
       await page.getByRole("heading", { name: "Today", exact: true }).waitFor();
@@ -543,7 +545,7 @@ try {
       await page.getByText("30-Day Blood Demand").waitFor();
       await click("A4 report");
       await page.locator(".paper").waitFor();
-      await click("Close preview");
+      await click("Back");
       const reports = page.locator("select[name=report]");
       await reports.waitFor();
       const keys = await reports
@@ -561,8 +563,12 @@ try {
         const saved = await response;
         assert(saved.ok(), key);
         const name = (await saved.json()).data;
-        // Report title and date, or month for monthly reports, e.g. Children_by_Area_2026-12-22.csv.
-        assert.match(name, /^[\w-]+_\d{4}-\d{2}(-\d{2})?\.csv$/);
+        // Report name and date, or month in words for monthly reports, e.g. Children_by_Area_2026-12-22.csv
+        // or Income_and_Expense_December_2026.csv.
+        assert.match(
+          name,
+          /^[A-Z][A-Za-z_]+_(\d{4}-\d{2}-\d{2}|[A-Z][a-z]+_\d{4})\.csv$/,
+        );
         const bytes = await readFile(join(QA_CSV_DIR, name));
         assert.equal(bytes.subarray(0, 3).toString("hex"), "efbbbf");
       }

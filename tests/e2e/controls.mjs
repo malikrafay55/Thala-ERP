@@ -225,7 +225,7 @@ export async function controls({
     .filter({ hasText: "Synthetic Foundation" })
     .waitFor();
   await page.locator(".paper img").waitFor();
-  await click("Close preview");
+  await click("Back");
   console.log(
     "PASS encrypted backup, recovery print protection, consent, emergency history and API denials, signed reactivation and receipt branding",
   );

@@ -6,4 +6,10 @@ export {
   parseDateInput,
 } from "./date";
 export { joinParts, plural, units } from "./text";
-export { exportFile, exportStem, STEM_MAX } from "./exportName";
+export {
+  exportFile,
+  exportStem,
+  printParts,
+  printTitle,
+  STEM_MAX,
+} from "./exportName";

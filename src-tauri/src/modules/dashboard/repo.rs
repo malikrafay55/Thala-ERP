@@ -65,3 +65,13 @@ pub async fn report(tx: &mut Tx<'_>, key: &str, f: &crate::core::http::Filters) 
         totals_paisa: Default::default(),
     })
 }
+/// Name of a payment account for printed payroll ("Paid from"); empty when it is gone.
+pub async fn account_name(tx: &mut Tx<'_>, id: &str) -> Result<String> {
+    Ok(
+        sqlx::query_scalar::<_, String>("SELECT name FROM accounts WHERE id=?")
+            .bind(id)
+            .fetch_optional(&mut **tx)
+            .await?
+            .unwrap_or_default(),
+    )
+}

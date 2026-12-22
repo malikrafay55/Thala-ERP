@@ -110,9 +110,19 @@ pub async fn profile(s: &App, h: &HeaderMap, uid: &str) -> Result<Profile> {
                     &x.created_by,
                 )
             } else if let (Some(day), Some(reason)) = (&x.due_on, &x.cancel_reason) {
+                // Listed on the day it was cancelled, not under the booking's future date.
+                let when = x
+                    .cancelled_at
+                    .as_deref()
+                    .map(crate::core::text::local_day)
+                    .unwrap_or_else(|| day.clone());
                 event(
-                    day,
-                    format!("Transfusion booking cancelled: {reason}"),
+                    &when,
+                    format!(
+                        "Booking for {} cancelled: {}",
+                        crate::core::text::date(day),
+                        reason.trim()
+                    ),
                     x.cancelled_by.as_deref().unwrap_or(&x.created_by),
                 )
             } else if let Some(day) = &x.due_on {
@@ -297,6 +307,7 @@ pub async fn output(s: &App, h: &HeaderMap, template: &str, req: PrintRequest) -
         .filter(|_| template == "registration-slip");
     let father_name = slip.map(|f| f.father_name.clone());
     let father_cnic = slip.and_then(|f| f.father_cnic.clone());
+    let family_code = slip.map(|f| f.family_code.clone());
     match template {
         "registration-slip" => {
             if p.family.is_none() {
@@ -395,6 +406,7 @@ pub async fn output(s: &App, h: &HeaderMap, template: &str, req: PrintRequest) -
     let mut out = Output {
         father_name,
         father_cnic,
+        family_code,
         branding: s.policy.summary().organization,
         as_of: today().to_string(),
         sections: p,

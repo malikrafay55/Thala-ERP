@@ -70,7 +70,9 @@ pub async fn report(s: &App, h: &HeaderMap, key: &str, f: &Filters) -> Result<Re
         _ => return Err(MISSING),
     };
     rbac::check(&a.grants, module, false)?;
-    repo::report(&mut tx, key, f).await
+    let mut r = repo::report(&mut tx, key, f).await?;
+    r.title = report_print_title(key, f);
+    Ok(r)
 }
 async fn csv_destination(s: &App, name: String) -> Result<std::path::PathBuf> {
     save_dialog(s, name, "CSV", "csv").await
@@ -154,17 +156,33 @@ pub async fn save_csv(s: &App, h: &HeaderMap, key: &str, f: &Filters) -> Result<
         .to_string_lossy()
         .into_owned())
 }
-/// "Children_by_Area_2026-12-22.csv": the report's plain title and today's date, or the report's
-/// month for monthly reports ("Monthly_transfusions_2026-12.csv").
-pub fn report_file_name(key: &str, r: &Report, f: &Filters) -> Result<String> {
-    let title = r.title.split(',').next().unwrap_or(key).trim().to_string();
-    let monthly = r.title.contains(',');
-    let when = if monthly {
-        f.period()?
+/// "Children_by_Area_2026-12-22.csv": the report's plain name and today's date, or the report's
+/// month in words for monthly reports ("Income_and_Expense_December_2026.csv").
+pub fn report_file_name(key: &str, _r: &Report, f: &Filters) -> Result<String> {
+    let name = title_words(report_name(key));
+    let when = if report_is_monthly(key) {
+        text::month(&f.period()?)
     } else {
         reg::today().to_string()
     };
-    Ok(export_name::file(&[&title, &when], "csv"))
+    Ok(export_name::file(&[&name, &when], "csv"))
+}
+/// Words of a report name with each main word capitalised for file names:
+/// "Income and expense" -> "Income and Expense", "Children by area" -> "Children by Area".
+pub fn title_words(name: &str) -> String {
+    name.split(' ')
+        .enumerate()
+        .map(|(i, w)| {
+            if i > 0 && matches!(w, "and" | "by" | "of" | "in" | "for") {
+                return w.to_string();
+            }
+            let mut c = w.chars();
+            c.next()
+                .map(|f| f.to_uppercase().chain(c).collect())
+                .unwrap_or_default()
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 pub fn csv(r: &Report) -> String {
     let quote = |v: &String| {
@@ -202,11 +220,59 @@ pub fn printed(sections: Vec<Report>, text: Option<String>) -> PrintData {
         sections,
         text,
         notes: vec![],
+        title: String::new(),
+        facts: vec![],
+        signatures: vec![],
+        file_parts: vec![],
     }
 }
 /// Owner decision D10: default until confirmed. Footnote on salary slips and payroll sheets, which
 /// print names and codes from today's staff records rather than a copy kept at approval.
 pub const PAYROLL_NOTE: &str = "Names and staff codes are as they are in staff records today.";
+/// Label and value pairs of a printed document; empty values are left out.
+fn facts<const N: usize>(pairs: [(&str, String); N]) -> Vec<PrintFact> {
+    pairs
+        .into_iter()
+        .filter(|(_, v)| !v.trim().is_empty())
+        .map(|(k, v)| PrintFact::new(k, v.trim()))
+        .collect()
+}
+fn names(kind: &str, fields: &[(&str, &str)]) -> Vec<String> {
+    export_name::print_parts(kind, fields)
+}
+/// Plain name of a dashboard report, as screens, paper and file names read it.
+fn report_name(key: &str) -> &str {
+    match key {
+        "area" => "Children by area",
+        "blood-groups" => "Children by blood group",
+        "deserving-families" => "Deserving families",
+        "monthly-transfusions" => "Monthly transfusions",
+        "monthly-checkups" => "Monthly checkups",
+        "dispensed" => "Medicines dispensed",
+        "stock" => "Medicine stock",
+        "assistance" => "Financial assistance paid",
+        "ledger" => "Cash book entries",
+        "income-expense" => "Income and expense",
+        "categories" => "Spending by kind",
+        "utilization" => "Zakat use",
+        other => other,
+    }
+}
+/// Reports that cover one month; the rest are a snapshot of today.
+fn report_is_monthly(key: &str) -> bool {
+    !matches!(
+        key,
+        "area" | "blood-groups" | "deserving-families" | "stock"
+    )
+}
+/// Readable title of a dashboard report ("Monthly transfusions, December 2026").
+pub fn report_print_title(key: &str, f: &Filters) -> String {
+    let name = report_name(key);
+    match f.period() {
+        Ok(month) if report_is_monthly(key) => format!("{name}, {}", text::month(&month)),
+        _ => name.into(),
+    }
+}
 pub async fn output(s: &App, h: &HeaderMap, template: &str, r: OutputRequest) -> Result<PrintData> {
     if !matches!(r.format.as_str(), "a4" | "text") {
         return Err(INVALID);
@@ -215,12 +281,14 @@ pub async fn output(s: &App, h: &HeaderMap, template: &str, r: OutputRequest) ->
     match template {
         "receipt" => {
             let x = giving::donation(s, h, r.id.as_deref().ok_or(INVALID)?).await?;
+            // An archived donor still prints on the receipt by name, without contact details.
+            let donor = giving::donor(s, h, &x.donor_id).await.ok();
+            let words = text::amount_words(x.amount_paisa);
             let title = format!(
                 "{}Donation receipt {}",
                 if x.voided { "Cancelled: " } else { "" },
                 x.receipt_no
             );
-            let words = text::amount_words(x.amount_paisa);
             let message = format!(
                 "{}\n{title}\nReceived {}, {} fund, {}\nPKR {}\n{words}",
                 s.policy.summary().organization,
@@ -229,22 +297,62 @@ pub async fn output(s: &App, h: &HeaderMap, template: &str, r: OutputRequest) ->
                 text::label(&x.method),
                 pkr(x.amount_paisa)
             );
-            let mut out = printed(
-                vec![table(
-                    title,
-                    "Received|Donor|Method|Reference|Fund|PKR",
-                    vec![vec![
-                        text::date(&x.received_on),
-                        x.donor,
-                        text::label(&x.method),
-                        x.reference.unwrap_or_default(),
-                        text::label(&x.fund),
-                        pkr(x.amount_paisa),
-                    ]],
-                )],
-                (r.format == "text").then_some(message),
+            let place = donor
+                .as_ref()
+                .map(|d| {
+                    text::join_parts([
+                        d.city.as_deref().unwrap_or_default(),
+                        d.country.as_deref().unwrap_or_default(),
+                    ])
+                })
+                .unwrap_or_default();
+            let mut out = printed(vec![], (r.format == "text").then_some(message));
+            out.title = if x.voided {
+                "Donation receipt, cancelled".into()
+            } else {
+                "Donation receipt".into()
+            };
+            out.facts = facts([
+                ("Receipt number", x.receipt_no.clone()),
+                ("Date received", text::date(&x.received_on)),
+                ("Received from", x.donor.clone()),
+                (
+                    "Phone",
+                    donor
+                        .as_ref()
+                        .and_then(|d| d.phone.clone())
+                        .unwrap_or_default(),
+                ),
+                (
+                    "Email",
+                    donor
+                        .as_ref()
+                        .and_then(|d| d.email.clone())
+                        .unwrap_or_default(),
+                ),
+                ("City", place),
+                ("Paid by", text::label(&x.method)),
+                ("Fund", text::label(&x.fund)),
+                ("Reference", x.reference.clone().unwrap_or_default()),
+                ("Amount", format!("PKR {}", pkr(x.amount_paisa))),
+                ("Amount in words", words.clone()),
+            ]);
+            if x.voided {
+                out.notes
+                    .push("This receipt was cancelled and no longer counts as a donation.".into());
+            }
+            out.signatures = vec![
+                "Received by".into(),
+                "Authorised signature and stamp".into(),
+            ];
+            out.file_parts = names(
+                "receipt",
+                &[
+                    ("donor", &x.donor),
+                    ("receipt_no", &x.receipt_no),
+                    ("date", &x.received_on),
+                ],
             );
-            out.notes.push(format!("Amount in words: {words}"));
             Ok(out)
         }
         // A cash book entry: money spent, money received or a move between accounts.
@@ -256,47 +364,64 @@ pub async fn output(s: &App, h: &HeaderMap, template: &str, r: OutputRequest) ->
                 "noncash" => "Donation in kind",
                 _ => "Move between accounts",
             };
-            let cancelled = x.void_reason.is_some();
-            let title = format!(
-                "{}{kind} {}",
-                if cancelled { "Cancelled: " } else { "" },
-                x.voucher_no.trim()
-            );
             let party = match x.kind.as_str() {
                 "expense" => "Paid to",
                 "income" | "noncash" => "Received from",
                 _ => "Details",
             };
-            let words = text::amount_words(x.amount_paisa);
-            let mut out = printed(
-                vec![table(
-                    title,
-                    &format!("Date|{party}|Kind of spending|Account|Fund|PKR"),
-                    vec![vec![
-                        text::date(&x.posted_on),
-                        x.payee.unwrap_or_default(),
-                        x.category.unwrap_or_default(),
-                        x.account.unwrap_or_else(|| "In kind".into()),
-                        text::label(&x.fund),
-                        pkr(x.amount_paisa),
-                    ]],
-                )],
-                None,
-            );
-            out.notes.push(format!("Amount in words: {words}"));
-            if let Some(n) = x.notes.filter(|n| !n.trim().is_empty()) {
-                out.notes.push(format!("Notes: {}", n.trim()));
-            }
-            if let Some(reason) = x.void_reason {
+            let cancelled = x.void_reason.is_some();
+            let number = x.voucher_no.trim().to_string();
+            let mut out = printed(vec![], None);
+            out.title = if cancelled {
+                format!("{kind}, cancelled")
+            } else {
+                kind.into()
+            };
+            out.facts = facts([
+                ("Voucher number", number.clone()),
+                ("Date", text::date(&x.posted_on)),
+                (party, x.payee.clone().unwrap_or_default()),
+                ("Kind of spending", x.category.clone().unwrap_or_default()),
+                (
+                    "Account",
+                    x.account.clone().unwrap_or_else(|| "In kind".into()),
+                ),
+                ("Fund", text::label(&x.fund)),
+                ("Amount", format!("PKR {}", pkr(x.amount_paisa))),
+                ("Amount in words", text::amount_words(x.amount_paisa)),
+                (
+                    "Notes",
+                    x.notes.clone().unwrap_or_default().trim().to_string(),
+                ),
+            ]);
+            if let Some(reason) = &x.void_reason {
                 out.notes.push(format!("Cancelled: {}", reason.trim()));
             }
+            out.signatures = match x.kind.as_str() {
+                "expense" => vec![
+                    "Prepared by".into(),
+                    "Approved by".into(),
+                    "Received by".into(),
+                ],
+                _ => vec!["Prepared by".into(), "Approved by".into()],
+            };
+            out.file_parts = names(
+                "voucher",
+                &[
+                    ("kind", kind),
+                    ("voucher_no", &number),
+                    ("date", &x.posted_on),
+                ],
+            );
             Ok(out)
         }
         "statement" if r.format == "a4" => {
-            let x = giving::statement(s, h, r.id.as_deref().ok_or(INVALID)?, f).await?;
+            let id = r.id.as_deref().ok_or(INVALID)?;
+            let donor = giving::donor(s, h, id).await.ok();
+            let x = giving::statement(s, h, id, f).await?;
             let mut report = table(
-                format!("{}: Annual donations {}", x.donor, x.year),
-                "Received|Receipt|Method|Fund|PKR|Status",
+                format!("Donations received in {}", x.year),
+                "Received|Receipt|Paid by|Fund|PKR|Status",
                 x.donations
                     .into_iter()
                     .map(|d| {
@@ -315,15 +440,58 @@ pub async fn output(s: &App, h: &HeaderMap, template: &str, r: OutputRequest) ->
                     })
                     .collect(),
             );
-            for (k, v) in x.totals_by_fund {
-                report
-                    .totals_paisa
-                    .insert(text::label(&k), ledger::add_paisa(0, v)?);
+            let mut total = 0;
+            let mut by_fund = vec![];
+            for (k, v) in &x.totals_by_fund {
+                total = ledger::add_paisa(total, *v)?;
+                by_fund.push(format!("{} PKR {}", text::label(k), pkr(*v)));
             }
+            // A12.17: two lines, no separator.
+            report.totals_paisa.insert("Total donations".into(), total);
             report
                 .totals_paisa
                 .insert("In kind".into(), ledger::add_paisa(0, x.in_kind_paisa)?);
-            Ok(printed(vec![report], None))
+            let year = x.year.to_string();
+            let mut out = printed(vec![report], None);
+            out.title = format!("Annual donation statement {}", x.year);
+            out.facts = facts([
+                ("Donor", x.donor.clone()),
+                (
+                    "Phone",
+                    donor
+                        .as_ref()
+                        .and_then(|d| d.phone.clone())
+                        .unwrap_or_default(),
+                ),
+                (
+                    "Email",
+                    donor
+                        .as_ref()
+                        .and_then(|d| d.email.clone())
+                        .unwrap_or_default(),
+                ),
+                (
+                    "City",
+                    donor
+                        .as_ref()
+                        .map(|d| {
+                            text::join_parts([
+                                d.city.as_deref().unwrap_or_default(),
+                                d.country.as_deref().unwrap_or_default(),
+                            ])
+                        })
+                        .unwrap_or_default(),
+                ),
+                ("Year", year.clone()),
+            ]);
+            if !by_fund.is_empty() {
+                out.notes.push(format!("By fund: {}.", by_fund.join(", ")));
+            }
+            out.notes
+                .push("Cancelled receipts are listed but not counted in the totals.".into());
+            out.signatures = vec!["Authorised signature and stamp".into()];
+            out.file_parts = names("annual_statement", &[("donor", &x.donor), ("year", &year)]);
+            Ok(out)
         }
         "payroll-sheet" | "salary-slip" if r.format == "a4" => {
             let slip = template == "salary-slip";
@@ -333,51 +501,121 @@ pub async fn output(s: &App, h: &HeaderMap, template: &str, r: OutputRequest) ->
             } else {
                 None
             };
+            let account = {
+                let mut tx = s.db.begin().await?;
+                repo::account_name(&mut tx, &run.account_id).await?
+            };
+            let state = if run.voided {
+                "posting cancelled"
+            } else if run.status == "approved" {
+                "approved"
+            } else {
+                "draft"
+            };
+            let month = text::month(&run.month);
             let total = items
                 .iter()
                 .try_fold(0, |sum, x| ledger::add_paisa(sum, x.net_paisa))?;
-            let mut report = table(
-                format!(
-                    "{}, {}, {}",
-                    if slip { "Salary slip" } else { "Payroll sheet" },
-                    text::month(&run.month),
-                    if run.voided {
-                        "posting cancelled"
-                    } else if run.status == "approved" {
-                        "approved"
-                    } else {
-                        "draft"
-                    }
-                ),
-                "Staff|Name|Base|Allowance|Deduction|Advance|Net",
-                items
-                    .into_iter()
-                    .map(|i| {
-                        vec![
-                            i.staff_code,
-                            i.name,
-                            pkr(i.base_paisa),
-                            pkr(i.allowance_paisa),
-                            pkr(i.deduction_paisa),
-                            pkr(i.advance_paisa),
-                            pkr(i.net_paisa),
-                        ]
-                    })
-                    .collect(),
-            );
+            let mut out = printed(vec![], None);
             if let Some(m) = member {
-                let c = m.cnic;
+                let i = items.first().ok_or(MISSING)?;
+                let c = m.cnic.clone();
                 let cnic = if c.len() == 13 && c.is_ascii() {
                     format!("{}-{}-{}", &c[..5], &c[5..12], &c[12..])
                 } else {
                     c
                 };
-                report
-                    .title
-                    .push_str(&format!(", {}, CNIC {}", m.designation, cnic));
+                let earned = ledger::add_paisa(i.base_paisa, i.allowance_paisa)?;
+                let deducted = ledger::add_paisa(i.deduction_paisa, i.advance_paisa)?;
+                let blank = String::new;
+                let mut report = table(
+                    format!("Salary slip, {month}, {state}"),
+                    "Item|Earnings|Deductions",
+                    vec![
+                        vec!["Basic salary".into(), pkr(i.base_paisa), blank()],
+                        vec!["Allowance".into(), pkr(i.allowance_paisa), blank()],
+                        vec!["Deduction".into(), blank(), pkr(i.deduction_paisa)],
+                        vec!["Advance recovered".into(), blank(), pkr(i.advance_paisa)],
+                        vec!["Total".into(), pkr(earned), pkr(deducted)],
+                    ],
+                );
+                report.totals_paisa.insert("Net pay".into(), total);
+                let mut attendance = vec![];
+                if i.absent_days > 0 {
+                    attendance.push(text::plural(i.absent_days, "day absent", "days absent"));
+                }
+                if i.half_days > 0 {
+                    attendance.push(text::plural(i.half_days, "half day", "half days"));
+                }
+                out.title = format!("Salary slip, {month}");
+                out.facts = facts([
+                    ("Name", i.name.clone()),
+                    ("Staff code", i.staff_code.clone()),
+                    ("Designation", m.designation.clone()),
+                    ("CNIC", cnic),
+                    ("Month", month.clone()),
+                    ("Status", text::label(state)),
+                    ("Paid from", account.clone()),
+                    ("Attendance", attendance.join(", ")),
+                ]);
+                out.notes
+                    .push(format!("Net pay in words: {}", text::amount_words(total)));
+                out.signatures = vec!["Employee signature".into(), "Authorised signature".into()];
+                out.file_parts = names(
+                    "salary_slip",
+                    &[
+                        ("name", &i.name),
+                        ("staff_code", &i.staff_code),
+                        ("month", &run.month),
+                    ],
+                );
+                out.sections.push(report);
+            } else {
+                let mut sums = [0i64; 5];
+                let mut rows = vec![];
+                // Staff in code order (STF-0001, STF-0002, ...) so a long sheet is easy to check.
+                let mut ordered: Vec<_> = items.iter().collect();
+                ordered.sort_by(|a, b| a.staff_code.cmp(&b.staff_code));
+                for i in ordered {
+                    for (t, v) in sums.iter_mut().zip([
+                        i.base_paisa,
+                        i.allowance_paisa,
+                        i.deduction_paisa,
+                        i.advance_paisa,
+                        i.net_paisa,
+                    ]) {
+                        *t = ledger::add_paisa(*t, v)?;
+                    }
+                    rows.push(vec![
+                        i.staff_code.clone(),
+                        i.name.clone(),
+                        pkr(i.base_paisa),
+                        pkr(i.allowance_paisa),
+                        pkr(i.deduction_paisa),
+                        pkr(i.advance_paisa),
+                        pkr(i.net_paisa),
+                    ]);
+                }
+                let mut sum = vec!["Total".to_string(), String::new()];
+                sum.extend(sums.iter().map(|v| pkr(*v)));
+                rows.push(sum);
+                let mut report = table(
+                    format!("Payroll sheet, {month}, {state}"),
+                    "Staff|Name|Base|Allowance|Deduction|Advance|Net",
+                    rows,
+                );
+                report.totals_paisa.insert("Net pay".into(), total);
+                out.title = format!("Payroll sheet, {month}");
+                out.facts = facts([
+                    ("Month", month.clone()),
+                    ("Status", text::label(state)),
+                    ("Paid from", account),
+                    ("Staff paid", items.len().to_string()),
+                ]);
+                out.signatures = vec!["Prepared by".into(), "Approved by".into()];
+                out.file_parts = names("payroll_sheet", &[("month", &run.month)]);
+                out.sections.push(report);
             }
-            report.totals_paisa.insert("Net pay".into(), total);
-            let mut out = printed(vec![report], None);
             out.notes.push(PAYROLL_NOTE.into());
             Ok(out)
         }
@@ -387,10 +625,11 @@ pub async fn output(s: &App, h: &HeaderMap, template: &str, r: OutputRequest) ->
             f.bucket = None;
             f.arrangement_status = None;
             let rows = board::board(s, h, f).await?;
+            let today = reg::today();
+            let until = today + chrono::Duration::days(7);
             let mut text = format!(
                 "Weekly blood requirement: {} through {} (including overdue)\n",
-                reg::today(),
-                reg::today() + chrono::Duration::days(7)
+                today, until
             );
             let mut lines = vec![];
             let mut total = [0u64; 5];
@@ -422,7 +661,7 @@ pub async fn output(s: &App, h: &HeaderMap, template: &str, r: OutputRequest) ->
             let mut sum = vec!["Total".to_string()];
             sum.extend(total.iter().map(u64::to_string));
             lines.push(sum);
-            Ok(printed(
+            let mut out = printed(
                 vec![Report {
                     title: "Weekly blood requirement including overdue".into(),
                     columns: "Blood group|Overdue children|Due in the next 7 days|Bags needed|Not yet arranged|Ready donors"
@@ -433,7 +672,21 @@ pub async fn output(s: &App, h: &HeaderMap, template: &str, r: OutputRequest) ->
                     totals_paisa: Default::default(),
                 }],
                 (r.format == "text").then_some(text),
-            ))
+            );
+            out.title = "Weekly blood requirement".into();
+            out.facts = facts([(
+                "Period",
+                format!(
+                    "{} to {}, overdue children included",
+                    text::date(&today.to_string()),
+                    text::date(&until.to_string())
+                ),
+            )]);
+            out.notes.push(
+                "Bags needed counts every open booking in the period. Not yet arranged leaves out bags a donor is already arranged for.".into(),
+            );
+            out.file_parts = names("weekly_blood_sheet", &[("date", &today.to_string())]);
+            Ok(out)
         }
         "donor-request" if r.format == "text" => {
             let (mut tx, a) = auth::access(s, h, "demand", false).await?;
@@ -452,10 +705,23 @@ pub async fn output(s: &App, h: &HeaderMap, template: &str, r: OutputRequest) ->
                 .ok_or(MISSING)?;
             Ok(printed(vec![],Some(format!("A reminder from the support team about your appointment dated {}. Please contact us to confirm or reschedule.",x.due_on.unwrap_or_default()))))
         }
-        "report" if r.format == "a4" => Ok(printed(
-            vec![report(s, h, r.id.as_deref().ok_or(INVALID)?, &f).await?],
-            None,
-        )),
+        "report" if r.format == "a4" => {
+            let key = r.id.as_deref().ok_or(INVALID)?;
+            let report = report(s, h, key, &f).await?;
+            let title = report_print_title(key, &f);
+            let when = match f.period() {
+                Ok(m) if report_is_monthly(key) => text::month(&m),
+                _ => reg::today().to_string(),
+            };
+            let mut out = printed(vec![report], None);
+            // Same name as the report's CSV file, with .pdf: "Income_and_Expense_December_2026".
+            out.file_parts = names(
+                "report",
+                &[("title", &title_words(report_name(key))), ("date", &when)],
+            );
+            out.title = title;
+            Ok(out)
+        }
         _ => Err(MISSING),
     }
 }
@@ -544,19 +810,8 @@ async fn financial(tx: &mut Tx<'_>, a: &auth::Actor, key: &str, f: &Filters) -> 
         }
         _ => "Date|Voucher|Account|Fund|Type|Category|Payee|PKR",
     };
-    let mut r = table(
-        format!(
-            "{}, {}, PKR",
-            if key == "utilization" {
-                "Zakat utilization"
-            } else {
-                key
-            },
-            f.period()?
-        ),
-        labels,
-        rows,
-    );
+    f.period()?;
+    let mut r = table(report_print_title(key, f), labels, rows);
     r.totals_paisa.insert("Expense".into(), expense);
     if matches!(key, "ledger" | "income-expense") {
         r.totals_paisa.insert("Income".into(), income);
@@ -598,5 +853,18 @@ fn report_amounts_keep_every_paisa_and_sign() {
         (i64::MIN, "-92,233,720,368,547,758.08"),
     ] {
         assert_eq!(pkr(n), text);
+    }
+}
+
+#[test]
+fn report_names_capitalise_main_words_for_files() {
+    assert_eq!(title_words("Income and expense"), "Income and Expense");
+    assert_eq!(
+        title_words("Children by blood group"),
+        "Children by Blood Group"
+    );
+    assert_eq!(title_words("Zakat use"), "Zakat Use");
+    for key in ["area", "stock", "ledger", "utilization", "income-expense"] {
+        assert_ne!(report_name(key), key, "{key} has a plain name");
     }
 }
