@@ -1302,6 +1302,40 @@
     gap: 12px;
     margin-bottom: 14px;
   }
+  /* Where the map is: a single line, current level in plain text, earlier levels as links. */
+  .map-crumbs ol {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    font-size: 0.9rem;
+    color: var(--muted-foreground);
+  }
+  .map-crumbs li + li::before {
+    content: "/";
+    margin-right: 6px;
+    color: var(--muted-foreground);
+  }
+  .map-crumbs button {
+    color: var(--primary);
+    font-weight: 600;
+    border-radius: 4px;
+    padding: 0 2px;
+  }
+  .map-crumbs button:hover {
+    text-decoration: underline;
+  }
+  .map-crumbs button:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+  .map-crumbs [aria-current="page"] {
+    color: var(--foreground);
+    font-weight: 600;
+  }
   .segmented {
     display: inline-flex;
     flex-wrap: wrap;

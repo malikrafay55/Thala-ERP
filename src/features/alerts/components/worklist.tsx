@@ -159,7 +159,7 @@ export function WorkRow({
     <li
       id={targetOf(x)}
       tabIndex={-1}
-      className="grid grid-cols-[minmax(0,1.1fr)_minmax(0,1.5fr)_auto] items-center gap-x-4 gap-y-1 border-b py-3 outline-none last:border-b-0 focus-visible:bg-accent/60 max-sm:grid-cols-[minmax(0,1fr)_auto]"
+      className="grid grid-cols-[minmax(0,1.1fr)_minmax(0,1.5fr)_11.5rem] items-center gap-x-4 gap-y-1 border-b py-3 outline-none last:border-b-0 focus-visible:bg-accent/60 max-sm:grid-cols-[minmax(0,1fr)_auto]"
     >
       <div className="flex min-w-0 items-center gap-3">
         {child && (

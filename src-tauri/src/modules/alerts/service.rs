@@ -279,9 +279,47 @@ fn preview_title(r: &AlertRow) -> String {
         },
     }
 }
+/// The bell's second line: what is due and when, so staff need not open the list to know.
+fn preview_detail(r: &AlertRow, today: chrono::NaiveDate) -> String {
+    let due = r.due_on.as_deref().unwrap_or_default();
+    let days = due
+        .parse::<chrono::NaiveDate>()
+        .map(|d| (d - today).num_days())
+        .unwrap_or(0);
+    if r.patient_id.is_some() {
+        let what = r.label.clone().unwrap_or_else(|| "Visit".into());
+        return match r.bucket.as_str() {
+            "overdue" if days < 0 => {
+                format!("{what} overdue {}", text::plural(-days, "day", "days"))
+            }
+            "overdue" => format!("{what} missed, not booked again"),
+            "today" => format!("{what} due today"),
+            _ => format!("{what} due {}", text::date(due)),
+        };
+    }
+    match r.bucket.as_str() {
+        "expired" => format!("Expired {}", text::date(due)),
+        "expiring" if days == 0 => "Expires today".into(),
+        "expiring" => match r.remaining {
+            Some(n) => format!(
+                "Expires in {}, {} left",
+                text::plural(days, "day", "days"),
+                text::plural(n, "unit", "units")
+            ),
+            None => format!("Expires {}", text::date(due)),
+        },
+        "low" => match (r.remaining, r.threshold) {
+            (Some(0), _) | (None, _) => "Out of stock".into(),
+            (Some(_), Some(t)) => format!("Low stock, low at {t}"),
+            (Some(_), None) => "Low stock".into(),
+        },
+        _ => String::new(),
+    }
+}
 pub async fn summary(s: &App, h: &HeaderMap) -> Result<AlertSummary> {
     let (mut tx, a) = auth::access(s, h, MODULE, false).await?;
     let mut rows = collect(&mut tx, &a, &Filters::default(), false).await?;
+    let today = reg::today();
     let mut result = AlertSummary::default();
     let rank = |r: &AlertRow| match r.bucket.as_str() {
         "overdue" | "expired" => 0,
@@ -326,6 +364,7 @@ pub async fn summary(s: &App, h: &HeaderMap) -> Result<AlertSummary> {
         if result.preview.len() < 5 {
             result.preview.push(AlertPreview {
                 title: preview_title(&r),
+                detail: preview_detail(&r, today),
                 queue: queue.into(),
                 severity: severity.into(),
                 target: format!("alerts/{queue}/{}", r.source.id),

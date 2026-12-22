@@ -164,11 +164,12 @@ function AlertsBell({
                           : "text-muted-foreground")
                     }
                   >
-                    {x.severity === "critical"
-                      ? "Needs action now"
-                      : x.severity === "warning"
-                        ? "Due today or running low"
-                        : "Coming up"}
+                    {x.detail ||
+                      (x.severity === "critical"
+                        ? "Needs action now"
+                        : x.severity === "warning"
+                          ? "Due today or running low"
+                          : "Coming up")}
                   </span>
                 </button>
               </li>

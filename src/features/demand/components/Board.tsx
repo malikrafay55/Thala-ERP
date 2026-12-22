@@ -113,10 +113,10 @@ export function Grid({
               <th scope="row" className="px-3 py-1.5 text-left font-semibold">
                 {choose ? (
                   <Button
-                    variant={r.group === selected ? "secondary" : "ghost"}
+                    variant="ghost"
                     size="sm"
                     aria-pressed={r.group === selected}
-                    className="w-14 justify-start"
+                    className="w-14 justify-start font-semibold hover:bg-transparent hover:underline"
                     onClick={() => choose(r.group)}
                   >
                     {r.group}

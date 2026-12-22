@@ -117,6 +117,8 @@ pub struct AlertSummary {
 #[derive(serde::Serialize, ts_rs::TS)]
 pub struct AlertPreview {
     pub title: String,
+    /// What is due and when, in words: "Transfusion overdue 3 days", "Out of stock".
+    pub detail: String,
     pub queue: String,
     pub severity: String,
     pub target: String,

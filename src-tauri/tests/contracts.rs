@@ -1849,6 +1849,21 @@ async fn m4_alert_rows_carry_readable_fields() {
         .iter()
         .any(|t| t.contains(reg) && t.ends_with(", transfusion")));
     assert!(titles.contains(&"Readable Demo: 2 left"));
+    // The bell's second line says what is due and when.
+    let details: Vec<&str> = preview
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x["detail"].as_str().unwrap())
+        .collect();
+    assert!(
+        details.contains(&"Transfusion overdue 2 days"),
+        "{details:?}"
+    );
+    assert!(details.contains(&"Low stock, low at 5"), "{details:?}");
+    assert!(details
+        .iter()
+        .any(|d| d.starts_with("Expires in ") && d.ends_with(", 2 units left")));
     assert!(titles
         .iter()
         .any(|t| t.starts_with("Readable Demo, batch ") && t.contains(" expires ")));

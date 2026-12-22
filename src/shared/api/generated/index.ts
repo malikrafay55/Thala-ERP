@@ -128,7 +128,11 @@ remaining: number | null,
  */
 threshold: number | null, };
 export type AlertSummary = { critical_count: number, warning_count: number, upcoming_count: number, total_count: number, transfusions: number, consultations: number, lab_tests: number, medicine_stock: number, preview: Array<AlertPreview>, };
-export type AlertPreview = { title: string, queue: string, severity: string, target: string, };
+export type AlertPreview = { title: string, 
+/**
+ * What is due and when, in words: "Transfusion overdue 3 days", "Out of stock".
+ */
+detail: string, queue: string, severity: string, target: string, };
 export type Reminder = { id: string, created_at: string, updated_at: string, created_by: string, transfusion_id: string | null, consultation_id: string | null, lab_order_id: string | null, contacted_at: string, notes: string | null, };
 export type Contact = { source: AlertSource, notes: string | null, };
 export type Reschedule = { source: AlertSource, due_on: string, reason: string, };

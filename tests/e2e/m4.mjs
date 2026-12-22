@@ -202,7 +202,12 @@ export async function exerciseM4({ page, base, bearer }) {
   // The bell lists readable lines and opens Today.
   await page.getByRole("button", { name: /^Alerts, / }).click();
   const pop = page.locator("[data-slot=popover-content]");
-  await pop.getByText(/Zainab M4 Synthetic \(.+\), transfusion/).waitFor();
+  const bellItem = pop
+    .locator("li")
+    .filter({ hasText: /Zainab M4 Synthetic \(.+\), transfusion/ });
+  await bellItem
+    .getByText("Transfusion overdue 3 days", { exact: true })
+    .waitFor();
   if (shots) {
     await page.waitForTimeout(400);
     await capture("bell", false);
@@ -410,6 +415,37 @@ export async function exerciseM4({ page, base, bearer }) {
   assert.equal(await main.locator("tbody tr").count(), 4);
   console.log(
     "PASS M4 area map and demand: Back on the left above the map, tooltip kept inside, shape focus without a box outline, village counts open filtered Patients and Blood donors, clear demand headers and a Total row",
+  );
+
+  // Every M4 screen fits a 1280 x 720 laptop screen without sideways scrolling.
+  await page.setViewportSize({ width: 1280, height: 720 });
+  for (const screen of [
+    "Today's list",
+    "Alerts and reminders",
+    "Blood donors",
+    "Blood demand",
+    "Area map",
+    "Stock",
+  ]) {
+    await go(screen);
+    await settle();
+    const wide = await page.evaluate(() =>
+      [document.scrollingElement, document.querySelector("main")]
+        .filter((e) => e && e.scrollWidth > e.clientWidth + 1)
+        .map((e) => e.tagName),
+    );
+    assert.deepEqual(wide, [], screen + " scrolls sideways at 1280 x 720");
+    if (shots) {
+      const dir = join(shots, "1280");
+      await mkdir(dir, { recursive: true });
+      await page.screenshot({
+        path: join(dir, screen.replace(/\W+/g, "-").toLowerCase() + ".png"),
+      });
+    }
+  }
+  await page.setViewportSize({ width: 1366, height: 768 });
+  console.log(
+    "PASS M4 screens fit 1280 x 720 without sideways scrolling: Today, alerts, blood donors, demand, area map and stock",
   );
 
   // Light and dark screenshots of each M4 screen at 1366 x 768.
