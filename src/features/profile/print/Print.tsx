@@ -5,23 +5,33 @@ import { AidLog } from "../../aid";
 import { LabLog } from "../../labs";
 import { VisitLog } from "../../consultations";
 import { BloodLog } from "../../transfusions";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { request } from "../../../shared/api/client";
 import type { Output } from "../../../shared/api/generated";
 import { Button } from "../../../shared/ui/button";
 import { Preview } from "../../../shared/ui/Operations";
 import { documentLabel } from "../../../shared/ui/Gallery";
 import { formatCnic, badges, Details, History } from "../components/Details";
+/** A print asked for from elsewhere (the profile's More menu); `n` changes per request. */
+export type PrintRun = {
+  kind: "file" | "log" | "slip";
+  from?: string;
+  to?: string;
+  n: number;
+};
 export function Print({
   id,
   photo,
   slip,
   blood,
+  run,
 }: {
   id: string;
   photo?: string;
   slip: boolean;
   blood: boolean;
+  /** When set, the inline print panel is hidden and each new run opens its preview. */
+  run?: PrintRun;
 }) {
   const [from, a] = useState(""),
     [to, b] = useState(""),
@@ -29,8 +39,19 @@ export function Print({
     [busy, wait] = useState(false),
     [job, set] = useState<{ result: Output; short: boolean; log: boolean }>(),
     trigger = useRef<Element | null>(null);
-  if (useEmergency()) return null;
-  async function print(short: boolean, log = false) {
+  const emergency = useEmergency();
+  useEffect(() => {
+    if (run && !emergency)
+      void print(run.kind === "slip", run.kind === "log", run);
+  }, [run?.n]);
+  if (emergency) return null;
+  async function print(
+    short: boolean,
+    log = false,
+    range?: { from?: string; to?: string },
+  ) {
+    const start = range ? range.from || "" : from,
+      end = range ? range.to || "" : to;
     // The button is disabled while loading, which drops focus; remember it.
     trigger.current = document.activeElement;
     wait(true);
@@ -47,8 +68,8 @@ export function Print({
         {
           id,
           format: "a4",
-          from: short ? null : from || null,
-          to: short ? null : to || null,
+          from: short ? null : start || null,
+          to: short ? null : end || null,
         },
       );
       set({ result: r.data, short, log });
@@ -70,49 +91,56 @@ export function Print({
     .sort();
   return (
     <>
-      <details className="panel p-4 my-4">
-        <summary className="cursor-pointer font-semibold">
-          Print / Save PDF
-        </summary>
-        <p>Dates filter the file history. Current details remain visible.</p>
-        <div className="flex gap-3 items-end flex-wrap">
-          <label>
-            From
-            <input
-              type="date"
-              value={from}
-              onChange={(e) => a(e.target.value)}
-            />
-          </label>
-          <label>
-            Through
-            <input
-              type="date"
-              value={to}
-              min={from}
-              onChange={(e) => b(e.target.value)}
-            />
-          </label>
-          <Button disabled={busy} onClick={() => print(false)}>
-            Complete file
-          </Button>
-          {blood && (
-            <Button disabled={busy} onClick={() => print(false, true)}>
-              Transfusion log
+      {run && error && (
+        <p role="alert" className="mt-3 text-sm text-danger">
+          {error}
+        </p>
+      )}
+      {!run && (
+        <details className="panel p-4 my-4">
+          <summary className="cursor-pointer font-semibold">
+            Print / Save PDF
+          </summary>
+          <p>Dates filter the file history. Current details remain visible.</p>
+          <div className="flex gap-3 items-end flex-wrap">
+            <label>
+              From
+              <input
+                type="date"
+                value={from}
+                onChange={(e) => a(e.target.value)}
+              />
+            </label>
+            <label>
+              Through
+              <input
+                type="date"
+                value={to}
+                min={from}
+                onChange={(e) => b(e.target.value)}
+              />
+            </label>
+            <Button disabled={busy} onClick={() => print(false)}>
+              Complete file
             </Button>
-          )}
-          {slip && (
-            <Button
-              variant="outline"
-              disabled={busy}
-              onClick={() => print(true)}
-            >
-              Registration slip
-            </Button>
-          )}
-        </div>
-        {error && <p role="alert">{error}</p>}
-      </details>
+            {blood && (
+              <Button disabled={busy} onClick={() => print(false, true)}>
+                Transfusion log
+              </Button>
+            )}
+            {slip && (
+              <Button
+                variant="outline"
+                disabled={busy}
+                onClick={() => print(true)}
+              >
+                Registration slip
+              </Button>
+            )}
+          </div>
+          {error && <p role="alert">{error}</p>}
+        </details>
+      )}
       {job && p && c && (
         <Preview
           label={
@@ -187,11 +215,12 @@ export function Print({
                         </p>
                         {job.short && (
                           <p>
-                            Father’s Name: {job.result.father_name ?? "—"}
+                            Father’s Name:{" "}
+                            {job.result.father_name ?? "Not recorded"}
                             <br />
                             CNIC: {formatCnic(job.result.father_cnic)}
                             <br />
-                            B-Form: {c.b_form ?? "—"}
+                            B-Form: {c.b_form ?? "Not recorded"}
                           </p>
                         )}
                         <p>{c.diagnosis}</p>

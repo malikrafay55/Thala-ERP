@@ -90,7 +90,7 @@ export function fieldMessage(el: Control) {
   return "Check this field.";
 }
 
-function clearError(el: Element) {
+export function clearError(el: Element) {
   const id = el.getAttribute("data-error-id");
   if (!id) return;
   el.ownerDocument.getElementById(id)?.remove();
@@ -104,7 +104,7 @@ function clearError(el: Element) {
   else el.removeAttribute("aria-describedby");
 }
 let errorSeq = 0;
-function showError(el: Control) {
+export function showError(el: Control) {
   clearError(el);
   const id = "field-error-" + ++errorSeq;
   const note = el.ownerDocument.createElement("span");
@@ -140,10 +140,13 @@ export function FormSheet({
   save,
   purpose,
   className,
+  notice,
 }: {
   submitLabel?: string;
   title: string;
   description?: ReactNode;
+  /** Stays pinned under the title while the fields scroll (for example an allergy notice). */
+  notice?: ReactNode;
   children: ReactNode;
   close: () => void;
   save: (data: FormData, media: string[]) => Promise<void>;
@@ -278,6 +281,7 @@ export function FormSheet({
                 <X className="size-4" aria-hidden />
               </Button>
             </SheetHeader>
+            {notice && <div className="border-b px-5 py-3">{notice}</div>}
             <div
               data-sheet-body
               className="legacy min-h-0 flex-1 overflow-y-auto px-5 pt-2 pb-6"

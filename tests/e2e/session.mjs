@@ -109,10 +109,19 @@ export async function exerciseSession({
   await click("Add user");
   await page.locator(".line").filter({ hasText: "session-clerk" }).waitFor();
 
+  // Registration runs in three steps; a step's fields are only visible on it.
+  const step = (n) =>
+    page
+      .getByRole("navigation", { name: "Registration steps" })
+      .getByRole("button", { name: new RegExp("^" + n + "\\. ") })
+      .click();
+
   // Draft with sensitive synthetic values.
   await nav("Register child");
   await fill("full_name", CHILD);
+  await step(2);
   await fill("father_cnic", CNIC);
+  await step(3);
   await page.locator("[name=diagnosis_preset]").selectOption("Other");
   await fill("diagnosis_other", DIAGNOSIS);
   await page.waitForFunction(
@@ -185,6 +194,7 @@ export async function exerciseSession({
   ]);
   await click("Later");
   // Typed work counts too.
+  await step(1);
   await fill("secondary_phone", "03000000000");
   await click("Review update");
   await click("Install and restart");

@@ -153,10 +153,34 @@ export async function controls({
     .filter({ hasText: /Synthetic/ })
     .first()
     .click();
-  await button("Overview").waitFor();
-  assert.equal(await button("Complete file").count(), 0);
-  assert.equal(await button("+ Financial Aid").count(), 0);
-  assert.match(await page.locator(".summary").first().innerText(), /B\+/);
+  await page.getByRole("tab", { name: "Overview" }).waitFor();
+  // No print or aid entry for this role: the More menu has no Print or save PDF
+  // and there is no Add menu with Financial aid.
+  await page
+    .locator("main")
+    .getByRole("button", { name: "More", exact: true })
+    .click();
+  await page.getByRole("menu").waitFor();
+  assert.equal(
+    await page.getByRole("menuitem", { name: "Print or save PDF" }).count(),
+    0,
+  );
+  await page.keyboard.press("Escape");
+  const addMenu = page
+    .locator("main")
+    .getByRole("button", { name: "Add", exact: true });
+  if (await addMenu.count()) {
+    await addMenu.click();
+    assert.equal(
+      await page.getByRole("menuitem", { name: "Financial aid" }).count(),
+      0,
+    );
+    await page.keyboard.press("Escape");
+  }
+  assert.match(
+    await page.getByRole("region", { name: "Child summary" }).innerText(),
+    /B\+/,
+  );
   const host = await page.evaluate(() => window.__CLINIC__.url);
   for (const [path, method] of [
     ["patients", "POST"],

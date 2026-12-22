@@ -627,7 +627,7 @@ export default function App() {
             back={back}
             search={can(p, "profile")}
             strips={strips}
-            legacy={!(screen === "patients" && !place.patient)}
+            legacy={screen !== "patients" && screen !== "register"}
             lock={() => {
               lockByHand(true);
               lock(true);

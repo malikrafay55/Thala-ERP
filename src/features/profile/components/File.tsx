@@ -1,21 +1,116 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ChevronDown, ChevronLeft, MoreHorizontal } from "lucide-react";
+import { toast } from "sonner";
 import { Medicines } from "../../medicines";
 import { Assistance } from "../../aid";
 import { Labs } from "../../labs";
 import { Visits } from "../../consultations";
-import { Blood } from "../../transfusions";
-import { useState } from "react";
-import { profile } from "../api";
-import { useMedia } from "../../../shared/ui/Attachments";
-import { Button } from "../../../shared/ui/button";
+import {
+  CancelBookingDialog,
+  EditDueDate,
+  RecordVisit,
+  ScheduleTransfusion,
+  openBookings,
+} from "../../transfusions";
+import { clinicSettings, grams } from "../../transfusions/api";
+import { archive, profile } from "../api";
 import type { Profile } from "../types";
-import { Print } from "../print/Print";
-import { badges, Details, History } from "./Details";
-import { Gallery } from "./Gallery";
+import type { Transfusion } from "../../../shared/api/generated";
+import { Print, type PrintRun } from "../print/Print";
 import { Editor, type Mode } from "./Editor";
-import { Trash2 } from "lucide-react";
+import { HbChart } from "./HbChart";
+import { DocumentsTab, viewerItem } from "./DocumentsTab";
+import { ChangePhoto } from "./ChangePhoto";
+import {
+  AllergyNotice,
+  Dl,
+  DueText,
+  Fact,
+  SectionTitle,
+  SimpleTable,
+  ThumbButton,
+  ageText,
+  allergyState,
+} from "./parts";
+import { Button } from "../../../shared/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
+  DropdownMenuTrigger,
+} from "../../../shared/ui/dropdown-menu";
+import {
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+} from "../../../shared/ui/tabs";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "../../../shared/ui/dialog";
+import { DateField } from "../../../shared/ui/DateField";
+import { PersonAvatar } from "../../../shared/ui/PersonAvatar";
+import { ImageViewer, type ViewerItem } from "../../../shared/ui/ImageViewer";
 import { ArchiveDialog } from "../../../shared/components/ArchiveDialog";
-import { archive } from "../api";
-import { GroupBadge, LifecycleBadge } from "../../../shared/ui/Badges";
+import { useEmergency } from "../../../shared/ui/License";
+import {
+  housing,
+  labelOf,
+  reactions,
+  screening,
+  splenectomy,
+  tiers,
+} from "../../../shared/ui/vocab";
+import { decimalPkr } from "../../../shared/api/money";
+import {
+  formatDate,
+  isoToday,
+  joinParts,
+  plural,
+  units,
+} from "../../../shared/format";
+import { useMedia } from "../../../shared/ui/Attachments";
+
+const SEX: Record<string, string> = { female: "Girl", male: "Boy" };
+const LIFECYCLE: Record<string, string> = {
+  active: "Active",
+  transferred: "Transferred",
+  completed_bmt: "Treatment completed (BMT)",
+  deceased: "Deceased",
+};
+const SUPPORT: [keyof NonNullable<Profile["support"]>, string][] = [
+  ["free_medicines", "free medicines"],
+  ["free_lab_tests", "free lab tests"],
+  ["blood_transfusion_support", "transfusion support"],
+  ["financial_assistance", "financial assistance"],
+];
+const rs = (n: number) => "Rs " + n.toLocaleString("en-PK");
+
+/** "Free medicines, free lab tests, Rs 2,000 a month." from the current support row. */
+function supportWords(s: Profile["support"]) {
+  if (!s) return "";
+  const parts = SUPPORT.filter(([k]) => s[k] === true).map(([, w]) => w);
+  if (s.monthly_stipend_pkr) parts.push(rs(s.monthly_stipend_pkr) + " a month");
+  const text = parts.join(", ");
+  return text ? text.charAt(0).toUpperCase() + text.slice(1) + "." : "";
+}
+
+type Tab = "overview" | "visits" | "medicines" | "support" | "documents";
+type Adding = "labs" | "consultations" | "medicines" | "aid" | undefined;
+
+/**
+ * One child's profile: header with photo, facts, allergy notice and support line;
+ * Record visit, Add and More actions; five tabs.
+ */
 export function File({
   initial,
   edit,
@@ -26,7 +121,7 @@ export function File({
   visit = false,
 }: {
   initial: Profile;
-  /** Open on the Transfusions tab with the new transfusion form showing. */
+  /** Open with the Record visit sheet showing. */
   visit?: boolean;
   edit: boolean;
   remove: boolean;
@@ -34,172 +129,938 @@ export function File({
   select: (v: string) => void;
   removed: () => void;
 }) {
-  const recording =
-    visit &&
-    !!initial.transfusions &&
-    initial.editable.includes("transfusions");
-  const [p, set] = useState(initial),
-    [tab, choose] = useState(recording ? "Transfusions" : "Overview"),
-    [mode, open] = useState<Mode>(),
-    [deleting, setDeleting] = useState(false);
-  const [add, quick] = useState(recording);
-  const props = {
+  const emergency = useEmergency();
+  const [p, set] = useState(initial);
+  const canRecord =
+    !!initial.transfusions && initial.editable.includes("transfusions");
+  const [tab, setTab] = useState<Tab>("overview");
+  const [adding, setAdding] = useState<Adding>();
+  const [recording, setRecording] = useState(visit && canRecord);
+  const [scheduling, setScheduling] = useState(false);
+  const [moving, setMoving] = useState<Transfusion>();
+  const [cancelling, setCancelling] = useState<Transfusion>();
+  const [mode, open] = useState<Mode>();
+  const [deleting, setDeleting] = useState(false);
+  const [photoOpen, setPhotoOpen] = useState(false);
+  const [printing, setPrinting] = useState<PrintRun>();
+  // An item chosen from the Add or More menu runs once the menu has closed and handed focus
+  // back to its button, so the sheet, dialog or preview it opens returns focus there on close.
+  const pending = useRef<() => void>(undefined);
+  const after = (action: () => void) => () => {
+    pending.current = action;
+  };
+  const runPending = () => {
+    const action = pending.current;
+    pending.current = undefined;
+    if (action) setTimeout(action);
+  };
+  const [dates, setDates] = useState(false);
+  const [viewer, setViewer] = useState<{ items: ViewerItem[]; i: number }>();
+  const [reference, setReference] = useState<number | null>(null);
+  const c = p.patient;
+  const reload = async () => set((await profile(c.id)).data);
+
+  // Owner decision D12: the Hb line shows only when a clinician set it in clinic settings.
+  useEffect(() => {
+    let live = true;
+    clinicSettings()
+      .then((s) => live && setReference(grams(s.hb_reference_g_dl)))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  const photo = useMemo(
+    () =>
+      p.documents
+        .filter((d) => d.purpose === "photo")
+        .sort((a, b) => b.created_at.localeCompare(a.created_at))[0],
+    [p.documents],
+  );
+  const done = useMemo(
+    () =>
+      (p.transfusions ?? [])
+        .filter((t) => t.performed_on)
+        .sort((a, b) => b.performed_on!.localeCompare(a.performed_on!)),
+    [p.transfusions],
+  );
+  const cancelled = (p.transfusions ?? []).filter((t) => t.cancelled_at);
+  const bookings = openBookings(p);
+  const booking = bookings[0];
+  const lastHb = done.find((t) => t.pre_hb != null);
+  const labHb = useMemo(() => {
+    const hb = p.metrics.find(
+      (m) =>
+        m.name.toLowerCase() === "hb" &&
+        m.unit === "g/dL" &&
+        p.categories.some((t) => t.id === m.test_type_id && t.name === "CBC"),
+    );
+    if (!hb) return undefined;
+    const report = [...(p.reports ?? [])]
+      .sort((a, b) => b.test_date.localeCompare(a.test_date))
+      .find((r) => r.values.some((v) => v.metric_id === hb.id));
+    const v = report?.values.find((x) => x.metric_id === hb.id);
+    return report && v ? { value: v.value, date: report.test_date } : undefined;
+  }, [p.metrics, p.categories, p.reports]);
+  const photoUrl = useMedia(photo?.id)?.url;
+  const chart = done
+    .filter((t) => t.pre_hb != null)
+    .slice(0, 7)
+    .reverse()
+    .map((t) => ({ date: t.performed_on!, hb: t.pre_hb! }));
+  const may = (m: string) => p.editable.includes(m) && !emergency;
+  const canChild = edit && !emergency;
+  const show = (ids: string[], first = 0) => {
+    const items = p.documents
+      .filter((d) => ids.includes(d.id))
+      .map((d) => viewerItem(p, d));
+    if (items.length) setViewer({ items, i: first });
+  };
+  const thumbs = (ids: string[], label: string) =>
+    ids.length ? (
+      <span className="flex gap-1.5">
+        {p.documents
+          .filter((d) => ids.includes(d.id))
+          .map((d, i) => (
+            <ThumbButton
+              key={d.id}
+              mediaId={d.id}
+              mime={d.mime}
+              label={label}
+              onClick={() => show(ids, i)}
+            />
+          ))}
+      </span>
+    ) : (
+      <span className="text-muted-foreground">None</span>
+    );
+  const addFor = (kind: Exclude<Adding, undefined>, to: Tab) => {
+    setTab(to);
+    setAdding(kind);
+  };
+  const tabProps = {
     p,
-    add,
-    close: () => quick(false),
+    close: () => setAdding(undefined),
     saved: async () => {
-      set((await profile(p.patient.id)).data);
-      quick(false);
+      await reload();
+      setAdding(undefined);
     },
   };
-  const c = p.patient,
-    photo = useMedia(p.documents.find((x) => x.purpose === "photo")?.id);
-  const action = (key: Mode, title: string) =>
-    edit && (
-      <Button variant="outline" onClick={() => open(key)}>
-        {title}
-      </Button>
-    );
+  const status = LIFECYCLE[c.lifecycle_status] ?? c.lifecycle_status;
+  const father = p.family?.father_name;
+  const support = supportWords(p.support);
+  const allergy = allergyState(c.allergies);
+
+  const bookingLine = booking ? (
+    <p className="mb-3 text-body">
+      Next visit booked for {formatDate(booking.due_on)}
+      {booking.facility ? " at " + booking.facility : ""}
+      {booking.due_on && booking.due_on < isoToday() ? (
+        <span className="font-medium text-danger">, not recorded yet</span>
+      ) : null}
+      .
+      {may("transfusions") && (
+        <span className="ml-3 inline-flex flex-wrap gap-x-4">
+          <Button
+            variant="link"
+            className="h-auto p-0"
+            onClick={() => setMoving(booking)}
+          >
+            Edit due date
+          </Button>
+          <Button
+            variant="link"
+            className="h-auto p-0 text-danger"
+            onClick={() => setCancelling(booking)}
+          >
+            Cancel booking
+          </Button>
+        </span>
+      )}
+    </p>
+  ) : p.transfusions ? (
+    <p className="mb-3 text-body text-muted-foreground">
+      No visit booked.
+      {may("transfusions") && (
+        <Button
+          variant="link"
+          className="ml-3 h-auto p-0"
+          onClick={() => setScheduling(true)}
+        >
+          Schedule transfusion
+        </Button>
+      )}
+    </p>
+  ) : null;
+
   return (
-    <>
-      <section className="panel summary p-5">
-        <div className="flex flex-wrap gap-4 items-center">
-          {photo?.url ? (
-            <img
-              className="rounded-xl w-20 h-24 object-cover"
-              src={photo.url}
-              alt="Child photo"
+    <div className="mx-auto max-w-6xl">
+      <Button
+        variant="link"
+        className="-ml-1 mb-3 h-auto gap-1 p-0 text-sm font-normal text-muted-foreground hover:text-foreground"
+        onClick={() => select("")}
+      >
+        <ChevronLeft className="size-4" aria-hidden />
+        Patients
+      </Button>
+
+      <section className="border-b pb-5" aria-label="Child summary">
+        <div className="flex flex-wrap items-start gap-x-5 gap-y-4">
+          <div className="flex flex-col items-center gap-1.5">
+            <PersonAvatar
+              name={c.full_name}
+              mediaId={photo?.id}
+              size="xl"
+              alt={
+                photo ? c.full_name + ", photo" : c.full_name + ", no photo yet"
+              }
             />
-          ) : (
-            <div className="avatar" aria-hidden>
-              {c.full_name.slice(0, 1)}
-            </div>
-          )}
-          <div className="flex-1 min-w-0">
-            <div className="identity-line">
-              <span className="reg">{c.reg_no}</span>
-              <LifecycleBadge status={c.lifecycle_status} />
-              <GroupBadge group={c.blood_group} />
-            </div>
-            <h1>{c.full_name}</h1>
-            <p>
-              {Math.floor(p.age_months / 12)} years {p.age_months % 12} months,{" "}
-              {c.phone}
-              <br />
-              {p.area}
-            </p>
+            {canChild && (
+              <Button
+                variant="link"
+                className="h-auto p-0 text-caption"
+                onClick={() => setPhotoOpen(true)}
+              >
+                {photo ? "Change photo" : "Add photo"}
+              </Button>
+            )}
           </div>
-          <dl className="vitals">
-            <div>
-              <dt>Last Lab Hb</dt>
-              <dd>
-                {[...(p.reports ?? [])]
-                  .sort((a, b) => b.test_date.localeCompare(a.test_date))
-                  .flatMap((r) =>
-                    r.values.filter((v) =>
-                      p.metrics.some(
-                        (m) =>
-                          m.id === v.metric_id &&
-                          m.name.toLowerCase() === "hb" &&
-                          m.unit === "g/dL" &&
-                          p.categories.some(
-                            (t) => t.id === m.test_type_id && t.name === "CBC",
-                          ),
-                      ),
-                    ),
-                  )[0]?.value ?? "Not recorded"}
-              </dd>
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-baseline gap-x-3">
+                  <h1 className="text-2xl font-semibold tracking-tight">
+                    {c.full_name}
+                  </h1>
+                  <span className="text-muted-foreground tabular-nums">
+                    {c.reg_no}
+                  </span>
+                </div>
+                <p className="mt-0.5 text-body text-muted-foreground">
+                  {joinParts([
+                    SEX[c.gender] ?? "Child",
+                    father ? "father " + father : "",
+                  ])}
+                  . {status} since {formatDate(c.status_date)}.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                {(may("labs") ||
+                  may("consultations") ||
+                  (may("medicines") && !!p.issues) ||
+                  (may("aid") && !!p.assistance) ||
+                  (may("transfusions") && !!p.transfusions)) && (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button variant="outline">
+                        Add
+                        <ChevronDown className="size-4" aria-hidden />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent
+                      align="end"
+                      className="w-52"
+                      onCloseAutoFocus={runPending}
+                    >
+                      {may("labs") && !!p.reports && (
+                        <DropdownMenuItem
+                          onSelect={after(() => addFor("labs", "visits"))}
+                        >
+                          Lab report
+                        </DropdownMenuItem>
+                      )}
+                      {may("consultations") && !!p.consultations && (
+                        <DropdownMenuItem
+                          onSelect={after(() =>
+                            addFor("consultations", "visits"),
+                          )}
+                        >
+                          Checkup
+                        </DropdownMenuItem>
+                      )}
+                      {may("medicines") && !!p.issues && (
+                        <DropdownMenuItem
+                          onSelect={after(() =>
+                            addFor("medicines", "medicines"),
+                          )}
+                        >
+                          Medicine
+                        </DropdownMenuItem>
+                      )}
+                      {may("aid") && !!p.assistance && (
+                        <DropdownMenuItem
+                          onSelect={after(() => addFor("aid", "support"))}
+                        >
+                          Financial aid
+                        </DropdownMenuItem>
+                      )}
+                      {may("transfusions") && !!p.transfusions && (
+                        <DropdownMenuItem
+                          disabled={!!booking}
+                          onSelect={after(() => setScheduling(true))}
+                        >
+                          Schedule transfusion
+                        </DropdownMenuItem>
+                      )}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                )}
+                {canRecord && !emergency && (
+                  <Button onClick={() => setRecording(true)}>
+                    Record visit
+                  </Button>
+                )}
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button variant="ghost" size="icon" aria-label="More">
+                      <MoreHorizontal className="size-4" aria-hidden />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent
+                    align="end"
+                    className="w-60"
+                    onCloseAutoFocus={runPending}
+                  >
+                    {!emergency && (
+                      <DropdownMenuSub>
+                        <DropdownMenuSubTrigger>
+                          Print or save PDF
+                        </DropdownMenuSubTrigger>
+                        <DropdownMenuSubContent className="w-64">
+                          {!!p.family && (
+                            <DropdownMenuItem
+                              onSelect={after(() =>
+                                setPrinting({ kind: "slip", n: Date.now() }),
+                              )}
+                            >
+                              Registration slip
+                            </DropdownMenuItem>
+                          )}
+                          <DropdownMenuItem
+                            onSelect={after(() =>
+                              setPrinting({ kind: "file", n: Date.now() }),
+                            )}
+                          >
+                            Complete file
+                          </DropdownMenuItem>
+                          {!!p.transfusions && (
+                            <DropdownMenuItem
+                              onSelect={after(() =>
+                                setPrinting({ kind: "log", n: Date.now() }),
+                              )}
+                            >
+                              Transfusion log
+                            </DropdownMenuItem>
+                          )}
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem
+                            onSelect={after(() => setDates(true))}
+                          >
+                            Choose dates
+                          </DropdownMenuItem>
+                        </DropdownMenuSubContent>
+                      </DropdownMenuSub>
+                    )}
+                    {canChild && (
+                      <>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem onSelect={after(() => open("child"))}>
+                          Edit child details
+                        </DropdownMenuItem>
+                        {!!p.family && (
+                          <DropdownMenuItem
+                            onSelect={after(() => open("family"))}
+                          >
+                            Edit shared household
+                          </DropdownMenuItem>
+                        )}
+                        <DropdownMenuItem
+                          onSelect={after(() => setPhotoOpen(true))}
+                        >
+                          {photo ? "Change photo" : "Add photo"}
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          onSelect={after(() => open("support"))}
+                        >
+                          Update support
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          onSelect={after(() => open("lifecycle"))}
+                        >
+                          Change status
+                        </DropdownMenuItem>
+                        <DropdownMenuItem onSelect={() => start(c.family_id)}>
+                          Register a brother or sister
+                        </DropdownMenuItem>
+                      </>
+                    )}
+                    {remove && (
+                      <>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem
+                          variant="destructive"
+                          onSelect={after(() => setDeleting(true))}
+                        >
+                          Delete
+                        </DropdownMenuItem>
+                      </>
+                    )}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </div>
             </div>
-            <div>
-              <dt>Last Pre-Tx Hb</dt>
-              <dd>{p.last_hb ?? "Not recorded"}</dd>
+            <div
+              className="mt-3 grid grid-cols-2 gap-x-8 gap-y-3 sm:grid-cols-3 lg:grid-cols-4 lg:gap-x-10"
+              data-facts
+            >
+              <Fact label="Age">{ageText(p.age_months)}</Fact>
+              <Fact label="Blood group">{c.blood_group}</Fact>
+              <Fact label="Village">{p.area}</Fact>
+              <Fact label="Phone">
+                <span className="tabular-nums">
+                  {c.phone || "Not recorded"}
+                </span>
+              </Fact>
+              {p.transfusions && (
+                <Fact label="Next transfusion">
+                  <DueText
+                    date={p.next_due}
+                    compact
+                    stopped={c.lifecycle_status !== "active"}
+                  />
+                </Fact>
+              )}
+              {p.transfusions && (
+                <Fact label="Hb before last transfusion">
+                  {lastHb ? (
+                    <>
+                      {lastHb.pre_hb}{" "}
+                      <span className="font-normal text-muted-foreground">
+                        on {formatDate(lastHb.performed_on)}
+                      </span>
+                    </>
+                  ) : (
+                    <span className="font-normal text-muted-foreground">
+                      Not recorded
+                    </span>
+                  )}
+                </Fact>
+              )}
+              {p.reports && (
+                <Fact label="Last lab Hb">
+                  {labHb ? (
+                    <>
+                      {labHb.value}{" "}
+                      <span className="font-normal text-muted-foreground">
+                        on {formatDate(labHb.date)}
+                      </span>
+                    </>
+                  ) : (
+                    <span className="font-normal text-muted-foreground">
+                      Not recorded
+                    </span>
+                  )}
+                </Fact>
+              )}
+              {p.consultations && (
+                <Fact label="Next checkup">
+                  <DueText date={p.next_checkup} compact />
+                </Fact>
+              )}
             </div>
-            <div>
-              <dt>Next transfusion</dt>
-              <dd>{p.next_due ?? "Not recorded"}</dd>
-            </div>
-            <div>
-              <dt>Next visit</dt>
-              <dd>{p.next_checkup ?? "Not recorded"}</dd>
-            </div>
-          </dl>
-          {remove && (
-            <Button variant="subtleDanger" onClick={() => setDeleting(true)}>
-              <Trash2 size={15} aria-hidden />
-              Delete
-            </Button>
-          )}
-        </div>
-        {photo?.error && <p role="alert">{photo.error}</p>}
-        <div className="flex flex-wrap gap-2 mt-3">
-          {badges(p.support).map((x) => (
-            <span className="badge" key={x}>
-              {x}
-            </span>
-          ))}
-          {!p.warnings.some((x) => x.startsWith("Allergies:")) && (
-            <span className="badge muted">
-              Allergies:{" "}
-              {["none", "nil"].includes(c.allergies?.trim().toLowerCase() ?? "")
-                ? "No known allergies"
-                : "Not recorded"}
-            </span>
-          )}
-          {p.warnings.map((x) => (
-            <span className="badge warning" key={x}>
-              {x}
-            </span>
-          ))}
-        </div>
-        <div className="flex gap-2 flex-wrap mt-3">
-          {[
-            ["transfusions", "Transfusions", "Transfusion"],
-            ["labs", "Lab reports", "Lab report"],
-            ["consultations", "Checkups", "Checkup"],
-            ["medicines", "Medicines", "Medicine"],
-            ["aid", "Financial aid", "Financial Aid"],
-          ].map(
-            ([m, t, n]) =>
-              p.editable.includes(m) && (
-                <Button
-                  key={m}
-                  onClick={() => {
-                    open(undefined);
-                    choose(t);
-                    quick(true);
-                  }}
-                >
-                  + {n}
-                </Button>
-              ),
-          )}
+            <AllergyNotice
+              className="mt-4"
+              allergies={c.allergies}
+              warnings={p.warnings}
+              action={
+                canChild &&
+                allergy.kind === "not-recorded" && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-7"
+                    onClick={() => open("child")}
+                  >
+                    Add allergies
+                  </Button>
+                )
+              }
+            />
+            {p.support !== undefined && (
+              <p className="mt-3 text-body" data-support>
+                <span className="text-muted-foreground">
+                  Support from the centre:
+                </span>{" "}
+                {support || "None recorded."}
+              </p>
+            )}
+          </div>
         </div>
       </section>
-      <div className="flex gap-2 my-4 flex-wrap">
-        {[
-          "Overview",
-          "Medical history",
-          ...(p.family ? ["Family & financials"] : []),
-          ...(p.transfusions ? ["Transfusions"] : []),
-          ...(p.reports ? ["Lab reports"] : []),
-          ...(p.issues ? ["Medicines"] : []),
-          ...(p.assistance ? ["Financial aid"] : []),
-          ...(p.consultations ? ["Checkups"] : []),
-          ...(p.family || p.documents.length ? ["Documents"] : []),
-        ].map((n) => (
-          <Button
-            key={n}
-            variant={tab === n ? "default" : "outline"}
-            onClick={() => {
-              choose(n);
-              quick(false);
-              open(undefined);
-            }}
-          >
-            {n}
-          </Button>
-        ))}
-      </div>
+
+      <Tabs
+        value={tab}
+        onValueChange={(v) => {
+          setTab(v as Tab);
+          setAdding(undefined);
+        }}
+        className="mt-5"
+      >
+        <TabsList className="max-w-full justify-start overflow-x-auto">
+          <TabsTrigger value="overview">Overview</TabsTrigger>
+          <TabsTrigger value="visits">Visits</TabsTrigger>
+          {!!p.issues && <TabsTrigger value="medicines">Medicines</TabsTrigger>}
+          <TabsTrigger value="support">Support and money</TabsTrigger>
+          {(p.family || p.documents.length > 0) && (
+            <TabsTrigger value="documents">
+              Documents
+              {p.documents.length > 0 && (
+                <span className="font-normal text-muted-foreground">
+                  {p.documents.length}
+                </span>
+              )}
+            </TabsTrigger>
+          )}
+        </TabsList>
+
+        <TabsContent value="overview" className="mt-4">
+          <div className="grid gap-8 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+            <div className="min-w-0">
+              {p.transfusions && (
+                <>
+                  <SectionTitle
+                    aside={
+                      done.length > 4 && (
+                        <Button
+                          variant="link"
+                          className="h-auto p-0"
+                          onClick={() => setTab("visits")}
+                        >
+                          See all {done.length}
+                        </Button>
+                      )
+                    }
+                  >
+                    Recent visits
+                  </SectionTitle>
+                  {bookingLine}
+                  <SimpleTable
+                    label="Recent visits"
+                    empty="No transfusions recorded yet."
+                    head={["Date", "Amount", "Hb before", "Notes"]}
+                    rowKeys={done.slice(0, 4).map((t) => t.id)}
+                    rows={done
+                      .slice(0, 4)
+                      .map((t) => [
+                        <span className="whitespace-nowrap">
+                          {formatDate(t.performed_on)}
+                        </span>,
+                        t.quantity != null
+                          ? units(t.quantity, t.unit ?? "units")
+                          : "",
+                        t.pre_hb ?? "",
+                        <span className="text-muted-foreground">
+                          {visitNotes(t)}
+                        </span>,
+                      ])}
+                  />
+                </>
+              )}
+              <div className="mt-8 grid gap-8 sm:grid-cols-2">
+                <div>
+                  <SectionTitle>Brothers and sisters</SectionTitle>
+                  {p.siblings.length ? (
+                    <ul className="grid gap-1 text-body">
+                      {p.siblings.map((x) => (
+                        <li key={x.id}>
+                          <Button
+                            variant="link"
+                            className="h-auto p-0 text-body"
+                            onClick={() => select(x.id)}
+                          >
+                            {x.full_name}
+                          </Button>{" "}
+                          <span className="text-muted-foreground tabular-nums">
+                            {x.reg_no}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="text-muted-foreground">None registered.</p>
+                  )}
+                  {canChild && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="mt-4"
+                      onClick={() => start(c.family_id)}
+                    >
+                      Add sibling
+                    </Button>
+                  )}
+                </div>
+                <div>
+                  <SectionTitle>Activity</SectionTitle>
+                  <ul className="grid gap-1.5 text-body">
+                    {p.activity.slice(0, 8).map((a, i) => (
+                      <li key={i} className="grid grid-cols-[6.5rem_1fr] gap-2">
+                        <span className="text-muted-foreground tabular-nums">
+                          {formatDate(a.date)}
+                        </span>
+                        <span>
+                          {a.event === "documents"
+                            ? "Documents added"
+                            : a.event}{" "}
+                          <span className="text-muted-foreground">
+                            by {a.actor}
+                          </span>
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+            </div>
+            <div className="min-w-0">
+              {p.transfusions && (
+                <div className="mb-6 border-b pb-5">
+                  <h2 className="text-lg font-semibold">
+                    Hb before each transfusion
+                  </h2>
+                  <p className="mb-2 text-sm text-muted-foreground">
+                    {chart.length
+                      ? `Last ${plural(chart.length, "visit", "visits")}.` +
+                        (reference != null
+                          ? ` Dashed line at ${reference} g/dL, set in clinic settings.`
+                          : "")
+                      : "No Hb readings recorded yet."}
+                  </p>
+                  {chart.length > 0 && (
+                    <HbChart points={chart} reference={reference} />
+                  )}
+                </div>
+              )}
+              <SectionTitle
+                aside={
+                  canChild && (
+                    <Button
+                      variant="link"
+                      className="h-auto p-0"
+                      onClick={() => open("child")}
+                    >
+                      Edit child details
+                    </Button>
+                  )
+                }
+              >
+                Child and medical history
+              </SectionTitle>
+              <Dl
+                items={[
+                  ["Diagnosis", c.diagnosis],
+                  [
+                    "Diagnosed",
+                    joinParts([formatDate(c.diagnosed_on), c.diagnosis_center]),
+                  ],
+                  ["Date of birth", formatDate(c.dob)],
+                  ["B-Form", c.b_form],
+                  ["Address", c.address],
+                  ["Second phone", c.secondary_phone],
+                  ["Treatment before", c.previous_treatments],
+                  [
+                    "Spleen removed",
+                    c.splenectomy && c.splenectomy !== "unknown"
+                      ? labelOf(splenectomy, c.splenectomy)
+                      : "",
+                  ],
+                  ["Hepatitis B", screenWord(c.hep_b)],
+                  ["Hepatitis C", screenWord(c.hep_c)],
+                  ["HIV", screenWord(c.hiv)],
+                  ["Clinical notes", c.clinical_notes],
+                  [
+                    "Status",
+                    status +
+                      " since " +
+                      formatDate(c.status_date) +
+                      (c.status_note ? ". " + c.status_note : ""),
+                  ],
+                ]}
+              />
+            </div>
+          </div>
+        </TabsContent>
+
+        <TabsContent
+          value="visits"
+          className="mt-4 grid min-w-0 grid-cols-[minmax(0,1fr)] gap-10"
+        >
+          {p.transfusions && (
+            <section aria-labelledby="transfusions">
+              <SectionTitle id="transfusions">Transfusions</SectionTitle>
+              {bookingLine}
+              <SimpleTable
+                label="Transfusions"
+                empty="No transfusions recorded yet."
+                head={[
+                  "Date",
+                  "Amount",
+                  "Hb before",
+                  "Group",
+                  "Centre",
+                  "Reaction and notes",
+                  "Slip",
+                ]}
+                rowKeys={done.map((t) => t.id)}
+                rows={done.map((t) => [
+                  <span className="whitespace-nowrap">
+                    {formatDate(t.performed_on)}
+                  </span>,
+                  t.quantity != null
+                    ? units(t.quantity, t.unit ?? "units")
+                    : "",
+                  t.pre_hb ?? "",
+                  <span>
+                    {t.transfused_group}
+                    {t.mismatch_reason && (
+                      <span className="block text-sm text-danger">
+                        Not the child's group: {t.mismatch_reason}
+                      </span>
+                    )}
+                  </span>,
+                  <span>
+                    {t.facility}
+                    {t.actual_donor_id && (
+                      <span className="block text-sm text-muted-foreground">
+                        Donor linked
+                        {t.actual_donor_deferred ? ", donor was deferred" : ""}
+                      </span>
+                    )}
+                  </span>,
+                  <span className="text-muted-foreground">
+                    {visitNotes(t)}
+                    {t.donation_mismatch && (
+                      <span className="block text-warn">
+                        The donation is still on the first donor's record. Ask a
+                        supervisor to check it.
+                      </span>
+                    )}
+                  </span>,
+                  thumbs(
+                    t.media_ids,
+                    "Open slip of " + formatDate(t.performed_on),
+                  ),
+                ])}
+              />
+              {cancelled.length > 0 && (
+                <div className="mt-3 text-body">
+                  <h3 className="font-semibold">Cancelled bookings</h3>
+                  <ul className="mt-1 grid gap-1 text-muted-foreground">
+                    {cancelled.map((t) => (
+                      <li key={t.id}>
+                        {formatDate(t.due_on)}
+                        {t.facility ? " at " + t.facility : ""}:{" "}
+                        {t.cancel_reason}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </section>
+          )}
+          {p.consultations && (
+            <Visits
+              {...tabProps}
+              add={adding === "consultations"}
+              view={(id) => show([id])}
+            />
+          )}
+          {p.reports && (
+            <Labs
+              {...tabProps}
+              add={adding === "labs"}
+              view={(ids) => thumbs(ids, "Open lab report file")}
+            />
+          )}
+        </TabsContent>
+
+        {!!p.issues && (
+          <TabsContent value="medicines" className="mt-4">
+            <Medicines {...tabProps} add={adding === "medicines"} />
+          </TabsContent>
+        )}
+
+        <TabsContent
+          value="support"
+          className="mt-4 grid min-w-0 grid-cols-[minmax(0,1fr)] gap-10"
+        >
+          {p.assistance && (
+            <Assistance
+              {...tabProps}
+              add={adding === "aid"}
+              view={(id) => show([id])}
+            />
+          )}
+          <div className="grid gap-8 lg:grid-cols-2">
+            <section aria-labelledby="support-history">
+              <SectionTitle
+                id="support-history"
+                aside={
+                  canChild && (
+                    <Button
+                      variant="link"
+                      className="h-auto p-0"
+                      onClick={() => open("support")}
+                    >
+                      Update support
+                    </Button>
+                  )
+                }
+              >
+                Support history
+              </SectionTitle>
+              {p.history.length ? (
+                <ul className="grid gap-4 text-body">
+                  {p.history.map((h) => (
+                    <li key={h.id}>
+                      <div className="font-semibold">
+                        From {formatDate(h.effective_on)}
+                      </div>
+                      <div>{supportWords(h) || "No support"}</div>
+                      <div className="text-sm text-muted-foreground">
+                        {joinParts([h.reason, h.notes])}. Recorded by{" "}
+                        {h.actor ?? h.created_by}.
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-muted-foreground">No support recorded.</p>
+              )}
+            </section>
+            {p.family && (
+              <section aria-labelledby="household">
+                <SectionTitle
+                  id="household"
+                  aside={
+                    canChild && (
+                      <Button
+                        variant="link"
+                        className="h-auto p-0"
+                        onClick={() => open("family")}
+                      >
+                        Edit shared household
+                      </Button>
+                    )
+                  }
+                >
+                  Family and household
+                </SectionTitle>
+                <Dl
+                  items={[
+                    [
+                      "Father",
+                      joinParts([
+                        p.family.father_name,
+                        p.family.father_alive ? "" : "deceased",
+                      ]),
+                    ],
+                    ["Father's CNIC", formatCnic(p.family.father_cnic)],
+                    [
+                      "Father's work",
+                      joinParts([p.family.occupation, p.family.work_details]),
+                    ],
+                    [
+                      "Mother",
+                      joinParts([
+                        p.family.mother_name,
+                        p.family.mother_occupation,
+                      ]),
+                    ],
+                    [
+                      "Monthly income",
+                      "Rs " + decimalPkr(p.family.income_paisa, true),
+                    ],
+                    [
+                      "Household",
+                      `${plural(p.family.members, "person", "people")}, ${p.family.earners} earning`,
+                    ],
+                    [
+                      "Children with thalassemia",
+                      String(p.family.affected_children),
+                    ],
+                    ["Housing", labelOf(housing, p.family.housing)],
+                    ["Support level", labelOf(tiers, p.family.tier)],
+                    ["Home visit notes", p.family.verification_notes],
+                    ["Family code", p.family.family_code],
+                  ]}
+                />
+                {p.siblings.length > 0 && (
+                  <p className="mt-3 text-sm text-muted-foreground">
+                    Shared with {p.siblings.map((x) => x.full_name).join(", ")}.
+                    A change here updates every linked record.
+                  </p>
+                )}
+              </section>
+            )}
+          </div>
+        </TabsContent>
+
+        {(p.family || p.documents.length > 0) && (
+          <TabsContent value="documents" className="mt-4">
+            <DocumentsTab p={p} canAdd={canChild} saved={reload} />
+          </TabsContent>
+        )}
+      </Tabs>
+
+      {recording && (
+        <RecordVisit
+          p={p}
+          close={() => setRecording(false)}
+          changed={reload}
+          saved={async () => {
+            await reload();
+            setRecording(false);
+            toast.success("Saved", {
+              description: `${c.full_name}'s visit is recorded.`,
+            });
+          }}
+        />
+      )}
+      {scheduling && (
+        <ScheduleTransfusion
+          p={p}
+          close={() => setScheduling(false)}
+          saved={async () => {
+            await reload();
+            setScheduling(false);
+          }}
+        />
+      )}
+      {moving && (
+        <EditDueDate
+          booking={moving}
+          close={() => setMoving(undefined)}
+          saved={async () => {
+            await reload();
+            setMoving(undefined);
+          }}
+        />
+      )}
+      {cancelling && (
+        <CancelBookingDialog
+          booking={cancelling}
+          open
+          onOpenChange={(o) => !o && setCancelling(undefined)}
+          done={async () => {
+            await reload();
+            toast.success("Booking cancelled", {
+              description: `The booking on ${formatDate(cancelling.due_on)} is closed.`,
+            });
+          }}
+        />
+      )}
       {mode && (
         <Editor
           key={mode}
@@ -207,80 +1068,26 @@ export function File({
           p={p}
           close={() => open(undefined)}
           saved={async () => {
-            set((await profile(c.id)).data);
+            await reload();
             open(undefined);
           }}
         />
       )}
-      <section className="panel p-5">
-        {tab === "Medicines" ? (
-          <Medicines key={String(add)} {...props} />
-        ) : tab === "Financial aid" ? (
-          <Assistance key={String(add)} {...props} />
-        ) : tab === "Transfusions" ? (
-          <Blood key={String(add)} {...props} />
-        ) : tab === "Lab reports" ? (
-          <Labs
-            key={String(add)}
-            {...props}
-            view={(ids) => (
-              <Gallery docs={p.documents.filter((d) => ids.includes(d.id))} />
-            )}
-          />
-        ) : tab === "Checkups" ? (
-          <Visits key={String(add)} {...props} />
-        ) : tab === "Overview" ? (
-          <>
-            <div className="flex gap-2 flex-wrap mb-4">
-              {action("support", "Update support status")}
-              {action("lifecycle", "Change lifecycle")}
-              {action("child", "Edit child details")}
-            </div>
-            <h3>{c.diagnosis}</h3>
-            <p>
-              {c.address}, {p.area}
-            </p>
-            <p>
-              Status since {c.status_date}
-              {c.status_note ? `: ${c.status_note}` : ""}
-            </p>
-            <h3 className="mt-5">Linked siblings</h3>
-            {p.siblings.map((r) => (
-              <Button key={r.id} variant="outline" onClick={() => select(r.id)}>
-                {r.full_name}
-              </Button>
-            ))}
-            {edit && (
-              <Button onClick={() => start(c.family_id)}>Add sibling</Button>
-            )}
-            <h3 className="mt-5">Activity</h3>
-            {p.activity.map((x, i) => (
-              <div className="event" key={i}>
-                {x.date}: {x.event} by {x.actor}
-              </div>
-            ))}
-            <h3 className="mt-5">Support history</h3>
-            <History items={p.history} />
-          </>
-        ) : tab === "Documents" ? (
-          <>
-            {action("documents", "Add documents")}
-            <Gallery profile={p} docs={p.documents} />
-          </>
-        ) : tab === "Medical history" ? (
-          <>
-            <Details record={c} />
-            {action("child", "Edit child details")}
-          </>
-        ) : (
-          p.family && (
-            <>
-              <Details record={p.family} />
-              {action("family", "Edit shared household")}
-            </>
-          )
-        )}
-      </section>
+      {canChild && (
+        <ChangePhoto
+          p={p}
+          photoId={photo?.id}
+          open={photoOpen}
+          onOpenChange={setPhotoOpen}
+          saved={reload}
+        />
+      )}
+      <PrintDates
+        open={dates}
+        onOpenChange={setDates}
+        blood={!!p.transfusions}
+        go={(run) => setPrinting(run)}
+      />
       {deleting && (
         <ArchiveDialog
           title="Delete child record"
@@ -292,12 +1099,90 @@ export function File({
           }}
         />
       )}
+      {viewer && (
+        <ImageViewer
+          items={viewer.items}
+          index={viewer.i}
+          onIndexChange={(i) => setViewer({ ...viewer, i })}
+          open
+          onOpenChange={(o) => !o && setViewer(undefined)}
+        />
+      )}
       <Print
         blood={!!p.transfusions}
         id={c.id}
-        photo={photo?.url}
+        photo={photoUrl}
         slip={!!p.family}
+        run={printing}
       />
-    </>
+    </div>
+  );
+}
+
+/** Reaction and notes of a recorded transfusion in one plain line. */
+function visitNotes(t: Transfusion) {
+  const reaction =
+    t.reaction === "none"
+      ? "No reaction"
+      : t.reaction
+        ? labelOf(reactions, t.reaction) + " reaction"
+        : "";
+  return joinParts([reaction, t.reaction_notes]);
+}
+function screenWord(v: string | null) {
+  return v && v !== "unknown" ? labelOf(screening, v) : "Not tested";
+}
+function formatCnic(n?: string | null) {
+  return n?.replace(/^(\d{5})(\d{7})(\d)$/, "$1-$2-$3") ?? "";
+}
+
+/** Complete file or transfusion log for a chosen date range. */
+function PrintDates({
+  open,
+  onOpenChange,
+  blood,
+  go,
+}: {
+  open: boolean;
+  onOpenChange: (o: boolean) => void;
+  blood: boolean;
+  go: (run: PrintRun) => void;
+}) {
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const run = (kind: PrintRun["kind"]) => {
+    onOpenChange(false);
+    go({ kind, from, to, n: Date.now() });
+  };
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>Print for chosen dates</DialogTitle>
+          <DialogDescription>
+            The dates limit the history in the file. Current details always
+            show.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="grid grid-cols-2 gap-4">
+          <label className="grid gap-1.5 text-sm font-medium">
+            From
+            <DateField value={from} onChange={setFrom} />
+          </label>
+          <label className="grid gap-1.5 text-sm font-medium">
+            Through
+            <DateField value={to} onChange={setTo} />
+          </label>
+        </div>
+        <DialogFooter>
+          {blood && (
+            <Button variant="outline" onClick={() => run("log")}>
+              Transfusion log
+            </Button>
+          )}
+          <Button onClick={() => run("file")}>Complete file</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

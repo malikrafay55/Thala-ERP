@@ -14,6 +14,7 @@ import {
   sidebar,
   userMenu,
 } from "./nav.mjs";
+import { exerciseM3b } from "./m3b.mjs";
 import { exercisePatients } from "./patients.mjs";
 
 const WIDE = { width: 1366, height: 768 };
@@ -355,8 +356,12 @@ async function run({ page, browser, button, credentials, out }) {
     assert.equal(await firstHit.getAttribute("aria-selected"), "true");
     await page.keyboard.press("Enter");
     await page.getByRole("heading", { name }).waitFor();
-    await tabTo(/^Transfusions$/);
-    await page.keyboard.press("Enter");
+    // Profile tabs take one Tab stop; the arrow keys move between them.
+    await tabTo(/^Overview$/);
+    await page.getByRole("tab", { name: "Overview", selected: true }).waitFor();
+    await page.keyboard.press("ArrowRight");
+    await page.getByRole("tab", { name: "Visits", selected: true }).waitFor();
+    assert.match(await focused(), /^Visits$/);
     await tabTo(/^Schedule transfusion$/);
     await page.keyboard.press("Enter");
     const drawer = page.getByRole("dialog", { name: /transfusion/i });
@@ -402,14 +407,19 @@ async function run({ page, browser, button, credentials, out }) {
     );
 
     // Print previews are named modal dialogs; Escape closes and returns focus.
-    await tabTo(/^Overview$/, 120);
+    // Reached by keyboard: More, then Print or save PDF, then Complete file.
+    await tabTo(/^More$/, 120);
     await page.keyboard.press("Enter");
-    await page.getByText("Print / Save PDF").click();
-    const complete = page.getByRole("button", {
-      name: "Complete file",
-      exact: true,
-    });
-    await complete.focus();
+    await page.getByRole("menu").waitFor();
+    const arrowTo = async (re) => {
+      for (let i = 0; i < 12 && !re.test(await focused()); i++)
+        await page.keyboard.press("ArrowDown");
+      assert.match(await focused(), re);
+    };
+    await arrowTo(/^Print or save PDF$/);
+    await page.keyboard.press("ArrowRight");
+    await page.getByRole("menuitem", { name: "Complete file" }).waitFor();
+    await arrowTo(/^Complete file$/);
     await page.keyboard.press("Enter");
     const preview = page.getByRole("dialog", { name: "Complete file preview" });
     await preview.waitFor();
@@ -421,7 +431,7 @@ async function run({ page, browser, button, credentials, out }) {
     );
     await page.keyboard.press("Escape");
     await preview.waitFor({ state: "hidden" });
-    assert.match(await focused(), /^Complete file$/);
+    assert.match(await focused(), /^More$/);
     console.log(
       "PASS " +
         tag +
@@ -478,29 +488,28 @@ async function run({ page, browser, button, credentials, out }) {
     "PASS dirty registration: leaving asks first, staying keeps the value, draft restored",
   );
 
-  // Attachment removal by keyboard keeps focus in the attachment list.
+  // Attachment removal by keyboard keeps focus in the papers drop on the
+  // Medical step: the next file's Remove, or Choose files when none is left.
   await page
-    .locator("input[type=file]")
-    .nth(1)
-    .setInputFiles({
-      name: "synthetic-bform.pdf",
-      mimeType: "application/pdf",
-      buffer: Buffer.from("%PDF-1.4 synthetic"),
-    });
+    .getByRole("navigation", { name: "Registration steps" })
+    .getByRole("button", { name: /^3\. / })
+    .click();
+  const papers = page.getByLabel("Add scans or photos of the papers");
+  await papers.setInputFiles({
+    name: "synthetic-bform.pdf",
+    mimeType: "application/pdf",
+    buffer: Buffer.from("%PDF-1.4 synthetic"),
+  });
   const remove = page.getByRole("button", {
-    name: "Remove B-Form / CRC scan synthetic-bform.pdf",
+    name: "Remove synthetic-bform.pdf",
   });
   await remove.focus();
   await page.keyboard.press("Enter");
   await remove.waitFor({ state: "detached" });
-  assert.equal(
-    await page.evaluate(() =>
-      document.activeElement?.matches(
-        'fieldset.attachments input[type=file][data-purpose="b_form"]',
-      ),
-    ),
-    true,
-    "focus returns to the B-Form upload control",
+  assert.match(
+    await focused(),
+    /^Choose files$/,
+    "focus returns to the papers upload control",
   );
   await nav("Patients");
   await answerConfirm(page, "Leave", "Leave registration?");
@@ -625,14 +634,18 @@ async function run({ page, browser, button, credentials, out }) {
   };
   await (await searchPatient(page, "Muhammad Abdul")).click();
   await page.getByRole("heading", { name }).waitFor();
-  await page.getByText("Print / Save PDF").click();
   const pdfs = {};
   for (const [label, file, min] of [
     ["Registration slip", "registration-slip.pdf", 1],
     ["Complete file", "complete-file.pdf", 2],
     ["Transfusion log", "transfusion-log.pdf", 2],
   ]) {
-    await page.getByRole("button", { name: label, exact: true }).click();
+    await page
+      .locator("main")
+      .getByRole("button", { name: "More", exact: true })
+      .click();
+    await page.getByRole("menuitem", { name: "Print or save PDF" }).click();
+    await page.getByRole("menuitem", { name: label, exact: true }).click();
     const dialog = page.getByRole("dialog", { name: label + " preview" });
     await dialog.waitFor();
     if (label === "Registration slip")
@@ -751,23 +764,19 @@ async function run({ page, browser, button, credentials, out }) {
     "PASS Ctrl+K: finds a child and opens the profile, Go to opens a screen, Escape returns focus",
   );
 
-  await exercisePatients({
-    page,
-    browser,
-    api,
-    village,
-    raw: (method, path, options = {}) =>
-      page.request.fetch(base + path, {
-        method,
-        ...options,
-        headers: {
-          authorization: bearer,
-          "idempotency-key": crypto.randomUUID(),
-          origin: "http://localhost:5173",
-          ...options.headers,
-        },
-      }),
-  });
+  const raw = (method, path, options = {}) =>
+    page.request.fetch(base + path, {
+      method,
+      ...options,
+      headers: {
+        authorization: bearer,
+        "idempotency-key": crypto.randomUUID(),
+        origin: "http://localhost:5173",
+        ...options.headers,
+      },
+    });
+  await exercisePatients({ page, browser, api, village, raw });
+  await exerciseM3b({ page, browser, api, raw, village });
 
   // Shell screenshots of every screen in both themes for review, plus the
   // overlays and the sidebar at short heights (only when asked for).
