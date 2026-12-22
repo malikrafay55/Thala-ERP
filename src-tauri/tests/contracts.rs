@@ -2028,6 +2028,71 @@ async fn m6_expenses_categories_and_linked_aid() {
     );
 }
 #[tokio::test]
+async fn cash_book_entry_prints_as_a_voucher_and_shows_its_cancellation() {
+    let (c, _dir, _, _db) = Client::fixture().await;
+    let cats = c.get("expense-categories", 200).await;
+    let cash = &c.get("payment-accounts", 200).await[0];
+    let input = json!({"posted_on":"2024-02-29","amount_paisa":120000,"fund":"general","payee":"Kotli Printers","notes":"  Registration slips  ","account_id":key(cash),"category_id":by(&cats, "name", "Rent")["id"],"media_ids":[]});
+    let v = c.post("vouchers", input, 201).await;
+    let print = |id: Value, format: &'static str, status| {
+        let c = &c;
+        async move {
+            c.post("outputs/voucher", json!({"id":id,"format":format}), status)
+                .await
+        }
+    };
+    let a4 = print(v["id"].clone(), "a4", 200).await;
+    let section = &a4["sections"][0];
+    let title = section["title"].as_str().unwrap();
+    assert!(title.starts_with("Payment voucher EXP-"), "{title}");
+    assert!(!title.contains("  "), "{title}");
+    assert_eq!(
+        section["columns"],
+        json!([
+            "Date",
+            "Paid to",
+            "Kind of spending",
+            "Account",
+            "Fund",
+            "PKR"
+        ])
+    );
+    assert_eq!(section["rows"][0][0], "29 Feb 2024");
+    assert_eq!(section["rows"][0][1], "Kotli Printers");
+    assert_eq!(section["rows"][0][4], "General");
+    assert_eq!(section["rows"][0][5], "1,200.00");
+    let notes = a4["notes"].as_array().unwrap();
+    assert!(notes[0].as_str().unwrap().starts_with("Amount in words: "));
+    assert_eq!(notes[1], "Notes: Registration slips");
+    // Invalid: no id, unknown id, text format.
+    c.post("outputs/voucher", json!({"format":"a4"}), 400).await;
+    print(json!("missing"), "a4", 404).await;
+    print(v["id"].clone(), "text", 404).await;
+    // Denied without the accounting grant.
+    let other = c.restricted(&[("accounting", "none")]).await;
+    other
+        .post("outputs/voucher", json!({"id":v["id"],"format":"a4"}), 403)
+        .await;
+    // A cancelled entry still prints, marked cancelled with its reason.
+    c.send(
+        "POST",
+        &format!("vouchers/{}/void", key(&v)),
+        json!({"reason":"Entered twice"}),
+        rev(&v),
+        200,
+    )
+    .await;
+    let again = print(v["id"].clone(), "a4", 200).await;
+    assert!(again["sections"][0]["title"]
+        .as_str()
+        .unwrap()
+        .starts_with("Cancelled: Payment voucher"));
+    assert!(again["notes"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("Cancelled: Entered twice")));
+}
+#[tokio::test]
 async fn m6_attendance_and_payroll_rollback() {
     let (c, _dir, _, db) = Client::fixture().await;
     let m=c.post("staff",json!({"name":"Demo staff","phone":"000","cnic":"0000000000000","designation":"Demo","address":"Test","joined_on":"2024-02-01","base_paisa":100000,"status":"active"}),201).await;

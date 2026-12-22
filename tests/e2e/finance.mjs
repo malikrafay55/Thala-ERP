@@ -8,17 +8,32 @@ export async function finance({
   saveRecord,
   uploadClinical,
 }) {
+  const dialog = () => page.locator(DIALOG).first();
   const choose = (k, v) =>
     page.locator(DIALOG + " [name=" + k + "]").selectOption(v);
-  async function pdf(label, name, title) {
-    await click(label);
+  // Submit the open form by its button and wait for it to close.
+  const submit = async (label) => {
+    await dialog().getByRole("button", { name: label, exact: true }).click();
+    await page.locator(DIALOG).waitFor({ state: "hidden" });
+  };
+  const row = (text) => page.locator("main tbody tr").filter({ hasText: text });
+  // Open a row's More menu and pick an item.
+  const menu = async (rowLocator, item) => {
+    await rowLocator.getByRole("button", { name: /^More for / }).click();
+    await page.getByRole("menuitem", { name: item, exact: true }).click();
+  };
+  async function pdf(open, name, title) {
+    await open();
     await page.locator(".paper").filter({ hasText: title }).waitFor();
     await page.pdf({
       path: ".tools/m6-" + name + ".pdf",
       preferCSSPageSize: true,
     });
     await click("Close preview");
+    await page.locator(".paper").waitFor({ state: "hidden" });
   }
+
+  // Payment setup: add an account and a category, edit it, retire it.
   await click("Payment setup");
   await click("Add account");
   await fill("account_name", "ZZ Synthetic bank");
@@ -27,20 +42,27 @@ export async function finance({
   await click("Add category");
   await fill("category_name", "Synthetic office");
   await saveRecord();
-  const row = page.locator(".event").filter({ hasText: "Synthetic office" });
-  await row.getByRole("button", { name: "Edit" }).click();
+  await click("Edit Synthetic office");
   await fill("category_name", "Synthetic revised");
   await fill("reason", "Correction");
   await saveRecord();
-  await page
-    .locator(".event")
-    .filter({ hasText: "Synthetic revised" })
-    .getByRole("button", { name: "Retire" })
-    .click();
+  await click("Retire Synthetic revised");
   await fill("reason", "Unused");
-  await saveRecord();
+  await submit("Retire");
   await page.getByText(/Synthetic revised/).waitFor({ state: "hidden" });
-  console.log("PASS category create, edit and retirement");
+  // System categories show a lock instead of Edit and Retire.
+  await row("Salaries")
+    .getByRole("img", { name: /system category/ })
+    .waitFor();
+  assert.equal(
+    await page.getByRole("button", { name: "Edit Salaries" }).count(),
+    0,
+  );
+  console.log(
+    "PASS category create, edit and retirement, system categories locked",
+  );
+
+  // Donors: a monthly pledge behind, a donation, its receipt and the statement.
   await click("Donors");
   await click("Add donor");
   await fill("name", "Synthetic donor");
@@ -48,61 +70,78 @@ export async function finance({
   await fill("pledge", "500");
   await fill("pledge_start", "2024-01-01");
   await saveRecord();
-  await page.getByText(/shortfall PKR/).waitFor();
+  await page.getByRole("heading", { name: "Synthetic donor" }).waitFor();
+  await page.getByText(/Pledge behind by PKR/).waitFor();
   await click("Record donation");
   await fill("amount", "7700.55");
   // The receiving account has no silent default; pick the first one.
   const [source] = await choose("account_id", { index: 1 });
-  await saveRecord();
-  await pdf("A4 receipt", "receipt", "7,700.55");
-  await pdf("Annual statement", "statement", "Annual donations");
+  await submit("Save donation");
+  await pdf(
+    () => menu(row("7,700.55"), "Print receipt"),
+    "receipt",
+    "7,700.55",
+  );
+  await pdf(() => click("Annual statement"), "statement", "Annual donations");
+  await click("Back to all donors");
+  await page.getByRole("heading", { name: "Donors", exact: true }).waitFor();
+  await page
+    .getByRole("table", { name: "Pledges behind" })
+    .getByText("Synthetic donor")
+    .waitFor();
+
+  // Cash book: the donation is money in; a move between accounts and its cancellation.
   await click("Cash book");
   await page
-    .locator("td.income")
-    .filter({ hasText: /PKR 7,700\.55/ })
+    .locator("[data-money=in]")
+    .filter({ hasText: /^7,700\.55$/ })
     .waitFor();
-  await click("Transfer between accounts");
+  await click("Move money between accounts");
   await choose("from_account_id", source);
   await choose("to_account_id", { label: "ZZ Synthetic bank" });
   await choose("fund_type", "general");
   await fill("amount", "23.45");
-  await saveRecord();
-  await page.locator("td.transfer_in").filter({ hasText: "23.45" }).waitFor();
-  await page.locator("td.transfer_out").filter({ hasText: "23.45" }).waitFor();
+  await submit("Move money");
   await page
-    .locator("tr")
-    .filter({ has: page.locator("td.transfer_out") })
-    .getByRole("button", { name: "Void" })
-    .click();
-  await fill("reason", "Synthetic reversal");
-  await saveRecord();
-  await page
-    .locator("tr.voided")
-    .filter({ hasText: "Synthetic reversal" })
-    .nth(1)
+    .locator("[data-money=in]")
+    .filter({ hasText: /^23\.45$/ })
     .waitFor();
-  console.log("PASS paired same-fund transfer and reversal");
-  await click("Add expense");
+  const out = page
+    .locator("main tbody tr")
+    .filter({ has: page.locator("[data-money=out]", { hasText: /^23\.45$/ }) });
+  await menu(out, "Cancel entry");
+  await fill("reason", "Synthetic reversal");
+  await submit("Cancel entry");
+  await expectCount(page.getByText(/Synthetic reversal/), 2);
+  console.log("PASS paired same-fund transfer and its cancellation");
+
+  // Money spent from Zakat on rent is refused; from General it goes below zero.
+  await click("Add money spent");
   await fill("payee", "Test office");
   await fill("amount", "100000.01");
-  await choose("category_id", { label: "Rent (No Zakat)" });
+  await choose("account_id", { index: 1 });
+  await choose("category_id", { label: "Rent (not from Zakat)" });
   await choose("fund", "zakat");
   await uploadClinical();
-  await click("Save record");
+  await dialog().getByRole("button", { name: "Save entry" }).click();
   await page.locator(DIALOG + " [role=alert]").waitFor();
   await choose("fund", "general");
-  await saveRecord();
-  await page.getByText(/Negative balances to review/).waitFor();
-  await click("Bill 1");
-  await page.locator('iframe[title="Attached bill"]').waitFor();
-  await page
-    .locator(".scroll-table tbody tr")
-    .filter({ hasText: "Test office" })
-    .getByRole("button", { name: "Void" })
+  await submit("Save entry");
+  await page.getByText(/Balance below zero/).waitFor();
+  await row("Test office")
+    .getByRole("button", { name: /^Open bill for receipt / })
     .click();
+  await page.getByRole("dialog", { name: /^Bill for / }).waitFor();
+  await page.keyboard.press("Escape");
+  await page.getByRole("dialog").waitFor({ state: "hidden" });
+  await menu(row("Test office"), "Cancel entry");
+  // A reason is required.
+  await submitWithoutReason();
   await fill("reason", "Demo duplicate");
-  await saveRecord();
-  await page.getByText(/Voided: Demo duplicate/).waitFor();
+  await submit("Cancel entry");
+  await page.getByText(/Cancelled on .*: Demo duplicate/).waitFor();
+
+  // Staff with a photo, attendance, salaries.
   await click("Staff");
   await click("Add staff");
   for (const [k, v] of Object.entries({
@@ -117,31 +156,39 @@ export async function finance({
     await fill(k, v);
   await uploadClinical();
   await saveRecord();
-  await page.getByAltText("Staff photo").waitFor();
+  await row("Synthetic staff").locator("img").waitFor();
   await click("Attendance");
-  await page
-    .locator("select[aria-label^='Synthetic staff']")
-    .first()
-    .selectOption("half_day");
+  const day = page
+    .locator('button[aria-label^="Synthetic staff, "]:enabled')
+    .first();
+  // Not marked, then P, A, PL, H.
+  for (const word of ["Present", "Absent", "Paid leave", "Half day"]) {
+    await day.click();
+    assert.match(await day.getAttribute("aria-label"), new RegExp(word + "$"));
+  }
   await click("Save attendance");
   await page.getByText("Attendance saved").waitFor();
   await click("Salaries");
   await click("Create draft");
-  await saveRecord();
+  await submit("Create draft");
   await page.getByText(/Check pay for 1 half day/).waitFor();
-  await click("Adjust salary");
+  await menu(row("Synthetic staff"), "Adjust salary");
   await fill("allowance", "500");
   await fill("advance", "300");
   await saveRecord();
-  await page
-    .getByText(/Net PKR 5,200.00/)
-    .first()
-    .waitFor();
-  await click("Approve and post payroll");
+  await row("Synthetic staff").filter({ hasText: "5,200" }).waitFor();
+  await click("Approve salaries");
   await page.locator(DIALOG + " input[type=checkbox]").check();
-  await click("Approve & Post Payroll");
-  await page.getByText(/\(approved\), Net/).waitFor();
-  await pdf("Salary slip", "salary", "5,200.00");
+  await submit("Approve and post");
+  await page
+    .locator("[data-run-status]")
+    .filter({ hasText: "approved" })
+    .waitFor();
+  await pdf(
+    () => menu(row("Synthetic staff"), "Salary slip"),
+    "salary",
+    "5,200.00",
+  );
   await click("Attendance");
   await page
     .getByText(
@@ -154,8 +201,8 @@ export async function finance({
   );
   await click("Cash book");
   await page
-    .locator("td.expense")
-    .filter({ hasText: /PKR 5,200\.00/ })
+    .locator("[data-money=out]")
+    .filter({ hasText: /^5,200$/ })
     .waitFor();
   await page.screenshot({ path: ".tools/m6-ledger.png", fullPage: true });
   await click("Dashboard");
@@ -164,24 +211,30 @@ export async function finance({
     .getByText(/2,500.55/)
     .first()
     .waitFor();
-  await pdf("A4 report", "summary", "2,500.55");
+  await pdf(() => click("A4 report"), "summary", "2,500.55");
   // Undo the approval (Super Admin, reason required): attendance opens again.
   await click("Salaries");
   await click("Undo approval");
   await fill("reason", "Wrong half day");
-  await page
-    .locator(DIALOG)
-    .getByRole("button", { name: "Undo approval" })
-    .click();
-  await page.locator(DIALOG).waitFor({ state: "hidden" });
+  await submit("Undo approval");
   await click("Attendance");
-  await page
-    .locator("select[aria-label^='Synthetic staff']")
-    .first()
-    .selectOption("present");
+  await day.click();
   await click("Save attendance");
   await page.getByText("Attendance saved").waitFor();
   console.log(
-    "PASS M6 pledge arrears, donation, receipt, statement, restricted expense, bill, void, staff photo, attendance, salary adjustment, approval, slip, ledger, financial dashboard and salary undo",
+    "PASS M6 pledge arrears, donation, receipt, statement, restricted expense, bill, cancel entry, staff photo, attendance, salary adjustment, approval, slip, ledger, financial dashboard and salary undo",
   );
+
+  async function submitWithoutReason() {
+    await dialog().getByRole("button", { name: "Cancel entry" }).click();
+    await dialog().getByText("Write why it is being cancelled.").waitFor();
+  }
+}
+
+async function expectCount(locator, n) {
+  for (let i = 0; i < 50; i++) {
+    if ((await locator.count()) === n) return;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  assert.equal(await locator.count(), n);
 }

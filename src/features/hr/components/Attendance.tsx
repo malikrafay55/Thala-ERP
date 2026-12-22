@@ -1,0 +1,604 @@
+import { useMemo, useState } from "react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
+import { toast } from "sonner";
+import { Button } from "../../../shared/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+} from "../../../shared/ui/dropdown-menu";
+import { PersonAvatar } from "../../../shared/ui/PersonAvatar";
+import { ScreenHeader, Notice } from "../../../shared/ui/ScreenHeader";
+import { FormSheet } from "../../../shared/ui/FormSheet";
+import { field, today, val } from "../../../shared/ui/Care";
+import { useEmergency } from "../../../shared/ui/License";
+import { request } from "../../../shared/api/client";
+import { useList } from "../../../shared/hooks/useList";
+import { formatDate, formatMonth } from "../../../shared/format";
+import { cn } from "../../../shared/ui/utils";
+import type {
+  Attendance,
+  AttendanceInput,
+  AttendanceSummary,
+  PayrollRun,
+  PayrollUndo,
+  Staff,
+} from "../../../shared/api/generated";
+import { statusWord } from "./Staff";
+
+/** Day codes in the order a click moves through them. */
+export const CODES: { value: string; code: string; word: string }[] = [
+  { value: "present", code: "P", word: "Present" },
+  { value: "absent", code: "A", word: "Absent" },
+  { value: "paid_leave", code: "PL", word: "Paid leave" },
+  { value: "half_day", code: "H", word: "Half day" },
+  { value: "public_holiday", code: "PH", word: "Public holiday" },
+  { value: "weekly_off", code: "OFF", word: "Weekly off" },
+];
+const byValue = Object.fromEntries(CODES.map((c) => [c.value, c]));
+const next = (v: string | undefined) =>
+  CODES[(CODES.findIndex((c) => c.value === v) + 1) % CODES.length].value;
+const STYLE: Record<string, string> = {
+  present: "text-muted-foreground",
+  absent: "bg-danger-surface font-semibold text-danger",
+  paid_leave: "bg-info-surface font-semibold text-info",
+  half_day: "bg-warn-surface font-semibold text-warn",
+  public_holiday: "font-semibold text-primary",
+  weekly_off: "text-muted-foreground",
+};
+const LEGEND_STYLE: Record<string, string> = {
+  present: "font-medium text-foreground",
+  absent: "font-semibold text-danger",
+  paid_leave: "font-semibold text-info",
+  half_day: "font-semibold text-warn",
+  public_holiday: "font-semibold text-primary",
+  weekly_off: "font-medium text-foreground",
+};
+const WEEKDAYS = [
+  "sunday",
+  "monday",
+  "tuesday",
+  "wednesday",
+  "thursday",
+  "friday",
+  "saturday",
+];
+const LETTER = ["S", "M", "T", "W", "T", "F", "S"];
+const DAY_NAME = [
+  "Sunday",
+  "Monday",
+  "Tuesday",
+  "Wednesday",
+  "Thursday",
+  "Friday",
+  "Saturday",
+];
+/** Summary columns, from GET /attendance/summary. */
+const TOTALS: {
+  code: string;
+  word: string;
+  key: "present" | "absent" | "paid_leave" | "half_days" | "public_holidays";
+}[] = [
+  { code: "P", word: "Present", key: "present" },
+  { code: "A", word: "Absent", key: "absent" },
+  { code: "PL", word: "Paid leave", key: "paid_leave" },
+  { code: "H", word: "Half day", key: "half_days" },
+  { code: "PH", word: "Public holiday", key: "public_holidays" },
+];
+
+function shiftMonth(month: string, by: number) {
+  const [y, m] = month.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1 + by, 1)).toISOString().slice(0, 7);
+}
+const weekday = (iso: string) => new Date(iso + "T00:00:00Z").getUTCDay();
+
+/**
+ * Attendance for one month: a row per person, a box per day. Click a box to move it
+ * through P, A, PL, H, PH, OFF. The server says whether the month is locked by an
+ * approved salary; the grid stays read only until it knows.
+ */
+export function AttendanceGrid({
+  write: allowed,
+  superAdmin = false,
+  salaries,
+}: {
+  write: boolean;
+  superAdmin?: boolean;
+  /** Opens Salaries (from the locked notice). */
+  salaries?: () => void;
+}) {
+  const emergency = useEmergency();
+  const now = today();
+  const thisMonth = now.slice(0, 7);
+  const [month, setMonth] = useState(thisMonth),
+    staff = useList<Staff[]>("/staff?sort=name"),
+    summary = useList<AttendanceSummary>(
+      "/attendance/summary?month=" + month,
+      false,
+    ),
+    marks = useList<Attendance[]>("/attendance?month=" + month, false),
+    runs = useList<PayrollRun[]>("/payroll-runs?sort=date"),
+    [entries, change] = useState<Record<string, AttendanceInput>>({}),
+    [message, tell] = useState(""),
+    [busy, setBusy] = useState(false),
+    [undoing, setUndoing] = useState(false);
+  const locked = summary.data?.locked ?? true;
+  const write = allowed && !emergency && !!summary.data && !locked;
+  const offDay = WEEKDAYS.indexOf(summary.data?.weekly_off_day ?? "sunday");
+  const offName = offDay >= 0 ? DAY_NAME[offDay] + "s" : "";
+  const dirty = Object.keys(entries).length > 0;
+  const approvedRun = runs.data?.find(
+    (r) => r.month === month && r.status === "approved",
+  );
+
+  const dates = useMemo(() => {
+    const [y, m] = month.split("-").map(Number);
+    const n = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    return Array.from(
+      { length: n },
+      (_, i) => month + "-" + String(i + 1).padStart(2, "0"),
+    );
+  }, [month]);
+  const saved = useMemo(
+    () => new Map((marks.data ?? []).map((x) => [x.staff_id + x.work_date, x])),
+    [marks.data],
+  );
+  // People shown: everyone except those who had left before this month began.
+  const people = useMemo(
+    () =>
+      (staff.data ?? []).filter(
+        (x) =>
+          x.joined_on <= dates[dates.length - 1] &&
+          (x.status !== "resigned" ||
+            (marks.data ?? []).some((m) => m.staff_id === x.id)),
+      ),
+    [staff.data, marks.data, dates],
+  );
+  const totals = new Map(
+    (summary.data?.rows ?? []).map((r) => [r.staff_id, r]),
+  );
+
+  const editable = (x: Staff, d: string) =>
+    write &&
+    !busy &&
+    d <= now &&
+    d >= x.joined_on &&
+    !(x.status === "resigned" && !saved.has(x.id + d));
+  const valueOf = (x: Staff, d: string) =>
+    entries[x.id + d]?.status ?? saved.get(x.id + d)?.status;
+
+  function set(x: Staff, d: string, status: string, into = entries) {
+    const k = x.id + d,
+      original = saved.get(k)?.status,
+      out = { ...into };
+    if (status === original) delete out[k];
+    else out[k] = { staff_id: x.id, work_date: d, status };
+    return out;
+  }
+  function cycle(x: Staff, d: string) {
+    if (!editable(x, d)) return;
+    change(set(x, d, next(valueOf(x, d))));
+    tell("");
+  }
+  function fill() {
+    let out = entries,
+      n = 0;
+    for (const x of people) {
+      if (x.status !== "active") continue;
+      for (const d of dates) {
+        if (!editable(x, d) || valueOf(x, d)) continue;
+        out = set(x, d, weekday(d) === offDay ? "weekly_off" : "present", out);
+        n++;
+      }
+    }
+    change(out);
+    tell(
+      n
+        ? `Working days are filled in as present${offName ? ` and ${offName} as weekly off` : ""}. Days already marked were skipped. Check them, then save.`
+        : "Every day up to today is already marked.",
+    );
+  }
+  function holiday(d: string) {
+    let out = entries,
+      n = 0;
+    for (const x of people)
+      if (editable(x, d)) {
+        out = set(x, d, "public_holiday", out);
+        n++;
+      }
+    change(out);
+    tell(
+      `${formatDate(d)} is marked as a public holiday for ${n} ${n === 1 ? "person" : "people"}. Save to keep it.`,
+    );
+  }
+  async function save() {
+    setBusy(true);
+    try {
+      await request("/attendance", "PUT", {
+        month,
+        entries: Object.values(entries),
+      });
+      change({});
+      marks.refresh();
+      summary.refresh();
+      tell("Attendance saved");
+      toast.success("Saved", {
+        description: `Attendance for ${formatMonth(month)} is saved.`,
+      });
+    } catch (e) {
+      tell((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const loadError = staff.error || summary.error || marks.error;
+  const description = !summary.data
+    ? `${formatMonth(month)} attendance.`
+    : locked
+      ? `${formatMonth(month)} attendance, as used for salary.`
+      : write
+        ? "Click a day to change it. Days after today cannot be marked yet."
+        : `${formatMonth(month)} attendance. You can view it; ask an administrator to make changes.`;
+
+  return (
+    <div className="mx-auto grid max-w-[1240px] gap-4">
+      <ScreenHeader
+        title="Attendance"
+        description={description}
+        actions={
+          write && (
+            <>
+              <Button
+                variant="outline"
+                disabled={busy || !!loadError}
+                onClick={fill}
+              >
+                Fill working days present
+              </Button>
+              <Button disabled={busy || !dirty} onClick={() => void save()}>
+                {busy ? "Saving…" : "Save attendance"}
+              </Button>
+            </>
+          )
+        }
+      />
+      {summary.data?.locked && (
+        <Notice
+          tone="warn"
+          title={
+            summary.data.lock_message ??
+            `Salary for ${formatMonth(month)} is approved. Undo it to change attendance.`
+          }
+          action={
+            <div className="flex flex-wrap gap-2">
+              {salaries && (
+                <Button variant="outline" size="sm" onClick={salaries}>
+                  Go to salaries
+                </Button>
+              )}
+              {superAdmin && approvedRun && !emergency && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setUndoing(true)}
+                >
+                  Undo approval
+                </Button>
+              )}
+            </div>
+          }
+        >
+          Attendance is read only while the salary is approved.
+        </Notice>
+      )}
+      {loadError && (
+        <p role="alert" className="text-danger">
+          {loadError}
+        </p>
+      )}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-1">
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Previous month"
+            disabled={dirty || busy}
+            onClick={() => {
+              setMonth(shiftMonth(month, -1));
+              tell("");
+            }}
+          >
+            <ChevronLeft className="size-4" aria-hidden />
+          </Button>
+          <h2
+            className="min-w-40 text-center text-lead font-semibold whitespace-nowrap"
+            aria-live="polite"
+          >
+            {formatMonth(month)}
+          </h2>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Next month"
+            disabled={dirty || busy || month >= thisMonth}
+            onClick={() => {
+              setMonth(shiftMonth(month, 1));
+              tell("");
+            }}
+          >
+            <ChevronRight className="size-4" aria-hidden />
+          </Button>
+        </div>
+        <p className="text-sm text-muted-foreground">
+          {CODES.map((c, i) => (
+            <span key={c.value} className={cn(i > 0 && "ml-3")}>
+              <span className={LEGEND_STYLE[c.value]}>{c.code}</span> {c.word}
+            </span>
+          ))}
+          <span className="ml-3">
+            Empty boxes are not marked yet.
+            {offName && ` Shaded days are ${offName}.`}
+          </span>
+        </p>
+      </div>
+      <div
+        className={cn(
+          "overflow-x-auto rounded-lg border bg-card",
+          locked && summary.data && "opacity-90",
+        )}
+        role="region"
+        aria-label="Attendance grid"
+        tabIndex={0}
+      >
+        <table
+          className="w-full border-collapse text-sm"
+          aria-busy={!summary.data || !marks.data || undefined}
+        >
+          <thead>
+            <tr className="bg-muted/50">
+              <th
+                scope="col"
+                className="sticky left-0 z-10 min-w-40 bg-muted px-3 py-2 text-left font-medium text-muted-foreground"
+              >
+                Staff
+              </th>
+              {dates.map((d) => {
+                const wd = weekday(d),
+                  off = wd === offDay,
+                  day = Number(d.slice(-2)),
+                  canHoliday =
+                    write && d <= now && people.some((x) => editable(x, d));
+                const label = (
+                  <>
+                    <span
+                      className={cn(
+                        "block tabular-nums",
+                        !off && d <= now && "font-medium text-foreground/80",
+                        d === now && "font-bold text-foreground",
+                      )}
+                    >
+                      {day}
+                    </span>
+                    <span className="block text-[11px]">{LETTER[wd]}</span>
+                  </>
+                );
+                return (
+                  <th
+                    key={d}
+                    scope="col"
+                    data-date={d}
+                    className={cn(
+                      "w-[21px] min-w-[21px] px-0 py-1 text-center leading-tight font-normal text-muted-foreground",
+                      off && "bg-off-surface",
+                    )}
+                    title={`${DAY_NAME[wd]} ${formatDate(d)}`}
+                  >
+                    {canHoliday ? (
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <button
+                            type="button"
+                            aria-label={`${DAY_NAME[wd]} ${formatDate(d)}, mark the whole day`}
+                            className="w-full rounded py-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                          >
+                            {label}
+                          </button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="center" className="w-60">
+                          <DropdownMenuLabel className="font-normal text-muted-foreground">
+                            {DAY_NAME[wd]} {formatDate(d)}
+                          </DropdownMenuLabel>
+                          <DropdownMenuItem onSelect={() => holiday(d)}>
+                            Mark as public holiday for everyone
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    ) : (
+                      label
+                    )}
+                  </th>
+                );
+              })}
+              <th
+                scope="col"
+                className="sticky right-0 z-10 bg-muted px-2 py-2 font-medium text-muted-foreground"
+              >
+                <span className="sr-only">Saved totals</span>
+                <span
+                  aria-hidden
+                  className="grid grid-cols-5 gap-x-0.5 text-center"
+                >
+                  {TOTALS.map((t) => (
+                    <span key={t.code} title={t.word} className="w-5">
+                      {t.code}
+                    </span>
+                  ))}
+                </span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {people.map((x) => {
+              const t = totals.get(x.id);
+              return (
+                <tr key={x.id} className="border-t" data-staff={x.name}>
+                  <th
+                    scope="row"
+                    className="sticky left-0 z-10 bg-card px-3 py-1 text-left font-normal"
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <PersonAvatar
+                        name={x.name}
+                        mediaId={x.media_ids.at(-1)}
+                        size="xs"
+                      />
+                      <div className="min-w-0 leading-tight">
+                        <div className="max-w-36 truncate font-medium whitespace-nowrap">
+                          {x.name}
+                        </div>
+                        <div className="max-w-36 truncate text-caption whitespace-nowrap text-muted-foreground">
+                          {x.designation}
+                          {x.status !== "active" && (
+                            <span className="text-warn">
+                              , {statusWord(x.status).toLowerCase()}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  </th>
+                  {dates.map((d) => {
+                    const v = valueOf(x, d),
+                      c = v ? byValue[v] : undefined,
+                      can = editable(x, d),
+                      off = weekday(d) === offDay,
+                      changed = !!entries[x.id + d],
+                      when = `${Number(d.slice(-2))} ${formatMonth(month).split(" ")[0]}`;
+                    return (
+                      <td
+                        key={d}
+                        className={cn(
+                          "p-0 text-center",
+                          off && "bg-off-surface",
+                        )}
+                      >
+                        <button
+                          type="button"
+                          disabled={!can}
+                          onClick={() => cycle(x, d)}
+                          data-date={d}
+                          aria-label={`${x.name}, ${when}: ${c?.word ?? "Not marked"}`}
+                          title={`${x.name}, ${when}: ${c?.word ?? "Not marked"}${!can && d > now ? ", not yet" : ""}${changed ? ", not saved" : ""}`}
+                          className={cn(
+                            "h-9 w-full text-[11px] tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset enabled:hover:bg-accent disabled:cursor-not-allowed",
+                            !v &&
+                              can &&
+                              !off &&
+                              "outline-1 -outline-offset-[7px] outline-input outline-dashed",
+                            v && STYLE[v],
+                            changed &&
+                              "underline decoration-2 underline-offset-2",
+                          )}
+                        >
+                          {c?.code}
+                        </button>
+                      </td>
+                    );
+                  })}
+                  <td className="sticky right-0 z-10 bg-card px-2 text-right">
+                    {t && (
+                      <>
+                        <span className="sr-only">
+                          {TOTALS.map((k) => `${k.word} ${t[k.key]}`).join(
+                            ", ",
+                          )}
+                        </span>
+                        <span
+                          aria-hidden
+                          data-totals
+                          className="grid grid-cols-5 gap-x-0.5 text-center tabular-nums"
+                        >
+                          {TOTALS.map((k) => (
+                            <span
+                              key={k.code}
+                              className={cn(
+                                "w-5",
+                                t[k.key] === 0 && "text-muted-foreground/60",
+                              )}
+                            >
+                              {t[k.key]}
+                            </span>
+                          ))}
+                        </span>
+                      </>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      {staff.data && !people.length && (
+        <p className="text-muted-foreground">
+          No staff for {formatMonth(month)}. Add staff on the Staff screen to
+          mark attendance.
+        </p>
+      )}
+      <p className="text-sm text-muted-foreground" role="status">
+        {message ||
+          (dirty
+            ? "You have changes that are not saved yet. Underlined days are not saved."
+            : summary.data?.locked
+              ? ""
+              : "Totals on the right are the saved days. Click a date at the top to mark the whole day as a public holiday.")}
+      </p>
+      {write && dirty && (
+        <div>
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={busy}
+            onClick={() => {
+              change({});
+              tell("");
+            }}
+          >
+            Discard changes
+          </Button>
+        </div>
+      )}
+      {undoing && approvedRun && (
+        <FormSheet
+          title={`Undo salary approval for ${formatMonth(month)}`}
+          submitLabel="Undo approval"
+          close={() => setUndoing(false)}
+          save={async (f) => {
+            await request(
+              "/payroll-runs/" + approvedRun.id + "/undo",
+              "POST",
+              { reason: val(f, "reason") } satisfies PayrollUndo,
+              approvedRun.updated_at,
+            );
+            setUndoing(false);
+            toast.success("Salary approval undone", {
+              description: `Attendance for ${formatMonth(month)} can be changed again.`,
+            });
+            runs.refresh();
+            summary.refresh();
+          }}
+        >
+          <p>
+            The salary entry in the cash book is cancelled and kept, and
+            attendance for {formatMonth(month)} can be changed again. Make a new
+            salary draft afterwards.
+          </p>
+          {field("reason", "Reason")}
+        </FormSheet>
+      )}
+    </div>
+  );
+}

@@ -16,7 +16,6 @@ const EM_DASH = /\u2014/g;
 const EM_DASH_ALLOWLIST = {
   "src/features/administration/components/Recovery.tsx": 2,
   "src/features/administration/pages/DeletedRecords.tsx": 3,
-  "src/shared/ui/vocab.ts": 1,
 };
 
 function* walk(dir) {

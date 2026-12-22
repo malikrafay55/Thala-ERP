@@ -2,6 +2,7 @@
 // recovery, the 15-minute idle lock (also across a reload), sign-out, a second
 // user, password change, a revoked account, update refusal with unsaved work,
 // and the packaged content security policy on the built app.
+import { ORIGIN, PORT } from "./origin.mjs";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
@@ -385,7 +386,7 @@ async function packagedCsp({ browser, server, host, setup }) {
       res.writeHead(404).end();
     }
   });
-  await new Promise((r) => site.listen(5173, "localhost", r));
+  await new Promise((r) => site.listen(PORT, "localhost", r));
   // Windows set to dark: the packaged build follows it before first paint.
   const context = await browser.newContext({
     viewport: { width: 1280, height: 800 },
@@ -416,7 +417,7 @@ async function packagedCsp({ browser, server, host, setup }) {
       const a = r.headers().authorization;
       if (a?.startsWith("Bearer ") && a.length > 40) token = a.slice(7);
     });
-    await page.goto("http://localhost:5173");
+    await page.goto(ORIGIN);
     await page.locator('[name="username"]').fill("demo-admin");
     await page.locator('[name="password"]').fill(PASSWORD);
     await page.getByRole("button", { name: "Sign in", exact: true }).click();

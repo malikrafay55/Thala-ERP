@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { navTo } from "./nav.mjs";
+import { ORIGIN } from "./origin.mjs";
 
 const DAY = 86400000;
 /** A Karachi calendar day `n` days from today, as "2026-12-22". */
@@ -18,7 +19,7 @@ export async function exerciseM4({ page, base, bearer }) {
     const headers = {
       authorization: bearer(),
       "idempotency-key": crypto.randomUUID(),
-      origin: "http://localhost:5173",
+      origin: ORIGIN,
     };
     if (revision) headers["if-match"] = revision;
     const r = await page.request.fetch(base + path, {
