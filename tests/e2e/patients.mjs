@@ -425,9 +425,9 @@ async function reviewShots(page) {
     await page
       .getByRole("heading", { name: /Ayesha Synthetic Bibi/ })
       .waitFor();
-    await page.getByRole("button", { name: "Documents", exact: true }).click();
+    await page.getByRole("tab", { name: /^Documents/ }).click();
     await page
-      .getByRole("button", { name: "View", exact: true })
+      .getByRole("button", { name: /^Open portrait\.png/ })
       .first()
       .click();
     await page.locator("[data-image-viewer] img").waitFor();
