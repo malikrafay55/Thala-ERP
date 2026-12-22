@@ -33,6 +33,9 @@ pub async fn attendance(
 ) -> Result<Vec<Attendance>> {
     Ok(sqlx::query_as("SELECT * FROM staff_attendance WHERE deleted_at IS NULL AND substr(work_date,1,7)=?1 AND (?2 IS NULL OR staff_id=?2) ORDER BY work_date,staff_id").bind(month).bind(staff).fetch_all(&mut **tx).await?)
 }
+pub async fn attendance_locked(tx: &mut Tx<'_>, month: &str) -> Result<bool> {
+    Ok(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM payroll_runs WHERE month=? AND status='approved' AND deleted_at IS NULL)").bind(month).fetch_one(&mut **tx).await?)
+}
 pub async fn mark(tx: &mut Tx<'_>, actor: &str, v: &AttendanceInput) -> Result<Attendance> {
     Ok(sqlx::query_as("INSERT INTO staff_attendance(id,created_at,updated_at,created_by,staff_id,work_date,status) VALUES(?1,?2,?2,?3,?4,?5,?6) ON CONFLICT(staff_id,work_date) DO UPDATE SET status=excluded.status,updated_at=excluded.updated_at RETURNING *").bind(id()).bind(now()).bind(actor).bind(&v.staff_id).bind(&v.work_date).bind(&v.status).fetch_one(&mut **tx).await?)
 }
@@ -53,7 +56,10 @@ pub async fn items(
     run: Option<&str>,
     key: Option<&str>,
 ) -> Result<Vec<PayrollItem>> {
-    Ok(sqlx::query_as("SELECT i.*,s.name,s.staff_code FROM payroll_items i JOIN staff s ON i.staff_id=s.id WHERE i.deleted_at IS NULL AND (?1 IS NULL OR i.run_id=?1) AND (?2 IS NULL OR i.id=?2) ORDER BY s.name,i.id").bind(run).bind(key).fetch_all(&mut **tx).await?)
+    Ok(sqlx::query_as("SELECT i.*,s.name,s.staff_code,
+        (SELECT count(*) FROM staff_attendance a WHERE a.staff_id=i.staff_id AND a.deleted_at IS NULL AND a.work_date BETWEEN r.month||'-01' AND r.month||'-31' AND a.status IN ('absent','half_day')) AS absence_days,
+        (s.joined_on > r.month||'-01' OR s.status='resigned') AS possible_partial_month
+        FROM payroll_items i JOIN staff s ON i.staff_id=s.id JOIN payroll_runs r ON r.id=i.run_id WHERE i.deleted_at IS NULL AND (?1 IS NULL OR i.run_id=?1) AND (?2 IS NULL OR i.id=?2) ORDER BY s.name,i.id").bind(run).bind(key).fetch_all(&mut **tx).await?)
 }
 pub async fn adjust(tx: &mut Tx<'_>, old: &PayrollItem, v: &Adjustment) -> Result<()> {
     let time = now();

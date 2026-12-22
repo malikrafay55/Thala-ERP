@@ -538,6 +538,13 @@ try {
         ["2024-02-29", "2024-03-20"],
       ]) {
         await click("+ Transfusion");
+        if (day.endsWith("29")) {
+          const match = page.getByRole("checkbox", {
+            name: /visit booked for 2024-02-28/,
+          });
+          assert.equal(await match.isChecked(), false);
+          await match.check();
+        }
         await fill("facility", "Demo Centre");
         await fill("performed_on", day);
         await fill("pre_hb", "8");

@@ -1,5 +1,6 @@
 // Release checks for the signing and publication jobs. Run from the repository root.
 //
+//   node scripts/release-assets.mjs candidate    local manifest, lockfile, release note and edition checks without a tag
 //   node scripts/release-assets.mjs source    tag, versions, notes and approved main ancestry
 //   node scripts/release-assets.mjs standard  source checks, then stage the signed standard installers and latest.json
 //   node scripts/release-assets.mjs review    source checks, then stage the signed Review installer and latest-review.json
@@ -50,14 +51,28 @@ function commit(ref) {
 }
 
 // Tag, versions and notes agree, and the tagged commit is already on approved main.
-function source() {
+function candidate() {
   assert.match(version, /^\d+\.\d+\.\d+$/, "Unexpected version " + version);
-  assert.equal(process.env.GITHUB_REF_NAME, tag, "Tag does not match version " + version);
   assert.equal(JSON.parse(read("package.json")).version, version, "package.json version differs");
   const cargo = read("src-tauri/Cargo.toml").match(/^version\s*=\s*"([^"]+)"/m);
   assert.equal(cargo?.[1], version, "src-tauri/Cargo.toml version differs");
   assert(!("version" in review) || review.version === version, "Review configuration version differs");
   assert(existsSync("docs/releases/" + tag + ".md"), "Release notes docs/releases/" + tag + ".md are missing");
+  assert(read("docs/releases/" + tag + ".md").length > 0, "Release notes are empty");
+  const lock = JSON.parse(read("package-lock.json"));
+  assert.equal(lock.version, version, "package-lock.json version differs");
+  assert.equal(lock.packages?.[""]?.version, version, "npm root package version differs");
+  const locked = read("Cargo.lock").split("[[package]]").filter(block => /^name = "thalas"$/m.test(block));
+  assert.equal(locked.length, 1, "Expected one thalas entry in Cargo.lock");
+  assert.equal(locked[0].match(/^version = "([^"]+)"$/m)?.[1], version, "Cargo.lock version differs");
+  const standardKey = edition("standard").key.key;
+  const reviewKey = edition("review").key.key;
+  assert(!standardKey.equals(reviewKey), "Editions share an updater key");
+}
+
+function source() {
+  assert.equal(process.env.GITHUB_REF_NAME, tag, "Tag does not match version " + version);
+  candidate();
   const head = commit("HEAD");
   assert.equal(commit("refs/tags/" + tag), head, "Checked out source is not the tagged commit");
   const main = process.env.RELEASE_MAIN_REF || "refs/remotes/origin/main";
@@ -186,7 +201,10 @@ function sums(names) {
 }
 
 const mode = process.argv[2];
-if (mode === "source") source();
+if (mode === "candidate") {
+  candidate();
+  console.log("Verified source metadata and edition configuration for", tag);
+} else if (mode === "source") source();
 else if (mode === "standard" || mode === "review") feed(mode);
 else if (mode === "seal") {
   source();
@@ -197,4 +215,4 @@ else if (mode === "seal") {
   const names = assets(true);
   assert.equal(readFileSync(out + "SHA256SUMS", "utf8"), sums(names), "SHA256SUMS does not match the assets");
   console.log("Verified release", tag);
-} else assert.fail("Usage: release-assets.mjs source|standard|review|seal|verify");
+} else assert.fail("Usage: release-assets.mjs candidate|source|standard|review|seal|verify");

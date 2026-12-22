@@ -1,6 +1,10 @@
 use super::models::*;
 use crate::core::now;
 use crate::core::{error::*, Tx};
+pub async fn linked_donations(tx: &mut Tx<'_>, ids: &[&str]) -> Result<Vec<(String, String)>> {
+    Ok(sqlx::query_as("SELECT transfusion_id, donor_id FROM blood_donations WHERE deleted_at IS NULL AND transfusion_id IN (SELECT value FROM json_each(?))")
+        .bind(serde_json::to_string(ids).map_err(|_| INTERNAL)?).fetch_all(&mut **tx).await?)
+}
 pub async fn rows(tx: &mut Tx<'_>, key: Option<&str>, on: &str) -> Result<Vec<BloodDonor>> {
     use crate::modules::locations::models::AREA_LABEL;
     Ok(sqlx::query_as(&format!("WITH provisional AS (

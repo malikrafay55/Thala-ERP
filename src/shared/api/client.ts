@@ -21,6 +21,8 @@ const messages: Record<string, string> = {
     "The batch is expired or has too few units. Check current stock.",
   RULE_VIOLATION:
     "Check the batch source, dates, payment account and fund policy. Nothing was saved.",
+  ATTENDANCE_LOCKED:
+    "Payroll is approved. Attendance is locked for this month.",
   OPEN_TRANSFUSION_CONFLICT:
     "An appointment already exists. Complete that booking or check the due date before importing.",
   MISMATCH_WARNING:

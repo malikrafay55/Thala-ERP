@@ -119,6 +119,9 @@ fn month(m: &str) -> Result<()> {
 pub async fn mark(s: &App, h: &HeaderMap, v: AttendanceBatch) -> Result<Vec<Attendance>> {
     let (mut tx, a) = auth::access(s, h, MODULE, true).await?;
     month(&v.month)?;
+    if repo::attendance_locked(&mut tx, &v.month).await? {
+        return Err(Error(409, "ATTENDANCE_LOCKED"));
+    }
     if v.entries.is_empty() {
         return Err(INVALID);
     }

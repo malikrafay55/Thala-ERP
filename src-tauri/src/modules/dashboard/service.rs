@@ -261,7 +261,7 @@ pub async fn output(s: &App, h: &HeaderMap, template: &str, r: OutputRequest) ->
                 .try_fold(0, |sum, x| ledger::add_paisa(sum, x.net_paisa))?;
             let mut report = table(
                 format!(
-                    "{}, {} ({}), PKR",
+                    "{}, {} ({}), PKR — current staff details",
                     if slip { "Salary slip" } else { "Payroll" },
                     run.month,
                     if run.voided {

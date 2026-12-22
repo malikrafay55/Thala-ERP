@@ -2,7 +2,7 @@
 
 Offline Windows desktop software for an NGO coordinating thalassemia support. The four workspaces cover Patient Care, Blood Bank & Alerts, NGO Finance & HR, and Administration. Clinical records describe care provided externally.
 
-**Version 0.1.5. Use synthetic data only.** For editable testing install **Thalas Review**. The separate standard Thalas application requires a valid license for data entry. The installers are unsigned. Acceptance testing on Windows 10 and 11 is pending. The SQLCipher database and encrypted archives have separate storage from live media. This maintenance source encrypts new media and converts verified legacy objects after backup. Existing v0.1.5 installers still store live media unencrypted.
+**Version 0.1.6 candidate. Use synthetic data only.** For editable testing install **Thalas Review**. The separate standard Thalas application requires a valid license for data entry. The installers are unsigned. Acceptance testing on Windows 10 and 11 is pending. The SQLCipher database and encrypted archives have separate storage from live media. This maintenance source encrypts new media and converts verified legacy objects after backup. Existing v0.1.5 installers still store live media unencrypted.
 
 ## Editable testing
 

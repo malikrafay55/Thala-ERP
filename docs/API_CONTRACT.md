@@ -211,3 +211,10 @@ POST /outputs/{template} {id?,from?,to?,filters?,format:a4|text} → {branding,a
 - CSV entry uses the original module creation routes, including the existing monthly attendance PUT. See [CSV workflows](CSV_AND_QA.md) for format, references and retry semantics.
 - GET /audit-logs accepts q alongside module and action. Actor and record labels supplement the original identifiers. Detailed entity resolution is limited to Super Admin.
 - Document.original_name is nullable for legacy media. LabMetric.deleted_at distinguishes historical definitions in patient profiles. Editing a used definition versions it. A registration slip includes father_name and father_cnic with registration access.
+
+### v0.1.6 synthetic release rules
+
+- Complete a selected booking through its revision-checked completion route. A standalone performed event supersedes only an exact supplied due date for that child. Omitting it preserves open bookings. A conflicting new appointment returns 409 and rolls the transaction back.
+- Transfusion.donation_mismatch signals a linked donation on a different donor. It is false without blood_donors.V. Donor corrections retain the original donation history and audit discrepancies separately.
+- Deserving families require an active child. Transfer or death does not remove historical monthly activity or payments.
+- PayrollItem.absence_days counts absent and half-day entries as flagged dates. possible_partial_month flags joining after month start or possible departure based on current resigned status. There is no resignation date. These advisory fields never change amounts. Approval posts on the approval date and locks the whole month's attendance, including CSV writes (409 ATTENDANCE_LOCKED). Reprints label current staff details and retain recorded pay.

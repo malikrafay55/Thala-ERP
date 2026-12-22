@@ -44,9 +44,18 @@ async fn hydrate(
 ) -> Result<Vec<Transfusion>> {
     let ids = rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>();
     let mut media = reg::media_by_record(tx, MODULE, &ids).await?;
+    let visible = rbac::check(&a.grants, "blood_donors", false).is_ok();
+    let links = if visible && !ids.is_empty() {
+        crate::modules::blood_donors::service::linked_donations(tx, &ids).await?
+    } else {
+        Vec::new()
+    };
     for r in &mut rows {
+        r.donation_mismatch = links
+            .iter()
+            .any(|(id, donor)| id == &r.id && Some(donor) != r.actual_donor_id.as_ref());
         r.media_ids = media.remove(&r.id).unwrap_or_default();
-        if rbac::check(&a.grants, "blood_donors", false).is_err() {
+        if !visible {
             r.actual_donor_id = None;
             r.assigned_donor_id = None;
         }
@@ -172,12 +181,8 @@ async fn save(
         old.and_then(|x| x.assigned_donor_id.as_deref()),
     )
     .await?;
-    if let Some(day) = v
-        .performed_on
-        .as_deref()
-        .filter(|_| old.is_none_or(|r| r.performed_on.is_none()))
-    {
-        for prior in repo::supersede(tx, &v.patient_id, day, v.due_on.as_deref()).await? {
+    if v.performed_on.is_some() && v.due_on.is_some() && old.is_none() {
+        for prior in repo::supersede(tx, &v.patient_id, v.due_on.as_deref()).await? {
             audit::log(
                 tx,
                 &a.id,
@@ -289,6 +294,17 @@ pub async fn patch_transfusion(
     }
     save(&mut tx, &a, key, &v, Some(&old)).await?;
     let row = get_transfusion(&mut tx, &a, key).await?;
+    if row.donation_mismatch && old.actual_donor_id != row.actual_donor_id {
+        audit::log(
+            &mut tx,
+            &a.id,
+            MODULE,
+            key,
+            "STATUS_CHANGE",
+            Some("Linked donation requires separate correction"),
+        )
+        .await?;
+    }
     tx.commit().await?;
     Ok(row)
 }
