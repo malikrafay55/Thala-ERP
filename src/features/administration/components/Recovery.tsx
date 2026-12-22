@@ -243,7 +243,9 @@ export function Recovery({ admin, write }: { admin: boolean; write: boolean }) {
                       )
                     }
                   >
-                    Choose {target.replace("_", " ")} folder
+                    {target === "local"
+                      ? "Choose local folder"
+                      : "Choose sync folder"}
                   </Button>
                 ))}
                 <form

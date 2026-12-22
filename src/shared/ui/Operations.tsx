@@ -51,6 +51,35 @@ export function useRows<T>(path: string, paged = false) {
     refresh: () => bump((n) => n + 1),
   };
 }
+/** One object read from the API (not a list); `data` stays undefined until it arrives. */
+export function useOne<T>(path: string) {
+  const [state, set] = useState<{ path: string; data?: T; error?: string }>(),
+    [tick, bump] = useState(0);
+  useEffect(() => {
+    if (!path) return;
+    let live = true;
+    const lookup = new AbortController();
+    request<T>(path, "GET", undefined, undefined, undefined, lookup.signal)
+      .then((r) => {
+        if (live) set({ path, data: r.data });
+      })
+      .catch((e) => {
+        if (live) set({ path, error: e.message });
+      });
+    return () => {
+      live = false;
+      lookup.abort();
+    };
+  }, [path, tick]);
+  return {
+    data: state?.path === path ? state.data : undefined,
+    error:
+      state?.path === path && state.error ? (
+        <p role="alert">{state.error}</p>
+      ) : null,
+    refresh: () => bump((n) => n + 1),
+  };
+}
 // Server cursors are opaque. A filter change or refresh starts a new sequence.
 export function usePages<T>(path: string) {
   const [version, refresh] = useState(0);

@@ -370,7 +370,13 @@ pub async fn comparison(
             })
         }
     }
-    rows.sort_by(|a, b| a.date.cmp(&b.date));
+    // Dates oldest first; inside a date the catalogue's display order (CBC: Hb, WBC, Platelets, ...).
+    let position = |m: &str| catalog.iter().position(|x| x.id == m).unwrap_or(usize::MAX);
+    rows.sort_by(|a, b| {
+        a.date
+            .cmp(&b.date)
+            .then(position(&a.metric_id).cmp(&position(&b.metric_id)))
+    });
     Ok(rows)
 }
 pub async fn patch_lab_test_type(

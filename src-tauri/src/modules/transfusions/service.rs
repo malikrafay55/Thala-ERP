@@ -50,7 +50,20 @@ async fn hydrate(
     } else {
         Vec::new()
     };
+    let donors = rows
+        .iter()
+        .filter_map(|r| r.actual_donor_id.as_deref())
+        .collect::<Vec<_>>();
+    let deferred = if visible && !donors.is_empty() {
+        repo::deferred_donors(tx, &donors).await?
+    } else {
+        Vec::new()
+    };
     for r in &mut rows {
+        r.actual_donor_deferred = r
+            .actual_donor_id
+            .as_ref()
+            .is_some_and(|d| deferred.contains(d));
         r.donation_mismatch = links
             .iter()
             .any(|(id, donor)| id == &r.id && Some(donor) != r.actual_donor_id.as_ref());
@@ -153,6 +166,7 @@ async fn save(
                 return Err(INVALID);
             }
         }
+
         if let Some(next) = &v.next_due_on {
             reg::event_date(next, &p.dob, false)?;
             if next <= on {
@@ -195,12 +209,30 @@ async fn save(
         }
     }
     if let Some(donor) = &v.actual_donor_id {
-        if old.and_then(|r| r.actual_donor_id.as_ref()) != Some(donor)
-            && !crate::modules::blood_donors::service::donor(tx, donor)
-                .await?
-                .ready
-        {
-            crate::modules::demand::service::release(tx, &a.id, donor, false).await?;
+        if old.and_then(|r| r.actual_donor_id.as_ref()) != Some(donor) {
+            let d = crate::modules::blood_donors::service::donor(tx, donor).await?;
+            if d.status != "eligible" {
+                // Owner decision D2: default until confirmed. A deferred donor recorded as the
+                // actual donor is allowed with a warning on screen and this audit note.
+                audit::log(
+                    tx,
+                    &a.id,
+                    MODULE,
+                    key,
+                    "UPDATE",
+                    Some(&format!(
+                        "Actual donor recorded while {}",
+                        d.eligibility_note
+                            .as_deref()
+                            .unwrap_or("deferred")
+                            .to_lowercase()
+                    )),
+                )
+                .await?;
+            }
+            if !d.ready {
+                crate::modules::demand::service::release(tx, &a.id, donor, false).await?;
+            }
         }
     }
     reg::clinical_link(tx, MODULE, key, a, &v.media_ids).await?;
@@ -212,7 +244,7 @@ async fn save(
         if let Some(open) = repo::transfusions(tx, None, Some(&v.patient_id))
             .await?
             .iter()
-            .find(|r| r.performed_on.is_none())
+            .find(|r| r.performed_on.is_none() && r.cancelled_at.is_none())
         {
             if open.due_on.as_ref() == Some(next) {
                 return Ok(());
@@ -243,6 +275,7 @@ pub async fn complete(
         .ok_or(MISSING)?;
     http::revision(h, &old.updated_at)?;
     if old.performed_on.is_some()
+        || old.cancelled_at.is_some()
         || v.performed_on.is_none()
         || !v.patient_id.is_empty() && old.patient_id != v.patient_id
     {
@@ -263,6 +296,16 @@ pub async fn patch_transfusion(
     patch: serde_json::Value,
 ) -> Result<Transfusion> {
     let (mut tx, a) = auth::access(s, h, MODULE, true).await?;
+    let mut patch = patch;
+    // Optional: move the linked blood donation to the corrected actual donor in the same call.
+    let carry = match patch
+        .as_object_mut()
+        .and_then(|o| o.remove("carry_donation"))
+    {
+        None => false,
+        Some(serde_json::Value::Bool(b)) => b,
+        Some(_) => return Err(INVALID),
+    };
     if patch.get("actual_donor_id").is_some() {
         rbac::check(&a.grants, "blood_donors", false)?;
     }
@@ -271,6 +314,9 @@ pub async fn patch_transfusion(
         .pop()
         .ok_or(MISSING)?;
     http::revision(h, &old.updated_at)?;
+    if old.cancelled_at.is_some() {
+        return Err(CONFLICT);
+    }
     let (v, reason): (TransfusionInput, String) = http::correction(
         &old,
         patch,
@@ -293,7 +339,26 @@ pub async fn patch_transfusion(
         return Err(CONFLICT);
     }
     save(&mut tx, &a, key, &v, Some(&old)).await?;
-    let row = get_transfusion(&mut tx, &a, key).await?;
+    let mut row = get_transfusion(&mut tx, &a, key).await?;
+    if carry {
+        let actual = row.actual_donor_id.clone().ok_or(INVALID)?;
+        let linked = sqlx::query_scalar::<_, String>("SELECT id FROM blood_donations WHERE transfusion_id=? AND donor_id<>? AND deleted_at IS NULL")
+            .bind(key).bind(&actual).fetch_all(&mut *tx).await?;
+        for donation in linked {
+            crate::modules::blood_donors::service::replace_in(
+                &mut tx,
+                &a,
+                &donation,
+                &crate::modules::blood_donors::models::DonationReplace {
+                    donor_id: actual.clone(),
+                    reason: reason.clone(),
+                },
+                None,
+            )
+            .await?;
+        }
+        row = get_transfusion(&mut tx, &a, key).await?;
+    }
     if row.donation_mismatch && old.actual_donor_id != row.actual_donor_id {
         audit::log(
             &mut tx,
@@ -307,4 +372,81 @@ pub async fn patch_transfusion(
     }
     tx.commit().await?;
     Ok(row)
+}
+/// Owner decision D3: default until confirmed. Cancellation reasons offered to staff, as
+/// (code, label, note required).
+pub const CANCEL_REASONS: [(&str, &str, bool); 4] = [
+    (
+        "transfused_elsewhere",
+        "Transfused at another centre, no record here",
+        false,
+    ),
+    ("booked_by_mistake", "Booked by mistake", false),
+    ("child_stopped", "Child moved, stopped or died", false),
+    ("other", "Other (write the reason)", true),
+];
+pub fn cancel_reasons() -> Vec<CancelReason> {
+    CANCEL_REASONS
+        .iter()
+        .map(|(code, label, note)| CancelReason {
+            code: (*code).into(),
+            label: (*label).into(),
+            note_required: *note,
+        })
+        .collect()
+}
+/// Cancels an open booking with a reason from [`CANCEL_REASONS`] (owner rule C2). A committed or
+/// arranged donor is released through the demand service; the booking stays in the child's
+/// history as cancelled. Revision-checked and audited in one transaction.
+pub async fn cancel(s: &App, h: &HeaderMap, key: &str, v: CancelBooking) -> Result<Transfusion> {
+    let (mut tx, a) = auth::access(s, h, MODULE, true).await?;
+    let old = repo::transfusions(&mut tx, Some(key), None)
+        .await?
+        .pop()
+        .ok_or(MISSING)?;
+    http::revision(h, &old.updated_at)?;
+    let (_, label, required) = CANCEL_REASONS
+        .iter()
+        .find(|(code, ..)| *code == v.reason)
+        .ok_or(INVALID)?;
+    let note = v.note.as_deref().map(str::trim).filter(|n| !n.is_empty());
+    if *required && note.is_none() || note.is_some_and(|n| n.chars().count() > 500) {
+        return Err(INVALID);
+    }
+    if old.performed_on.is_some() || old.cancelled_at.is_some() {
+        return Err(CONFLICT);
+    }
+    let reason = match (v.reason.as_str(), note) {
+        ("other", Some(n)) => n.to_string(),
+        (_, Some(n)) => format!("{label}: {n}"),
+        (_, None) => label.to_string(),
+    };
+    crate::modules::demand::service::release(&mut tx, &a.id, &old.patient_id, true).await?;
+    let current = repo::transfusions(&mut tx, Some(key), None)
+        .await?
+        .pop()
+        .ok_or(MISSING)?;
+    repo::cancel(&mut tx, key, &a.id, &current.updated_at, &reason).await?;
+    audit::status(
+        &mut tx,
+        &a.id,
+        MODULE,
+        key,
+        &format!("Booking cancelled: {reason}"),
+        &old,
+    )
+    .await?;
+    let row = get_transfusion(&mut tx, &a, key).await?;
+    tx.commit().await?;
+    Ok(row)
+}
+/// The child's one open booking (not performed, not cancelled), so Record visit can link to it by
+/// default (owner rule C1). Linking stays explicit on the wire through `/complete`.
+pub async fn open_booking(s: &App, h: &HeaderMap, patient: &str) -> Result<Option<Transfusion>> {
+    let (mut tx, a) = auth::access(s, h, MODULE, false).await?;
+    reg::patient(&mut tx, patient).await?;
+    Ok(transfusions(&mut tx, &a, Some(patient), None)
+        .await?
+        .into_iter()
+        .find(|r| r.performed_on.is_none() && r.cancelled_at.is_none()))
 }

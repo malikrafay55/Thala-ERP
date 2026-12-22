@@ -24,17 +24,26 @@ pub async fn donors(
 ) -> Result<Json<Envelope<Vec<FinancialDonor>>>> {
     let (mut tx, _) = auth::access(s, h, MODULE, false).await?;
     let mut rows = repo::directory(&mut tx, None).await?;
-    f.validate("q limit cursor sort ")?;
+    f.validate("q limit cursor sort district_id tehsil_id village_id")?;
     let q = f.q.as_deref().unwrap_or_default().to_lowercase();
     rows.retain(|x| {
-        format!(
-            "{} {} {}",
-            x.name,
-            x.phone.as_deref().unwrap_or_default(),
-            x.email.as_deref().unwrap_or_default()
-        )
-        .to_lowercase()
-        .contains(&q)
+        f.district_id
+            .as_ref()
+            .is_none_or(|v| Some(v) == x.district_id.as_ref())
+            && f.tehsil_id
+                .as_ref()
+                .is_none_or(|v| Some(v) == x.tehsil_id.as_ref())
+            && f.village_id
+                .as_ref()
+                .is_none_or(|v| Some(v) == x.village_id.as_ref())
+            && format!(
+                "{} {} {}",
+                x.name,
+                x.phone.as_deref().unwrap_or_default(),
+                x.email.as_deref().unwrap_or_default()
+            )
+            .to_lowercase()
+            .contains(&q)
     });
 
     f.order(&mut rows, Some("name"), |x| (&x.id, &x.created_at, &x.name))?;
@@ -204,7 +213,7 @@ pub async fn statement(s: &App, h: &HeaderMap, key: &str, f: Filters) -> Result<
 pub async fn overdue(s: &App, h: &HeaderMap, f: Filters) -> Result<Vec<Pledge>> {
     use chrono::Datelike;
     let (mut tx, _) = auth::access(s, h, MODULE, false).await?;
-    f.validate("month")?;
+    f.validate("month donor_id")?;
     let cutoff = format!("{}-01", f.period()?)
         .parse::<chrono::NaiveDate>()
         .map_err(|_| INVALID)?;
@@ -214,6 +223,9 @@ pub async fn overdue(s: &App, h: &HeaderMap, f: Filters) -> Result<Vec<Pledge>> 
     let gifts = repo::gifts(&mut tx, None).await?;
     let mut rows = vec![];
     for d in repo::directory(&mut tx, None).await? {
+        if f.donor_id.as_ref().is_some_and(|k| k != &d.id) {
+            continue;
+        }
         let Some(start) = d.pledge_start else {
             continue;
         };

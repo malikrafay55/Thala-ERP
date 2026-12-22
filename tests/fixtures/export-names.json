@@ -1,0 +1,23 @@
+{
+  "comment": "Shared vectors for the export file name sanitizer (Rust core/export_name.rs and TypeScript src/shared/format/exportName.ts).",
+  "cases": [
+    { "parts": ["Children by Area", "2026-12-22"], "name": "Children_by_Area_2026-12-22" },
+    { "parts": ["Blood groups", "2026-12"], "name": "Blood_groups_2026-12" },
+    { "parts": ["Ayesha Bibi", "REG-2026-0001", "Complete File", "2026-12-22"], "name": "Ayesha_Bibi_REG-2026-0001_Complete_File_2026-12-22" },
+    { "parts": ["a<b>c:d\"e/f\\g|h?i*j"], "name": "abcdefghij" },
+    { "parts": ["  spaced   out  "], "name": "spaced_out" },
+    { "parts": ["CON"], "name": "CON_file" },
+    { "parts": ["nul"], "name": "nul_file" },
+    { "parts": ["COM1"], "name": "COM1_file" },
+    { "parts": ["lpt9"], "name": "lpt9_file" },
+    { "parts": ["Console"], "name": "Console" },
+    { "parts": ["report."], "name": "report" },
+    { "parts": ["report. . "], "name": "report" },
+    { "parts": ["عائشہ بی بی", "2026-12-22"], "name": "عائشہ_بی_بی_2026-12-22" },
+    { "parts": ["tab\there", "line\nbreak"], "name": "tab_here_line_break" },
+    { "parts": ["", "  "], "name": "Export" },
+    { "parts": ["***"], "name": "Export" },
+    { "parts": ["__x__", "--y--"], "name": "x_--y--" },
+    { "parts": ["0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789"], "name": "012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789" }
+  ]
+}

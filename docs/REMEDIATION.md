@@ -251,3 +251,22 @@ Cumulative source inventory against c057cc3, including formatting and new files.
 - tests/release.mjs
 - tools/license-gen/Cargo.toml
 - tools/license-gen/src/main.rs
+
+## v0.1.7 owner decisions (defaults built until confirmed)
+
+Recorded 22 Dec 2026. Each default lives in one named constant or clinic setting with the code comment "Owner decision Dn: default until confirmed".
+
+| # | Question | Default built |
+| --- | --- | --- |
+| D1 | End date for temporary deferrals | No date stored. The donor shows "Temporarily deferred" with the reason; staff clear the deferral by hand |
+| D2 | Deferred donor recorded as the actual donor of a transfusion | Warn, allow the save, write an audit note |
+| D3 | Cancel booking reasons | "Transfused at another centre, no record here", "Booked by mistake", "Child moved, stopped or died", "Other (write the reason)"; a note is required for Other |
+| D4 | Who may undo an approved salary month | Super Admin only, reason required, no time limit |
+| D5 | Weekly off day and holiday codes | Sunday is the weekly off day; PH and OFF are not absences; salary amounts stay manual |
+| D6 | What the donor-safe copy hides | CNIC, B-Form, phone, street address, father CNIC, secondary phone, household income, verification notes, identity documents, and the hepatitis B, hepatitis C and HIV results. Hiding the hepatitis and HIV results was confirmed by the owner on 22 Dec 2026; the rest stays a default |
+| D7 | Amount in words on receipts | Pakistani usage: "Rupees one lakh twenty thousand only" |
+| D8 | Registration slip reminder line | Empty clinic setting; nothing printed until set |
+| D9 | Separate Download PDF button | One "Print or save as PDF" button through the Windows print dialog with the suggested file name |
+| D10 | Payroll print label for current staff details | Footnote: "Names and staff codes are as they are in staff records today." |
+| D11 | Who may use Change donor | blood_donors full_void, which Super Admin holds |
+| D12 | Hb reference line and typing range check | Empty clinic settings: no chart line and no range check until a clinician sets them |

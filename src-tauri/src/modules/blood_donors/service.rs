@@ -10,6 +10,15 @@ const MODULE: &str = "blood_donors";
 use axum::Json;
 use http::{Envelope, Filters};
 pub const GROUPS: [&str; 8] = ["A+", "A-", "B+", "B-", "O+", "O-", "AB+", "AB-"];
+/// A donation for a temporarily or permanently deferred donor is refused until staff clear the
+/// deferral by hand (owner decision D1: no stored end date).
+pub const DONOR_DEFERRED: Error = Error(409, "DONOR_DEFERRED");
+fn may_donate(d: &BloodDonor) -> Result<()> {
+    if d.status != "eligible" {
+        return Err(DONOR_DEFERRED);
+    }
+    Ok(())
+}
 pub async fn pool(tx: &mut Tx<'_>) -> Result<Vec<BloodDonor>> {
     repo::rows(tx, None, &reg::today().to_string()).await
 }
@@ -150,6 +159,9 @@ pub async fn edit(
         (None, Some(_)) => return Err(INVALID),
         (None, None) => None,
     };
+    if newer.is_some() {
+        may_donate(&old)?;
+    }
     audit::change(&mut tx, &a.id, MODULE, key, &reason, &old).await?;
     repo::save(&mut tx, &a.id, key, &v).await?;
     if let Some(on) = newer {
@@ -199,6 +211,7 @@ pub async fn donate(s: &App, h: &HeaderMap, v: BloodDonationInput) -> Result<Blo
     let key = http::key(h)?;
     if !audit::replay(&mut tx, &a.id, MODULE, &key, "blood donation", &v).await? {
         let old = donor(&mut tx, &v.donor_id).await?;
+        may_donate(&old)?;
         reg::event_date(&v.donated_on, &old.dob, true)?;
         if v.transfusion_id.is_some() {
             rbac::check(&a.grants, "transfusions", false)?
@@ -223,6 +236,94 @@ pub async fn donate(s: &App, h: &HeaderMap, v: BloodDonationInput) -> Result<Blo
         .ok_or(MISSING)?;
     tx.commit().await?;
     Ok(row)
+}
+
+/// Change donor on a recorded donation (owner rule C4). The old row is soft deleted with the reason
+/// and points at its replacement; both donors' last donation dates are recomputed, assignments of a
+/// donor who is no longer ready are released, and everything is audited in one transaction.
+/// Owner decision D11: default until confirmed. Needs blood_donors full_void (Super Admin holds it).
+pub async fn replace(
+    s: &App,
+    h: &HeaderMap,
+    key: &str,
+    v: DonationReplace,
+) -> Result<BloodDonation> {
+    let (mut tx, a) = auth::access(s, h, MODULE, true).await?;
+    let new = replace_in(&mut tx, &a, key, &v, Some(h)).await?;
+    let row = repo::events(&mut tx, Some(&new))
+        .await?
+        .pop()
+        .ok_or(MISSING)?;
+    tx.commit().await?;
+    Ok(row)
+}
+/// The transaction part of [`replace`], also used when a transfusion's actual donor is corrected
+/// together with its linked donation. Returns the new donation id.
+pub(crate) async fn replace_in(
+    tx: &mut Tx<'_>,
+    a: &auth::Actor,
+    key: &str,
+    v: &DonationReplace,
+    h: Option<&HeaderMap>,
+) -> Result<String> {
+    rbac::check_void(&a.grants, MODULE)?;
+    let old = repo::events(tx, Some(key)).await?.pop().ok_or(MISSING)?;
+    if let Some(h) = h {
+        http::revision(h, &old.updated_at)?;
+    }
+    if v.reason.trim().is_empty() || v.donor_id == old.donor_id {
+        return Err(INVALID);
+    }
+    let from = donor(tx, &old.donor_id).await?;
+    let to = donor(tx, &v.donor_id).await?;
+    reg::event_date(&old.donated_on, &to.dob, true)?;
+    if let Some(t) = &old.transfusion_id {
+        rbac::check(&a.grants, "transfusions", false)?;
+        // A donation linked to a transfusion follows that transfusion's actual donor.
+        if !sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM transfusions WHERE id=? AND actual_donor_id=? AND deleted_at IS NULL)")
+            .bind(t).bind(&v.donor_id).fetch_one(&mut **tx).await?
+        {
+            return Err(INVALID);
+        }
+    }
+    let new = id();
+    repo::replace(tx, &a.id, &old, &new, v).await?;
+    let reason = format!("Donation moved to {}: {}", to.name, v.reason.trim());
+    audit::change(tx, &a.id, MODULE, &old.id, &reason, &old).await?;
+    audit::log(
+        tx,
+        &a.id,
+        MODULE,
+        &new,
+        "CREATE",
+        Some(&format!(
+            "Donation moved from {}: {}",
+            from.name,
+            v.reason.trim()
+        )),
+    )
+    .await?;
+    audit::change(tx, &a.id, MODULE, &from.id, &reason, &from).await?;
+    // Owner decision D2 (default until confirmed): a deferred donor may be recorded as the person
+    // who actually gave; the audit note says so.
+    let note = if to.status == "eligible" {
+        reason.clone()
+    } else {
+        format!(
+            "{reason} (donor is {})",
+            to.eligibility_note
+                .clone()
+                .unwrap_or_default()
+                .to_lowercase()
+        )
+    };
+    audit::change(tx, &a.id, MODULE, &to.id, &note, &to).await?;
+    for d in [&from.id, &to.id] {
+        if !donor(tx, d).await?.ready {
+            crate::modules::demand::service::release(tx, &a.id, d, false).await?
+        }
+    }
+    Ok(new)
 }
 
 /// Archives (soft deletes) a blood donor. Needs full_void on blood_donors. Any open assignment

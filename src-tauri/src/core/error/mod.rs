@@ -27,6 +27,15 @@ impl From<sqlx::Error> for Error {
         }
     }
 }
+/// An error whose message is worded for staff by the server (for example with the month in it).
+/// The code stays machine-readable; the client shows the message as given.
+pub fn worded(e: Error, message: String) -> Response {
+    (
+        StatusCode::from_u16(e.0).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+        Json(json!({"error":{"code":e.1,"message":message,"request_id":super::id()}})),
+    )
+        .into_response()
+}
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
         (

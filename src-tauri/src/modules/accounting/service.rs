@@ -414,6 +414,17 @@ pub async fn void_voucher(s: &App, h: &HeaderMap, key: &str, v: VoidInput) -> Re
     tx.commit().await?;
     Ok(row)
 }
+/// Voids an approved salary run's voucher when its approval is undone (internal path; the cash
+/// book void route keeps refusing payroll vouchers). Appends the reversal, keeps the original.
+pub(crate) async fn void_payroll(
+    tx: &mut Tx<'_>,
+    actor: &str,
+    voucher: &str,
+    reason: &str,
+) -> Result<()> {
+    let row = repo::reverse(tx, actor, voucher, reason).await?;
+    audit::log(tx, actor, MODULE, voucher, "VOID", Some(&row.reason)).await
+}
 pub async fn balances(s: &App, h: &HeaderMap, f: Filters) -> Result<Vec<Balance>> {
     let (mut tx, _) = auth::access(s, h, MODULE, false).await?;
     f.validate("as_of")?;

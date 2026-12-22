@@ -22,7 +22,13 @@ const messages: Record<string, string> = {
   RULE_VIOLATION:
     "Check the batch source, dates, payment account and fund policy. Nothing was saved.",
   ATTENDANCE_LOCKED:
-    "Payroll is approved. Attendance is locked for this month.",
+    "Salary for this month is approved. Undo it to change attendance.",
+  DONOR_DEFERRED:
+    "This donor is deferred and cannot donate. Clear the deferral on the donor's record first if it no longer applies.",
+  LAST_SUPER_ADMIN:
+    "This is the last active Super Admin. Give another user the Super Admin role first.",
+  FILE_WRITE:
+    "Could not save the file. Close it if it is open, or choose another folder.",
   OPEN_TRANSFUSION_CONFLICT:
     "An appointment already exists. Complete that booking or check the due date before importing.",
   MISMATCH_WARNING:
@@ -93,11 +99,22 @@ export async function request<T>(
     window.dispatchEvent(new Event("signed-out"));
   }
 
-  if (!r.ok)
+  if (!r.ok) {
+    const code: unknown = body?.error?.code;
+    const said: unknown = body?.error?.message;
+    // The server sends the code as the message unless it worded one for staff
+    // (for example a locked month with the month named); show that wording as given.
+    const worded =
+      typeof said === "string" && said.trim() && said !== code
+        ? said
+        : undefined;
     throw new ApiError(
-      messages[body?.error?.code] ?? "Unable to complete the request.",
-      typeof body?.error?.code === "string" ? body.error.code : undefined,
+      worded ??
+        (typeof code === "string" ? messages[code] : undefined) ??
+        "Unable to complete the request.",
+      typeof code === "string" ? code : undefined,
     );
+  }
   if (!body || typeof body !== "object" || !("data" in body))
     throw Error("Unexpected response. Check the record before retrying.");
   if (method !== "GET" && !path.startsWith("/auth/"))

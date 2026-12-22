@@ -218,7 +218,7 @@ pub async fn children(tx: &mut Tx<'_>, today: &str) -> Result<Vec<Child>> {
       coalesce(s.free_medicines,0) medicines,coalesce(s.free_lab_tests,0) labs,
       coalesce(s.blood_transfusion_support,0) blood,coalesce(s.financial_assistance,0) aid,
       EXISTS(SELECT 1 FROM transfusions r WHERE r.patient_id=p.id AND r.performed_on IS NULL
-        AND r.deleted_at IS NULL AND r.due_on IS NOT NULL AND r.due_on<=date(?1,'+30 days')) due_soon
+        AND r.deleted_at IS NULL AND r.cancelled_at IS NULL AND r.due_on IS NOT NULL AND r.due_on<=date(?1,'+30 days')) due_soon
     FROM patients p
     LEFT JOIN patient_support_history s ON s.id=(SELECT id FROM patient_support_history
       WHERE patient_id=p.id AND effective_on<=?1 ORDER BY effective_on DESC,sequence_no DESC LIMIT 1)

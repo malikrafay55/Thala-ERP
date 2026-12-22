@@ -72,13 +72,23 @@ pub async fn report(s: &App, h: &HeaderMap, key: &str, f: &Filters) -> Result<Re
     rbac::check(&a.grants, module, false)?;
     repo::report(&mut tx, key, f).await
 }
-async fn csv_destination(_s: &App, name: String) -> Result<std::path::PathBuf> {
+async fn csv_destination(s: &App, name: String) -> Result<std::path::PathBuf> {
+    save_dialog(s, name, "CSV", "csv").await
+}
+/// Native save dialog for a file the backend writes (CSV exports, document downloads). In the
+/// debug QA harness the file goes to the test folder instead. The chosen path never reaches React.
+pub(crate) async fn save_dialog(
+    _s: &App,
+    name: String,
+    label: &str,
+    extension: &str,
+) -> Result<std::path::PathBuf> {
     #[cfg(debug_assertions)]
     if let Some(dir) = &_s.qa_csv_dir {
         return Ok(dir.join(name));
     }
     let file = rfd::AsyncFileDialog::new()
-        .add_filter("CSV", &["csv"])
+        .add_filter(label, &[extension])
         .set_file_name(name)
         .save_file()
         .await
@@ -86,7 +96,7 @@ async fn csv_destination(_s: &App, name: String) -> Result<std::path::PathBuf> {
     let path = file.path();
     if !path
         .extension()
-        .is_some_and(|x| x.eq_ignore_ascii_case("csv"))
+        .is_some_and(|x| x.eq_ignore_ascii_case(extension))
     {
         return Err(INVALID);
     }
@@ -112,14 +122,15 @@ pub async fn save_table(s: &App, h: &HeaderMap, module: &str, r: Report) -> Resu
         || !r
             .title
             .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || c == b'-')
+            .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
         || r.columns.is_empty()
         || r.rows.iter().any(|row| row.len() != r.columns.len())
     {
         return Err(INVALID);
     }
     drop(auth::access(s, h, module, false).await?);
-    let path = &csv_destination(s, format!("{}.csv", r.title)).await?;
+    // Dataset exports keep their dataset key as the name so files re-import by name.
+    let path = &csv_destination(s, export_name::file(&[&r.title], "csv")).await?;
     log_export(s, h, module).await?;
     storage::write_csv(path, csv(&r).as_bytes()).map_err(|_| Error(500, "CSV_WRITE"))?;
     Ok(path
@@ -132,9 +143,9 @@ pub async fn save_csv(s: &App, h: &HeaderMap, key: &str, f: &Filters) -> Result<
     if f.format.as_deref() != Some("csv") {
         return Err(INVALID);
     }
-    report(s, h, key, f).await?;
-    let path = &csv_destination(s, format!("{key}-{}.csv", f.period()?)).await?;
-    let data = csv(&report(s, h, key, f).await?);
+    let r = report(s, h, key, f).await?;
+    let path = &csv_destination(s, report_file_name(key, &r, f)?).await?;
+    let data = csv(&r);
     log_export(s, h, MODULE).await?;
     storage::write_csv(path, data.as_bytes()).map_err(|_| Error(500, "CSV_WRITE"))?;
     Ok(path
@@ -142,6 +153,18 @@ pub async fn save_csv(s: &App, h: &HeaderMap, key: &str, f: &Filters) -> Result<
         .unwrap_or_default()
         .to_string_lossy()
         .into_owned())
+}
+/// "Children_by_Area_2026-12-22.csv": the report's plain title and today's date, or the report's
+/// month for monthly reports ("Monthly_transfusions_2026-12.csv").
+pub fn report_file_name(key: &str, r: &Report, f: &Filters) -> Result<String> {
+    let title = r.title.split(',').next().unwrap_or(key).trim().to_string();
+    let monthly = r.title.contains(',');
+    let when = if monthly {
+        f.period()?
+    } else {
+        reg::today().to_string()
+    };
+    Ok(export_name::file(&[&title, &when], "csv"))
 }
 pub fn csv(r: &Report) -> String {
     let quote = |v: &String| {
@@ -178,8 +201,12 @@ pub fn printed(sections: Vec<Report>, text: Option<String>) -> PrintData {
         as_of: reg::today().to_string(),
         sections,
         text,
+        notes: vec![],
     }
 }
+/// Owner decision D10: default until confirmed. Footnote on salary slips and payroll sheets, which
+/// print names and codes from today's staff records rather than a copy kept at approval.
+pub const PAYROLL_NOTE: &str = "Names and staff codes are as they are in staff records today.";
 pub async fn output(s: &App, h: &HeaderMap, template: &str, r: OutputRequest) -> Result<PrintData> {
     if !matches!(r.format.as_str(), "a4" | "text") {
         return Err(INVALID);
@@ -190,32 +217,35 @@ pub async fn output(s: &App, h: &HeaderMap, template: &str, r: OutputRequest) ->
             let x = giving::donation(s, h, r.id.as_deref().ok_or(INVALID)?).await?;
             let title = format!(
                 "{}Donation receipt {}",
-                if x.voided { "VOID: " } else { "" },
+                if x.voided { "Cancelled: " } else { "" },
                 x.receipt_no
             );
-            let text = format!(
-                "{}\n{title}\nReceived {}, {} fund, {}\nPKR {}",
+            let words = text::amount_words(x.amount_paisa);
+            let message = format!(
+                "{}\n{title}\nReceived {}, {} fund, {}\nPKR {}\n{words}",
                 s.policy.summary().organization,
-                x.received_on,
-                x.fund,
-                x.method,
+                text::date(&x.received_on),
+                text::label(&x.fund),
+                text::label(&x.method),
                 pkr(x.amount_paisa)
             );
-            Ok(printed(
+            let mut out = printed(
                 vec![table(
                     title,
                     "Received|Donor|Method|Reference|Fund|PKR",
                     vec![vec![
-                        x.received_on,
+                        text::date(&x.received_on),
                         x.donor,
-                        x.method,
+                        text::label(&x.method),
                         x.reference.unwrap_or_default(),
-                        x.fund,
+                        text::label(&x.fund),
                         pkr(x.amount_paisa),
                     ]],
                 )],
-                (r.format == "text").then_some(text),
-            ))
+                (r.format == "text").then_some(message),
+            );
+            out.notes.push(format!("Amount in words: {words}"));
+            Ok(out)
         }
         "statement" if r.format == "a4" => {
             let x = giving::statement(s, h, r.id.as_deref().ok_or(INVALID)?, f).await?;
@@ -226,13 +256,13 @@ pub async fn output(s: &App, h: &HeaderMap, template: &str, r: OutputRequest) ->
                     .into_iter()
                     .map(|d| {
                         vec![
-                            d.received_on,
+                            text::date(&d.received_on),
                             d.receipt_no,
-                            d.method,
-                            d.fund,
+                            text::label(&d.method),
+                            text::label(&d.fund),
                             pkr(d.amount_paisa),
                             if d.voided {
-                                "Void".into()
+                                "Cancelled".into()
                             } else {
                                 "Posted".into()
                             },
@@ -241,7 +271,9 @@ pub async fn output(s: &App, h: &HeaderMap, template: &str, r: OutputRequest) ->
                     .collect(),
             );
             for (k, v) in x.totals_by_fund {
-                report.totals_paisa.insert(k, ledger::add_paisa(0, v)?);
+                report
+                    .totals_paisa
+                    .insert(text::label(&k), ledger::add_paisa(0, v)?);
             }
             report
                 .totals_paisa
@@ -261,13 +293,15 @@ pub async fn output(s: &App, h: &HeaderMap, template: &str, r: OutputRequest) ->
                 .try_fold(0, |sum, x| ledger::add_paisa(sum, x.net_paisa))?;
             let mut report = table(
                 format!(
-                    "{}, {} ({}), PKR — current staff details",
-                    if slip { "Salary slip" } else { "Payroll" },
-                    run.month,
+                    "{}, {}, {}",
+                    if slip { "Salary slip" } else { "Payroll sheet" },
+                    text::month(&run.month),
                     if run.voided {
-                        "Posting voided"
+                        "posting cancelled"
+                    } else if run.status == "approved" {
+                        "approved"
                     } else {
-                        &run.status
+                        "draft"
                     }
                 ),
                 "Staff|Name|Base|Allowance|Deduction|Advance|Net",
@@ -298,7 +332,9 @@ pub async fn output(s: &App, h: &HeaderMap, template: &str, r: OutputRequest) ->
                     .push_str(&format!(", {}, CNIC {}", m.designation, cnic));
             }
             report.totals_paisa.insert("Net pay".into(), total);
-            Ok(printed(vec![report], None))
+            let mut out = printed(vec![report], None);
+            out.notes.push(PAYROLL_NOTE.into());
+            Ok(out)
         }
 
         "weekly" => {
@@ -312,11 +348,23 @@ pub async fn output(s: &App, h: &HeaderMap, template: &str, r: OutputRequest) ->
                 reg::today() + chrono::Duration::days(7)
             );
             let mut lines = vec![];
+            let mut total = [0u64; 5];
             for x in rows {
                 text.push_str(&format!(
-                    "{}: {} bags remaining, {} ready\n",
-                    x.group, x.remaining_bags, x.ready
+                    "{}: {} not yet arranged, {} ready donors\n",
+                    x.group,
+                    text::plural(x.remaining_bags.into(), "bag", "bags"),
+                    x.ready
                 ));
+                for (t, n) in total.iter_mut().zip([
+                    x.overdue,
+                    x.today_to_7,
+                    x.gross_bags,
+                    x.remaining_bags,
+                    x.ready,
+                ]) {
+                    *t += u64::from(n);
+                }
                 lines.push(vec![
                     x.group,
                     x.overdue.to_string(),
@@ -326,10 +374,13 @@ pub async fn output(s: &App, h: &HeaderMap, template: &str, r: OutputRequest) ->
                     x.ready.to_string(),
                 ])
             }
+            let mut sum = vec!["Total".to_string()];
+            sum.extend(total.iter().map(u64::to_string));
+            lines.push(sum);
             Ok(printed(
                 vec![Report {
                     title: "Weekly blood requirement including overdue".into(),
-                    columns: "Group|Overdue|Today to +7|Gross|Remaining|Ready"
+                    columns: "Blood group|Overdue children|Due in the next 7 days|Bags needed|Not yet arranged|Ready donors"
                         .split('|')
                         .map(String::from)
                         .collect(),

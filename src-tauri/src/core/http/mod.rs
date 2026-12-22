@@ -62,6 +62,8 @@ pub struct Filter {
     pub action: Option<String>,
     pub record_id: Option<String>,
     pub created_by: Option<String>,
+    /// Audit log area (see `core::audit::AREAS`).
+    pub area: Option<String>,
 }
 impl Filter {
     pub fn limit(&self) -> u32 {
@@ -194,6 +196,11 @@ pub fn correction<T: serde::de::DeserializeOwned>(
         "assigned_donor_id",
         "arrangement_status",
         "donation_mismatch",
+        "actual_donor_deferred",
+        "cancelled_at",
+        "cancelled_by",
+        "cancel_reason",
+        "eligibility_note",
         "previous_id",
         "report_id",
         "values",
@@ -547,6 +554,9 @@ impl SeekPage {
 #[serde(deny_unknown_fields)]
 pub struct DirectoryFilter {
     pub q: Option<String>,
+    /// active, transferred, completed_bmt or deceased.
+    pub lifecycle: Option<String>,
+    pub village_id: Option<String>,
     limit: Option<usize>,
     cursor: Option<String>,
 }
@@ -558,6 +568,14 @@ impl DirectoryFilter {
         if q.chars().count() > DIRECTORY_QUERY_MAX {
             return Err(INVALID);
         }
+        if self
+            .lifecycle
+            .as_deref()
+            .is_some_and(|l| !matches!(l, "active" | "transferred" | "completed_bmt" | "deceased"))
+            || self.village_id.as_deref().is_some_and(|v| v.len() > 64)
+        {
+            return Err(INVALID);
+        }
         Ok(q.to_lowercase())
     }
     pub(crate) fn seek(&self, s: &crate::App, a: &Actor) -> Result<Seek> {
@@ -565,7 +583,7 @@ impl DirectoryFilter {
             s,
             a,
             "patients",
-            &self.query()?,
+            &(self.query()?, &self.lifecycle, &self.village_id),
             self.cursor.as_deref(),
             self.limit,
             2,

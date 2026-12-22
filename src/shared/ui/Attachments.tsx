@@ -236,7 +236,7 @@ export function Attachments({
         return (
           <div className="line" key={doc.id}>
             {kind}
-            {" â€” "}
+            {", "}
             <bdi>{name}</bdi> ({Math.ceil(doc.bytes / 1024)} KB)
             <Button
               type="button"
@@ -252,7 +252,7 @@ export function Attachments({
           </div>
         );
       })}
-      {busy && <p>Uploadingâ€¦</p>}
+      {busy && <p>Uploading…</p>}
       {error && <p role="alert">{error}</p>}
     </fieldset>
   );

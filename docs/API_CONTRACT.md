@@ -218,3 +218,40 @@ POST /outputs/{template} {id?,from?,to?,filters?,format:a4|text} → {branding,a
 - Transfusion.donation_mismatch signals a linked donation on a different donor. It is false without blood_donors.V. Donor corrections retain the original donation history and audit discrepancies separately.
 - Deserving families require an active child. Transfer or death does not remove historical monthly activity or payments.
 - PayrollItem.absence_days counts absent and half-day entries as flagged dates. possible_partial_month flags joining after month start or possible departure based on current resigned status. There is no resignation date. These advisory fields never change amounts. Approval posts on the approval date and locks the whole month's attendance, including CSV writes (409 ATTENDANCE_LOCKED). Reprints label current staff details and retain recorded pay.
+
+### v0.1.7 additions
+
+New routes
+
+| Method and path | Grant | Input | Result |
+| --- | --- | --- | --- |
+| POST /transfusions/{id}/cancel | transfusions.E, If-Match revision | CancelBooking {reason: code from the reason list, note?: string (required when the reason says so)} | Transfusion with cancelled_at, cancelled_by, cancel_reason; a committed donor is released |
+| GET /transfusion-cancel-reasons | transfusions.V | none | CancelReason[] {code, label, note_required} |
+| GET /patients/{id}/open-booking | transfusions.V | none | Transfusion or null: the one open booking Record visit may link to. Linking stays explicit through POST /transfusions/{id}/complete |
+| POST /blood-donations/{id}/replace | blood_donors.F | DonationReplace {donor_id, reason} | BloodDonation: the new row. The old row is soft-deleted with replaced_by; both donors' last_donation_date are recomputed; demand is released where needed |
+| POST /payroll-runs/{id}/undo | Super Admin | PayrollUndo {reason} | PayrollRun (soft-deleted). The payroll voucher is voided by an appended void voucher; the original stays. A second undo is refused |
+| GET /attendance/summary?month=YYYY-MM | hr.V | none | AttendanceSummary {month, locked, lock_message?, weekly_off_day, rows: StaffAttendanceSummary[] {staff_id, name, staff_code, from, to, present, absent, paid_leave, half_days, public_holidays, weekly_off, unmarked_working_days}} |
+| GET /patients/{id}/print?copy=donor_safe\|full&from&to | patients.V | none | Print read model {copy, hidden: string[], ...}. donor_safe removes the hidden fields on the server |
+| POST /media/{id}/save | source module V | none | Saved file name (backend save dialog) |
+| GET /clinic-settings | A | none | ClinicSettings {weekly_off?, slip_reminder?, hb_reference_g_dl?, hb_check_low_g_dl?, hb_check_high_g_dl?} |
+| PUT /clinic-settings | Super Admin | ClinicSettingsInput {settings, reason} | ClinicSettings (audited) |
+
+Changed fields and filters
+
+- BloodDonor gains eligibility_note: "Permanently deferred", "Temporarily deferred" or null.
+- Transfusion gains cancelled_at, cancelled_by, cancel_reason and actual_donor_deferred (true when the recorded actual donor is deferred; saving is allowed and audited).
+- PayrollItem: absence_days is replaced by absent_days and half_days.
+- Attendance status vocabulary adds public_holiday and weekly_off (CSV codes PH and OFF); neither counts as an absence.
+- Directory rows: next_due is null and stopped is true for children who are not active. Directory accepts lifecycle and village_id; overdue pledges accept donor_id; blood donors and financial donors accept village_id.
+- AuditLog gains description (plain sentence), readable record_label, area, backup_target and backup_operation. GET /audit-logs accepts area.
+- CSV file names are built from the report title and date, for example Children_by_Area_2026-12-22.csv, or the month for monthly reports (Monthly_transfusions_2026-12.csv). Reserved Windows names, illegal characters and trailing dots are removed; Urdu is kept. Data columns keep ISO dates.
+
+New error codes
+
+| Code | Status | When |
+| --- | --- | --- |
+| DONOR_DEFERRED | 409 | Logging a donation, or an edit that would log one, for a permanently or temporarily deferred donor |
+| LAST_SUPER_ADMIN | 409 | Changing the role of, or deactivating, the last active Super Admin |
+| FILE_WRITE | 500 | A file could not be written to the chosen folder |
+
+ATTENDANCE_LOCKED now carries a worded message naming the month, for example "Salary for December 2026 is approved. Undo it to change attendance." When error.message differs from error.code, the client shows the message as given.

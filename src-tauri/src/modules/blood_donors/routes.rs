@@ -92,6 +92,10 @@ pub fn router() -> Router<App> {
         .route("/blood-donations", axum::routing::get(history))
         .route("/blood-donations/{id}", axum::routing::get(event))
         .route("/blood-donations", axum::routing::post(donate))
+        .route(
+            "/blood-donations/{id}/replace",
+            axum::routing::post(replace),
+        )
 }
 async fn archive(
     State(s): State<App>,
@@ -108,5 +112,14 @@ async fn restore(
     Json(v): Json<crate::core::audit::ArchiveInput>,
 ) -> Result<axum::response::Response> {
     let row: BloodDonor = service::restore(&s, &h, &key, &v.reason).await?;
+    record(&row, &row.updated_at, None)
+}
+async fn replace(
+    State(s): State<App>,
+    h: HeaderMap,
+    axum::extract::Path(key): axum::extract::Path<String>,
+    Json(v): Json<DonationReplace>,
+) -> Result<axum::response::Response> {
+    let row: BloodDonation = service::replace(&s, &h, &key, v).await?;
     record(&row, &row.updated_at, None)
 }

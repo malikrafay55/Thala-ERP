@@ -465,7 +465,8 @@ try {
         const saved = await response;
         assert(saved.ok(), key);
         const name = (await saved.json()).data;
-        assert.match(name, /^[a-z-]+-\d{4}-\d{2}\.csv$/);
+        // Report title and date, or month for monthly reports, e.g. Children_by_Area_2026-12-22.csv.
+        assert.match(name, /^[\w-]+_\d{4}-\d{2}(-\d{2})?\.csv$/);
         const bytes = await readFile(join(QA_CSV_DIR, name));
         assert.equal(bytes.subarray(0, 3).toString("hex"), "efbbbf");
       }

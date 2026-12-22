@@ -1889,7 +1889,10 @@ async fn m6_donation_retries_pledges_and_statements() {
     let text = c
         .post("outputs/receipt", json!({"format":"text","id":k}), 200)
         .await;
-    assert!(text["text"].as_str().unwrap().contains("VOID"));
+    assert!(text["text"]
+        .as_str()
+        .unwrap()
+        .contains("Cancelled: Donation receipt"));
     assert_eq!(
         sqlx::query_scalar::<_, i64>("SELECT count(*) FROM audit_logs WHERE action='VOID'")
             .fetch_one(&db)
@@ -3054,7 +3057,17 @@ async fn archived_child_is_hidden_from_operational_reports_but_preserves_stock_a
     for (index, (url, before)) in baseline.iter().enumerate() {
         let after = c.get(url, 200).await;
         if index < 7 {
-            assert_eq!(after["rows"], json!([]), "{url}");
+            // Count reports keep zero rows and a Total row; nothing may still count the child.
+            let counted: Vec<_> = after["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|r| {
+                    !(url.contains("/area") || url.contains("/blood-groups"))
+                        || r[0] != "Total" && r.as_array().unwrap().last().unwrap() != "0"
+                })
+                .collect();
+            assert!(counted.is_empty(), "{url}: {counted:?}");
         } else {
             assert_eq!(after, *before, "{url}");
         }
@@ -3442,6 +3455,7 @@ async fn two_child_household_archive_restore_and_inactive_child_in_reports() {
             // area and blood-groups count children in their last column.
             sizes.push(if matches!(name, "area" | "blood-groups") {
                 rows.iter()
+                    .filter(|x| x[0] != "Total")
                     .map(|x| {
                         x.as_array()
                             .unwrap()
@@ -3591,7 +3605,8 @@ async fn payroll_snapshot_boundaries_retries_reprint_and_denials() {
         .iter()
         .find(|i| i["name"] == "Month end")
         .unwrap();
-    assert_eq!(item["absence_days"], 1);
+    assert_eq!(item["absent_days"], 1);
+    assert_eq!(item["half_days"], 0);
     assert_eq!(item["possible_partial_month"], true);
     assert_eq!(item["net_paisa"], 100001);
     let url = format!("payroll-items/{}", key(item));
@@ -3647,10 +3662,19 @@ async fn payroll_snapshot_boundaries_retries_reprint_and_denials() {
             .clone()
     };
     let printed = sheet().await;
-    assert!(printed["title"]
-        .as_str()
-        .unwrap()
-        .contains("current staff details"));
+    // No em-dash; the month in words; the current-details fact moves to a footnote (D10).
+    assert_eq!(printed["title"], "Payroll sheet, February 2024, approved");
+    let whole = c
+        .post(
+            "outputs/payroll-sheet",
+            json!({"id":key(run),"format":"a4"}),
+            200,
+        )
+        .await;
+    assert_eq!(
+        whole["notes"],
+        json!(["Names and staff codes are as they are in staff records today."])
+    );
     assert_eq!(printed["totals_paisa"]["Net pay"], 170100);
     let row = |s: &Value| {
         s["rows"]
@@ -4183,5 +4207,1105 @@ async fn csv_saves_check_access_widths_and_never_leave_partial_files() {
     assert_eq!(
         std::fs::read_to_string(out.join("medicines.csv")).unwrap(),
         text
+    );
+}
+
+// ---- 0.1.7: safety and backend rules ----
+
+impl Client {
+    /// Any request, returning the status and the error code (empty on success) and the body.
+    async fn call(
+        &self,
+        method: &str,
+        path: &str,
+        data: Value,
+        revision: &str,
+    ) -> (u16, String, Value) {
+        let req = Request::builder()
+            .uri(format!("/api/v1/{path}"))
+            .method(method)
+            .header("host", "localhost")
+            .header("authorization", format!("Bearer {}", self.token))
+            .header("idempotency-key", id())
+            .header("if-match", revision)
+            .header("content-type", "application/json")
+            .body(Body::from(if data.is_null() {
+                String::new()
+            } else {
+                data.to_string()
+            }))
+            .unwrap();
+        let r = self.router.clone().oneshot(req).await.unwrap();
+        let code = r.status().as_u16();
+        let body: Value =
+            serde_json::from_slice(&to_bytes(r.into_body(), 10_000_000).await.unwrap())
+                .unwrap_or(Value::Null);
+        (
+            code,
+            body["error"]["code"].as_str().unwrap_or("").to_string(),
+            body,
+        )
+    }
+    async fn staff_member(&self, name: &str, cnic: &str, joined: &str, status: &str) -> Value {
+        self.post("staff", json!({"name":name,"phone":"000","cnic":cnic,"designation":"Demo","address":"Test","joined_on":joined,"base_paisa":100000,"status":status}), 201).await
+    }
+}
+
+#[tokio::test]
+async fn deferred_donor_donations_are_refused_on_donate_and_edit() {
+    let (c, _dir, p, db) = Client::fixture().await;
+    for kind in ["temporarily_deferred", "permanently_deferred"] {
+        let d = c.donor(&p, "A+").await;
+        assert!(d["eligibility_note"].is_null());
+        let status = format!("blood-donors/{}/status", key(&d));
+        let off = c
+            .send(
+                "POST",
+                &status,
+                json!({"status":kind,"reason":"Synthetic deferral"}),
+                rev(&d),
+                200,
+            )
+            .await;
+        let note = if kind.starts_with("temporarily") {
+            "Temporarily deferred"
+        } else {
+            "Permanently deferred"
+        };
+        assert_eq!(off["eligibility_note"], note);
+        let gift = json!({"donor_id":key(&d),"donated_on":day(-1)});
+        let (code, error, _) = c.call("POST", "blood-donations", gift.clone(), "").await;
+        assert_eq!((code, error.as_str()), (409, "DONOR_DEFERRED"));
+        // Editing in a newer last donation logs a donation, so it is refused too.
+        let (code, error, _) = c
+            .call(
+                "PATCH",
+                &format!("blood-donors/{}", key(&d)),
+                json!({"last_donation_date":day(-2),"reason":"Synthetic entry"}),
+                rev(&off),
+            )
+            .await;
+        assert_eq!((code, error.as_str()), (409, "DONOR_DEFERRED"));
+        // Rollback: no donation, no donation audit and the donor is unchanged.
+        assert_eq!(
+            count(
+                &db,
+                &format!(
+                    "SELECT count(*) FROM blood_donations WHERE donor_id='{}'",
+                    key(&d)
+                )
+            )
+            .await,
+            0
+        );
+        assert_eq!(count(&db, &format!("SELECT count(*) FROM audit_logs WHERE record_id='{}' AND reason='Synthetic entry'", key(&d))).await, 0);
+        assert_eq!(c.get(&format!("blood-donors/{}", key(&d)), 200).await, off);
+        // Editing other details of a deferred donor still works.
+        c.send(
+            "PATCH",
+            &format!("blood-donors/{}", key(&d)),
+            json!({"name":"Renamed donor","reason":"Spelling"}),
+            rev(&off),
+            200,
+        )
+        .await;
+    }
+    // An eligible donor is accepted; a manager without blood donor edit access is refused first.
+    let ok = c.donor(&p, "B+").await;
+    let viewer = c.restricted(&[("blood_donors", "view")]).await;
+    viewer
+        .post(
+            "blood-donations",
+            json!({"donor_id":key(&ok),"donated_on":day(-1)}),
+            403,
+        )
+        .await;
+    c.post(
+        "blood-donations",
+        json!({"donor_id":key(&ok),"donated_on":day(-1)}),
+        201,
+    )
+    .await;
+    // Boundary date: the donation date may be today but not tomorrow.
+    let other = c.donor(&p, "O+").await;
+    c.post(
+        "blood-donations",
+        json!({"donor_id":key(&other),"donated_on":day(1)}),
+        400,
+    )
+    .await;
+    c.post(
+        "blood-donations",
+        json!({"donor_id":key(&other),"donated_on":day(0)}),
+        201,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn cancel_booking_releases_donor_and_leaves_alerts_and_demand() {
+    let (c, _dir, p, db) = Client::fixture().await;
+    let reasons = c.get("transfusion-cancel-reasons", 200).await;
+    assert_eq!(reasons.as_array().unwrap().len(), 4);
+    assert_eq!(reasons[3]["note_required"], true);
+    let d = c.donor(&p, "A+").await;
+    let booking = c
+        .post(
+            "transfusions",
+            json!({"patient_id":p,"due_on":day(-1)}),
+            201,
+        )
+        .await;
+    assert_eq!(c.reserve(key(&booking), rev(&booking), key(&d)).await, 200);
+    let open = c.get(&format!("patients/{p}/open-booking"), 200).await;
+    assert_eq!(open["id"], booking["id"]);
+    assert_eq!(open["arrangement_status"], "donor_committed");
+    assert!(c
+        .get("alerts", 200)
+        .await
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|a| a["source"]["id"] == booking["id"]));
+    let url = format!("transfusions/{}/cancel", key(&booking));
+    // Reason required; "other" needs words; unknown codes refused; stale revision refused.
+    c.send("POST", &url, json!({"reason":"lost"}), rev(&open), 400)
+        .await;
+    c.send("POST", &url, json!({"reason":"other"}), rev(&open), 400)
+        .await;
+    c.send(
+        "POST",
+        &url,
+        json!({"reason":"other","note":"   "}),
+        rev(&open),
+        400,
+    )
+    .await;
+    c.send(
+        "POST",
+        &url,
+        json!({"reason":"booked_by_mistake"}),
+        "old",
+        412,
+    )
+    .await;
+    let clerk = c.restricted(&[("transfusions", "view")]).await;
+    clerk
+        .send(
+            "POST",
+            &url,
+            json!({"reason":"booked_by_mistake"}),
+            rev(&open),
+            403,
+        )
+        .await;
+    let done = c
+        .send(
+            "POST",
+            &url,
+            json!({"reason":"booked_by_mistake"}),
+            rev(&open),
+            200,
+        )
+        .await;
+    assert_eq!(done["cancel_reason"], "Booked by mistake");
+    assert!(done["cancelled_at"].is_string());
+    assert!(done["assigned_donor_id"].is_null());
+    // History kept, open booking gone, donor free, alerts and demand no longer list it.
+    assert_eq!(
+        c.get("transfusions", 200).await.as_array().unwrap().len(),
+        1
+    );
+    assert!(c
+        .get(&format!("patients/{p}/open-booking"), 200)
+        .await
+        .is_null());
+    assert!(c.get(&format!("blood-donors/{}", key(&d)), 200).await["reserved"].is_null());
+    assert!(!c
+        .get("alerts", 200)
+        .await
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|a| a["source"]["id"] == booking["id"]));
+    assert_eq!(c.get("demand", 200).await[0]["overdue"], 0);
+    assert!(c.get(&format!("patients/{p}"), 200).await["next_due"].is_null());
+    assert_eq!(count(&db, "SELECT count(*) FROM audit_logs WHERE action='STATUS_CHANGE' AND reason='Booking cancelled: Booked by mistake'").await, 1);
+    // Cannot cancel twice, complete or edit a cancelled booking; a new booking is allowed.
+    c.send(
+        "POST",
+        &url,
+        json!({"reason":"booked_by_mistake"}),
+        rev(&done),
+        409,
+    )
+    .await;
+    let visit = json!({"performed_on":day(0),"facility":"Demo","transfused_group":"A+","pre_hb":8,"quantity":1,"unit":"units","reaction":"none"});
+    c.send(
+        "POST",
+        &format!("transfusions/{}/complete", key(&booking)),
+        visit.clone(),
+        rev(&done),
+        409,
+    )
+    .await;
+    c.send(
+        "PATCH",
+        &format!("transfusions/{}", key(&booking)),
+        json!({"due_on":day(3),"reason":"x"}),
+        rev(&done),
+        409,
+    )
+    .await;
+    let next = c
+        .post("transfusions", json!({"patient_id":p,"due_on":day(5)}), 201)
+        .await;
+    // A performed visit cannot be cancelled.
+    let performed = c
+        .send(
+            "POST",
+            &format!("transfusions/{}/complete", key(&next)),
+            visit,
+            rev(&next),
+            200,
+        )
+        .await;
+    c.send(
+        "POST",
+        &format!("transfusions/{}/cancel", key(&next)),
+        json!({"reason":"other","note":"Synthetic"}),
+        rev(&performed),
+        409,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn record_visit_linked_to_open_booking_closes_it_once() {
+    let (c, _dir, p, _) = Client::fixture().await;
+    let booking = c
+        .post(
+            "transfusions",
+            json!({"patient_id":p,"due_on":"2024-02-10"}),
+            201,
+        )
+        .await;
+    let open = c.get(&format!("patients/{p}/open-booking"), 200).await;
+    let visit = json!({"performed_on":"2024-02-12","facility":"Demo","transfused_group":"A+","pre_hb":8,"quantity":1,"unit":"units","reaction":"none"});
+    let done = c
+        .send(
+            "POST",
+            &format!("transfusions/{}/complete", key(&open)),
+            visit,
+            rev(&open),
+            200,
+        )
+        .await;
+    assert_eq!(done["id"], booking["id"]);
+    assert!(c
+        .get(&format!("patients/{p}/open-booking"), 200)
+        .await
+        .is_null());
+    let report = c
+        .get("reports/monthly-transfusions?month=2024-02", 200)
+        .await;
+    assert_eq!(report["rows"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        c.get("transfusions", 200).await.as_array().unwrap().len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn undo_salary_approval_unlocks_attendance_and_keeps_the_voucher() {
+    let (c, _dir, _, db) = Client::fixture().await;
+    let m = c
+        .staff_member("Demo staff", "0000000000000", "2024-01-01", "active")
+        .await;
+    let mark = |status: &str| json!({"month":"2024-02","entries":[{"staff_id":key(&m),"work_date":"2024-02-05","status":status}]});
+    c.send("PUT", "attendance", mark("half_day"), "", 200).await;
+    let cash = &c.get("payment-accounts", 200).await[0];
+    let run = c
+        .post(
+            "payroll-runs",
+            json!({"month":"2024-02","account_id":key(cash)}),
+            201,
+        )
+        .await;
+    let path = format!("payroll-runs/{}", key(&run));
+    let item = &c.get(&format!("{path}/items"), 200).await[0];
+    assert_eq!(
+        (item["absent_days"].as_i64(), item["half_days"].as_i64()),
+        (Some(0), Some(1))
+    );
+    let posted = c
+        .send(
+            "POST",
+            &format!("{path}/approve"),
+            json!({"confirmation":true}),
+            rev(&run),
+            200,
+        )
+        .await;
+    let (code, error, body) = c.call("PUT", "attendance", mark("present"), "").await;
+    assert_eq!((code, error.as_str()), (409, "ATTENDANCE_LOCKED"));
+    assert_eq!(
+        body["error"]["message"],
+        "Salary for February 2024 is approved. Undo it to change attendance."
+    );
+    let summary = c.get("attendance/summary?month=2024-02", 200).await;
+    assert_eq!(summary["locked"], true);
+    assert_eq!(
+        summary["lock_message"],
+        "Salary for February 2024 is approved. Undo it to change attendance."
+    );
+    let undo = format!("{path}/undo");
+    // Super Admin only (D4), reason required, revision checked.
+    let manager = c
+        .restricted(&[("hr", "full_void"), ("accounting", "full_void")])
+        .await;
+    manager
+        .send(
+            "POST",
+            &undo,
+            json!({"reason":"Wrong month"}),
+            rev(&posted),
+            403,
+        )
+        .await;
+    c.send("POST", &undo, json!({"reason":"  "}), rev(&posted), 400)
+        .await;
+    c.send("POST", &undo, json!({"reason":"Wrong month"}), "old", 412)
+        .await;
+    let undone = c
+        .send(
+            "POST",
+            &undo,
+            json!({"reason":"Wrong deduction"}),
+            rev(&posted),
+            200,
+        )
+        .await;
+    assert_eq!(undone["voided"], true);
+    // The run leaves the list; attendance unlocks; a new draft for the month is allowed.
+    assert_eq!(c.get("payroll-runs", 200).await, json!([]));
+    c.get(&path, 404).await;
+    c.send("POST", &undo, json!({"reason":"Again"}), rev(&undone), 404)
+        .await;
+    assert_eq!(
+        c.get("attendance/summary?month=2024-02", 200).await["locked"],
+        false
+    );
+    c.send("PUT", "attendance", mark("present"), "", 200).await;
+    let again = c
+        .post(
+            "payroll-runs",
+            json!({"month":"2024-02","account_id":key(cash)}),
+            201,
+        )
+        .await;
+    c.send(
+        "POST",
+        &format!("payroll-runs/{}/approve", key(&again)),
+        json!({"confirmation":true}),
+        rev(&again),
+        200,
+    )
+    .await;
+    // The original voucher stays with an appended void; the new approval posts its own voucher.
+    assert_eq!(
+        count(
+            &db,
+            "SELECT count(*) FROM accounting_vouchers WHERE payroll_id IS NOT NULL"
+        )
+        .await,
+        2
+    );
+    assert_eq!(count(&db, "SELECT count(*) FROM voucher_voids WHERE reason='Salary approval undone: Wrong deduction'").await, 1);
+    assert_eq!(count(&db, "SELECT count(*) FROM payroll_runs WHERE deleted_at IS NOT NULL AND delete_reason='Wrong deduction'").await, 1);
+    assert_eq!(count(&db, "SELECT count(*) FROM audit_logs WHERE action='STATUS_CHANGE' AND reason='Salary approval undone: Wrong deduction'").await, 1);
+    // The cash book void route still refuses payroll vouchers.
+    let voucher = c
+        .get("vouchers", 200)
+        .await
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| {
+            v["void_reason"].is_null()
+                && v["payee"]
+                    .as_str()
+                    .is_some_and(|p| p.starts_with("Payroll"))
+        })
+        .unwrap()
+        .clone();
+    c.send(
+        "POST",
+        &format!("vouchers/{}/void", key(&voucher)),
+        json!({"reason":"x"}),
+        rev(&voucher),
+        409,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn attendance_summary_counts_holidays_weekly_off_and_unmarked_days() {
+    let (c, _dir, _, _) = Client::fixture().await;
+    let full = c
+        .staff_member("Full month", "0000000000001", "2024-01-01", "active")
+        .await;
+    let joiner = c
+        .staff_member("Mid month", "0000000000002", "2024-02-15", "active")
+        .await;
+    let leaver = c
+        .staff_member("Leaver", "0000000000003", "2023-01-01", "resigned")
+        .await;
+    c.staff_member("Gone", "0000000000004", "2023-01-01", "resigned")
+        .await;
+    c.staff_member("Later", "0000000000005", "2024-03-02", "active")
+        .await;
+    let mut entries = vec![];
+    for (s, d, st) in [
+        (&full, "01", "present"),
+        (&full, "02", "half_day"),
+        (&full, "04", "weekly_off"),
+        (&full, "05", "public_holiday"),
+        (&full, "06", "absent"),
+        (&full, "07", "paid_leave"),
+        (&joiner, "15", "present"),
+        (&leaver, "01", "present"),
+        (&leaver, "10", "absent"),
+    ] {
+        entries.push(json!({"staff_id":key(s),"work_date":format!("2024-02-{d}"),"status":st}));
+    }
+    c.send(
+        "PUT",
+        "attendance",
+        json!({"month":"2024-02","entries":entries}),
+        "",
+        200,
+    )
+    .await;
+    c.send("PUT", "attendance", json!({"month":"2024-02","entries":[{"staff_id":key(&full),"work_date":"2024-02-08","status":"holiday"}]}), "", 400).await;
+    let s = c.get("attendance/summary?month=2024-02", 200).await;
+    assert_eq!(s["weekly_off_day"], "sunday");
+    let rows = s["rows"].as_array().unwrap();
+    assert_eq!(
+        rows.len(),
+        3,
+        "resigned with no marks and later joiners are left out"
+    );
+    let row = |name: &str| rows.iter().find(|r| r["name"] == name).unwrap().clone();
+    let f = row("Full month");
+    assert_eq!(
+        [
+            &f["present"],
+            &f["absent"],
+            &f["paid_leave"],
+            &f["half_days"],
+            &f["public_holidays"],
+            &f["weekly_off"]
+        ],
+        [
+            &json!(1),
+            &json!(1),
+            &json!(1),
+            &json!(1),
+            &json!(1),
+            &json!(1)
+        ]
+    );
+    // 29 days, 4 Sundays: 25 working days, 5 of them marked.
+    assert_eq!(f["unmarked_working_days"], 20);
+    let j = row("Mid month");
+    assert_eq!(
+        (j["from"].as_str(), j["unmarked_working_days"].as_i64()),
+        (Some("2024-02-15"), Some(12))
+    );
+    let l = row("Leaver");
+    assert_eq!(
+        (l["to"].as_str(), l["unmarked_working_days"].as_i64()),
+        (Some("2024-02-10"), Some(7))
+    );
+    // With no weekly off day (clinic setting D5) the Sundays count as working days.
+    let clerk = c.restricted(&[]).await;
+    clerk
+        .send(
+            "PUT",
+            "clinic-settings",
+            json!({"settings":{"weekly_off":"none"},"reason":"x"}),
+            "",
+            403,
+        )
+        .await;
+    c.send(
+        "PUT",
+        "clinic-settings",
+        json!({"settings":{"weekly_off":"funday"},"reason":"x"}),
+        "",
+        400,
+    )
+    .await;
+    c.send(
+        "PUT",
+        "clinic-settings",
+        json!({"settings":{"weekly_off":"none"},"reason":" "}),
+        "",
+        400,
+    )
+    .await;
+    c.send(
+        "PUT",
+        "clinic-settings",
+        json!({"settings":{"hb_check_low_g_dl":"15","hb_check_high_g_dl":"3"},"reason":"x"}),
+        "",
+        400,
+    )
+    .await;
+    let set = c.send("PUT", "clinic-settings", json!({"settings":{"weekly_off":"none","slip_reminder":"Bring this slip"},"reason":"Six-day week"}), "", 200).await;
+    assert_eq!(
+        (
+            set["weekly_off"].as_str(),
+            set["slip_reminder"].as_str(),
+            set["hb_reference_g_dl"].is_null()
+        ),
+        (Some("none"), Some("Bring this slip"), true)
+    );
+    assert_eq!(clerk.get("clinic-settings", 200).await, set);
+    let s = c.get("attendance/summary?month=2024-02", 200).await;
+    let f = s["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["name"] == "Full month")
+        .unwrap()
+        .clone();
+    assert_eq!(f["unmarked_working_days"], 23);
+    c.get("attendance/summary?month=2024-13", 400).await;
+}
+
+#[tokio::test]
+async fn change_donor_moves_the_donation_and_clears_the_mismatch() {
+    let (c, _dir, p, db) = Client::fixture().await;
+    let (first, second) = (c.donor(&p, "A+").await, c.donor(&p, "A+").await);
+    let visit = c.post("transfusions", json!({"patient_id":p,"performed_on":day(-10),"facility":"Demo","transfused_group":"A+","pre_hb":8,"quantity":1,"unit":"units","reaction":"none","actual_donor_id":key(&first)}), 201).await;
+    let gift = c
+        .post(
+            "blood-donations",
+            json!({"donor_id":key(&first),"donated_on":day(-10),"transfusion_id":key(&visit)}),
+            201,
+        )
+        .await;
+    let url = format!("transfusions/{}", key(&visit));
+    let fixed = c
+        .send(
+            "PATCH",
+            &url,
+            json!({"actual_donor_id":key(&second),"reason":"Wrong donor picked"}),
+            rev(&visit),
+            200,
+        )
+        .await;
+    assert_eq!(fixed["donation_mismatch"], true);
+    let replace = format!("blood-donations/{}/replace", key(&gift));
+    // D11: blood donor full_void (or Super Admin); same donor and empty reason refused.
+    let manager = c.restricted(&[("blood_donors", "edit")]).await;
+    manager
+        .send(
+            "POST",
+            &replace,
+            json!({"donor_id":key(&second),"reason":"Correct donor"}),
+            rev(&gift),
+            403,
+        )
+        .await;
+    c.send(
+        "POST",
+        &replace,
+        json!({"donor_id":key(&first),"reason":"Correct donor"}),
+        rev(&gift),
+        400,
+    )
+    .await;
+    c.send(
+        "POST",
+        &replace,
+        json!({"donor_id":key(&second),"reason":" "}),
+        rev(&gift),
+        400,
+    )
+    .await;
+    c.send(
+        "POST",
+        &replace,
+        json!({"donor_id":key(&second),"reason":"Correct donor"}),
+        "old",
+        412,
+    )
+    .await;
+    let moved = c
+        .send(
+            "POST",
+            &replace,
+            json!({"donor_id":key(&second),"reason":"Correct donor"}),
+            rev(&gift),
+            200,
+        )
+        .await;
+    assert_eq!(moved["donor_id"], second["id"]);
+    assert_eq!(moved["transfusion_id"], visit["id"]);
+    assert_eq!(c.get(&url, 200).await["donation_mismatch"], false);
+    assert!(
+        c.get(&format!("blood-donors/{}", key(&first)), 200).await["last_donation_date"].is_null()
+    );
+    assert_eq!(
+        c.get(&format!("blood-donors/{}", key(&second)), 200).await["last_donation_date"],
+        day(-10)
+    );
+    // History kept: the old row is soft deleted, points at its replacement and is audited.
+    assert_eq!(count(&db, &format!("SELECT count(*) FROM blood_donations WHERE id='{}' AND deleted_at IS NOT NULL AND replaced_by='{}' AND replace_reason='Correct donor'", key(&gift), key(&moved))).await, 1);
+    assert_eq!(
+        count(
+            &db,
+            "SELECT count(*) FROM audit_logs WHERE reason LIKE 'Donation moved%'"
+        )
+        .await,
+        4
+    );
+    c.send(
+        "POST",
+        &replace,
+        json!({"donor_id":key(&first),"reason":"Again"}),
+        rev(&gift),
+        404,
+    )
+    .await;
+    // Unlinked donation onto a donor who already gave that day: UNIQUE clash returns 409.
+    let third = c.donor(&p, "B+").await;
+    let a = c
+        .post(
+            "blood-donations",
+            json!({"donor_id":key(&third),"donated_on":day(-30)}),
+            201,
+        )
+        .await;
+    c.post(
+        "blood-donations",
+        json!({"donor_id":key(&first),"donated_on":day(-30)}),
+        201,
+    )
+    .await;
+    c.send(
+        "POST",
+        &format!("blood-donations/{}/replace", key(&a)),
+        json!({"donor_id":key(&first),"reason":"Wrong card"}),
+        rev(&a),
+        409,
+    )
+    .await;
+    // Correcting the actual donor can carry the linked donation in the same call. (Moving it back
+    // to a donor whose replaced row has the same date is a UNIQUE clash, so a new donor is used.)
+    let fourth = c.donor(&p, "A+").await;
+    let latest = c.get(&url, 200).await;
+    let carried = c
+        .send(
+            "PATCH",
+            &url,
+            json!({"actual_donor_id":key(&fourth),"reason":"Card checked","carry_donation":true}),
+            rev(&latest),
+            200,
+        )
+        .await;
+    assert_eq!(carried["donation_mismatch"], false);
+    assert_eq!(
+        c.get(&format!("blood-donors/{}", key(&fourth)), 200).await["last_donation_date"],
+        day(-10)
+    );
+    assert!(
+        c.get(&format!("blood-donors/{}", key(&second)), 200).await["last_donation_date"].is_null()
+    );
+}
+
+#[tokio::test]
+async fn last_active_super_admin_is_kept() {
+    let (c, _dir, _, _) = Client::fixture().await;
+    let me = c.get("users", 200).await[0].clone();
+    // Self-demotion and self-deactivation stay refused.
+    c.send(
+        "PATCH",
+        &format!("users/{}", key(&me)),
+        json!({"role":"manager"}),
+        rev(&me),
+        403,
+    )
+    .await;
+    let other = c
+        .post(
+            "users",
+            json!({"username":"second-admin","password":"synthetic-only-123","role":"super_admin"}),
+            201,
+        )
+        .await;
+    // With another active Super Admin left, demoting this one is allowed.
+    let demoted = c
+        .send(
+            "PATCH",
+            &format!("users/{}", key(&other)),
+            json!({"role":"manager"}),
+            rev(&other),
+            200,
+        )
+        .await;
+    assert_eq!(demoted["role"], "manager");
+}
+
+#[tokio::test]
+async fn donor_safe_copy_leaves_out_identity_contact_and_infection_results() {
+    let (c, _dir, p, db) = Client::fixture().await;
+    sqlx::query("UPDATE patients SET b_form='1234567890123',secondary_phone='0311-1111111',hep_b='positive',hep_c='negative',hiv='negative' WHERE id=?").bind(&p).execute(&db).await.unwrap();
+    sqlx::query("UPDATE families SET verification_notes='Synthetic note'")
+        .execute(&db)
+        .await
+        .unwrap();
+    let full = c.get(&format!("patients/{p}/print"), 200).await;
+    assert_eq!(full["copy"], "full");
+    let phone = full["sections"]["patient"]["phone"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let father = full["sections"]["family"]["father_cnic"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(!phone.is_empty() && !father.is_empty());
+    assert_eq!(full["sections"]["patient"]["hep_b"], "positive");
+    assert!(full["sections"]["warnings"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("Hep B")));
+    let safe = c
+        .get(&format!("patients/{p}/print?copy=donor_safe"), 200)
+        .await;
+    assert_eq!(safe["copy"], "donor_safe");
+    let patient = &safe["sections"]["patient"];
+    for field in ["b_form", "secondary_phone", "hep_b", "hep_c", "hiv"] {
+        assert!(patient[field].is_null(), "{field}");
+    }
+    assert_eq!(
+        (patient["phone"].as_str(), patient["address"].as_str()),
+        (Some(""), Some(""))
+    );
+    let family = &safe["sections"]["family"];
+    assert!(family["father_cnic"].is_null() && family["verification_notes"].is_null());
+    assert_eq!(family["income_paisa"], 0);
+    assert!(!safe["sections"]["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|w| w == "Hep B"));
+    let text = safe.to_string();
+    for secret in [
+        "1234567890123",
+        phone.as_str(),
+        "0311-1111111",
+        father.as_str(),
+        "Synthetic note",
+        "positive",
+    ] {
+        assert!(!text.contains(secret), "{secret} leaked");
+    }
+    assert!(safe["hidden"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("Hepatitis B, hepatitis C and HIV results")));
+    // Kept: name, diagnosis, village.
+    assert_eq!(patient["full_name"], "Demo Child");
+    assert_eq!(patient["diagnosis"], "Synthetic");
+    // The POST print route takes the same option; other templates and values are refused.
+    let posted = c
+        .post(
+            "outputs/patient-file",
+            json!({"id":p,"format":"a4","copy":"donor_safe"}),
+            200,
+        )
+        .await;
+    assert!(posted["sections"]["patient"]["hep_b"].is_null());
+    c.post(
+        "outputs/registration-slip",
+        json!({"id":p,"format":"a4","copy":"donor_safe"}),
+        400,
+    )
+    .await;
+    c.get(&format!("patients/{p}/print?copy=public"), 400).await;
+    let outsider = c.restricted(&[("profile", "none")]).await;
+    outsider
+        .get(&format!("patients/{p}/print?copy=donor_safe"), 403)
+        .await;
+}
+
+#[tokio::test]
+async fn every_report_saves_with_a_readable_file_name_and_bom() {
+    let dir = tempfile::tempdir().unwrap();
+    let csv = dir.path().join("csv");
+    std::fs::create_dir(&csv).unwrap();
+    let mut s = App::new(
+        db::memory().await.unwrap(),
+        LocalFsStorage::new(dir.path().into(), &"ab".repeat(32)).unwrap(),
+    );
+    s.qa_csv_dir = Some(csv.clone());
+    let mut c = Client {
+        setup: s.setup.clone(),
+        router: thalas::router(s, "localhost".into(), "http://localhost:5173"),
+        token: String::new(),
+    };
+    c.post(
+        "setup",
+        json!({"username":"staff","password":"synthetic-1234","role":"super_admin"}),
+        201,
+    )
+    .await;
+    c.token = c
+        .post(
+            "auth/login",
+            json!({"username":"staff","password":"synthetic-1234"}),
+            200,
+        )
+        .await["token"]
+        .as_str()
+        .unwrap()
+        .into();
+    let today = (chrono::Utc::now() + chrono::Duration::hours(5))
+        .date_naive()
+        .to_string();
+    for (key, name) in [
+        ("area", format!("Children_by_Area_{today}.csv")),
+        ("blood-groups", format!("Blood_Groups_{today}.csv")),
+        (
+            "deserving-families",
+            format!("Deserving_Families_{today}.csv"),
+        ),
+        (
+            "monthly-transfusions",
+            "Monthly_Transfusions_2024-02.csv".into(),
+        ),
+        ("monthly-checkups", "Monthly_Checkups_2024-02.csv".into()),
+        ("dispensed", "Dispensed_2024-02.csv".into()),
+        ("stock", format!("Stock_{today}.csv")),
+        ("assistance", "Assistance_2024-02.csv".into()),
+        ("ledger", "ledger_2024-02.csv".into()),
+        ("income-expense", "income-expense_2024-02.csv".into()),
+        ("categories", "categories_2024-02.csv".into()),
+        ("utilization", "Zakat_utilization_2024-02.csv".into()),
+    ] {
+        let saved = c
+            .post(
+                &format!("reports/{key}/save?format=csv&month=2024-02"),
+                Value::Null,
+                200,
+            )
+            .await;
+        assert_eq!(saved, json!(name), "{key}");
+        let bytes = std::fs::read(csv.join(&name)).unwrap();
+        assert!(bytes.starts_with("\u{feff}\"".as_bytes()), "{key}");
+    }
+    // Blood groups keep every group with zero and end with the total.
+    let groups = c.get("reports/blood-groups", 200).await["rows"].clone();
+    assert_eq!(groups.as_array().unwrap().len(), 9);
+    assert_eq!(groups[0], json!(["A+", "0"]));
+    assert_eq!(groups[8], json!(["Total", "0"]));
+}
+
+#[tokio::test]
+async fn audit_log_reads_in_plain_words_and_filters_by_area() {
+    let (c, _dir, p, _) = Client::fixture().await;
+    let booking = c
+        .post("transfusions", json!({"patient_id":p,"due_on":day(3)}), 201)
+        .await;
+    c.send(
+        "POST",
+        &format!("transfusions/{}/cancel", key(&booking)),
+        json!({"reason":"other","note":"Family travelled"}),
+        rev(&booking),
+        200,
+    )
+    .await;
+    c.staff_member("Audit staff", "0000000000009", "2024-01-01", "active")
+        .await;
+    let staff = c.get("audit-logs?area=staff", 200).await;
+    assert!(!staff.as_array().unwrap().is_empty());
+    assert!(staff
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|e| e["module"] == "hr" && e["area"] == "staff"));
+    let patients = c.get("audit-logs?area=patients&limit=100", 200).await;
+    let cancel = patients
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["reason"] == "Booking cancelled: Family travelled")
+        .unwrap();
+    assert!(cancel["description"]
+        .as_str()
+        .unwrap()
+        .ends_with(": Booking cancelled: Family travelled"));
+    assert!(cancel["record_label"]
+        .as_str()
+        .unwrap()
+        .starts_with("Transfusion for Demo Child"));
+    let sign_in = c.get("audit-logs?area=sign_in", 200).await;
+    assert_eq!(sign_in[0]["description"], "Signed in");
+    c.get("audit-logs?area=everything", 400).await;
+    // No entry shows a raw id or code.
+    for e in c.get("audit-logs?limit=100", 200).await.as_array().unwrap() {
+        let d = e["description"].as_str().unwrap();
+        assert!(
+            !d.is_empty() && !d.contains('#') && !d.contains("VENDOR_SUPPORT"),
+            "{d}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn lists_filter_by_lifecycle_village_and_donor() {
+    let (c, _dir, p, _) = Client::fixture().await;
+    c.post("transfusions", json!({"patient_id":p,"due_on":day(4)}), 201)
+        .await;
+    let child = c.get(&format!("patients/{p}"), 200).await;
+    let village = child["patient"]["village_id"].as_str().unwrap().to_string();
+    let active = c.get("patients?lifecycle=active", 200).await;
+    assert_eq!(
+        (
+            active[0]["next_due"].as_str(),
+            active[0]["stopped"].as_bool()
+        ),
+        (Some(day(4).as_str()), Some(false))
+    );
+    c.send(
+        "POST",
+        &format!("patients/{p}/lifecycle"),
+        json!({"lifecycle_status":"deceased","status_date":day(0),"status_note":"Synthetic"}),
+        rev(&child["patient"]),
+        200,
+    )
+    .await;
+    assert_eq!(c.get("patients?lifecycle=active", 200).await, json!([]));
+    let gone = c
+        .get(
+            &format!("patients?lifecycle=deceased&village_id={village}"),
+            200,
+        )
+        .await;
+    assert_eq!(gone[0]["stopped"], true);
+    assert!(gone[0]["next_due"].is_null());
+    assert_eq!(c.get("patients?village_id=elsewhere", 200).await, json!([]));
+    c.get("patients?lifecycle=sleeping", 400).await;
+    // Overdue pledges for one donor; financial donors by village.
+    let v = c.get(&format!("villages/{village}"), 200).await;
+    let t = c
+        .get(
+            &format!("tehsils/{}", v["tehsil_id"].as_str().unwrap()),
+            200,
+        )
+        .await;
+    let donor = c.post("financial-donors", json!({"name":"Monthly giver","kind":"monthly","pledge_paisa":5000,"pledge_start":"2024-01-01","district_id":t["district_id"],"tehsil_id":t["id"],"village_id":village}), 201).await;
+    c.post("financial-donors", json!({"name":"Other giver","kind":"monthly","pledge_paisa":5000,"pledge_start":"2024-01-01"}), 201).await;
+    let mine = c
+        .get(
+            &format!("pledges/overdue?month=2024-03&donor_id={}", key(&donor)),
+            200,
+        )
+        .await;
+    assert_eq!(mine.as_array().unwrap().len(), 1);
+    assert_eq!(
+        c.get("pledges/overdue?month=2024-03", 200)
+            .await
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    let local = c
+        .get(&format!("financial-donors?village_id={village}"), 200)
+        .await;
+    assert_eq!(local.as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn lab_values_and_comparison_follow_the_cbc_reading_order() {
+    let (c, _dir, p, _) = Client::fixture().await;
+    let types = c.get("lab-test-types", 200).await;
+    let cbc = types
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "CBC")
+        .unwrap()
+        .clone();
+    let metrics: Vec<Value> = c
+        .get("lab-metrics?limit=100", 200)
+        .await
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|m| m["test_type_id"] == cbc["id"])
+        .cloned()
+        .collect();
+    let names: Vec<_> = metrics
+        .iter()
+        .map(|m| m["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "Hb",
+            "WBC",
+            "Platelets",
+            "RBC",
+            "HCT / PCV",
+            "MCV",
+            "MCH",
+            "MCHC"
+        ]
+    );
+    // Readings entered in reverse come back in reading order, in every report and the comparison.
+    let mut ids = vec![];
+    for date in ["2024-01-01", "2024-02-01"] {
+        let values: Vec<_> = metrics
+            .iter()
+            .rev()
+            .map(|m| json!({"metric_id":m["id"],"value":5.0}))
+            .collect();
+        let file = c.upload("lab_report", "report").await;
+        let r = c.post("lab-reports", json!({"patient_id":p,"test_type_id":cbc["id"],"test_date":date,"lab_name":"Demo","values":values,"media_ids":[file]}), 201).await;
+        let order: Vec<_> = r["values"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v["metric_id"].clone())
+            .collect();
+        assert_eq!(
+            order,
+            metrics.iter().map(|m| m["id"].clone()).collect::<Vec<_>>()
+        );
+        ids.push(key(&r).to_string());
+    }
+    let cmp = c
+        .get(
+            &format!("patients/{p}/lab-comparison?report_ids={}", ids.join(",")),
+            200,
+        )
+        .await;
+    let first: Vec<_> = cmp
+        .as_array()
+        .unwrap()
+        .iter()
+        .take(8)
+        .map(|v| v["metric_id"].clone())
+        .collect();
+    assert_eq!(
+        first,
+        metrics.iter().map(|m| m["id"].clone()).collect::<Vec<_>>()
     );
 }

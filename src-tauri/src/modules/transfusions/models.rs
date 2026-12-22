@@ -41,8 +41,17 @@ pub struct Transfusion {
     pub next_due_on: Option<String>,
     pub arrangement_status: String,
     pub assigned_donor_id: Option<String>,
+    /// Set when an open booking was cancelled with a reason; a cancelled booking is history, not
+    /// the open booking.
+    pub cancelled_at: Option<String>,
+    pub cancelled_by: Option<String>,
+    pub cancel_reason: Option<String>,
     #[sqlx(skip)]
     pub donation_mismatch: bool,
+    /// The recorded actual donor is temporarily or permanently deferred (owner decision D2: warn,
+    /// allow). False when the reader may not see donors.
+    #[sqlx(skip)]
+    pub actual_donor_deferred: bool,
     #[sqlx(skip)]
     pub media_ids: Vec<String>,
 }
@@ -55,4 +64,23 @@ pub struct Suggestion {
 #[serde(deny_unknown_fields)]
 pub struct Performed {
     pub performed_on: String,
+}
+/// Reason codes for cancelling an open booking. Owner decision D3: placeholder wording until
+/// confirmed; the list lives in `service::CANCEL_REASONS`.
+#[derive(Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct CancelBooking {
+    /// One of `transfused_elsewhere`, `booked_by_mistake`, `child_stopped`, `other`.
+    pub reason: String,
+    /// Required when `reason` is `other`; optional extra words otherwise.
+    #[serde(default)]
+    #[ts(optional, type = "string | null")]
+    pub note: Option<String>,
+}
+/// One cancellation reason as offered to staff.
+#[derive(Serialize, TS)]
+pub struct CancelReason {
+    pub code: String,
+    pub label: String,
+    pub note_required: bool,
 }

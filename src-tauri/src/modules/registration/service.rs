@@ -326,6 +326,42 @@ pub async fn download(s: &App, h: &HeaderMap, id: &str) -> Result<(String, Vec<u
     Ok((mime, data))
 }
 
+/// Saves a document through the native save dialog (viewer Download). Same access rules as
+/// `GET /media/{id}`; returns the saved file name only, never the path.
+pub async fn save_media(s: &App, h: &HeaderMap, id: &str) -> Result<String> {
+    let (mime, data) = download(s, h, id).await?;
+    let mut tx = s.db.begin().await?;
+    let (name, purpose): (Option<String>, String) =
+        sqlx::query_as("SELECT original_name,purpose FROM media WHERE id=?")
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
+    tx.commit().await?;
+    let extension = match mime.as_str() {
+        "application/pdf" => "pdf",
+        "image/png" => "png",
+        "image/webp" => "webp",
+        _ => "jpg",
+    };
+    let stem = name
+        .as_deref()
+        .map(|n| n.rsplit_once('.').map_or(n, |(a, _)| a).to_string())
+        .unwrap_or_else(|| crate::core::text::label(&purpose));
+    let file = crate::core::export_name::file(&[&stem], extension);
+    let path = crate::modules::dashboard::service::save_dialog(
+        s,
+        file,
+        if extension == "pdf" { "PDF" } else { "Image" },
+        extension,
+    )
+    .await?;
+    crate::core::storage::write_csv(&path, &data).map_err(|_| Error(500, "FILE_WRITE"))?;
+    Ok(path
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned())
+}
 /// Lower-cases a value from a fixed vocabulary; blank becomes None.
 pub fn choice(v: &mut Option<String>, allowed: &[&str]) -> Result<()> {
     if let Some(x) = v {

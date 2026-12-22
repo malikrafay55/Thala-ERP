@@ -202,7 +202,7 @@ export function Drawer({
         </fieldset>
         {error && <p role="alert">{error}</p>}
         <div className="flex gap-2">
-          <Button disabled={busy}>{busy ? "Workingâ€¦" : submitLabel}</Button>
+          <Button disabled={busy}>{busy ? "Working…" : submitLabel}</Button>
           <Button
             disabled={busy}
             variant="outline"

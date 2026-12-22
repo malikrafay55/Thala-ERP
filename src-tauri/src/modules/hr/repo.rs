@@ -57,7 +57,8 @@ pub async fn items(
     key: Option<&str>,
 ) -> Result<Vec<PayrollItem>> {
     Ok(sqlx::query_as("SELECT i.*,s.name,s.staff_code,
-        (SELECT count(*) FROM staff_attendance a WHERE a.staff_id=i.staff_id AND a.deleted_at IS NULL AND a.work_date BETWEEN r.month||'-01' AND r.month||'-31' AND a.status IN ('absent','half_day')) AS absence_days,
+        (SELECT count(*) FROM staff_attendance a WHERE a.staff_id=i.staff_id AND a.deleted_at IS NULL AND a.work_date BETWEEN r.month||'-01' AND r.month||'-31' AND a.status='absent') AS absent_days,
+        (SELECT count(*) FROM staff_attendance a WHERE a.staff_id=i.staff_id AND a.deleted_at IS NULL AND a.work_date BETWEEN r.month||'-01' AND r.month||'-31' AND a.status='half_day') AS half_days,
         (s.joined_on > r.month||'-01' OR s.status='resigned') AS possible_partial_month
         FROM payroll_items i JOIN staff s ON i.staff_id=s.id JOIN payroll_runs r ON r.id=i.run_id WHERE i.deleted_at IS NULL AND (?1 IS NULL OR i.run_id=?1) AND (?2 IS NULL OR i.id=?2) ORDER BY s.name,i.id").bind(run).bind(key).fetch_all(&mut **tx).await?)
 }
@@ -87,4 +88,45 @@ pub async fn next_code(tx: &mut Tx<'_>) -> Result<String> {
             .fetch_one(&mut **tx)
             .await?,
     )
+}
+/// Soft deletes an approved run as undone, with who and why. Fails when it changed meanwhile.
+pub async fn undo(
+    tx: &mut Tx<'_>,
+    key: &str,
+    actor: &str,
+    revision: &str,
+    reason: &str,
+) -> Result<()> {
+    let stamp = now();
+    if sqlx::query("UPDATE payroll_runs SET deleted_at=?1,updated_at=?1,deleted_by=?2,delete_reason=?3 WHERE id=?4 AND status='approved' AND deleted_at IS NULL AND updated_at=?5")
+        .bind(&stamp).bind(actor).bind(reason).bind(key).bind(revision)
+        .execute(&mut **tx).await?.rows_affected() != 1
+    {
+        return Err(CONFLICT);
+    }
+    Ok(())
+}
+pub async fn voucher_of(tx: &mut Tx<'_>, run: &str) -> Result<Option<String>> {
+    Ok(
+        sqlx::query_scalar("SELECT id FROM accounting_vouchers WHERE payroll_id=?")
+            .bind(run)
+            .fetch_optional(&mut **tx)
+            .await?,
+    )
+}
+/// Non-deleted attendance marks of a month, counted by staff and status.
+pub async fn month_counts(
+    tx: &mut Tx<'_>,
+    month: &str,
+) -> Result<Vec<(String, String, i64, String)>> {
+    Ok(sqlx::query_as("SELECT staff_id,status,count(*),max(work_date) FROM staff_attendance WHERE deleted_at IS NULL AND substr(work_date,1,7)=? GROUP BY staff_id,status")
+        .bind(month).fetch_all(&mut **tx).await?)
+}
+pub async fn marked_days(tx: &mut Tx<'_>, month: &str) -> Result<Vec<(String, String)>> {
+    Ok(sqlx::query_as("SELECT staff_id,work_date FROM staff_attendance WHERE deleted_at IS NULL AND substr(work_date,1,7)=?")
+        .bind(month).fetch_all(&mut **tx).await?)
+}
+pub async fn runs_with_deleted(tx: &mut Tx<'_>, key: &str) -> Result<Option<PayrollRun>> {
+    Ok(sqlx::query_as("SELECT r.*,z.id IS NOT NULL voided FROM payroll_runs r LEFT JOIN accounting_vouchers v ON v.payroll_id=r.id LEFT JOIN voucher_voids z ON z.voucher_id=v.id WHERE r.id=?")
+        .bind(key).fetch_optional(&mut **tx).await?)
 }

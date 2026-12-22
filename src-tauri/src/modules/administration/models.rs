@@ -54,6 +54,21 @@ pub struct Session {
 pub struct AuditLog {
     pub actor_label: String,
     pub record_label: String,
+    /// Plain sentence of what happened, for example "Backup to this computer, verified".
+    #[sqlx(default)]
+    pub description: String,
+    /// Area the entry belongs to: patients, blood_bank, medicines, accounting, donations, staff,
+    /// administration or sign_in.
+    #[sqlx(default)]
+    pub area: String,
+    #[serde(skip)]
+    #[ts(skip)]
+    #[sqlx(default)]
+    pub backup_target: Option<String>,
+    #[serde(skip)]
+    #[ts(skip)]
+    #[sqlx(default)]
+    pub backup_operation: Option<String>,
     pub id: String,
     pub created_at: String,
     pub created_by: String,
@@ -151,4 +166,26 @@ pub struct CurrentAccount {
     pub user: User,
     pub permissions: Matrix,
     pub license: crate::core::licensing::License,
+}
+/// Clinic settings a Super Admin keeps in Settings. Each is an owner-decision placeholder until
+/// confirmed. A missing or empty value means "not set".
+#[derive(serde::Serialize, serde::Deserialize, ts_rs::TS, Clone, Default, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ClinicSettings {
+    /// D5: weekly off day, "monday" to "sunday" or "none". Default "sunday".
+    pub weekly_off: Option<String>,
+    /// D8: reminder line printed on the registration slip; not printed while empty.
+    pub slip_reminder: Option<String>,
+    /// D12: Hb reference line on the chart, g/dL; no line while empty.
+    pub hb_reference_g_dl: Option<String>,
+    /// D12: range check for a typed Hb reading, g/dL; no check while either end is empty.
+    pub hb_check_low_g_dl: Option<String>,
+    pub hb_check_high_g_dl: Option<String>,
+}
+/// Body of `PUT /clinic-settings`: the settings to change (omitted keys stay) and why.
+#[derive(serde::Serialize, serde::Deserialize, ts_rs::TS, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct ClinicSettingsInput {
+    pub settings: ClinicSettings,
+    pub reason: String,
 }

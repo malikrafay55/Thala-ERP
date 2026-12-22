@@ -127,7 +127,7 @@ export async function finance({
   await click("Payroll");
   await click("Create draft");
   await saveRecord();
-  await page.getByText(/Check pay for absence/).waitFor();
+  await page.getByText(/Check pay for 1 half day/).waitFor();
   await click("Adjust salary");
   await fill("allowance", "500");
   await fill("advance", "300");
@@ -142,7 +142,11 @@ export async function finance({
   await page.getByText(/\(approved\), Net/).waitFor();
   await pdf("Salary slip", "salary", "5,200.00");
   await click("Attendance");
-  await page.getByText(/Attendance is read-only/).waitFor();
+  await page
+    .getByText(
+      /Salary for \w+ \d{4} is approved\. Undo it to change attendance\./,
+    )
+    .waitFor();
   assert.equal(
     await page.getByRole("button", { name: "Save attendance" }).count(),
     0,
@@ -160,7 +164,23 @@ export async function finance({
     .first()
     .waitFor();
   await pdf("A4 report", "summary", "2,500.55");
+  // Undo the approval (Super Admin, reason required): attendance opens again.
+  await click("Payroll");
+  await click("Undo approval");
+  await fill("reason", "Wrong half day");
+  await page
+    .locator("dialog")
+    .getByRole("button", { name: "Undo approval" })
+    .click();
+  await page.locator("dialog").waitFor({ state: "hidden" });
+  await click("Attendance");
+  await page
+    .locator("select[aria-label^='Synthetic staff']")
+    .first()
+    .selectOption("present");
+  await click("Save attendance");
+  await page.getByText("Attendance saved").waitFor();
   console.log(
-    "PASS M6 pledge arrears, donation, receipt, statement, restricted expense, bill, void, staff photo, attendance, salary adjustment, approval, slip, ledger and financial dashboard",
+    "PASS M6 pledge arrears, donation, receipt, statement, restricted expense, bill, void, staff photo, attendance, salary adjustment, approval, slip, ledger, financial dashboard and salary undo",
   );
 }

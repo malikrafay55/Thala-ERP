@@ -623,7 +623,7 @@ async function run({ page, browser, button, credentials, out }) {
   await dialog.getByText("Employee Signature").waitFor();
   assert.match(
     await dialog.locator("h2").first().innerText(),
-    /^Salary slip, \d{4}-\d\d \(draft\), PKR — current staff details, Senior Thalassemia Counsellor and Programme Coordinator, CNIC 12345-0000000-0$/,
+    /^Salary slip, [A-Z][a-z]+ \d{4}, draft, Senior Thalassemia Counsellor and Programme Coordinator, CNIC 12345-0000000-0$/,
   );
   pdfs["salary-slip.pdf"] = await printTo("salary-slip.pdf", 1);
   await page.keyboard.press("Escape");

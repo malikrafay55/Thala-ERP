@@ -28,5 +28,8 @@ pub struct PrintData {
     pub as_of: String,
     pub sections: Vec<Report>,
     pub text: Option<String>,
+    /// Footnote sentences printed under the tables.
+    #[serde(default)]
+    pub notes: Vec<String>,
 }
 use crate::modules::demand::models::DemandRow;

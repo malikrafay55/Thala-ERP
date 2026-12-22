@@ -48,6 +48,25 @@ pub async fn supersede(
     patient: &str,
     scheduled: Option<&str>,
 ) -> Result<Vec<String>> {
-    Ok(sqlx::query_scalar("UPDATE transfusions SET deleted_at=?1,updated_at=?1 WHERE patient_id=?2 AND deleted_at IS NULL AND performed_on IS NULL AND due_on=?3 RETURNING id")
+    Ok(sqlx::query_scalar("UPDATE transfusions SET deleted_at=?1,updated_at=?1 WHERE patient_id=?2 AND deleted_at IS NULL AND performed_on IS NULL AND cancelled_at IS NULL AND due_on=?3 RETURNING id")
         .bind(now()).bind(patient).bind(scheduled).fetch_all(&mut **tx).await?)
+}
+pub async fn cancel(
+    tx: &mut Tx<'_>,
+    key: &str,
+    actor: &str,
+    revision: &str,
+    reason: &str,
+) -> Result<()> {
+    let r = sqlx::query("UPDATE transfusions SET cancelled_at=?1,cancelled_by=?2,cancel_reason=?3,updated_at=?1 WHERE id=?4 AND updated_at=?5 AND performed_on IS NULL AND cancelled_at IS NULL AND deleted_at IS NULL")
+        .bind(now()).bind(actor).bind(reason).bind(key).bind(revision)
+        .execute(&mut **tx).await?;
+    if r.rows_affected() != 1 {
+        return Err(CONFLICT);
+    }
+    Ok(())
+}
+pub async fn deferred_donors(tx: &mut Tx<'_>, ids: &[&str]) -> Result<Vec<String>> {
+    Ok(sqlx::query_scalar("SELECT id FROM blood_donors WHERE status<>'eligible' AND id IN (SELECT value FROM json_each(?))")
+        .bind(serde_json::to_string(ids).map_err(|_| INTERNAL)?).fetch_all(&mut **tx).await?)
 }

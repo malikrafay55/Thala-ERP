@@ -40,10 +40,12 @@ jobs:
       - name: Install JavaScript dependencies
         run: npm ci
 
-      - name: Frontend formatting, integer currency, list paging and spreadsheet file checks
+      - name: Frontend formatting, text encoding, integer currency, list paging and spreadsheet file checks
         # PowerShell only reports the last command's exit code, so check each one.
         run: |
           npm run format:check
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm run check:text
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node --experimental-strip-types tests/money.mjs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }

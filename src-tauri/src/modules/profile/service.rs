@@ -36,7 +36,15 @@ pub async fn profile(s: &App, h: &HeaderMap, uid: &str) -> Result<Profile> {
     } else {
         None
     };
-    let mut siblings = hits(&mut tx, "", Some(&p.family_id), i64::MAX, None).await?;
+    let mut siblings = hits(
+        &mut tx,
+        "",
+        Some(&p.family_id),
+        i64::MAX,
+        None,
+        (None, None),
+    )
+    .await?;
     redact(&a, &mut siblings);
     siblings.retain(|x| x.id != uid);
     let on = today();
@@ -94,6 +102,12 @@ pub async fn profile(s: &App, h: &HeaderMap, uid: &str) -> Result<Profile> {
                     day,
                     format!("Transfusion: {}", x.facility.as_deref().unwrap_or_default()),
                     &x.created_by,
+                )
+            } else if let (Some(day), Some(reason)) = (&x.due_on, &x.cancel_reason) {
+                event(
+                    day,
+                    format!("Transfusion booking cancelled: {reason}"),
+                    x.cancelled_by.as_deref().unwrap_or(&x.created_by),
                 )
             } else if let Some(day) = &x.due_on {
                 next_due = Some(day.clone());
@@ -221,10 +235,55 @@ pub async fn profile(s: &App, h: &HeaderMap, uid: &str) -> Result<Profile> {
     })
 }
 
+/// Fields left out of the donor-safe copy of the complete patient file, in plain words. Photo,
+/// name, village, diagnosis, transfusions and lab results stay. CNIC, B-Form, phone, street
+/// address and the hepatitis B, hepatitis C and HIV results were confirmed by the owner on
+/// 22 Dec 2026. Owner decision D6: default until confirmed for the rest (father CNIC, secondary
+/// phone, household income, verification notes, identity documents).
+pub const DONOR_SAFE_HIDDEN: [&str; 10] = [
+    "CNIC",
+    "B-Form",
+    "Phone",
+    "Street address",
+    "Father CNIC",
+    "Secondary phone",
+    "Household income",
+    "Verification notes",
+    "Hepatitis B, hepatitis C and HIV results",
+    "Identity and B-Form documents",
+];
+/// Removes the D6 fields server-side so no screen or print can show them on a donor-safe copy.
+pub fn donor_safe(o: &mut Output) {
+    let p = &mut o.sections;
+    p.patient.b_form = None;
+    p.patient.phone = String::new();
+    p.patient.secondary_phone = None;
+    p.patient.address = String::new();
+    p.patient.hep_b = None;
+    p.patient.hep_c = None;
+    p.patient.hiv = None;
+    p.warnings
+        .retain(|w| !matches!(w.as_str(), "Hep B" | "Hep C" | "HIV"));
+    if let Some(f) = &mut p.family {
+        f.father_cnic = None;
+        f.income_paisa = 0;
+        f.verification_notes = None;
+    }
+    p.documents
+        .retain(|d| !matches!(d.purpose.as_str(), "identity" | "b_form"));
+    o.father_cnic = None;
+    o.copy = "donor_safe".into();
+    o.hidden = DONOR_SAFE_HIDDEN.iter().map(|x| x.to_string()).collect();
+}
 pub async fn output(s: &App, h: &HeaderMap, template: &str, req: PrintRequest) -> Result<Output> {
     if req.format != "a4" || req.from.zip(req.to).is_some_and(|(a, b)| a > b) {
         return Err(INVALID);
     }
+    let safe = match req.copy.as_deref() {
+        None | Some("full") => false,
+        Some("donor_safe") if template == "patient-file" => true,
+        _ => return Err(INVALID),
+    };
     let mut p = profile(s, h, &req.id).await?;
     let slip = p
         .family
@@ -327,11 +386,17 @@ pub async fn output(s: &App, h: &HeaderMap, template: &str, req: PrintRequest) -
         }
         _ => return Err(MISSING),
     }
-    Ok(Output {
+    let mut out = Output {
         father_name,
         father_cnic,
         branding: s.policy.summary().organization,
         as_of: today().to_string(),
         sections: p,
-    })
+        copy: "full".into(),
+        hidden: vec![],
+    };
+    if safe {
+        donor_safe(&mut out);
+    }
+    Ok(out)
 }

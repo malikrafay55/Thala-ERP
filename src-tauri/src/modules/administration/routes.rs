@@ -49,6 +49,10 @@ pub fn router() -> Router<App> {
         .route("/users/{id}/permissions", put(permissions))
         .route("/users/{id}/reset-password", post(reset))
         .route("/audit-logs", get(audit))
+        .route(
+            "/clinic-settings",
+            get(clinic_settings).put(put_clinic_settings),
+        )
         .route("/admin/deleted-records", get(deleted_records))
 }
 async fn needed(State(s): State<App>) -> Result<Json<Envelope<bool>>> {
@@ -314,4 +318,17 @@ async fn end_support(
 async fn diagnostics(State(s): State<App>, h: HeaderMap) -> Result<axum::response::Response> {
     let row: Diagnostics = service::diagnostics(&s, &h).await?;
     Ok(ok(row).into_response())
+}
+async fn clinic_settings(
+    State(s): State<App>,
+    h: HeaderMap,
+) -> Result<Json<Envelope<ClinicSettings>>> {
+    Ok(ok(service::clinic_settings(&s, &h).await?))
+}
+async fn put_clinic_settings(
+    State(s): State<App>,
+    h: HeaderMap,
+    Json(v): Json<ClinicSettingsInput>,
+) -> Result<Json<Envelope<ClinicSettings>>> {
+    Ok(ok(service::put_clinic_settings(&s, &h, v).await?))
 }

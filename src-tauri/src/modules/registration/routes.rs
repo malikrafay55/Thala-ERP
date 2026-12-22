@@ -23,6 +23,7 @@ pub fn router() -> Router<App> {
             post(upload).layer(axum::extract::DefaultBodyLimit::max(17 * 1024 * 1024)),
         )
         .route("/media/{id}", get(download))
+        .route("/media/{id}/save", post(save_media))
         .route("/patients/{id}/documents", post(attach))
         .route("/families", get(list))
         .route("/families/{id}", get(one).patch(edit))
@@ -123,6 +124,13 @@ async fn download(State(s): State<App>, h: HeaderMap, Path(id): Path<String>) ->
         bytes,
     )
         .into_response())
+}
+async fn save_media(
+    State(s): State<App>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<Envelope<String>>> {
+    Ok(ok(service::save_media(&s, &h, &id).await?))
 }
 async fn attach(
     State(s): State<App>,

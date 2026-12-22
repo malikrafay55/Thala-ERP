@@ -1,4 +1,15 @@
 use super::models::*;
+/// CBC readings in the order clinicians read them (names compared lower case without spaces).
+pub const CBC_ORDER: [&str; 8] = [
+    "hb",
+    "wbc",
+    "platelets",
+    "rbc",
+    "hct/pcv",
+    "mcv",
+    "mch",
+    "mchc",
+];
 use crate::core::{error::*, *};
 pub async fn lab_test_types(tx: &mut Tx<'_>, key: Option<&str>) -> Result<Vec<LabTestType>> {
     Ok(sqlx::query_as("SELECT * FROM lab_test_types WHERE deleted_at IS NULL AND (?1 IS NULL OR id=?1) ORDER BY name,id").bind(key).fetch_all(&mut **tx).await?)
@@ -106,7 +117,7 @@ pub async fn readings(
     if ids.is_empty() {
         return Ok(groups);
     }
-    for row in sqlx::query("SELECT * FROM lab_report_values WHERE report_id IN (SELECT value FROM json_each(?)) AND deleted_at IS NULL ORDER BY metric_id")
+    for row in sqlx::query("SELECT v.* FROM lab_report_values v LEFT JOIN lab_metrics m ON m.id=v.metric_id WHERE v.report_id IN (SELECT value FROM json_each(?)) AND v.deleted_at IS NULL ORDER BY coalesce(m.display_order,1000),lower(m.name),v.metric_id")
         .bind(serde_json::to_string(ids).map_err(|_| INTERNAL)?).fetch_all(&mut **tx).await? {
         groups.entry(row.try_get("report_id")?).or_default().push(Reading::from_row(&row)?);
     }
@@ -187,5 +198,10 @@ pub async fn seed_defaults(tx: &mut Tx<'_>, actor: &str) -> Result<()> {
             .await?;
     }
     sqlx::query("INSERT OR IGNORE INTO lab_test_types(id,created_at,updated_at,created_by,name) VALUES(?1,?2,?2,?3,'Other')").bind(id()).bind(now()).bind(actor).execute(&mut **tx).await?;
+    // 008 seeds MCV before RBC; new clinics get the reading order migration 010 gives older ones.
+    for (position, label) in CBC_ORDER.iter().enumerate() {
+        sqlx::query("UPDATE lab_metrics SET display_order=?1 WHERE replace(lower(trim(name)),' ','')=?2 AND test_type_id IN (SELECT id FROM lab_test_types WHERE lower(trim(name))='cbc')")
+            .bind(position as i64 + 1).bind(label).execute(&mut **tx).await?;
+    }
     Ok(())
 }

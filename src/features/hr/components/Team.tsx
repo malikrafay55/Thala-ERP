@@ -9,6 +9,7 @@ import {
   can,
   edit,
   useRows,
+  useOne,
   Output,
   Area,
   groups,
@@ -35,7 +36,17 @@ import type {
   PayrollRun,
   PayrollItem,
   Adjustment,
+  AttendanceSummary,
+  PayrollUndo,
 } from "../../../shared/api/generated";
+const marks: [string, string][] = [
+  ["present", "P"],
+  ["absent", "A"],
+  ["paid_leave", "PL"],
+  ["half_day", "H"],
+  ["public_holiday", "PH"],
+  ["weekly_off", "OFF"],
+];
 type Props = { write: boolean };
 export function Team({ write }: Props) {
   const list = useRows<Staff>("/staff?sort=name", true),
@@ -161,11 +172,12 @@ export function Team({ write }: Props) {
 export function AttendanceGrid({ write: allowed }: Props) {
   const [month, choose] = useState(today().slice(0, 7)),
     staff = useRows<Staff>("/staff?sort=name", true),
-    runs = useRows<PayrollRun>("/payroll-runs?sort=date", true),
-    locked = runs.rows.some(
-      (r) => r.month === month && r.status === "approved",
+    // The server says whether the month is locked; the grid stays read-only until it knows.
+    summary = useOne<AttendanceSummary>(
+      month ? "/attendance/summary?month=" + month : "",
     ),
-    write = allowed && !locked,
+    locked = summary.data?.locked ?? true,
+    write = allowed && !!summary.data && !locked,
     list = useRows<Attendance>(month ? "/attendance?month=" + month : ""),
     [entries, change] = useState<Record<string, AttendanceInput>>({}),
     [message, tell] = useState(""),
@@ -186,11 +198,10 @@ export function AttendanceGrid({ write: allowed }: Props) {
   return (
     <>
       <h1>Monthly Attendance</h1>
-      {locked && (
-        <p role="status">
-          Payroll approved. Attendance is read-only for this month.
-        </p>
+      {summary.data?.lock_message && (
+        <p role="status">{summary.data.lock_message}</p>
       )}
+      {summary.error}
       <div className="toolbar">
         <label className="w-56">
           Month
@@ -233,7 +244,8 @@ export function AttendanceGrid({ write: allowed }: Props) {
           </Button>
         )}
         <p className="legend-text">
-          P Present, A Absent, PL Paid leave, H Half day
+          P Present, A Absent, PL Paid leave, H Half day, PH Public holiday, OFF
+          Weekly off
         </p>
       </div>
       {list.error || staff.error}
@@ -260,7 +272,7 @@ export function AttendanceGrid({ write: allowed }: Props) {
                   }
                 </th>
               ))}
-              <th>P / A / PL / H</th>
+              <th>Saved totals</th>
             </tr>
           </thead>
           <tbody>
@@ -304,25 +316,32 @@ export function AttendanceGrid({ write: allowed }: Props) {
                         <option value="" disabled={!!original}>
                           –
                         </option>
-                        <option value="present">P</option>
-                        <option value="absent">A</option>
-                        <option value="paid_leave">PL</option>
-                        <option value="half_day">H</option>
+                        {marks.map(([v, t]) => (
+                          <option key={v} value={v}>
+                            {t}
+                          </option>
+                        ))}
                       </select>
                     </td>
                   );
                 })}
                 <td className="whitespace-nowrap">
-                  {["present", "absent", "paid_leave", "half_day"]
-                    .map(
-                      (s) =>
-                        dates.filter(
-                          (day) =>
-                            (entries[x.id + day]?.status ??
-                              marked.get(x.id + day)) === s,
-                        ).length,
-                    )
-                    .join(" / ")}
+                  {(() => {
+                    const r = summary.data?.rows.find(
+                      (y) => y.staff_id === x.id,
+                    );
+                    return r
+                      ? [
+                          "Present " + r.present,
+                          "Absent " + r.absent,
+                          "Paid leave " + r.paid_leave,
+                          "Half day " + r.half_days,
+                          "Holiday " + r.public_holidays,
+                          "Off " + r.weekly_off,
+                          "Not marked " + r.unmarked_working_days,
+                        ].join(", ")
+                      : "";
+                  })()}
                 </td>
               </tr>
             ))}
@@ -347,6 +366,7 @@ export function AttendanceGrid({ write: allowed }: Props) {
                 });
                 change({});
                 list.refresh();
+                summary.refresh();
                 tell("Attendance saved");
               } catch (e) {
                 tell((e as Error).message);
@@ -440,11 +460,22 @@ export function Payroll({ write }: Props) {
                     <td>
                       {x.name}
                       {draft &&
-                        (x.absence_days > 0 || x.possible_partial_month) && (
+                        (x.absent_days > 0 ||
+                          x.half_days > 0 ||
+                          x.possible_partial_month) && (
                           <p>
                             Check pay for{" "}
                             {[
-                              x.absence_days > 0 && "absence or half day",
+                              x.absent_days > 0 &&
+                                x.absent_days +
+                                  (x.absent_days === 1
+                                    ? " absent day"
+                                    : " absent days"),
+                              x.half_days > 0 &&
+                                x.half_days +
+                                  (x.half_days === 1
+                                    ? " half day"
+                                    : " half days"),
                               x.possible_partial_month &&
                                 "possible partial month",
                             ]
@@ -486,6 +517,11 @@ export function Payroll({ write }: Props) {
               onClick={() => open("approve")}
             >
               Approve and post payroll
+            </Button>
+          )}
+          {write && run.status === "approved" && (
+            <Button variant="outline" onClick={() => open("undo")}>
+              Undo approval
             </Button>
           )}
         </>
@@ -536,6 +572,30 @@ export function Payroll({ write }: Props) {
           {amount("allowance", "Allowance", item.allowance_paisa)}
           {amount("deduction", "Deduction", item.deduction_paisa)}
           {amount("advance", "Advance", item.advance_paisa)}
+        </Drawer>
+      )}
+      {mode === "undo" && run && (
+        <Drawer
+          title="Undo salary approval"
+          submitLabel="Undo approval"
+          close={() => open("")}
+          save={async (f) => {
+            await request(
+              "/payroll-runs/" + run.id + "/undo",
+              "POST",
+              { reason: val(f, "reason") } satisfies PayrollUndo,
+              run.updated_at,
+            );
+            select("");
+            refresh();
+          }}
+        >
+          <p>
+            The salary entry in the cash book is cancelled and kept, and
+            attendance for {run.month} can be changed again. Only a Super Admin
+            can do this.
+          </p>
+          {field("reason", "Reason")}
         </Drawer>
       )}
       {mode === "approve" && run && (

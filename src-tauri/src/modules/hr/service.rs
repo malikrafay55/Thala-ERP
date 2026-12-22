@@ -133,10 +133,8 @@ pub async fn mark(s: &App, h: &HeaderMap, v: AttendanceBatch) -> Result<Vec<Atte
         .collect::<std::collections::HashMap<_, _>>();
     let mut rows = vec![];
     for e in &v.entries {
-        if !matches!(
-            e.status.as_str(),
-            "present" | "absent" | "paid_leave" | "half_day"
-        ) || !e.work_date.starts_with(&v.month)
+        if !ATTENDANCE_CODES.contains(&e.status.as_str())
+            || !e.work_date.starts_with(&v.month)
             || !seen.insert((&e.staff_id, &e.work_date))
         {
             return Err(INVALID);
@@ -161,6 +159,163 @@ pub async fn mark(s: &App, h: &HeaderMap, v: AttendanceBatch) -> Result<Vec<Atte
     }
     tx.commit().await?;
     Ok(rows)
+}
+/// Attendance marks. PH (public_holiday) and OFF (weekly_off) are not absences in the advisory
+/// counts; salary amounts stay manual (owner decision D5: default until confirmed).
+pub const ATTENDANCE_CODES: [&str; 6] = [
+    "present",
+    "absent",
+    "paid_leave",
+    "half_day",
+    "public_holiday",
+    "weekly_off",
+];
+/// The message staff see while a month is locked by its approved salary run.
+pub fn lock_message(month: &str) -> String {
+    format!(
+        "Salary for {} is approved. Undo it to change attendance.",
+        text::month(month)
+    )
+}
+/// Per-staff attendance counts for a month (`GET /attendance/summary`), with the lock state, so
+/// the screen shows labelled totals and stays read-only while the month is locked.
+pub async fn summary(s: &App, h: &HeaderMap, f: Filters) -> Result<AttendanceSummary> {
+    let (mut tx, _) = auth::access(s, h, MODULE, false).await?;
+    f.validate("month")?;
+    let month = f.period()?;
+    month_summary(&mut tx, &month, reg::today()).await
+}
+pub async fn month_summary(
+    tx: &mut Tx<'_>,
+    month: &str,
+    today: chrono::NaiveDate,
+) -> Result<AttendanceSummary> {
+    use chrono::{Datelike, NaiveDate};
+    let first: NaiveDate = format!("{month}-01").parse().map_err(|_| INVALID)?;
+    let last = first
+        .checked_add_months(chrono::Months::new(1))
+        .and_then(|d| d.pred_opt())
+        .ok_or(INVALID)?;
+    let weekly_off_day = crate::modules::administration::service::setting(tx, "weekly_off")
+        .await?
+        .unwrap_or_else(|| "none".into());
+    let off = match weekly_off_day.as_str() {
+        "monday" => Some(chrono::Weekday::Mon),
+        "tuesday" => Some(chrono::Weekday::Tue),
+        "wednesday" => Some(chrono::Weekday::Wed),
+        "thursday" => Some(chrono::Weekday::Thu),
+        "friday" => Some(chrono::Weekday::Fri),
+        "saturday" => Some(chrono::Weekday::Sat),
+        "sunday" => Some(chrono::Weekday::Sun),
+        _ => None,
+    };
+    let counts = repo::month_counts(tx, month).await?;
+    let marked: std::collections::HashSet<(String, String)> =
+        repo::marked_days(tx, month).await?.into_iter().collect();
+    let mut rows = vec![];
+    for m in repo::directory(tx, None).await? {
+        let Ok(joined) = m.joined_on.parse::<NaiveDate>() else {
+            continue;
+        };
+        if joined > last {
+            continue;
+        }
+        let mine: Vec<_> = counts.iter().filter(|c| c.0 == m.id).collect();
+        let latest = mine.iter().map(|c| c.3.as_str()).max();
+        let from = joined.max(first);
+        let mut to = last.min(today);
+        if m.status == "resigned" {
+            // No resignation date is stored: count up to the last marked day of the month.
+            match latest.and_then(|d| d.parse::<NaiveDate>().ok()) {
+                Some(d) => to = to.min(d),
+                None => continue,
+            }
+        }
+        let count = |status: &str| {
+            mine.iter()
+                .filter(|c| c.1 == status)
+                .map(|c| c.2)
+                .sum::<i64>()
+        };
+        let mut unmarked = 0;
+        let mut day = from;
+        while day <= to {
+            if Some(day.weekday()) != off && !marked.contains(&(m.id.clone(), day.to_string())) {
+                unmarked += 1;
+            }
+            day = day.succ_opt().ok_or(INTERNAL)?;
+        }
+        rows.push(StaffAttendanceSummary {
+            staff_id: m.id.clone(),
+            name: m.name.clone(),
+            staff_code: m.staff_code.clone(),
+            from: from.to_string(),
+            to: if to < from {
+                from.to_string()
+            } else {
+                to.to_string()
+            },
+            present: count("present"),
+            absent: count("absent"),
+            paid_leave: count("paid_leave"),
+            half_days: count("half_day"),
+            public_holidays: count("public_holiday"),
+            weekly_off: count("weekly_off"),
+            unmarked_working_days: unmarked,
+        });
+    }
+    let locked = repo::attendance_locked(tx, month).await?;
+    Ok(AttendanceSummary {
+        month: month.into(),
+        locked,
+        lock_message: locked.then(|| lock_message(month)),
+        weekly_off_day,
+        rows,
+    })
+}
+/// Undo of an approved salary month (owner rule C3). Voids the payroll voucher through the
+/// accounting service (append-only; the original voucher stays), soft deletes the run with the
+/// reason, which unlocks the month's attendance and allows a new draft for the month. Audited in
+/// the same transaction. Owner decision D4: default until confirmed. Super Admin only, reason
+/// required, no time limit.
+pub async fn undo(s: &App, h: &HeaderMap, key: &str, v: PayrollUndo) -> Result<PayrollRun> {
+    let (mut tx, a) = auth::access(s, h, MODULE, true).await?;
+    a.require_admin()?;
+    let reason = v.reason.trim();
+    if reason.is_empty() || reason.chars().count() > 500 {
+        return Err(INVALID);
+    }
+    let old = get_run(&mut tx, key).await?;
+    http::revision(h, &old.updated_at)?;
+    if old.status != "approved" {
+        return Err(CONFLICT);
+    }
+    if let Some(voucher) = repo::voucher_of(&mut tx, key).await? {
+        if !old.voided {
+            ledger::void_payroll(
+                &mut tx,
+                &a.id,
+                &voucher,
+                &format!("Salary approval undone: {reason}"),
+            )
+            .await?;
+        }
+    }
+    repo::undo(&mut tx, key, &a.id, &old.updated_at, reason).await?;
+    audit::status(
+        &mut tx,
+        &a.id,
+        MODULE,
+        key,
+        &format!("Salary approval undone: {reason}"),
+        &old,
+    )
+    .await?;
+    let row = repo::runs_with_deleted(&mut tx, key)
+        .await?
+        .ok_or(MISSING)?;
+    tx.commit().await?;
+    Ok(row)
 }
 async fn get_run(tx: &mut Tx<'_>, key: &str) -> Result<PayrollRun> {
     let row = repo::runs(tx, Some(key)).await?.pop().ok_or(MISSING)?;

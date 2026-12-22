@@ -340,3 +340,499 @@ async fn upgrade_013_in_memory() {
             .unwrap()
     );
 }
+
+// ---- 0.1.7 upgrade: migrations 010-015 on a populated 0.1.6 database ----
+
+/// Tables whose rows must survive 010-015 unchanged in every column they had in 0.1.6.
+const KEPT: [&str; 16] = [
+    "staff_attendance",
+    "payroll_runs",
+    "payroll_items",
+    "accounting_vouchers",
+    "voucher_voids",
+    "transfusions",
+    "blood_donations",
+    "blood_donors",
+    "patients",
+    "families",
+    "staff",
+    "lab_reports",
+    "lab_report_values",
+    "lab_orders",
+    "accounts",
+    "media",
+];
+
+struct Legacy {
+    path: std::path::PathBuf,
+    key: String,
+    admin: String,
+    used_lft_rft: bool,
+}
+
+async fn v016_connection(path: &std::path::Path, key: &str) -> sqlx::SqliteConnection {
+    use sqlx::{sqlite::SqliteConnectOptions, Connection};
+    let opts = SqliteConnectOptions::new()
+        .filename(path)
+        .create_if_missing(true)
+        .pragma("key", format!("\"x'{key}'\""))
+        .foreign_keys(true);
+    sqlx::SqliteConnection::connect_with(&opts).await.unwrap()
+}
+
+/// Builds an encrypted 0.1.6 clinic (migrations 001-009 only) with rows in every table that
+/// 010-015 touch. `legacy_cbc` adds CBC metrics created before 008 (display order 1000);
+/// `used_lft_rft` puts a lab order on the old combined LFT/RFT category.
+async fn v016_clinic(dir: &std::path::Path, legacy_cbc: bool, used_lft_rft: bool) -> Legacy {
+    use sqlx::{migrate::Migrate, Connection};
+    use thalas::core::id;
+    let path = dir.join("clinic.db");
+    let key = "d6".repeat(32);
+    let mut c = v016_connection(&path, &key).await;
+    c.ensure_migrations_table().await.unwrap();
+    let all: Vec<_> = sqlx::migrate!().iter().cloned().collect();
+    c.apply(&all[0]).await.unwrap();
+    let admin = id();
+    sqlx::query("INSERT INTO users(id,created_at,updated_at,created_by,username,password_hash,role,active) VALUES(?1,'2025-01-01T00:00:00Z','2025-01-01T00:00:00Z',?1,'admin-fixture','fixture','super_admin',1)").bind(&admin).execute(&mut c).await.unwrap();
+    if legacy_cbc {
+        // A clinic from before 008: CBC and some metrics created by hand at the default order.
+        let cbc = id();
+        sqlx::query("INSERT INTO lab_test_types(id,created_at,updated_at,created_by,name) VALUES(?1,'t','t',?2,'CBC')").bind(&cbc).bind(&admin).execute(&mut c).await.unwrap();
+        c.apply(&all[1]).await.unwrap();
+        for m in all.iter().skip(2).take(5) {
+            c.apply(m).await.unwrap();
+        }
+        // 007 added display_order with default 1000.
+        for (name, unit) in [("HCT / PCV", "%"), ("Hb", "g/dL"), ("Retic count", "%")] {
+            sqlx::query("INSERT INTO lab_metrics(id,created_at,updated_at,created_by,test_type_id,name,unit) VALUES(?1,'t','t',?2,?3,?4,?5)").bind(id()).bind(&admin).bind(&cbc).bind(name).bind(unit).execute(&mut c).await.unwrap();
+        }
+        for m in all.iter().skip(7).take(2) {
+            c.apply(m).await.unwrap();
+        }
+    } else {
+        for m in all.iter().skip(1).take(8) {
+            c.apply(m).await.unwrap();
+        }
+    }
+    assert_eq!(c.list_applied_migrations().await.unwrap().len(), 9);
+    let (d, t, v, f) = (id(), id(), id(), id());
+    sqlx::query("INSERT INTO districts(id,created_at,updated_at,created_by,name) VALUES(?,'t','t',?,'Synthetic District')").bind(&d).bind(&admin).execute(&mut c).await.unwrap();
+    sqlx::query("INSERT INTO tehsils(id,created_at,updated_at,created_by,district_id,name) VALUES(?,'t','t',?,?,'Synthetic Tehsil')").bind(&t).bind(&admin).bind(&d).execute(&mut c).await.unwrap();
+    sqlx::query("INSERT INTO villages(id,created_at,updated_at,created_by,tehsil_id,name) VALUES(?,'t','t',?,?,'Synthetic Village')").bind(&v).bind(&admin).bind(&t).execute(&mut c).await.unwrap();
+    sqlx::query("INSERT INTO families(id,created_at,updated_at,created_by,family_code,father_name,father_alive,income_paisa,members,earners,affected_children,housing,tier) VALUES(?,'t','t',?,'FAM-1','Synthetic Parent',1,0,4,1,2,'rented','partial')").bind(&f).bind(&admin).execute(&mut c).await.unwrap();
+    let mut children = vec![];
+    for (n, status) in [(1, "active"), (2, "active"), (3, "deceased")] {
+        let p = id();
+        sqlx::query("INSERT INTO patients(id,created_at,updated_at,created_by,reg_no,family_id,full_name,dob,gender,blood_group,village_id,address,phone,lifecycle_status,status_date,diagnosis) VALUES(?,'t','t',?,?,?,?,'2018-01-01','female','A+',?,'Synthetic','00000000000',?,'2026-01-01','Synthetic')")
+            .bind(&p).bind(&admin).bind(format!("REG-{n}")).bind(&f).bind(format!("Synthetic Child {n}")).bind(&v).bind(status).execute(&mut c).await.unwrap();
+        children.push(p);
+    }
+    // Donors: eligible, temporarily and permanently deferred.
+    let mut donors = vec![];
+    for (n, status) in [
+        (1, "eligible"),
+        (2, "temporarily_deferred"),
+        (3, "permanently_deferred"),
+    ] {
+        let b = id();
+        sqlx::query("INSERT INTO blood_donors(id,created_at,updated_at,created_by,name,blood_group,phone,village_id,dob,gender,status,reason,last_donation_date) VALUES(?,'t','t',?,?,'A+','00000000000',?,'1990-01-01','male',?,CASE WHEN ?='eligible' THEN NULL ELSE 'Synthetic reason' END,'2026-06-01')")
+            .bind(&b).bind(&admin).bind(format!("Synthetic Donor {n}")).bind(&v).bind(status).bind(status).execute(&mut c).await.unwrap();
+        donors.push(b);
+    }
+    // Transfusions: two completed visits, an open committed booking and a superseded booking.
+    let done = id();
+    sqlx::query("INSERT INTO transfusions(id,created_at,updated_at,created_by,patient_id,due_on,arrangement_status,performed_on,facility,pre_hb,transfused_group,quantity,unit,actual_donor_id,reaction,next_due_on) VALUES(?,'2026-06-01T00:00:00Z','2026-06-01T00:00:00Z',?,?,'2026-06-01','blood_arranged','2026-06-01','Synthetic Centre',7.5,'A+',1,'units',?,'none','2026-07-01')")
+        .bind(&done).bind(&admin).bind(&children[0]).bind(&donors[0]).execute(&mut c).await.unwrap();
+    sqlx::query("INSERT INTO transfusions(id,created_at,updated_at,created_by,patient_id,due_on,arrangement_status,assigned_donor_id) VALUES(?,'2026-06-02T00:00:00Z','2026-06-02T00:00:00Z',?,?,'2026-07-01','donor_committed',?)")
+        .bind(id()).bind(&admin).bind(&children[0]).bind(&donors[0]).execute(&mut c).await.unwrap();
+    sqlx::query("INSERT INTO transfusions(id,created_at,updated_at,created_by,deleted_at,patient_id,due_on,arrangement_status) VALUES(?,'2026-05-01T00:00:00Z','2026-05-02T00:00:00Z',?,'2026-05-02T00:00:00Z',?,'2026-05-20','pending')")
+        .bind(id()).bind(&admin).bind(&children[1]).execute(&mut c).await.unwrap();
+    sqlx::query("INSERT INTO transfusions(id,created_at,updated_at,created_by,patient_id,due_on,arrangement_status) VALUES(?,'2026-05-03T00:00:00Z','2026-05-03T00:00:00Z',?,?,'2026-06-20','pending')")
+        .bind(id()).bind(&admin).bind(&children[2]).execute(&mut c).await.unwrap();
+    sqlx::query("INSERT INTO blood_donations(id,created_at,updated_at,created_by,donor_id,donated_on,facility,transfusion_id) VALUES(?,'t','t',?,?,'2026-06-01','Synthetic Centre',?)")
+        .bind(id()).bind(&admin).bind(&donors[0]).bind(&done).execute(&mut c).await.unwrap();
+    sqlx::query("INSERT INTO blood_donations(id,created_at,updated_at,created_by,donor_id,donated_on) VALUES(?,'t','t',?,?,'2026-06-01')")
+        .bind(id()).bind(&admin).bind(&donors[1]).execute(&mut c).await.unwrap();
+    // Labs: a CBC report with readings, an LFT/RFT category with metrics.
+    let cbc: String = sqlx::query_scalar("SELECT id FROM lab_test_types WHERE name='CBC'")
+        .fetch_one(&mut c)
+        .await
+        .unwrap();
+    let report = id();
+    sqlx::query("INSERT INTO lab_reports(id,created_at,updated_at,created_by,patient_id,test_type_id,test_date,lab_name) VALUES(?,'t','t',?,?,?,'2026-06-01','Synthetic Lab')")
+        .bind(&report).bind(&admin).bind(&children[0]).bind(&cbc).execute(&mut c).await.unwrap();
+    let metrics: Vec<String> =
+        sqlx::query_scalar("SELECT id FROM lab_metrics WHERE test_type_id=? ORDER BY id")
+            .bind(&cbc)
+            .fetch_all(&mut c)
+            .await
+            .unwrap();
+    for (i, m) in metrics.iter().enumerate() {
+        sqlx::query("INSERT INTO lab_report_values(id,created_at,updated_at,created_by,report_id,metric_id,value) VALUES(?,'t','t',?,?,?,?)")
+            .bind(id()).bind(&admin).bind(&report).bind(m).bind(i as f64 + 1.5).execute(&mut c).await.unwrap();
+    }
+    let lft = id();
+    sqlx::query("INSERT INTO lab_test_types(id,created_at,updated_at,created_by,name) VALUES(?,'t','t',?,'LFT/RFT')").bind(&lft).bind(&admin).execute(&mut c).await.unwrap();
+    sqlx::query("INSERT INTO lab_metrics(id,created_at,updated_at,created_by,test_type_id,name,unit) VALUES(?,'t','t',?,?,'ALT','U/L')").bind(id()).bind(&admin).bind(&lft).execute(&mut c).await.unwrap();
+    if used_lft_rft {
+        sqlx::query("INSERT INTO lab_orders(id,created_at,updated_at,created_by,patient_id,test_type_id,due_on) VALUES(?,'t','t',?,?,?,'2026-07-01')").bind(id()).bind(&admin).bind(&children[0]).bind(&lft).execute(&mut c).await.unwrap();
+    }
+    sqlx::query("INSERT INTO lab_orders(id,created_at,updated_at,created_by,patient_id,test_type_id,due_on,report_id) VALUES(?,'t','t',?,?,?,'2026-06-01',?)").bind(id()).bind(&admin).bind(&children[0]).bind(&cbc).bind(&report).execute(&mut c).await.unwrap();
+    // Money and staff: an account, the Salaries category, two staff, two months of attendance,
+    // an approved and posted run, a draft run, a voided manual expense.
+    let account = id();
+    sqlx::query("INSERT INTO accounts(id,created_at,updated_at,created_by,name,kind) VALUES(?,'t','t',?,'Cash in Hand','cash_in_hand')").bind(&account).bind(&admin).execute(&mut c).await.unwrap();
+    let salaries = id();
+    sqlx::query("INSERT INTO expense_categories(id,created_at,updated_at,created_by,name,classification,zakat_allowed) VALUES(?,'t','t',?,'Salaries','administrative',0)").bind(&salaries).bind(&admin).execute(&mut c).await.unwrap();
+    let mut staff = vec![];
+    for n in 1..=2 {
+        let s = id();
+        sqlx::query("INSERT INTO staff(id,created_at,updated_at,created_by,staff_code,name,cnic,phone,address,designation,joined_on,status,base_paisa) VALUES(?,'t','t',?,?,?,?,'000','Synthetic','Clerk','2026-01-01','active',3000000)")
+            .bind(&s).bind(&admin).bind(format!("STF-000{n}")).bind(format!("Synthetic Staff {n}")).bind(format!("000000000000{n}")).execute(&mut c).await.unwrap();
+        staff.push(s);
+    }
+    let statuses = ["present", "absent", "paid_leave", "half_day"];
+    for (si, s) in staff.iter().enumerate() {
+        for month in ["2026-10", "2026-11"] {
+            for day in 1..=28 {
+                let deleted = (day == 28 && si == 1).then_some("2026-11-30T00:00:00Z");
+                sqlx::query("INSERT INTO staff_attendance(id,created_at,updated_at,created_by,deleted_at,staff_id,work_date,status) VALUES(?,?,?,?,?,?,?,?)")
+                    .bind(id()).bind(format!("{month}-{day:02}T08:00:00Z")).bind(format!("{month}-{day:02}T09:00:00Z")).bind(&admin).bind(deleted).bind(s).bind(format!("{month}-{day:02}")).bind(statuses[(day + si) % 4]).execute(&mut c).await.unwrap();
+            }
+        }
+    }
+    let approved = id();
+    sqlx::query("INSERT INTO payroll_runs(id,created_at,updated_at,created_by,month,status,account_id,approved_by,approved_at) VALUES(?,'2026-11-01T00:00:00Z','2026-11-02T00:00:00Z',?,'2026-10','approved',?,?,'2026-11-02T00:00:00Z')").bind(&approved).bind(&admin).bind(&account).bind(&admin).execute(&mut c).await.unwrap();
+    let draft = id();
+    sqlx::query("INSERT INTO payroll_runs(id,created_at,updated_at,created_by,month,status,account_id) VALUES(?,'2026-12-01T00:00:00Z','2026-12-01T00:00:00Z',?,'2026-11','draft',?)").bind(&draft).bind(&admin).bind(&account).execute(&mut c).await.unwrap();
+    for r in [&approved, &draft] {
+        for s in &staff {
+            sqlx::query("INSERT INTO payroll_items(id,created_at,updated_at,created_by,run_id,staff_id,base_paisa,allowance_paisa,deduction_paisa,advance_paisa) VALUES(?,'t','t',?,?,?,3000000,50000,10000,0)").bind(id()).bind(&admin).bind(r).bind(s).execute(&mut c).await.unwrap();
+        }
+    }
+    sqlx::query("INSERT INTO accounting_vouchers(id,created_at,updated_at,created_by,voucher_no,posted_on,kind,account_id,fund,amount_paisa,category_id,payee,payroll_id) VALUES(?,'t','t',?,'EXP-2026-0001','2026-11-02','expense',?,'general',6080000,?,'Payroll 2026-10',?)").bind(id()).bind(&admin).bind(&account).bind(&salaries).bind(&approved).execute(&mut c).await.unwrap();
+    let manual = id();
+    sqlx::query("INSERT INTO accounting_vouchers(id,created_at,updated_at,created_by,voucher_no,posted_on,kind,account_id,fund,amount_paisa,category_id,payee) VALUES(?,'t','t',?,'EXP-2026-0002','2026-11-05','expense',?,'general',1000,?,'Synthetic Payee')").bind(&manual).bind(&admin).bind(&account).bind(&salaries).execute(&mut c).await.unwrap();
+    sqlx::query("INSERT INTO voucher_voids(id,created_at,updated_at,created_by,voucher_id,reason) VALUES(?,'t','t',?,?,'Synthetic mistake')").bind(id()).bind(&admin).bind(&manual).execute(&mut c).await.unwrap();
+    let fs = thalas::core::storage::LocalFsStorage::new(dir.join("media"), &key).unwrap();
+    use thalas::core::storage::StorageService;
+    let owner: uuid::Uuid = admin.parse().unwrap();
+    let obj = fs
+        .stage(owner, "application/pdf", b"%PDF-synthetic")
+        .unwrap();
+    fs.commit(owner, &obj).unwrap();
+    sqlx::query("INSERT INTO media(id,created_at,updated_at,created_by,relative_key,sha256,mime,bytes,purpose,transfusion_id) VALUES(?,'t','t',?,?,?,?,?,'slip',?)").bind(obj.id.to_string()).bind(&admin).bind(format!("{owner}/{}.media", obj.id)).bind(&obj.sha256).bind(&obj.mime).bind(obj.bytes as i64).bind(&done).execute(&mut c).await.unwrap();
+    c.close().await.unwrap();
+    Legacy {
+        path,
+        key,
+        admin,
+        used_lft_rft,
+    }
+}
+
+/// Count and an order-independent fingerprint of every row of `table`, over the columns it had in
+/// 0.1.6 (`columns`), so rows are compared value by value before and after the upgrade.
+async fn fingerprint<'c, E>(db: E, table: &str, columns: &[String]) -> (i64, String)
+where
+    E: sqlx::Executor<'c, Database = sqlx::Sqlite>,
+{
+    use sha2::{Digest, Sha256};
+    let row = columns
+        .iter()
+        .map(|c| format!("quote(\"{c}\")"))
+        .collect::<Vec<_>>()
+        .join("||'|'||");
+    let lines: Vec<String> =
+        sqlx::query_scalar(&format!("SELECT {row} FROM \"{table}\" ORDER BY id"))
+            .fetch_all(db)
+            .await
+            .unwrap();
+    (
+        lines.len() as i64,
+        hex::encode(Sha256::digest(lines.join("\n"))),
+    )
+}
+
+async fn columns<'c, E>(db: E, table: &str) -> Vec<String>
+where
+    E: sqlx::Executor<'c, Database = sqlx::Sqlite>,
+{
+    sqlx::query_scalar(&format!(
+        "SELECT name FROM pragma_table_info('{table}') ORDER BY cid"
+    ))
+    .fetch_all(db)
+    .await
+    .unwrap()
+}
+
+async fn schema_objects<'c, E>(db: E, table: &str) -> Vec<String>
+where
+    E: sqlx::Executor<'c, Database = sqlx::Sqlite>,
+{
+    sqlx::query_scalar("SELECT type||' '||name FROM sqlite_master WHERE tbl_name=? AND name NOT LIKE 'sqlite_autoindex%' ORDER BY type,name")
+        .bind(table)
+        .fetch_all(db)
+        .await
+        .unwrap()
+}
+
+async fn upgrade_v016(legacy_cbc: bool, used_lft_rft: bool) {
+    use sqlx::Connection;
+    let dir = tempfile::tempdir().unwrap();
+    let l = v016_clinic(dir.path(), legacy_cbc, used_lft_rft).await;
+    // Everything recorded on the 0.1.6 file before the upgrade.
+    let mut before = std::collections::BTreeMap::new();
+    let mut c = v016_connection(&l.path, &l.key).await;
+    for t in KEPT {
+        let cols = columns(&mut c, t).await;
+        let print = fingerprint(&mut c, t, &cols).await;
+        assert!(print.0 > 0, "{t} must hold rows before the upgrade");
+        before.insert(t, (cols, print));
+    }
+    let attendance_schema = schema_objects(&mut c, "staff_attendance").await;
+    let audit_before: i64 = sqlx::query_scalar("SELECT count(*) FROM audit_logs")
+        .fetch_one(&mut c)
+        .await
+        .unwrap();
+    c.close().await.unwrap();
+    for pass in 0..2 {
+        let pool = db::open(&l.path, &l.key).await.unwrap();
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM _sqlx_migrations WHERE success=1")
+                .fetch_one(&pool)
+                .await
+                .unwrap(),
+            sqlx::migrate!().iter().count() as i64
+        );
+        for (t, (cols, print)) in &before {
+            assert_eq!(
+                &fingerprint(&pool, t, cols).await,
+                print,
+                "{t} changed on pass {pass}"
+            );
+        }
+        assert_eq!(
+            sqlx::query_scalar::<_, String>("PRAGMA integrity_check")
+                .fetch_one(&pool)
+                .await
+                .unwrap(),
+            "ok"
+        );
+        assert!(sqlx::query("PRAGMA foreign_key_check")
+            .fetch_optional(&pool)
+            .await
+            .unwrap()
+            .is_none());
+        // Rebuilt tables keep their indexes and triggers; payroll_runs swaps the month UNIQUE for one_live_run.
+        assert_eq!(
+            schema_objects(&pool, "staff_attendance").await,
+            attendance_schema
+        );
+        assert_eq!(
+            schema_objects(&pool, "payroll_runs").await,
+            [
+                "index ix_payroll_runs_account_id",
+                "index ix_payroll_runs_approved_by",
+                "index ix_payroll_runs_deleted_by",
+                "index one_live_run",
+                "table payroll_runs",
+                "trigger no_delete_payroll_runs"
+            ]
+        );
+        // Items and vouchers still join their runs.
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>(
+                "SELECT count(*) FROM payroll_items i JOIN payroll_runs r ON r.id=i.run_id"
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+            4
+        );
+        assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM accounting_vouchers v JOIN payroll_runs r ON r.id=v.payroll_id WHERE r.status='approved'").fetch_one(&pool).await.unwrap(), 1);
+        // New columns start empty; the seeded weekly off default is there.
+        assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM transfusions WHERE cancelled_at IS NOT NULL OR cancelled_by IS NOT NULL OR cancel_reason IS NOT NULL").fetch_one(&pool).await.unwrap(), 0);
+        assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM blood_donations WHERE replaced_by IS NOT NULL OR replace_reason IS NOT NULL").fetch_one(&pool).await.unwrap(), 0);
+        assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM payroll_runs WHERE deleted_by IS NOT NULL OR delete_reason IS NOT NULL").fetch_one(&pool).await.unwrap(), 0);
+        assert_eq!(
+            sqlx::query_scalar::<_, String>(
+                "SELECT value FROM clinic_settings WHERE key='weekly_off'"
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+            "sunday"
+        );
+        // CBC reading order: Hb, WBC, Platelets, RBC, HCT / PCV, MCV, MCH, MCHC, then the clinic's own.
+        let order: Vec<(String, i64)> = sqlx::query_as("SELECT m.name,m.display_order FROM lab_metrics m JOIN lab_test_types t ON t.id=m.test_type_id WHERE t.name='CBC' ORDER BY m.display_order,m.name").fetch_all(&pool).await.unwrap();
+        let names: Vec<_> = order.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(
+            &names[..8],
+            [
+                "Hb",
+                "WBC",
+                "Platelets",
+                "RBC",
+                "HCT / PCV",
+                "MCV",
+                "MCH",
+                "MCHC"
+            ]
+        );
+        assert_eq!(
+            order[..8].iter().map(|(_, o)| *o).collect::<Vec<_>>(),
+            (1..=8).collect::<Vec<_>>()
+        );
+        if legacy_cbc {
+            assert_eq!(order.last().unwrap(), &("Retic count".to_string(), 1000));
+        }
+        // The empty legacy LFT/RFT category is retired with its unused metric; a used one stays.
+        let (retired, metric_retired): (bool, bool) = sqlx::query_as("SELECT t.deleted_at IS NOT NULL,m.deleted_at IS NOT NULL FROM lab_test_types t JOIN lab_metrics m ON m.test_type_id=t.id WHERE t.name='LFT/RFT'").fetch_one(&pool).await.unwrap();
+        assert_eq!(
+            (retired, metric_retired),
+            (!l.used_lft_rft, !l.used_lft_rft)
+        );
+        // Every change 010 made is audited by the first Super Admin; nothing is audited twice.
+        let audited: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM audit_logs WHERE reason LIKE 'Migration 010:%' AND created_by=?",
+        )
+        .bind(&l.admin)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let total: i64 = sqlx::query_scalar("SELECT count(*) FROM audit_logs")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(total - audit_before, audited);
+        // 008 order to the reading order: RBC, HCT / PCV and MCV move; hand-made Hb and HCT also leave 1000.
+        let expected_order_changes: i64 = if legacy_cbc { 4 } else { 3 };
+        assert_eq!(
+            audited,
+            expected_order_changes + if l.used_lft_rft { 0 } else { 2 }
+        );
+        pool.close().await;
+    }
+    // One verified pre-migration snapshot for the single pending upgrade, none on the second start.
+    assert_eq!(
+        std::fs::read_dir(dir.path())
+            .unwrap()
+            .flatten()
+            .filter(|e| e
+                .file_name()
+                .to_string_lossy()
+                .starts_with("pre-migration-"))
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn upgrade_010_015_keeps_every_row_on_a_populated_016_clinic() {
+    upgrade_v016(false, false).await;
+}
+#[tokio::test]
+async fn upgrade_010_orders_hand_made_cbc_and_keeps_used_lft_rft() {
+    upgrade_v016(true, true).await;
+}
+
+#[tokio::test]
+async fn upgraded_schema_takes_new_codes_cancellations_and_a_second_live_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let l = v016_clinic(dir.path(), false, false).await;
+    let pool = db::open(&l.path, &l.key).await.unwrap();
+    let staff: String = sqlx::query_scalar("SELECT id FROM staff ORDER BY staff_code LIMIT 1")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    for (day, status) in [
+        ("2026-12-25", "public_holiday"),
+        ("2026-12-27", "weekly_off"),
+    ] {
+        sqlx::query("INSERT INTO staff_attendance(id,created_at,updated_at,created_by,staff_id,work_date,status) VALUES(?,'t','t',?,?,?,?)").bind(thalas::core::id()).bind(&l.admin).bind(&staff).bind(day).bind(status).execute(&pool).await.unwrap();
+    }
+    assert!(sqlx::query("INSERT INTO staff_attendance(id,created_at,updated_at,created_by,staff_id,work_date,status) VALUES(?,'t','t',?,?,'2026-12-26','holiday')").bind(thalas::core::id()).bind(&l.admin).bind(&staff).execute(&pool).await.is_err());
+    assert!(sqlx::query("DELETE FROM staff_attendance")
+        .execute(&pool)
+        .await
+        .is_err());
+    // A second live run for a month is refused; after a soft delete with reason it is allowed.
+    let account: String = sqlx::query_scalar("SELECT id FROM accounts")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let second = |id: String| {
+        sqlx::query("INSERT INTO payroll_runs(id,created_at,updated_at,created_by,month,status,account_id) VALUES(?,'t','t',?,'2026-10','draft',?)").bind(id).bind(l.admin.clone()).bind(account.clone())
+    };
+    assert!(second(thalas::core::id()).execute(&pool).await.is_err());
+    sqlx::query("UPDATE payroll_runs SET deleted_at='t',deleted_by=?,delete_reason='Synthetic undo' WHERE month='2026-10'").bind(&l.admin).execute(&pool).await.unwrap();
+    second(thalas::core::id()).execute(&pool).await.unwrap();
+    assert!(sqlx::query("DELETE FROM payroll_runs")
+        .execute(&pool)
+        .await
+        .is_err());
+    // A cancelled booking frees the one-open-booking rule and cannot be performed or uncancelled.
+    let (booking, patient): (String, String) = sqlx::query_as(
+        "SELECT id,patient_id FROM transfusions WHERE arrangement_status='donor_committed'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(sqlx::query("UPDATE transfusions SET cancelled_at='t',cancelled_by=?,cancel_reason='Booked by mistake' WHERE id=?").bind(&l.admin).bind(&booking).execute(&pool).await.is_err(), "a booking holding a donor cannot be cancelled");
+    sqlx::query(
+        "UPDATE transfusions SET arrangement_status='pending',assigned_donor_id=NULL WHERE id=?",
+    )
+    .bind(&booking)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert!(sqlx::query(
+        "UPDATE transfusions SET cancelled_at='t',cancelled_by=?,cancel_reason='  ' WHERE id=?"
+    )
+    .bind(&l.admin)
+    .bind(&booking)
+    .execute(&pool)
+    .await
+    .is_err());
+    sqlx::query("UPDATE transfusions SET cancelled_at='t',cancelled_by=?,cancel_reason='Booked by mistake' WHERE id=?").bind(&l.admin).bind(&booking).execute(&pool).await.unwrap();
+    assert!(
+        sqlx::query("UPDATE transfusions SET cancelled_at=NULL WHERE id=?")
+            .bind(&booking)
+            .execute(&pool)
+            .await
+            .is_err()
+    );
+    assert!(sqlx::query("UPDATE transfusions SET performed_on='2026-07-01',facility='x',transfused_group='A+',quantity=1,unit='units' WHERE id=?").bind(&booking).execute(&pool).await.is_err());
+    sqlx::query("INSERT INTO transfusions(id,created_at,updated_at,created_by,patient_id,due_on,arrangement_status) VALUES(?,'t','t',?,?,'2026-08-01','pending')").bind(thalas::core::id()).bind(&l.admin).bind(&patient).execute(&pool).await.unwrap();
+    // A replaced donation must be soft deleted with a reason.
+    let (old, donor): (String, String) =
+        sqlx::query_as("SELECT id,donor_id FROM blood_donations WHERE transfusion_id IS NULL")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let new = thalas::core::id();
+    sqlx::query("INSERT INTO blood_donations(id,created_at,updated_at,created_by,donor_id,donated_on) VALUES(?,'t','t',?,?,'2026-06-02')").bind(&new).bind(&l.admin).bind(&donor).execute(&pool).await.unwrap();
+    assert!(sqlx::query(
+        "UPDATE blood_donations SET replaced_by=?,replace_reason='Wrong donor' WHERE id=?"
+    )
+    .bind(&new)
+    .bind(&old)
+    .execute(&pool)
+    .await
+    .is_err());
+    sqlx::query("UPDATE blood_donations SET deleted_at='t',replaced_by=?,replace_reason='Wrong donor' WHERE id=?").bind(&new).bind(&old).execute(&pool).await.unwrap();
+    assert_eq!(
+        sqlx::query_scalar::<_, String>("PRAGMA integrity_check")
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+        "ok"
+    );
+    assert!(sqlx::query("PRAGMA foreign_key_check")
+        .fetch_optional(&pool)
+        .await
+        .unwrap()
+        .is_none());
+    pool.close().await;
+}

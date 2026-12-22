@@ -36,6 +36,24 @@ pub async fn change<T: serde::Serialize>(
     sqlx::query("INSERT INTO audit_logs(id,created_at,updated_at,created_by,module,record_id,action,reason,trace_id,changes_json) VALUES(?1,?2,?2,?3,?8,?4,'UPDATE',?5,?6,?7)").bind(id()).bind(now()).bind(actor).bind(record).bind(reason).bind(id()).bind(before).bind(module).execute(&mut **tx).await?;
     Ok(())
 }
+/// Status change (cancellation, undo) with a required reason and a snapshot of the record before it.
+pub async fn status<T: serde::Serialize>(
+    tx: &mut Tx<'_>,
+    actor: &str,
+    module: &str,
+    record: &str,
+    reason: &str,
+    previous: &T,
+) -> Result<()> {
+    if reason.trim().is_empty() {
+        return Err(super::error::INVALID);
+    }
+    let before = serde_json::to_string(previous).map_err(|_| super::error::INTERNAL)?;
+    sqlx::query("INSERT INTO audit_logs(id,created_at,updated_at,created_by,module,record_id,action,reason,trace_id,changes_json) VALUES(?1,?2,?2,?3,?4,?5,'STATUS_CHANGE',?6,?7,?8)")
+        .bind(id()).bind(now()).bind(actor).bind(module).bind(record).bind(reason.trim()).bind(id()).bind(before)
+        .execute(&mut **tx).await?;
+    Ok(())
+}
 pub async fn replay<T: serde::Serialize>(
     tx: &mut Tx<'_>,
     actor: &str,
@@ -135,4 +153,360 @@ pub struct DeletedRecord {
     pub deleted_by: Option<String>,
     pub reason: Option<String>,
     pub updated_at: String,
+}
+
+/// Audit log areas offered as a filter, each with the modules it covers.
+pub const AREAS: [(&str, &str, &[&str]); 8] = [
+    (
+        "patients",
+        "Patients",
+        &[
+            "registration",
+            "profile",
+            "transfusions",
+            "labs",
+            "consultations",
+            "aid",
+        ],
+    ),
+    ("blood_bank", "Blood bank", &["blood_donors", "demand"]),
+    ("medicines", "Medicine stock", &["medicines"]),
+    ("accounting", "Accounting", &["accounting"]),
+    ("donations", "Financial donors", &["donations"]),
+    ("staff", "Staff", &["hr"]),
+    (
+        "administration",
+        "Administration",
+        &["administration", "locations", "alerts", "dashboard"],
+    ),
+    ("sign_in", "Sign-in", &["auth"]),
+];
+pub fn area_modules(area: &str) -> Option<&'static [&'static str]> {
+    AREAS.iter().find(|(k, ..)| *k == area).map(|(_, _, m)| *m)
+}
+pub fn area_of(module: &str) -> &'static str {
+    AREAS
+        .iter()
+        .find(|(_, _, m)| m.contains(&module))
+        .map_or("administration", |(k, ..)| k)
+}
+fn backup_place(target: &str) -> &'static str {
+    match target {
+        "local" => "this computer",
+        "usb" => "the USB drive",
+        "cloud" => "cloud storage",
+        "sync_folder" => "the sync folder",
+        _ => "another place",
+    }
+}
+/// Fills the plain description and area of one audit entry from its module, action, reason and
+/// readable record label. Never shows raw ids or action codes.
+pub fn describe(e: &mut crate::modules::administration::models::AuditLog) {
+    e.area = area_of(&e.module).into();
+    let reason = e.reason.as_deref().unwrap_or("").trim();
+    let label = e.record_label.clone();
+    e.description = if let (Some(target), Some(op)) = (&e.backup_target, &e.backup_operation) {
+        let place = backup_place(target);
+        let kind = match op.as_str() {
+            "daily" => format!("Daily backup to {place}"),
+            "migration" => format!("Backup to {place} before an upgrade"),
+            "safety" => format!("Safety backup to {place}"),
+            "restore" => format!("Restore from {place}"),
+            _ => format!("Backup to {place}"),
+        };
+        match (e.action.as_str(), reason) {
+            (_, r) if r.starts_with("desktop update to ") => {
+                format!(
+                    "Desktop update {} approved, {}",
+                    r.trim_start_matches("desktop update to ")
+                        .trim_end_matches(" approved"),
+                    kind.to_lowercase()
+                )
+            }
+            ("CREATE", _) => format!("{kind} requested"),
+            ("STATUS_CHANGE", "verified") => format!("{kind}, verified"),
+            ("STATUS_CHANGE", "failed") => format!("{kind} failed"),
+            ("STATUS_CHANGE", "queued") => format!("{kind}, will try again"),
+            ("STATUS_CHANGE", "running") => format!("{kind} started"),
+            ("RESTORE", _) => format!("{kind} applied"),
+            (_, r) if !r.is_empty() => format!("{kind}: {r}"),
+            _ => kind,
+        }
+    } else if e.module == "auth" {
+        match (e.action.as_str(), reason) {
+            ("CREATE", _) => "Signed in".into(),
+            ("STATUS_CHANGE", "revoked") => "Sign-in ended".into(),
+            ("UPDATE", _) => "Sign-in renewed".into(),
+            _ => format!("Sign-in changed{}", tail(reason)),
+        }
+    } else if e.action == "VENDOR_SUPPORT" {
+        if reason.starts_with('{') {
+            "Support access granted for diagnostics".into()
+        } else if reason == "health viewed" {
+            "Support viewed the health check".into()
+        } else {
+            format!("Support access ended{}", tail(reason))
+        }
+    } else if e.record_label == "Licence" {
+        format!("Licence {}", reason.trim_start_matches("license "))
+    } else if reason.starts_with("Booking cancelled")
+        || reason.starts_with("Salary approval undone")
+        || reason.starts_with("Donation moved")
+        || reason.starts_with("Migration 010")
+    {
+        format!("{label}: {reason}")
+    } else if reason == "CSV export requested" {
+        "CSV file saved".into()
+    } else {
+        let verb = match e.action.as_str() {
+            "CREATE" => "Added",
+            "UPDATE" => "Changed",
+            "STATUS_CHANGE" => "Status changed",
+            "VOID" => "Cancelled",
+            "RESTORE" => "Restored",
+            "SOFT_DELETE" => "Deleted",
+            "MERGE" => "Merged",
+            _ => "Recorded",
+        };
+        let pretty = match (e.module.as_str(), reason) {
+            ("transfusions", "Linked donation requires separate correction") => {
+                "The linked blood donation is still on the original donor; use Change donor".into()
+            }
+            (_, "approved and posted") => "Approved and posted to the cash book".into(),
+            (_, r) => r.to_string(),
+        };
+        format!("{verb}: {label}{}", tail(&pretty))
+    };
+}
+fn tail(reason: &str) -> String {
+    if reason.is_empty() {
+        String::new()
+    } else {
+        format!(", {reason}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::modules::administration::models::AuditLog;
+    fn entry(
+        module: &str,
+        action: &str,
+        reason: Option<&str>,
+        label: &str,
+        backup: Option<(&str, &str)>,
+    ) -> String {
+        let mut e = AuditLog {
+            actor_label: "admin (Super Admin)".into(),
+            record_label: label.into(),
+            description: String::new(),
+            area: String::new(),
+            backup_target: backup.map(|b| b.0.into()),
+            backup_operation: backup.map(|b| b.1.into()),
+            id: String::new(),
+            created_at: String::new(),
+            created_by: String::new(),
+            module: module.into(),
+            action: action.into(),
+            record_id: String::new(),
+            reason: reason.map(String::from),
+            trace_id: String::new(),
+        };
+        super::describe(&mut e);
+        assert!(!e.area.is_empty());
+        e.description
+    }
+    #[test]
+    fn every_kind_of_entry_reads_as_a_plain_sentence() {
+        let cases = [
+            (
+                entry(
+                    "administration",
+                    "STATUS_CHANGE",
+                    Some("verified"),
+                    "Record",
+                    Some(("local", "manual")),
+                ),
+                "Backup to this computer, verified",
+            ),
+            (
+                entry(
+                    "administration",
+                    "STATUS_CHANGE",
+                    Some("failed"),
+                    "Record",
+                    Some(("cloud", "daily")),
+                ),
+                "Daily backup to cloud storage failed",
+            ),
+            (
+                entry(
+                    "administration",
+                    "CREATE",
+                    Some("manual"),
+                    "Record",
+                    Some(("usb", "manual")),
+                ),
+                "Backup to the USB drive requested",
+            ),
+            (
+                entry(
+                    "administration",
+                    "RESTORE",
+                    Some("x"),
+                    "Record",
+                    Some(("sync_folder", "restore")),
+                ),
+                "Restore from the sync folder applied",
+            ),
+            (
+                entry(
+                    "administration",
+                    "UPDATE",
+                    Some("desktop update to 0.1.7 approved"),
+                    "Record",
+                    Some(("local", "safety")),
+                ),
+                "Desktop update 0.1.7 approved, safety backup to this computer",
+            ),
+            (
+                entry("auth", "CREATE", None, "Sign-in session of admin", None),
+                "Signed in",
+            ),
+            (
+                entry(
+                    "auth",
+                    "STATUS_CHANGE",
+                    Some("revoked"),
+                    "Sign-in session of admin",
+                    None,
+                ),
+                "Sign-in ended",
+            ),
+            (
+                entry("auth", "UPDATE", None, "Sign-in session of admin", None),
+                "Sign-in renewed",
+            ),
+            (
+                entry(
+                    "administration",
+                    "VENDOR_SUPPORT",
+                    Some("{\"scope\":\"diagnostics\"}"),
+                    "Support session",
+                    None,
+                ),
+                "Support access granted for diagnostics",
+            ),
+            (
+                entry(
+                    "administration",
+                    "VENDOR_SUPPORT",
+                    Some("health viewed"),
+                    "Support session",
+                    None,
+                ),
+                "Support viewed the health check",
+            ),
+            (
+                entry(
+                    "administration",
+                    "VENDOR_SUPPORT",
+                    Some("Done"),
+                    "Support session",
+                    None,
+                ),
+                "Support access ended, Done",
+            ),
+            (
+                entry(
+                    "hr",
+                    "STATUS_CHANGE",
+                    Some("Salary approval undone: Wrong month"),
+                    "Salary 2026-12",
+                    None,
+                ),
+                "Salary 2026-12: Salary approval undone: Wrong month",
+            ),
+            (
+                entry(
+                    "hr",
+                    "STATUS_CHANGE",
+                    Some("approved and posted"),
+                    "Salary 2026-12",
+                    None,
+                ),
+                "Status changed: Salary 2026-12, Approved and posted to the cash book",
+            ),
+            (
+                entry(
+                    "transfusions",
+                    "STATUS_CHANGE",
+                    Some("Booking cancelled: Booked by mistake"),
+                    "Transfusion for A (R-1) due 2026-12-01",
+                    None,
+                ),
+                "Transfusion for A (R-1) due 2026-12-01: Booking cancelled: Booked by mistake",
+            ),
+            (
+                entry(
+                    "blood_donors",
+                    "UPDATE",
+                    Some("Donation moved to B: Wrong card"),
+                    "Blood donation by A on 2026-12-01",
+                    None,
+                ),
+                "Blood donation by A on 2026-12-01: Donation moved to B: Wrong card",
+            ),
+            (
+                entry(
+                    "labs",
+                    "UPDATE",
+                    Some("Migration 010: CBC reading order"),
+                    "RBC",
+                    None,
+                ),
+                "RBC: Migration 010: CBC reading order",
+            ),
+            (
+                entry("labs", "CREATE", None, "Serum Ferritin", None),
+                "Added: Serum Ferritin",
+            ),
+            (
+                entry(
+                    "dashboard",
+                    "CREATE",
+                    Some("CSV export requested"),
+                    "Record",
+                    None,
+                ),
+                "CSV file saved",
+            ),
+            (
+                entry(
+                    "administration",
+                    "STATUS_CHANGE",
+                    Some("license mode active: signed (was demo)"),
+                    "Licence",
+                    None,
+                ),
+                "Licence mode active: signed (was demo)",
+            ),
+        ];
+        for (got, want) in cases {
+            assert_eq!(got, want);
+        }
+    }
+    #[test]
+    fn areas_cover_every_module_once() {
+        let mut seen = vec![];
+        for (_, _, modules) in super::AREAS {
+            seen.extend(modules.iter().copied());
+        }
+        for m in crate::core::rbac::MODULES {
+            assert_eq!(seen.iter().filter(|x| **x == m).count(), 1, "{m}");
+        }
+        assert_eq!(super::area_of("auth"), "sign_in");
+        assert_eq!(super::area_modules("staff"), Some(&["hr"][..]));
+        assert!(super::area_modules("nowhere").is_none());
+    }
 }
