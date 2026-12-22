@@ -29,6 +29,8 @@ export const SCREENS = {
   "Backups and licence": "Settings",
   "Audit log": "Settings",
   "Deleted records": "Settings",
+  "Clinic settings": "Settings",
+  "Lab tests": "Settings",
   "Data import and export": "Settings",
 };
 export const isNav = (name) => name in SCREENS || GROUPS.includes(name);

@@ -31,6 +31,8 @@ pub async fn audit(tx: &mut Tx<'_>, f: &Filter, admin: bool) -> Result<Vec<Audit
           (SELECT 'Blood donation by '||b.name||' on '||d.donated_on FROM blood_donations d JOIN blood_donors b ON b.id=d.donor_id WHERE d.id=l.record_id),
           (SELECT 'Sign-in session of '||x.username FROM sessions z JOIN users x ON x.id=z.user_id WHERE z.id=l.record_id),
           (SELECT 'Licence' WHERE l.record_id='license-mode'),
+          (SELECT 'Clinic settings' WHERE l.record_id='clinic-settings'),
+          (SELECT 'Permissions of '||x.username FROM user_permissions g JOIN users x ON x.id=g.user_id WHERE g.id=l.record_id),
           (SELECT name||' ('||staff_code||')' FROM staff WHERE id=l.record_id),
           (SELECT full_name||' ('||reg_no||')' FROM patients WHERE id=l.record_id AND ?5),
           (SELECT family_code FROM families WHERE id=l.record_id AND ?5),

@@ -12,10 +12,12 @@ import {
   Admin,
   DeletedRecords,
   logout,
-  changePassword,
   type Session,
 } from "./features/administration";
 import { CsvDesk } from "./shared/ui/CsvDesk";
+import { ClinicSettings } from "./features/administration/pages/ClinicSettings";
+import { ChangePassword } from "./features/administration/components/ChangePassword";
+import { LabCatalogue } from "./features/labs/pages/LabCatalogue";
 import { Strip } from "./shared/layout/Strip";
 import { Dialog as DialogPrimitive } from "radix-ui";
 import { Shell, type Crumb } from "./shared/layout/Shell";
@@ -59,6 +61,15 @@ type Place = {
 import { privateSession } from "./shared/api/privateSession";
 import { ScreenBoundary } from "./shared/ui/ScreenBoundary";
 import { leaveThen } from "./shared/ui/leave";
+/** Settings screens drawn with the new components (outside the 0.1.6 layout styles). */
+const SHADCN_SETTINGS: Screen[] = [
+  "users",
+  "backups",
+  "audit",
+  "deleted",
+  "clinic",
+  "lab_tests",
+];
 const workspace =
   "thalas:" +
   (window.__CLINIC__?.review ? "review:" : "clinic:") +
@@ -420,6 +431,10 @@ export default function App() {
         );
       case "deleted":
         return <DeletedRecords superAdmin={superAdmin} />;
+      case "clinic":
+        return <ClinicSettings superAdmin={superAdmin} />;
+      case "lab_tests":
+        return <LabCatalogue edit={canEdit(p, "labs")} />;
       case "data":
         return emergency ? (
           <section className="panel p-6">
@@ -627,7 +642,12 @@ export default function App() {
             back={back}
             search={can(p, "profile")}
             strips={strips}
-            legacy={!(screen === "patients" && !place.patient)}
+            legacy={
+              !(
+                (screen === "patients" && !place.patient) ||
+                (screen && SHADCN_SETTINGS.includes(screen))
+              )
+            }
             lock={() => {
               lockByHand(true);
               lock(true);
@@ -645,62 +665,11 @@ export default function App() {
               {page()}
             </ScreenBoundary>
             {password && (
-              <dialog
-                className="panel dialog"
-                aria-label="Change password"
-                ref={(d) => {
-                  if (d && !d.open) d.showModal();
-                }}
-                onCancel={() => edit(false)}
-              >
-                <form
-                  onSubmit={async (e) => {
-                    e.preventDefault();
-                    const f = new FormData(e.currentTarget);
-                    try {
-                      await changePassword(
-                        String(f.get("old")),
-                        String(f.get("new")),
-                      );
-                      clear();
-                    } catch {
-                      fail("Password change failed.");
-                    }
-                  }}
-                >
-                  <h2>Change password</h2>
-                  <label>
-                    Current password
-                    <input
-                      type="password"
-                      required
-                      name="old"
-                      autoComplete="current-password"
-                    />
-                  </label>
-                  <label>
-                    New password
-                    <input
-                      type="password"
-                      required
-                      minLength={12}
-                      name="new"
-                      autoComplete="new-password"
-                    />
-                  </label>
-                  {error && <p role="alert">{error}</p>}
-                  <footer>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={() => edit(false)}
-                    >
-                      Cancel
-                    </Button>
-                    <Button>Save and sign out</Button>
-                  </footer>
-                </form>
-              </dialog>
+              <ChangePassword
+                close={() => edit(false)}
+                done={clear}
+                returnFocus={() => document.getElementById("user-menu")}
+              />
             )}
           </Shell>
         </div>

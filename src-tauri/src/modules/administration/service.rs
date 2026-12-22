@@ -224,16 +224,17 @@ pub async fn change(
             if !matches!(role.as_str(), "manager" | "super_admin") {
                 return Err(INVALID);
             }
-            if uid == a.id && (!active || role != "super_admin") {
-                return Err(DENIED);
-            }
-            // The clinic always keeps at least one active Super Admin.
+            // The clinic always keeps at least one active Super Admin. Checked first so the
+            // last one trying to demote or turn off their own sign-in hears why.
             if u.role == "super_admin" && u.active && (!active || role != "super_admin") {
                 let others: i64 = sqlx::query_scalar("SELECT count(*) FROM users WHERE role='super_admin' AND active=1 AND deleted_at IS NULL AND id<>?")
                     .bind(&uid).fetch_one(&mut *tx).await?;
                 if others == 0 {
                     return Err(LAST_SUPER_ADMIN);
                 }
+            }
+            if uid == a.id && (!active || role != "super_admin") {
+                return Err(DENIED);
             }
             if role != u.role {
                 grants(&mut tx, &a.id, &uid, &rbac::defaults(role == "super_admin")).await?

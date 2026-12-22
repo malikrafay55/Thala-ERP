@@ -144,6 +144,7 @@ export type Consultation = { id: string, created_at: string, updated_at: string,
 export type ConsultationInput = { patient_id: string, scheduled_on: string, status: string, doctor: string, facility: string, purpose: string, completed_on: string | null, weight_kg: number | null, height_cm: number | null, instructions: string | null, treatment: string | null, follow_up_on: string | null, media_ids: Array<string>, };
 export type LabTestType = { id: string, created_at: string, updated_at: string, created_by: string, name: string, };
 export type LabTestTypeInput = { name: string, };
+export type LabTypeUsage = { test_type_id: string, reports: number, orders: number, };
 export type LabMetric = { deleted_at: string | null, id: string, created_at: string, updated_at: string, created_by: string, test_type_id: string, name: string, unit: string, };
 export type LabMetricInput = { test_type_id: string, name: string, unit: string, };
 export type LabOrder = { id: string, created_at: string, updated_at: string, created_by: string, patient_id: string, test_type_id: string, due_on: string, report_id: string | null, };

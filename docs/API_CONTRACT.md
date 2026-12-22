@@ -235,6 +235,7 @@ New routes
 | POST /media/{id}/save | source module V | none | Saved file name (backend save dialog) |
 | GET /clinic-settings | A | none | ClinicSettings {weekly_off?, slip_reminder?, hb_reference_g_dl?, hb_check_low_g_dl?, hb_check_high_g_dl?} |
 | PUT /clinic-settings | Super Admin | ClinicSettingsInput {settings, reason} | ClinicSettings (audited) |
+| GET /lab-test-types/usage | labs.V | none | LabTypeUsage[] {test_type_id, reports, orders} for every live category; a category with reports or orders cannot be retired |
 
 Changed fields and filters
 
@@ -251,7 +252,7 @@ New error codes
 | Code | Status | When |
 | --- | --- | --- |
 | DONOR_DEFERRED | 409 | Logging a donation, or an edit that would log one, for a permanently or temporarily deferred donor |
-| LAST_SUPER_ADMIN | 409 | Changing the role of, or deactivating, the last active Super Admin |
+| LAST_SUPER_ADMIN | 409 | Changing the role of, or deactivating, the last active Super Admin, including the last one changing their own account (checked before the self-change refusal, which stays 403 while another Super Admin exists) |
 | FILE_WRITE | 500 | A file could not be written to the chosen folder |
 
 ATTENDANCE_LOCKED now carries a worded message naming the month, for example "Salary for December 2026 is approved. Undo it to change attendance." When error.message differs from error.code, the client shows the message as given.

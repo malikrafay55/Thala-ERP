@@ -1,5 +1,6 @@
 import { QA_PUBLIC, controls } from "./controls.mjs";
 import { finance } from "./finance.mjs";
+import { addUser, setPermissions } from "./m6.mjs";
 import { csvName } from "./csv.mjs";
 import {
   canOpen,
@@ -943,46 +944,32 @@ try {
     await click("Backups and licence");
     await page.getByRole("heading", { name: "Software updates" }).waitFor();
     await click("Users and permissions");
-    await credentials("demo-manager");
-    await click("Add user");
-    await click("Permissions");
-    await page
-      .locator(".matrix label")
-      .filter({ hasText: "locations" })
-      .locator("select")
-      .selectOption("view");
-    for (const m of ["medicines", "aid", "hr", "donations"])
-      await page
-        .locator(".matrix label")
-        .filter({ hasText: new RegExp("^" + m, "i") })
-        .locator("select")
-        .selectOption("none");
-    await click("Save permissions");
-    await button("Save permissions").waitFor({ state: "hidden" });
-    await credentials("backup-manager");
-    await click("Add user");
-    await page
-      .locator(".line")
-      .filter({ hasText: "backup-manager" })
-      .getByRole("button", { name: "Permissions", exact: true })
-      .click();
-    await page
-      .locator(".matrix label")
-      .filter({ hasText: /^administration/i })
-      .locator("select")
-      .selectOption("edit");
-    await click("Save permissions");
-    await button("Save permissions").waitFor({ state: "hidden" });
+    await addUser(page, "demo-manager");
+    await setPermissions(page, "demo-manager", [
+      ["Areas and villages", "view"],
+      ["Medicine stock", "none"],
+      ["Financial aid to families", "none"],
+      ["Staff, attendance and salaries", "none"],
+      ["NGO donors and donations", "none"],
+    ]);
+    await addUser(page, "backup-manager");
+    await setPermissions(page, "backup-manager", [
+      ["Backups, audit log and deleted records", "edit"],
+    ]);
     await click("Audit log");
-    await page.locator(".line").first().waitFor();
+    await page
+      .getByRole("table", { name: "Audit log" })
+      .locator("tbody tr")
+      .first()
+      .waitFor();
     await click("Deleted records");
-    await page.getByRole("heading", { name: "Deleted Records" }).waitFor();
+    await page.getByRole("heading", { name: "Deleted records" }).waitFor();
     await click("Sign out");
     await credentials("backup-manager");
     await click("Sign in");
     await page.getByRole("heading", { name: "Patients" }).waitFor();
     await click("Backups and licence");
-    await page.getByRole("heading", { name: "Backups & License" }).waitFor();
+    await page.getByRole("heading", { name: "Backups and licence" }).waitFor();
     assert.equal(
       await page.getByRole("heading", { name: "Software updates" }).count(),
       0,

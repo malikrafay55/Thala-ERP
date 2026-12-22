@@ -255,6 +255,15 @@ pub fn describe(e: &mut crate::modules::administration::models::AuditLog) {
         || reason.starts_with("Migration 010")
     {
         format!("{label}: {reason}")
+    } else if let (Some(user), Some((module, level))) = (
+        label.strip_prefix("Permissions of "),
+        reason.split_once(' '),
+    ) {
+        format!(
+            "Permission for {user}: {} set to {}",
+            module_label(module),
+            level_label(level)
+        )
     } else if reason == "CSV export requested" {
         "CSV file saved".into()
     } else {
@@ -277,6 +286,37 @@ pub fn describe(e: &mut crate::modules::administration::models::AuditLog) {
         };
         format!("{verb}: {label}{}", tail(&pretty))
     };
+}
+/// Plain name of a permission area, as Settings shows it (src/features/administration/permissions.ts).
+fn module_label(module: &str) -> &str {
+    match module {
+        "registration" => "Register and edit children",
+        "profile" => "Patient records",
+        "transfusions" => "Transfusions and bookings",
+        "labs" => "Lab reports",
+        "consultations" => "Checkups",
+        "medicines" => "Medicine stock",
+        "aid" => "Financial aid to families",
+        "demand" => "Blood demand",
+        "blood_donors" => "Blood donors",
+        "alerts" => "Alerts and reminders",
+        "locations" => "Areas and villages",
+        "dashboard" => "Dashboard and reports",
+        "donations" => "NGO donors and donations",
+        "accounting" => "Cash book and accounts",
+        "hr" => "Staff, attendance and salaries",
+        "administration" => "Backups, audit log and deleted records",
+        other => other,
+    }
+}
+fn level_label(level: &str) -> &str {
+    match level {
+        "none" => "No access",
+        "view" => "View only",
+        "edit" => "View and edit",
+        "full_void" => "Edit, cancel and delete",
+        other => other,
+    }
 }
 fn tail(reason: &str) -> String {
     if reason.is_empty() {
@@ -315,6 +355,29 @@ mod tests {
         super::describe(&mut e);
         assert!(!e.area.is_empty());
         e.description
+    }
+    #[test]
+    fn permission_and_clinic_settings_entries_read_in_plain_words() {
+        assert_eq!(
+            entry(
+                "administration",
+                "UPDATE",
+                Some("hr full_void"),
+                "Permissions of clerk",
+                None
+            ),
+            "Permission for clerk: Staff, attendance and salaries set to Edit, cancel and delete"
+        );
+        assert_eq!(
+            entry(
+                "administration",
+                "UPDATE",
+                Some("Clinic schedule"),
+                "Clinic settings",
+                None
+            ),
+            "Changed: Clinic settings, Clinic schedule"
+        );
     }
     #[test]
     fn every_kind_of_entry_reads_as_a_plain_sentence() {

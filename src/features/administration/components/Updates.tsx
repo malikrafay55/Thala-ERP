@@ -1,6 +1,17 @@
 import { useEffect, useState } from "react";
-import { createPortal } from "react-dom";
 import { Button } from "../../../shared/ui/button";
+import { Checkbox } from "../../../shared/ui/checkbox";
+import { Label } from "../../../shared/ui/label";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "../../../shared/ui/dialog";
+import { formatDate } from "../../../shared/format";
+import { Note, Section } from "./bits";
 import {
   checkAtStartup,
   checkForUpdate,
@@ -15,18 +26,6 @@ import {
 type Available = Extract<UpdateCheck, { status: "available" }>;
 
 const SIX_HOURS = 6 * 60 * 60 * 1000;
-
-function day(iso: string | null) {
-  if (!iso) return "";
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime())
-    ? ""
-    : d.toLocaleDateString(undefined, {
-        day: "numeric",
-        month: "long",
-        year: "numeric",
-      });
-}
 
 /** Review dialog. Nothing is downloaded or installed until the administrator confirms. */
 function Review({ update, close }: { update: Available; close: () => void }) {
@@ -49,99 +48,99 @@ function Review({ update, close }: { update: Available; close: () => void }) {
       setBusy(false);
     }
   }
-  return createPortal(
-    <dialog
-      className="panel dialog"
-      ref={(d) => {
-        if (d && !d.open) d.showModal();
-      }}
-      onCancel={(e) => {
-        e.preventDefault();
-        if (!busy) close();
-      }}
-      aria-labelledby="update-title"
-    >
-      <h2 id="update-title">Thalas {update.version} is ready to install</h2>
-      <p>
-        You are using version {update.current}.
-        {update.published &&
-          ` This version was published on ${day(update.published)}.`}
-      </p>
-      <h3 className="mt-4 font-semibold">What changes</h3>
-      <div className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap rounded-lg border border-slate-200 p-3 text-sm">
-        {update.notes?.trim() ||
-          "No release notes were published for this version."}
-      </div>
-      <p className="mt-4 text-sm">
-        Before installing, Thalas saves a verified backup on this computer. The
-        installer then closes Thalas, replaces the program files and opens it
-        again. Your records stay where they are. Keep the computer on until
-        Thalas reopens.
-      </p>
-      {busy && (
-        <p role="status" className="mt-3">
-          Downloading and checking the update, then saving the backup. This can
-          take a few minutes.
+  return (
+    <Dialog open onOpenChange={(o) => !o && !busy && close()}>
+      <DialogContent className="sm:max-w-lg" showCloseButton={!busy}>
+        <DialogHeader>
+          <DialogTitle>Thalas {update.version} is ready to install</DialogTitle>
+          <DialogDescription>
+            You are using version {update.current}.
+            {update.published &&
+              ` This version was published on ${formatDate(update.published)}.`}
+          </DialogDescription>
+        </DialogHeader>
+        <div className="grid gap-2">
+          <h3 className="text-sm font-semibold">What changes</h3>
+          <div className="max-h-64 overflow-auto rounded-md border p-3 text-sm whitespace-pre-wrap">
+            {update.notes?.trim() ||
+              "No release notes were published for this version."}
+          </div>
+        </div>
+        <p className="text-sm text-muted-foreground">
+          Before installing, Thalas saves a verified backup on this computer.
+          The installer then closes Thalas, replaces the program files and opens
+          it again. Your records stay where they are. Keep the computer on until
+          Thalas reopens.
         </p>
-      )}
-      {message && (
-        <p role="alert" className="mt-3">
-          {message}
-        </p>
-      )}
-      <footer>
-        <Button type="button" variant="outline" onClick={close} disabled={busy}>
-          Later
-        </Button>
-        <Button type="button" onClick={() => void install()} disabled={busy}>
-          {busy ? "Installing…" : "Install and restart"}
-        </Button>
-      </footer>
-    </dialog>,
-    document.body,
+        {busy && (
+          <Note>
+            Downloading and checking the update, then saving the backup. This
+            can take a few minutes.
+          </Note>
+        )}
+        {message && <Note tone="danger">{message}</Note>}
+        <DialogFooter>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={close}
+            disabled={busy}
+          >
+            Later
+          </Button>
+          <Button type="button" onClick={() => void install()} disabled={busy}>
+            {busy ? "Installing…" : "Install and restart"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 
-/** Settings panel under Administration, Backups & license. */
+/** Software updates section on Settings > Backups and licence (Super Admin only). */
 export function Updates() {
   const state = useUpdates(),
     [startup, setStartup] = useState(checkAtStartup),
     [open, setOpen] = useState(false);
   if (!desktop())
     return (
-      <section className="panel mt-5 p-5">
-        <h2>Software updates</h2>
-        <p>Updates are available in the installed desktop app.</p>
-      </section>
+      <Section
+        title="Software updates"
+        id="updates-title"
+        description="Updates are available in the installed desktop app."
+      />
     );
   const result = state.phase === "done" ? state.result : undefined;
   return (
-    <section className="panel mt-5 p-5">
-      <h2>Software updates</h2>
-      {window.__CLINIC__?.review && (
-        <p>
-          Thalas Review only. Updates keep your test records on this computer.
-        </p>
-      )}
-      {result && <p>Installed version {result.current}.</p>}
-      {state.phase === "checking" && <p role="status">Checking for updates…</p>}
+    <Section
+      title="Software updates"
+      id="updates-title"
+      description={
+        window.__CLINIC__?.review
+          ? "Thalas Review only. Updates keep your test records on this computer."
+          : result
+            ? "Installed version " + result.current + "."
+            : undefined
+      }
+    >
+      {state.phase === "checking" && <Note>Checking for updates…</Note>}
       {state.phase === "offline" && (
-        <p role="status">
+        <Note>
           You appear to be offline. Updates can be checked once this computer is
           connected to the internet.
-        </p>
+        </Note>
       )}
-      {state.phase === "failed" && <p role="alert">{state.message}</p>}
+      {state.phase === "failed" && <Note tone="danger">{state.message}</Note>}
       {result?.status === "current" && (
-        <p role="status">Thalas is up to date.</p>
+        <Note tone="ok">Thalas is up to date.</Note>
       )}
       {result?.status === "disabled" && (
-        <p>This edition does not install updates from inside the app.</p>
+        <Note>This edition does not install updates from inside the app.</Note>
       )}
       {result?.status === "available" && (
-        <p role="status">Version {result.version} is available.</p>
+        <Note tone="warn">Version {result.version} is available.</Note>
       )}
-      <div className="mt-3 flex flex-wrap items-center gap-3">
+      <div className="flex flex-wrap items-center gap-2">
         <Button
           type="button"
           variant="outline"
@@ -156,21 +155,23 @@ export function Updates() {
           </Button>
         )}
       </div>
-      <label className="mt-4 flex items-center gap-2">
-        <input
-          type="checkbox"
+      <div className="flex items-center gap-2">
+        <Checkbox
+          id="update-startup"
           checked={startup}
-          onChange={(e) => {
-            setCheckAtStartup(e.target.checked);
-            setStartup(e.target.checked);
+          onCheckedChange={(v) => {
+            setCheckAtStartup(v === true);
+            setStartup(v === true);
           }}
         />
-        Check for updates after signing in, when the computer is online
-      </label>
+        <Label htmlFor="update-startup">
+          Check for updates after signing in, when the computer is online
+        </Label>
+      </div>
       {open && result?.status === "available" && (
         <Review update={result} close={() => setOpen(false)} />
       )}
-    </section>
+    </Section>
   );
 }
 
@@ -203,7 +204,7 @@ export function UpdateNotice() {
   if (dismissed === update.version) return null;
   return (
     <div
-      className="panel mb-3 flex flex-wrap items-center gap-3 p-3"
+      className="mb-4 flex flex-wrap items-center gap-3 rounded-lg border bg-card px-4 py-2 text-sm"
       role="status"
     >
       <span>Thalas {update.version} is available.</span>

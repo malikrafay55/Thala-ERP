@@ -8,6 +8,7 @@ import { readFile } from "node:fs/promises";
 import { extname, join, normalize } from "node:path";
 import { signedGrant } from "./controls.mjs";
 import { answerConfirm, navTo, sidebar, userMenu } from "./nav.mjs";
+import { addUser } from "./m6.mjs";
 
 const PASSWORD = "example-only-222";
 const CHILD = "Private Session Child";
@@ -105,9 +106,7 @@ export async function exerciseSession({
   await page.getByRole("heading", { name: "Patients" }).waitFor();
 
   await click("Users and permissions");
-  await credentials("session-clerk");
-  await click("Add user");
-  await page.locator(".line").filter({ hasText: "session-clerk" }).waitFor();
+  await addUser(page, "session-clerk");
 
   // Draft with sensitive synthetic values.
   await nav("Register child");
@@ -242,6 +241,7 @@ export async function exerciseSession({
   const change = page.getByRole("dialog", { name: "Change password" });
   await change.locator("[name=old]").fill(PASSWORD);
   await change.locator("[name=new]").fill("example-only-333");
+  await change.locator("[name=again]").fill("example-only-333");
   await change.getByRole("button", { name: "Save and sign out" }).click();
   await button("Sign in").waitFor();
   state = await storage(page);
