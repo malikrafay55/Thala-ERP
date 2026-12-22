@@ -43,6 +43,7 @@ const messages: Record<string, string> = {
   CONFLICT: "This name is already used or the record has linked entries.",
   STALE_VERSION: "This entry changed. Refresh and try again.",
   RATE_LIMITED: "Too many attempts. Wait a minute before trying again.",
+  BUSY: "The clinic database is busy. Nothing was saved. Wait a moment and try again.",
   INVALID_CURSOR: "The list position is no longer valid. Reload the list.",
   STALE_CURSOR: "The list changed after a restart. Reload the list.",
 };

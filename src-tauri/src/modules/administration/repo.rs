@@ -19,7 +19,22 @@ pub async fn audit(tx: &mut Tx<'_>, f: &Filter, admin: bool) -> Result<Vec<Audit
         ),
         None => None,
     };
-    let mut rows: Vec<AuditLog> = sqlx::query_as("WITH entries AS (
+    // Without a search only the requested page is read and labelled: labelling every entry first
+    // made the screen slow on a clinic with hundreds of thousands of entries. A search matches the
+    // labels, so it still labels every entry the filters allow, then pages.
+    let search = f.q.as_deref().is_some_and(|q| !q.is_empty());
+    let (inner_page, outer_page) = if search {
+        ("", "LIMIT ?7 OFFSET ?8")
+    } else {
+        ("ORDER BY l.created_at DESC,l.id LIMIT ?7 OFFSET ?8", "")
+    };
+    let sql = format!("WITH chosen AS (
+        SELECT l.* FROM audit_logs l JOIN users u ON l.created_by=u.id
+        WHERE l.module=coalesce(?1,l.module) AND l.action=coalesce(?2,l.action)
+          AND (?9 IS NULL OR l.module IN (SELECT value FROM json_each(?9)))
+          AND l.record_id=coalesce(?3,l.record_id) AND l.created_by=coalesce(?4,l.created_by)
+        {inner_page}),
+        entries AS (
         SELECT l.*, u.username || CASE u.role WHEN 'super_admin' THEN ' (Super Admin)' ELSE ' (Manager)' END actor_label,
         coalesce(CASE WHEN ?5 THEN coalesce(
           (SELECT voucher_no FROM accounting_vouchers WHERE id=l.record_id),
@@ -49,14 +64,21 @@ pub async fn audit(tx: &mut Tx<'_>, f: &Filter, admin: bool) -> Result<Vec<Audit
           CASE WHEN EXISTS(SELECT 1 FROM code_counters WHERE id=l.record_id) THEN 'Number sequence' END,
           'Record') record_label,
         b.target backup_target,b.operation backup_operation
-        FROM audit_logs l JOIN users u ON l.created_by=u.id LEFT JOIN backup_logs b ON b.id=l.record_id
-        WHERE l.module=coalesce(?1,l.module) AND l.action=coalesce(?2,l.action)
-          AND (?9 IS NULL OR l.module IN (SELECT value FROM json_each(?9)))
-          AND l.record_id=coalesce(?3,l.record_id) AND l.created_by=coalesce(?4,l.created_by))
+        FROM chosen l JOIN users u ON l.created_by=u.id LEFT JOIN backup_logs b ON b.id=l.record_id)
         SELECT * FROM entries WHERE instr(lower(actor_label||' '||record_label||' '||coalesce(reason,'')),lower(coalesce(?6,'')))>0
-        ORDER BY created_at DESC,id LIMIT ?7 OFFSET ?8")
-        .bind(&f.module).bind(&f.action).bind(&f.record_id).bind(&f.created_by).bind(admin).bind(&f.q)
-        .bind(f.limit()+1).bind(f.start()).bind(area).fetch_all(&mut **tx).await?;
+        ORDER BY created_at DESC,id {outer_page}");
+    let mut rows: Vec<AuditLog> = sqlx::query_as(&sql)
+        .bind(&f.module)
+        .bind(&f.action)
+        .bind(&f.record_id)
+        .bind(&f.created_by)
+        .bind(admin)
+        .bind(&f.q)
+        .bind(f.limit() + 1)
+        .bind(f.start())
+        .bind(area)
+        .fetch_all(&mut **tx)
+        .await?;
     for r in &mut rows {
         crate::core::audit::describe(r);
     }
