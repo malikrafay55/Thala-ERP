@@ -598,7 +598,7 @@ async function run({ page, browser, button, credentials, out }) {
     await page.getByRole("button", { name: /^Search patients/ }).isVisible(),
   );
   await page.getByRole("button", { name: "Try this screen again" }).click();
-  await page.getByText("30-Day Blood Demand").waitFor();
+  await page.getByText("Blood needed in the next 30 days").waitFor();
   console.log(
     "PASS empty search and failed list show text; unknown alert bucket renders; a failing screen is contained and recovers",
   );
@@ -607,10 +607,7 @@ async function run({ page, browser, button, credentials, out }) {
   const reports = page.locator("select[name=report]");
   await reports.selectOption("stock");
   await page.getByRole("button", { name: "Download CSV" }).click();
-  await page
-    .getByRole("status")
-    .getByText(/^Saved /)
-    .waitFor();
+  await page.getByText(/^Saved \S+\.csv$/).waitFor();
   console.log("PASS visible status text after a dashboard CSV save");
 
   // A4: print media, PDF pages, repeated headers, signatures, long fields.

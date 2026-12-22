@@ -13,6 +13,18 @@ import {
 import { Button } from "./button";
 import { toast } from "sonner";
 import { today } from "./Care";
+import { Input } from "./input";
+import { Label } from "./label";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "./table";
+import { cn } from "./utils";
+import { NativeSelect } from "./native-select";
 
 export function CsvDesk({ permissions }: { permissions: Access }) {
   const importing = useRef<AbortController | null>(null);
@@ -68,23 +80,41 @@ export function CsvDesk({ permissions }: { permissions: Access }) {
       lock(false);
     }
   }
+  const fileClass =
+    "h-10 cursor-pointer py-1.5 file:mr-3 file:h-7 file:rounded-md file:border file:border-input file:bg-background file:px-3";
   return (
-    <section className="csv-desk grid gap-3" aria-labelledby="csv-desk-title">
-      <header className="page-head">
-        <div>
-          <h1 id="csv-desk-title">Data import and export</h1>
-          <p>
-            Download records as a spreadsheet, or fill a template and import it.
-          </p>
-        </div>
-      </header>
-      <div className="panel p-4 grid gap-3">
-        <fieldset disabled={busy} className="grid gap-3 min-w-0">
-          <h3 className="font-semibold">Download</h3>
-          <div className="toolbar">
-            <label>
-              Dataset
-              <select
+    <div
+      className="csv-desk mx-auto grid max-w-5xl gap-6"
+      aria-labelledby="csv-desk-title"
+      role="region"
+    >
+      <div className="min-w-0">
+        <h1
+          id="csv-desk-title"
+          className="text-display font-semibold tracking-tight text-foreground"
+        >
+          Data import and export
+        </h1>
+        <p className="mt-1 text-body text-muted-foreground">
+          Download records as a spreadsheet, or fill a template and import it.
+        </p>
+      </div>
+      <fieldset disabled={busy} className="grid min-w-0 gap-6">
+        <section className="grid gap-3" aria-labelledby="csv-download">
+          <h2
+            id="csv-download"
+            className="border-b pb-2 text-lead font-semibold text-foreground"
+          >
+            Download
+          </h2>
+          <div className="flex flex-wrap items-end gap-3">
+            <div className="grid gap-1.5">
+              <Label htmlFor="csv-dataset" className="text-muted-foreground">
+                Dataset
+              </Label>
+              <NativeSelect
+                id="csv-dataset"
+                className="w-64 max-sm:w-full"
                 value={s.path}
                 onChange={(e) => {
                   choose(e.target.value);
@@ -98,20 +128,24 @@ export function CsvDesk({ permissions }: { permissions: Access }) {
                     {x.label}
                   </option>
                 ))}
-              </select>
-            </label>
+              </NativeSelect>
+            </div>
             {s.path === "attendance" && (
-              <label>
-                Attendance month
-                <input
+              <div className="grid gap-1.5">
+                <Label htmlFor="csv-month" className="text-muted-foreground">
+                  Attendance month
+                </Label>
+                <Input
+                  id="csv-month"
                   type="month"
+                  className="w-48"
                   value={month}
                   onChange={(e) => {
                     setMonth(e.target.value);
                     show([]);
                   }}
                 />
-              </label>
+              </div>
             )}
             <Button
               variant="outline"
@@ -137,58 +171,78 @@ export function CsvDesk({ permissions }: { permissions: Access }) {
               Download records
             </Button>
           </div>
-          <p className="muted">
+          <p className="max-w-3xl text-sm text-muted-foreground">
             CSV files are not encrypted, so keep them private. They hold the
             entry fields only; signed files, cancellations, approvals and linked
             postings stay in Thalas.
           </p>
-          {write && (
-            <>
-              <h3 className="font-semibold mt-4">Import</h3>
-              <ul className="list-disc grid gap-1 pl-5">
-                <li>
-                  Save the file as UTF-8 CSV. Format phone numbers, CNICs and
-                  registration numbers as text so leading zeros stay.
-                </li>
-                <li>
-                  Replace the example row. Give each new row its own source_ref
-                  and keep it the same if you import the file again.
-                </li>
-                <li>
-                  Write dates as YYYY-MM-DD, yes or no as true or false, and
-                  money in whole paisa. Separate reference parts with “ / ”.
-                </li>
-                <li>
-                  Import the records others refer to first. Each new patient row
-                  creates a household.
-                </li>
-              </ul>
-              <p className="muted">
-                Required columns:{" "}
-                {header(s)
-                  .filter((_, i) => !i || !s.fields[i - 1].endsWith("?"))
-                  .join(", ")}
-              </p>
+        </section>
+        {write && (
+          <section className="grid gap-3" aria-labelledby="csv-import">
+            <h2
+              id="csv-import"
+              className="border-b pb-2 text-lead font-semibold text-foreground"
+            >
+              Import
+            </h2>
+            <ul className="grid max-w-3xl list-disc gap-1 pl-5 text-body">
+              <li>
+                Save the file as UTF-8 CSV. Format phone numbers, CNICs and
+                registration numbers as text so leading zeros stay.
+              </li>
+              <li>
+                Replace the example row. Give each new row its own source_ref
+                and keep it the same if you import the file again.
+              </li>
+              <li>
+                Write dates as YYYY-MM-DD, yes or no as true or false, and money
+                in whole paisa. Separate reference parts with “ / ”.
+              </li>
+              <li>
+                Import the records others refer to first. Each new patient row
+                creates a household.
+              </li>
+            </ul>
+            <p className="max-w-3xl text-sm break-words text-muted-foreground">
+              Required columns:{" "}
+              {header(s)
+                .filter((_, i) => !i || !s.fields[i - 1].endsWith("?"))
+                .join(", ")}
+            </p>
+            <div className="grid max-w-xl gap-4">
               {s.path === "lab-reports" && (
-                <label>
-                  Select original lab files first. Match attachment names
-                  exactly, separated by | for multiple files.
-                  <input
+                <div className="grid gap-1.5">
+                  <Label htmlFor="csv-lab-files">
+                    Original lab files, chosen first
+                  </Label>
+                  <Input
+                    id="csv-lab-files"
                     type="file"
                     multiple
                     accept=".pdf,.png,.jpeg,.jpg"
+                    className={fileClass}
+                    aria-describedby="csv-lab-files-hint"
                     onChange={(e) => {
                       attach(Array.from(e.target.files ?? []));
                       show([]);
                     }}
                   />
-                </label>
+                  <p
+                    id="csv-lab-files-hint"
+                    className="text-sm text-muted-foreground"
+                  >
+                    Match attachment names exactly, separated by | for multiple
+                    files.
+                  </p>
+                </div>
               )}
-              <label>
-                Upload CSV for preview
-                <input
+              <div className="grid gap-1.5">
+                <Label htmlFor="csv-file">Upload CSV for preview</Label>
+                <Input
+                  id="csv-file"
                   type="file"
                   accept=".csv,text/csv"
+                  className={fileClass}
                   onChange={(e) => {
                     const file = e.target.files?.[0];
                     e.target.value = "";
@@ -213,42 +267,70 @@ export function CsvDesk({ permissions }: { permissions: Access }) {
                       });
                   }}
                 />
-              </label>
-              {rows.length > 0 && (
-                <>
-                  <strong>
+              </div>
+            </div>
+            {rows.length > 0 && (
+              <div className="grid gap-3">
+                <p className="text-body">
+                  <span className="font-semibold">
                     {rows.length} records, {errors} errors, {saved} saved
-                  </strong>
-                  <div className="overflow-auto max-h-72">
-                    <table>
-                      <thead>
-                        <tr>
-                          <th>Line</th>
-                          <th>Result</th>
-                          {header(s).map((x) => (
-                            <th key={x}>{x}</th>
-                          ))}
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {rows.map((r, i) => (
-                          <tr key={i}>
-                            <td>{r.line}</td>
-                            <td>
-                              {r.error ??
-                                (r.saved ? (r.note ?? "Saved") : "Pending")}
-                              {!r.saved && r.warning && (
-                                <p className="text-warn">{r.warning}</p>
-                              )}
-                            </td>
-                            {r.cells.map((v, j) => (
-                              <td key={j}>{v}</td>
-                            ))}
-                          </tr>
+                  </span>
+                </p>
+                <div className="max-h-80 overflow-auto rounded-lg border bg-card">
+                  <Table aria-label="Rows in the file">
+                    <TableHeader className="sticky top-0 bg-muted">
+                      <TableRow className="hover:bg-transparent">
+                        <TableHead className="h-10 px-3 text-muted-foreground">
+                          Line
+                        </TableHead>
+                        <TableHead className="h-10 px-3 text-muted-foreground">
+                          Result
+                        </TableHead>
+                        {header(s).map((x) => (
+                          <TableHead
+                            key={x}
+                            className="h-10 px-3 text-muted-foreground"
+                          >
+                            {x}
+                          </TableHead>
                         ))}
-                      </tbody>
-                    </table>
-                  </div>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {rows.map((r, i) => (
+                        <TableRow key={i} className="hover:bg-transparent">
+                          <TableCell className="px-3 py-2 tabular-nums">
+                            {r.line}
+                          </TableCell>
+                          <TableCell
+                            className={cn(
+                              "max-w-80 px-3 py-2 whitespace-normal",
+                              r.error && "font-medium text-danger",
+                              r.saved && "text-ok",
+                            )}
+                          >
+                            {r.error ??
+                              (r.saved ? (r.note ?? "Saved") : "Pending")}
+                            {!r.saved && r.warning && (
+                              <p className="font-normal text-warn">
+                                {r.warning}
+                              </p>
+                            )}
+                          </TableCell>
+                          {r.cells.map((v, j) => (
+                            <TableCell
+                              key={j}
+                              className="max-w-64 px-3 py-2 break-words whitespace-pre-wrap"
+                            >
+                              {v}
+                            </TableCell>
+                          ))}
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+                <div className="flex flex-wrap gap-2">
                   <Button
                     disabled={!!errors || saved === rows.length}
                     onClick={() =>
@@ -278,6 +360,7 @@ export function CsvDesk({ permissions }: { permissions: Access }) {
                   </Button>
                   {(saved > 0 || errors > 0) && saved < rows.length && (
                     <Button
+                      variant="outline"
                       onClick={() =>
                         run(async () => {
                           await exportPending(s, rows);
@@ -288,24 +371,56 @@ export function CsvDesk({ permissions }: { permissions: Access }) {
                       Export unsaved rows
                     </Button>
                   )}
-                </>
-              )}
-            </>
-          )}
-        </fieldset>
-        {stoppable && (
+                </div>
+              </div>
+            )}
+          </section>
+        )}
+      </fieldset>
+      {stoppable && (
+        <div>
           <Button
+            variant="outline"
             onClick={() => {
               importing.current?.abort();
               setStoppable(false);
-              tell("Stopping after the current record…");
+              tell("Stopping after the current record");
             }}
           >
             Stop after current record
           </Button>
+        </div>
+      )}
+      <p
+        role="status"
+        className={cn(
+          "min-h-6 text-body",
+          /^(Saved|Import complete|Unsaved rows exported)/.test(notice)
+            ? "text-ok"
+            : /^Stopped|not saved|Choose a UTF-8|Invalid/.test(notice)
+              ? "text-danger"
+              : "text-muted-foreground",
         )}
-        <p role="status">{busy ? notice || "Working…" : notice}</p>
+      >
+        {busy ? notice || "Working" : notice}
+      </p>
+    </div>
+  );
+}
+
+/** The desk in read-only emergency mode: nothing can be imported or exported. */
+export function CsvDeskOff() {
+  return (
+    <div className="mx-auto grid max-w-5xl gap-6">
+      <div className="min-w-0">
+        <h1 className="text-display font-semibold tracking-tight text-foreground">
+          Data import and export
+        </h1>
+        <p className="mt-1 text-body text-muted-foreground">
+          Import and export are off in read-only mode. Records stay readable on
+          their own screens.
+        </p>
       </div>
-    </section>
+    </div>
   );
 }

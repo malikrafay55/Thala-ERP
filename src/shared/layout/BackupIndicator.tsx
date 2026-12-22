@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { request } from "../api/client";
 import type { BackupStatus as Status } from "../api/generated";
 import { formatDate, formatDateTime, isoToday } from "../format/date";
+import { plural } from "../format/text";
 import { Button } from "../ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { cn } from "../ui/utils";
@@ -31,6 +32,7 @@ export function BackupStatus({ settings }: { settings?: () => void }) {
   const [data, set] = useState<Status>();
   const [failed, fail] = useState(false);
   const [open, setOpen] = useState(false);
+  const [tick, again] = useState(0);
   useEffect(() => {
     let live = true;
     const poll = () =>
@@ -49,7 +51,7 @@ export function BackupStatus({ settings }: { settings?: () => void }) {
       live = false;
       clearInterval(t);
     };
-  }, []);
+  }, [tick]);
   const t: Tone =
     failed || !data ? "" : data.local_at ? tone(data.local_color) : "danger";
   const short =
@@ -65,6 +67,11 @@ export function BackupStatus({ settings }: { settings?: () => void }) {
               ? "Backed up today"
               : "Backed up " + backupDay(data.local_at);
   const cloudOn = !!(data?.cloud_configured || data?.sync_configured);
+  // Copies made here but not yet sent to the cloud or sync folder.
+  const waiting =
+    !failed && data && cloudOn && data.pending > 0
+      ? plural(data.pending, "copy", "copies") + " waiting to upload"
+      : "";
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
@@ -76,20 +83,40 @@ export function BackupStatus({ settings }: { settings?: () => void }) {
             t === "warn" && "text-warn",
             t === "danger" && "text-danger",
           )}
-          aria-label={"Backup status: " + short}
+          aria-label={
+            "Backup status: " + short + (waiting ? ", " + waiting : "")
+          }
+          data-backup-state={
+            failed || !data ? "unavailable" : waiting ? "pending" : t || "ok"
+          }
         >
           <HardDrive className="size-4" aria-hidden />
-          <span className="max-md:hidden">{short}</span>
+          <span className="max-md:hidden">
+            {short}
+            {waiting && <span className="max-lg:hidden">, {waiting}</span>}
+          </span>
         </Button>
       </PopoverTrigger>
       <PopoverContent align="end" className="w-80">
         <h3 className="font-semibold">Backups</h3>
         {!data ? (
-          <p className="mt-3 text-sm text-muted-foreground">
-            {failed
-              ? "Thalas could not read the backup status. It tries again every few seconds."
-              : "Checking backups"}
-          </p>
+          <>
+            <p className="mt-3 text-sm text-muted-foreground">
+              {failed
+                ? "Backup status unavailable. Thalas could not read it and tries again every few seconds."
+                : "Checking backups"}
+            </p>
+            {failed && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="mt-3 mr-2"
+                onClick={() => again((n) => n + 1)}
+              >
+                Check now
+              </Button>
+            )}
+          </>
         ) : (
           <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-2 text-sm">
             <dt className="flex items-center gap-1.5 text-muted-foreground">
@@ -115,7 +142,7 @@ export function BackupStatus({ settings }: { settings?: () => void }) {
               )}
             >
               {place(data.cloud_at, data.cloud_color, cloudOn)}
-              {data.pending > 0 && ", " + data.pending + " waiting to upload"}
+              {waiting && ", " + waiting}
             </dd>
           </dl>
         )}

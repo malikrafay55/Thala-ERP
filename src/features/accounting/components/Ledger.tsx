@@ -795,7 +795,8 @@ function NativeSelect({
 }
 
 /** Balance of every account in every fund, with totals, at the end of the month shown. */
-function Balances({
+/** Balance in each account and fund on one day, with totals (also on the dashboard). */
+export function Balances({
   rows,
   day,
   accounts,
