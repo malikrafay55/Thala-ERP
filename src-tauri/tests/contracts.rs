@@ -5309,3 +5309,60 @@ async fn lab_values_and_comparison_follow_the_cbc_reading_order() {
         metrics.iter().map(|m| m["id"].clone()).collect::<Vec<_>>()
     );
 }
+
+#[tokio::test]
+async fn directory_rows_carry_the_photo_only_for_registration_viewers() {
+    let (c, _dir, p, _) = Client::fixture().await;
+    let row = |rows: &Value| {
+        rows.as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["id"] == json!(p))
+            .unwrap()
+            .clone()
+    };
+    // No photo saved yet.
+    assert!(row(&c.get("patients", 200).await)["photo_id"].is_null());
+    let mut body = b"--demo\r\nContent-Disposition: form-data; name=\"purpose\"\r\n\r\nphoto\r\n--demo\r\nContent-Disposition: form-data; name=\"owner_kind\"\r\n\r\npatient\r\n--demo\r\nContent-Disposition: form-data; name=\"file\"; filename=\"face.png\"\r\nContent-Type: image/png\r\n\r\n".to_vec();
+    body.extend_from_slice(b"\x89PNG\r\n\x1a\nsynthetic\r\n--demo--\r\n");
+    let req = Request::builder()
+        .uri("/api/v1/media")
+        .method("POST")
+        .header("host", "localhost")
+        .header("authorization", format!("Bearer {}", c.token))
+        .header("content-type", "multipart/form-data; boundary=demo")
+        .body(Body::from(body))
+        .unwrap();
+    let result = c.router.clone().oneshot(req).await.unwrap();
+    assert_eq!(result.status(), 201);
+    let result: Value =
+        serde_json::from_slice(&to_bytes(result.into_body(), 4096).await.unwrap()).unwrap();
+    let photo = result["data"]["id"].clone();
+    // A staged photo is not the child's photo until it is linked.
+    assert!(row(&c.get("patients", 200).await)["photo_id"].is_null());
+    let child = c.get(&format!("patients/{p}"), 200).await;
+    c.send(
+        "POST",
+        &format!("patients/{p}/documents"),
+        json!({"media_ids":[photo]}),
+        rev(&child["patient"]),
+        200,
+    )
+    .await;
+    let hit = row(&c.get("patients?lifecycle=active", 200).await);
+    assert_eq!(hit["photo_id"], photo);
+    // Siblings on a profile carry it too.
+    let sister = c
+        .child(&p, "Photo Sister", c.family_of(&p).await, json!({}))
+        .await;
+    let profile = c.get(&format!("patients/{}", key(&sister)), 200).await;
+    assert_eq!(profile["siblings"][0]["photo_id"], photo);
+    // Without registration view the id is withheld; the row itself still shows.
+    let viewer = c.restricted(&[("registration", "none")]).await;
+    let seen = row(&viewer.get("patients", 200).await);
+    assert!(seen["photo_id"].is_null());
+    assert_eq!(seen["full_name"], hit["full_name"]);
+    // Without profile view there is no directory at all.
+    let viewer = c.restricted(&[("profile", "none")]).await;
+    viewer.get("patients", 403).await;
+}

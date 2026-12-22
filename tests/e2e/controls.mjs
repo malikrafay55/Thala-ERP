@@ -140,11 +140,11 @@ export async function controls({
     window.__CLINIC__.licenseConfigured = true;
   });
   await click("Patients");
-  // The Register Child CTA on Patients is hidden; only the sidebar link remains.
+  // The Register child button on Patients is hidden; only the sidebar link remains.
   assert.equal(
     await page
       .locator("main")
-      .getByRole("button", { name: "Register Child", exact: true })
+      .getByRole("button", { name: "Register child", exact: true })
       .count(),
     0,
   );
@@ -152,7 +152,6 @@ export async function controls({
     .locator("main tbody tr")
     .filter({ hasText: /Synthetic/ })
     .first()
-    .getByRole("button", { name: "View" })
     .click();
   await button("Overview").waitFor();
   assert.equal(await button("Complete file").count(), 0);
@@ -182,7 +181,7 @@ export async function controls({
   await click("Patients");
   await page
     .locator("main")
-    .getByRole("button", { name: "Register Child", exact: true })
+    .getByRole("button", { name: "Register child", exact: true })
     .waitFor();
   await click("Payment setup");
   await button("Add account").waitFor();

@@ -5,6 +5,8 @@ import { values } from "../components/fields";
 import { decimalPkr } from "../../../shared/api/money";
 import { useRef, useState, useEffect } from "react";
 import { Button } from "../../../shared/ui/button";
+import { confirmAction } from "../../../shared/ui/ConfirmDialog";
+import type { LeaveDetail } from "../../../shared/ui/leave";
 import { families as loadFamilies, submit } from "../api";
 import type { Family, Intake } from "../types";
 import {
@@ -99,6 +101,7 @@ export function Registration({
   const [generation, reset] = useState(0);
   const ref = useRef<HTMLFormElement>(null),
     dirty = useRef(false),
+    leaving = useRef(false),
     timer = useRef<number>(0);
   function discard() {
     clearTimeout(timer.current);
@@ -136,14 +139,22 @@ export function Registration({
       setDob(draft.dob);
     }
     const leave = (e: Event) => {
-      if (dirty.current) {
+      if (dirty.current && !leaving.current) {
         saveRef.current();
-        if (
-          !confirm(
-            "Leave registration? Unsaved fields will be kept for this session. Reattach files when you return.",
-          )
-        )
-          e.preventDefault();
+        e.preventDefault();
+        const { retry } = (e as CustomEvent<LeaveDetail>).detail;
+        void confirmAction({
+          title: "Leave registration?",
+          description:
+            "Unsaved fields will be kept for this session. Reattach files when you return.",
+          confirmLabel: "Leave",
+          cancelLabel: "Stay",
+        }).then((yes) => {
+          if (!yes) return;
+          leaving.current = true;
+          retry();
+          leaving.current = false;
+        });
       }
     };
     const unload = (e: BeforeUnloadEvent) => {
@@ -357,11 +368,11 @@ export function Registration({
               </div>
               <div>
                 <dt>Father CNIC</dt>
-                <dd>{linked.father_cnic ?? "—"}</dd>
+                <dd>{linked.father_cnic ?? "Not recorded"}</dd>
               </div>
               <div>
                 <dt>Mother</dt>
-                <dd>{linked.mother_name ?? "—"}</dd>
+                <dd>{linked.mother_name ?? "Not recorded"}</dd>
               </div>
               <div>
                 <dt>Monthly Income (PKR)</dt>
@@ -568,8 +579,17 @@ export function Registration({
         <Button
           type="button"
           variant="outline"
-          onClick={() => {
-            if (dirty.current && !confirm("Discard this unsaved registration?"))
+          onClick={async () => {
+            if (
+              dirty.current &&
+              !(await confirmAction({
+                title: "Discard this unsaved registration?",
+                description: "The fields you typed will be cleared.",
+                confirmLabel: "Discard",
+                cancelLabel: "Keep editing",
+                destructive: true,
+              }))
+            )
               return;
             discard();
             finish("");

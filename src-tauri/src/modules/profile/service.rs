@@ -15,11 +15,17 @@ pub async fn access<'a>(s: &'a App, h: &HeaderMap) -> Result<(Tx<'a>, auth::Acto
     rbac::check(&a.grants, "profile", false)?;
     Ok((tx, a))
 }
-/// Clears directory fields the caller may not view: transfusion dates need transfusions.V.
+/// Clears directory fields the caller may not view: transfusion dates need transfusions.V,
+/// the photo needs registration.V (the owner module of identity media).
 pub fn redact(a: &auth::Actor, rows: &mut [crate::modules::registration::models::PatientHit]) {
-    if rbac::check(&a.grants, "transfusions", false).is_err() {
-        for r in rows {
+    let dates = rbac::check(&a.grants, "transfusions", false).is_ok();
+    let photos = rbac::check(&a.grants, "registration", false).is_ok();
+    for r in rows {
+        if !dates {
             r.next_due = None;
+        }
+        if !photos {
+            r.photo_id = None;
         }
     }
 }

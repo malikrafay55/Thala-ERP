@@ -433,6 +433,7 @@ export function Shell({
   password,
   lock,
   strips,
+  legacy = true,
   children,
 }: {
   brand: ReactNode;
@@ -452,6 +453,8 @@ export function Shell({
   lock: () => void;
   /** App-wide notices under the header (Review, licence, updates). */
   strips?: ReactNode;
+  /** The screen still uses the 0.1.6 layout styles (legacy.css). */
+  legacy?: boolean;
   children: ReactNode;
 }) {
   const [palette, setPalette] = useState(false);
@@ -554,8 +557,8 @@ export function Shell({
           </div>
         </header>
         <div className="app-strips">{strips}</div>
-        <div className="legacy contents">
-          <main className="workspace-main w-full min-w-0 flex-1">
+        <div className={legacy ? "legacy contents" : "contents"}>
+          <main className="workspace-main mx-auto w-full max-w-[1540px] min-w-0 flex-1 px-[4%] py-[clamp(24px,4vw,60px)] max-md:px-4 max-md:py-[26px]">
             {back && (
               <Button variant="outline" className="mb-4" onClick={back.go}>
                 <ChevronLeft aria-hidden />

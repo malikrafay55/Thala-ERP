@@ -11,7 +11,8 @@ import {
   labelOf,
 } from "../../../shared/ui/vocab";
 import { Button } from "../../../shared/ui/button";
-import { Drawer, field, today, val } from "../../../shared/ui/Care";
+import { FormSheet } from "../../../shared/ui/FormSheet";
+import { field, today, val } from "../../../shared/ui/Care";
 import { request } from "../../../shared/api/client";
 import {
   type Access,
@@ -253,7 +254,7 @@ export function Donors({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
           <dl className="facts">
             <div>
               <dt>Last donation</dt>
-              <dd>{d.last_donation_date ?? "—"}</dd>
+              <dd>{d.last_donation_date ?? "Not recorded"}</dd>
             </div>
             <div>
               <dt>Next eligible</dt>
@@ -308,7 +309,7 @@ export function Donors({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
         />
       )}
       {mode && (
-        <Drawer title={mode} close={() => open("")} save={save}>
+        <FormSheet title={mode} close={() => open("")} save={save}>
           {mode === "Log donation" ? (
             <>
               {field("donated_on", "Donated on", "date", false, today())}
@@ -395,7 +396,7 @@ export function Donors({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
               )}
             </>
           )}
-        </Drawer>
+        </FormSheet>
       )}
     </>
   );

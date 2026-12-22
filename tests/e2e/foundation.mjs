@@ -1,7 +1,14 @@
 import { QA_PUBLIC, controls } from "./controls.mjs";
 import { finance } from "./finance.mjs";
 import { csvName } from "./csv.mjs";
-import { canOpen, isNav, navTo, openPatient, userMenu } from "./nav.mjs";
+import {
+  canOpen,
+  isNav,
+  navTo,
+  openPatient,
+  userMenu,
+  DIALOG,
+} from "./nav.mjs";
 import { chromium } from "playwright";
 import { createServer } from "vite";
 import { spawn } from "node:child_process";
@@ -66,7 +73,18 @@ try {
       return userMenu(page, name);
     return button(name).click();
   };
-  const fill = (name, v) => page.locator('[name="' + name + '"]').fill(v);
+  // A typed date box (DateField) carries its name on data-date-for; the ISO value
+  // rides in a hidden input under the real name.
+  const fill = (name, v) =>
+    page
+      .locator(
+        '[name="' +
+          name +
+          '"]:not([type=hidden]), [data-date-for="' +
+          name +
+          '"]',
+      )
+      .fill(v);
   const credentials = async (name) => {
     await fill("username", name);
     await fill("password", "example-only-222");
@@ -251,7 +269,7 @@ try {
     await click("Add village");
     await page.getByLabel("Village name").fill("Demo Village");
     await page
-      .locator("dialog")
+      .locator(DIALOG)
       .getByRole("button", { name: "Add village" })
       .click();
     await page
@@ -386,7 +404,7 @@ try {
       await click("Add blood donor");
       await fill("name", "Demo blood donor");
       await fill("dob", "1990-01-01");
-      const dialog = page.locator("dialog");
+      const dialog = page.locator(DIALOG);
       await dialog.locator("[name=gender]").selectOption("male");
       await fill("phone", "00000000000");
       await dialog.locator("[name=blood_group]").selectOption("B+");
@@ -538,10 +556,10 @@ try {
           .waitFor();
       const saveRecord = async () => {
         await click("Save record");
-        await page.locator("dialog").waitFor({ state: "hidden" });
+        await page.locator(DIALOG).waitFor({ state: "hidden" });
       };
       const uploadClinical = async () => {
-        await page.locator("dialog input[type=file]").setInputFiles({
+        await page.locator(DIALOG + " input[type=file]").setInputFiles({
           name: "demo.png",
           mimeType: "image/png",
           buffer: await page.locator("h1").first().screenshot(),
@@ -598,7 +616,7 @@ try {
         await fill("lab_name", "Demo Lab");
         await uploadClinical();
         if (d === "02") {
-          await page.locator("dialog input[type=file]").setInputFiles({
+          await page.locator(DIALOG + " input[type=file]").setInputFiles({
             name: "demo.pdf",
             mimeType: "application/pdf",
             buffer: pdf,
@@ -614,14 +632,14 @@ try {
         await saveRecord();
       }
       await button("View").first().click();
-      await page.locator("dialog img").waitFor();
+      await page.locator(DIALOG + " img").waitFor();
       await click("Zoom in");
       await click("Close");
       await button("View").nth(1).click();
-      await page.locator('dialog iframe[src^="blob:"]').waitFor();
+      await page.locator(DIALOG + ' iframe[src^="blob:"]').waitFor();
       assert.equal(await button("Zoom in").count(), 0);
       assert.equal(
-        await page.locator("dialog iframe").evaluate((e) => e.style.width),
+        await page.locator(DIALOG + " iframe").evaluate((e) => e.style.width),
         "100%",
       );
       await click("Close");
@@ -769,7 +787,7 @@ try {
         { times: 1 },
       );
       await click("Save record");
-      await page.locator("dialog [role=alert]").waitFor();
+      await page.locator(DIALOG + " [role=alert]").waitFor();
 
       await page.route(
         "**/api/v1/aid",
@@ -824,12 +842,12 @@ try {
         await page.getByRole("dialog", { name: /.+/ }).waitFor();
         assert.equal(
           await page
-            .locator("dialog")
+            .locator(DIALOG)
             .evaluate((el) => el.scrollWidth <= el.clientWidth),
           true,
         );
         await page.keyboard.press("Escape");
-        await page.locator("dialog").waitFor({ state: "hidden" });
+        await page.locator(DIALOG).waitFor({ state: "hidden" });
         await page.waitForFunction(
           (el) => document.activeElement === el,
           await button(action).elementHandle(),
@@ -851,7 +869,7 @@ try {
       // Safe delete with a required reason, then restore from Deleted Records.
       const archive = async (reason) => {
         const d = page
-          .locator("dialog")
+          .locator(DIALOG)
           .filter({ hasText: "Reason for deleting" });
         const confirm = d.getByRole("button", { name: "Delete record" });
         assert.equal(await confirm.isDisabled(), true);
@@ -860,7 +878,10 @@ try {
         await d.waitFor({ state: "hidden" });
       };
       await click("Patients");
-      await click("Delete Synthetic One");
+      await page
+        .getByRole("button", { name: "More for Synthetic One" })
+        .click();
+      await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
       await archive("Duplicate test registration");
       await page
         .locator("main tbody tr")
@@ -877,7 +898,7 @@ try {
       await click("Donors");
       await click("Delete Synthetic donor");
       await page
-        .locator("dialog")
+        .locator(DIALOG)
         .getByText(/recorded donation/)
         .waitFor();
       await archive("Test donor entered twice");
@@ -1001,7 +1022,6 @@ try {
         .locator("main tbody tr")
         .filter({ hasText: /Synthetic/ })
         .first()
-        .getByRole("button", { name: "View" })
         .click();
       await button("Overview").waitFor();
       for (const label of [

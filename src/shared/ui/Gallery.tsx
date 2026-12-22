@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { useMedia } from "./Attachments";
 import { Button } from "./button";
+import { ImageViewer, type ViewerItem } from "./ImageViewer";
+import { formatDate, joinParts } from "../format";
 import type { Profile, Document as Doc } from "../api/generated";
 export function documentLabel(d: Doc) {
   const labels: Record<string, string> = {
@@ -14,6 +15,9 @@ export function documentLabel(d: Doc) {
     labels[d.purpose] ??
     d.purpose.replaceAll("_", " ").replace(/\b\w/g, (c) => c.toUpperCase())
   );
+}
+function kind(mime: string) {
+  return (mime.split("/").pop() ?? "").toUpperCase().replace("JPEG", "JPG");
 }
 function context(p: Profile | undefined, id: string) {
   const lab = p?.reports?.find((r) => r.media_ids.includes(id));
@@ -39,86 +43,43 @@ export function Gallery({
   profile?: Profile;
   action?: string;
 }) {
-  const [doc, choose] = useState<Doc>();
-  const [zoom, scale] = useState(100);
-  const file = useMedia(doc?.id);
+  const [index, choose] = useState<number>();
+  const items: ViewerItem[] = docs.map((d) => ({
+    id: d.id,
+    mime: d.mime,
+    title: d.original_name || documentLabel(d),
+    detail: joinParts([
+      documentLabel(d),
+      context(profile, d.id),
+      formatDate(d.created_at),
+      kind(d.mime) + ", " + Math.ceil(d.bytes / 1024) + " KB",
+    ]),
+  }));
   return (
     <>
       {!docs.length && <p>No documents linked.</p>}
-      {docs.map((d) => (
+      {docs.map((d, i) => (
         <div className="line" key={d.id}>
           <strong>{d.original_name || documentLabel(d)}</strong>
           <span className="badge">{documentLabel(d)}</span>
           <span>{context(profile, d.id)}</span>
           <span>
-            {new Date(d.created_at).toLocaleDateString()},{" "}
-            <span className="reg">
-              {d.mime.split("/").pop()?.toUpperCase().replace("JPEG", "JPG")}
-            </span>
-            , {Math.ceil(d.bytes / 1024)} KB
+            {formatDate(d.created_at)},{" "}
+            <span className="reg">{kind(d.mime)}</span>,{" "}
+            {Math.ceil(d.bytes / 1024)} KB
           </span>
-          <Button
-            variant="outline"
-            onClick={() => {
-              scale(100);
-              choose(d);
-            }}
-          >
+          <Button variant="outline" onClick={() => choose(i)}>
             {action}
           </Button>
         </div>
       ))}
-      {doc && (
-        <dialog
-          ref={(el) => {
-            if (el && !el.open) el.showModal();
-          }}
-          aria-label="Attachment"
-          onCancel={() => choose(undefined)}
-          className="m-0 w-screen max-w-none! h-screen max-h-none!"
-        >
-          <section className="panel p-4 max-w-full">
-            <div className="flex items-center gap-3 mb-3">
-              <Button onClick={() => choose(undefined)}>Close</Button>
-              {doc.mime !== "application/pdf" && (
-                <>
-                  <Button
-                    disabled={zoom <= 50}
-                    onClick={() => scale(zoom - 25)}
-                  >
-                    Zoom out
-                  </Button>{" "}
-                  {zoom}%{" "}
-                  <Button
-                    disabled={zoom >= 400}
-                    onClick={() => scale(zoom + 25)}
-                  >
-                    Zoom in
-                  </Button>
-                </>
-              )}
-            </div>
-            <div className="overflow-auto h-[88vh]">
-              {file?.error && <p role="alert">{file.error}</p>}
-              {file?.url &&
-                (doc.mime === "application/pdf" ? (
-                  <iframe
-                    title="PDF document"
-                    style={{ width: zoom + "%", height: zoom + "%" }}
-                    src={file.url}
-                  />
-                ) : (
-                  <img
-                    className="max-w-none!"
-                    style={{ width: zoom + "%" }}
-                    alt={documentLabel(doc)}
-                    src={file.url}
-                  />
-                ))}
-            </div>
-          </section>
-        </dialog>
-      )}
+      <ImageViewer
+        items={items}
+        index={index ?? 0}
+        onIndexChange={choose}
+        open={index !== undefined}
+        onOpenChange={(o) => !o && choose(undefined)}
+      />
     </>
   );
 }

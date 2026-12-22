@@ -8,7 +8,8 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button } from "../../../shared/ui/button";
-import { Drawer, field, today, val } from "../../../shared/ui/Care";
+import { FormSheet } from "../../../shared/ui/FormSheet";
+import { field, today, val } from "../../../shared/ui/Care";
 import { request, all } from "../../../shared/api/client";
 import {
   type Access,
@@ -165,7 +166,7 @@ export function Queues({ p, target }: { p: Access; target?: string }) {
               </span>
             </h3>
             {!filtered.some((x) => level.includes(x.bucket)) && (
-              <small>All clear — 0 items</small>
+              <small>All clear</small>
             )}
             {filtered
               .filter((x) => level.includes(x.bucket))
@@ -272,7 +273,7 @@ export function Queues({ p, target }: { p: Access; target?: string }) {
         ),
       )}
       {row && (
-        <Drawer
+        <FormSheet
           title={row.summary}
           close={() => choose(undefined)}
           save={async (f) => {
@@ -300,7 +301,7 @@ export function Queues({ p, target }: { p: Access; target?: string }) {
               {field("reason", "Reason")}
             </>
           )}
-        </Drawer>
+        </FormSheet>
       )}
     </>
   );

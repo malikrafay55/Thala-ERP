@@ -1,3 +1,4 @@
+import { DIALOG } from "./nav.mjs";
 import assert from "node:assert/strict";
 
 export async function finance({
@@ -8,7 +9,7 @@ export async function finance({
   uploadClinical,
 }) {
   const choose = (k, v) =>
-    page.locator("dialog [name=" + k + "]").selectOption(v);
+    page.locator(DIALOG + " [name=" + k + "]").selectOption(v);
   async function pdf(label, name, title) {
     await click(label);
     await page.locator(".paper").filter({ hasText: title }).waitFor();
@@ -88,7 +89,7 @@ export async function finance({
   await choose("fund", "zakat");
   await uploadClinical();
   await click("Save record");
-  await page.locator("dialog [role=alert]").waitFor();
+  await page.locator(DIALOG + " [role=alert]").waitFor();
   await choose("fund", "general");
   await saveRecord();
   await page.getByText(/Negative balances to review/).waitFor();
@@ -137,7 +138,7 @@ export async function finance({
     .first()
     .waitFor();
   await click("Approve and post payroll");
-  await page.locator("dialog input[type=checkbox]").check();
+  await page.locator(DIALOG + " input[type=checkbox]").check();
   await click("Approve & Post Payroll");
   await page.getByText(/\(approved\), Net/).waitFor();
   await pdf("Salary slip", "salary", "5,200.00");
@@ -169,10 +170,10 @@ export async function finance({
   await click("Undo approval");
   await fill("reason", "Wrong half day");
   await page
-    .locator("dialog")
+    .locator(DIALOG)
     .getByRole("button", { name: "Undo approval" })
     .click();
-  await page.locator("dialog").waitFor({ state: "hidden" });
+  await page.locator(DIALOG).waitFor({ state: "hidden" });
   await click("Attendance");
   await page
     .locator("select[aria-label^='Synthetic staff']")

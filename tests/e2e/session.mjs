@@ -7,7 +7,7 @@ import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { extname, join, normalize } from "node:path";
 import { signedGrant } from "./controls.mjs";
-import { navTo, sidebar, userMenu } from "./nav.mjs";
+import { answerConfirm, navTo, sidebar, userMenu } from "./nav.mjs";
 
 const PASSWORD = "example-only-222";
 const CHILD = "Private Session Child";
@@ -193,8 +193,8 @@ export async function exerciseSession({
     "check_for_update",
   ]);
   await click("Later");
-  page.once("dialog", (d) => d.accept());
   await click("Cancel");
+  await answerConfirm(page, "Discard", "Discard this unsaved registration?");
   await page.getByRole("heading", { name: "Patients" }).waitFor();
   await click("Review update");
   await click("Install and restart");
@@ -217,8 +217,8 @@ export async function exerciseSession({
     Object.keys(sessionStorage).some((k) => k.includes(":registration:")),
   );
   const adminToken = current;
-  page.once("dialog", (d) => d.accept());
   await click("Sign out");
+  await answerConfirm(page, "Leave", "Leave registration?");
   await button("Sign in").waitFor();
   let state = await storage(page);
   assert.deepEqual(Object.keys(state.session), [], "storage after sign-out");

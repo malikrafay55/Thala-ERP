@@ -177,6 +177,9 @@ pub struct PatientHit {
     pub next_due: Option<String>,
     /// True when the child is no longer active, so no next transfusion is shown.
     pub stopped: bool,
+    /// The child's current photo (GET /media/{id}); null when none was saved or the
+    /// caller may not view registration records.
+    pub photo_id: Option<String>,
 }
 #[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]

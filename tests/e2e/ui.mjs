@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   GROUPS,
+  answerConfirm,
   SCREENS,
   listScreens,
   navTo,
@@ -13,6 +14,7 @@ import {
   sidebar,
   userMenu,
 } from "./nav.mjs";
+import { exercisePatients } from "./patients.mjs";
 
 const WIDE = { width: 1366, height: 768 };
 const NARROW = { width: 390, height: 844 };
@@ -370,15 +372,27 @@ async function run({ page, browser, button, credentials, out }) {
     await page.keyboard.press("Enter");
     await drawer.waitFor();
     await drawer.locator("input:not([type=hidden])").first().fill("Synthetic");
-    page.once("dialog", (d) => {
-      assert.match(d.message(), /Discard unsaved changes/);
-      d.dismiss();
+    const discard = page.getByRole("alertdialog", {
+      name: "Discard unsaved changes?",
     });
     await page.keyboard.press("Escape");
-    await page.waitForTimeout(200);
-    assert(await drawer.isVisible(), "dismissed confirm keeps the dialog");
-    page.once("dialog", (d) => d.accept());
+    await discard.waitFor();
+    assert.match(
+      await focused(),
+      /^Keep editing$/,
+      "the safe answer has focus",
+    );
     await page.keyboard.press("Escape");
+    await discard.waitFor({ state: "hidden" });
+    assert(await drawer.isVisible(), "dismissed confirm keeps the dialog");
+    assert(
+      await drawer.evaluate((d) => d.contains(document.activeElement)),
+      "focus is back in the form",
+    );
+    await page.keyboard.press("Escape");
+    await discard.waitFor();
+    await tabTo(/^Discard$/, 4);
+    await page.keyboard.press("Enter");
     await drawer.waitFor({ state: "hidden" });
     assert.match(await focused(), /^Schedule transfusion$/);
     console.log(
@@ -445,14 +459,14 @@ async function run({ page, browser, button, credentials, out }) {
   // Dirty registration: leaving asks first; staying keeps the typed value.
   await go("Register child");
   await page.locator("[name=full_name]").fill("Unsaved synthetic child");
-  page.once("dialog", (d) => d.dismiss());
   await nav("Patients");
+  await answerConfirm(page, "Stay", "Leave registration?");
   assert.equal(
     await page.locator("[name=full_name]").inputValue(),
     "Unsaved synthetic child",
   );
-  page.once("dialog", (d) => d.accept());
   await nav("Stock");
+  await answerConfirm(page, "Leave", "Leave registration?");
   await page
     .getByRole("heading", { name: /Medicine/ })
     .first()
@@ -488,8 +502,8 @@ async function run({ page, browser, button, credentials, out }) {
     true,
     "focus returns to the B-Form upload control",
   );
-  page.once("dialog", (d) => d.accept());
   await nav("Patients");
+  await answerConfirm(page, "Leave", "Leave registration?");
   console.log(
     "PASS attachment removed by keyboard with a named button; focus kept",
   );
@@ -508,7 +522,10 @@ async function run({ page, browser, button, credentials, out }) {
   await page.getByText(/No child matches/).waitFor();
   await page.keyboard.press("Escape");
   await page.getByLabel("Filter patient list").fill("zz-no-such-child");
-  await page.getByText("No matching children", { exact: true }).waitFor();
+  await page
+    .locator("main")
+    .getByText(/^No child matches "zz-no-such-child"/)
+    .waitFor();
   await page.getByLabel("Filter patient list").fill("");
   await page.route("**/api/v1/medicines?**", (r) =>
     r.fulfill({
@@ -733,6 +750,24 @@ async function run({ page, browser, button, credentials, out }) {
   console.log(
     "PASS Ctrl+K: finds a child and opens the profile, Go to opens a screen, Escape returns focus",
   );
+
+  await exercisePatients({
+    page,
+    browser,
+    api,
+    village,
+    raw: (method, path, options = {}) =>
+      page.request.fetch(base + path, {
+        method,
+        ...options,
+        headers: {
+          authorization: bearer,
+          "idempotency-key": crypto.randomUUID(),
+          origin: "http://localhost:5173",
+          ...options.headers,
+        },
+      }),
+  });
 
   // Shell screenshots of every screen in both themes for review, plus the
   // overlays and the sidebar at short heights (only when asked for).

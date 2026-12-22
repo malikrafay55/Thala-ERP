@@ -46,6 +46,8 @@ type Place = {
   screen?: Screen;
   /** Open patient profile on the Patients screen. */
   patient?: string;
+  /** Open the profile straight on Record visit (transfusion form). */
+  visit?: boolean;
   medicine?: string;
   alert?: string;
   /** Family to link when registering a sibling. */
@@ -56,6 +58,7 @@ type Place = {
 
 import { privateSession } from "./shared/api/privateSession";
 import { ScreenBoundary } from "./shared/ui/ScreenBoundary";
+import { leaveThen } from "./shared/ui/leave";
 const workspace =
   "thalas:" +
   (window.__CLINIC__?.review ? "review:" : "clinic:") +
@@ -121,19 +124,19 @@ export default function App() {
   }, [password]);
   useEffect(() => {
     function open(e: Event) {
-      if (!window.dispatchEvent(new Event("leave-form", { cancelable: true })))
-        return;
-      setTitle("");
-      go({ screen: "patients", patient: (e as CustomEvent<string>).detail });
+      const patient = (e as CustomEvent<string>).detail;
+      leaveThen(() => {
+        setTitle("");
+        go({ screen: "patients", patient });
+      });
     }
     window.addEventListener("open-patient", open);
     return () => window.removeEventListener("open-patient", open);
   }, []);
   useEffect(() => {
     const stock = (e: Event) => {
-      if (!window.dispatchEvent(new Event("leave-form", { cancelable: true })))
-        return;
-      go({ screen: "medicines", medicine: (e as CustomEvent).detail });
+      const medicine = (e as CustomEvent).detail;
+      leaveThen(() => go({ screen: "medicines", medicine }));
     };
     window.addEventListener("open-stock", stock);
     return () => window.removeEventListener("open-stock", stock);
@@ -294,12 +297,11 @@ export default function App() {
     found = screen ? locate(screen) : undefined,
     superAdmin = session.user.role === "super_admin",
     emergency = session.mode === "emergency";
-  const navigate = (s: Screen) => {
-    if (!window.dispatchEvent(new Event("leave-form", { cancelable: true })))
-      return;
-    setTitle("");
-    go({ screen: s });
-  };
+  const navigate = (s: Screen) =>
+    leaveThen(() => {
+      setTitle("");
+      go({ screen: s });
+    });
   const trail: Crumb[] = found
     ? found.item.label === found.group.name
       ? [{ label: found.item.label, go: () => navigate(found.item.id) }]
@@ -323,15 +325,15 @@ export default function App() {
     trail.push({ label: "Add sibling" });
     back = {
       label: "Back to profile",
-      go: () => {
-        if (window.dispatchEvent(new Event("leave-form", { cancelable: true })))
-          go({ screen: "patients", patient: place.from });
-      },
+      go: () =>
+        leaveThen(() => go({ screen: "patients", patient: place.from })),
     };
   }
-  const openPatient = (id: string) => {
+  const openPatient = (id: string, visit?: boolean) => {
     setTitle("");
-    go(id ? { screen: "patients", patient: id } : { screen: "patients" });
+    go(
+      id ? { screen: "patients", patient: id, visit } : { screen: "patients" },
+    );
   };
   const register = (family?: string, from?: string) =>
     go({ screen: "register", family: family ?? "", from });
@@ -344,6 +346,8 @@ export default function App() {
             id={place.patient ?? ""}
             select={openPatient}
             edit={canEdit(p, "registration")}
+            record={canEdit(p, "transfusions")}
+            visit={!!place.visit}
             remove={superAdmin || p.registration === "full_void"}
             start={(family) => register(family, place.patient)}
             title={setTitle}
@@ -623,18 +627,12 @@ export default function App() {
             back={back}
             search={can(p, "profile")}
             strips={strips}
+            legacy={!(screen === "patients" && !place.patient)}
             lock={() => {
               lockByHand(true);
               lock(true);
             }}
-            signOut={() => {
-              if (
-                window.dispatchEvent(
-                  new Event("leave-form", { cancelable: true }),
-                )
-              )
-                void logout().finally(clear);
-            }}
+            signOut={() => leaveThen(() => void logout().finally(clear))}
             password={() => {
               opener.current = document.getElementById("user-menu");
               edit(true);

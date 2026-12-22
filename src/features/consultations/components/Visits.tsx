@@ -1,8 +1,8 @@
 import { Gallery } from "../../../shared/ui/Gallery";
 import { useState } from "react";
 import { checkupStatus, labelOf } from "../../../shared/ui/vocab";
+import { FormSheet } from "../../../shared/ui/FormSheet";
 import {
-  Drawer,
   field,
   Trend,
   today,
@@ -104,7 +104,7 @@ export function Visits({ p, add, close, saved }: Props) {
         }
       />
       {(row || add) && (
-        <Drawer
+        <FormSheet
           title={
             row ? "Update Visit of " + row.scheduled_on : "External Checkup"
           }
@@ -211,7 +211,7 @@ export function Visits({ p, add, close, saved }: Props) {
               </label>
             </>
           )}
-        </Drawer>
+        </FormSheet>
       )}
     </>
   );

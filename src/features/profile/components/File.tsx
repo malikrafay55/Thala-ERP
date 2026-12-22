@@ -23,19 +23,26 @@ export function File({
   start,
   select,
   removed,
+  visit = false,
 }: {
   initial: Profile;
+  /** Open on the Transfusions tab with the new transfusion form showing. */
+  visit?: boolean;
   edit: boolean;
   remove: boolean;
   start: (family?: string) => void;
   select: (v: string) => void;
   removed: () => void;
 }) {
+  const recording =
+    visit &&
+    !!initial.transfusions &&
+    initial.editable.includes("transfusions");
   const [p, set] = useState(initial),
-    [tab, choose] = useState("Overview"),
+    [tab, choose] = useState(recording ? "Transfusions" : "Overview"),
     [mode, open] = useState<Mode>(),
     [deleting, setDeleting] = useState(false);
-  const [add, quick] = useState(false);
+  const [add, quick] = useState(recording);
   const props = {
     p,
     add,
@@ -100,20 +107,20 @@ export function File({
                           ),
                       ),
                     ),
-                  )[0]?.value ?? "—"}
+                  )[0]?.value ?? "Not recorded"}
               </dd>
             </div>
             <div>
               <dt>Last Pre-Tx Hb</dt>
-              <dd>{p.last_hb ?? "—"}</dd>
+              <dd>{p.last_hb ?? "Not recorded"}</dd>
             </div>
             <div>
               <dt>Next transfusion</dt>
-              <dd>{p.next_due ?? "—"}</dd>
+              <dd>{p.next_due ?? "Not recorded"}</dd>
             </div>
             <div>
               <dt>Next visit</dt>
-              <dd>{p.next_checkup ?? "—"}</dd>
+              <dd>{p.next_checkup ?? "Not recorded"}</dd>
             </div>
           </dl>
           {remove && (

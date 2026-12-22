@@ -7,6 +7,7 @@ import {
   formatDateTime,
   formatMonth,
   isoToday,
+  parseDateInput,
 } from "../src/shared/format/date.ts";
 import { joinParts, plural, units } from "../src/shared/format/text.ts";
 import {
@@ -38,6 +39,18 @@ assert.equal(formatMonth("2026-12"), "December 2026");
 assert.equal(formatMonth("2026-13"), "2026-13");
 assert.equal(isoToday(Date.parse("2026-12-21T19:00:00Z")), "2026-12-22");
 console.log("PASS dates read 22 Dec 2026 in Karachi time");
+assert.equal(parseDateInput("22/12/2026"), "2026-12-22");
+assert.equal(parseDateInput("5-1-2027"), "2027-01-05");
+assert.equal(parseDateInput("05.01.2027"), "2027-01-05");
+assert.equal(parseDateInput("2026-12-22"), "2026-12-22");
+assert.equal(parseDateInput(" 22 Dec 2026 "), "2026-12-22");
+assert.equal(parseDateInput("22 december 2026"), "2026-12-22");
+assert.equal(parseDateInput("29/02/2026"), "");
+assert.equal(parseDateInput("12/31/2026"), "");
+assert.equal(parseDateInput("22 Dex 2026"), "");
+assert.equal(parseDateInput("yesterday"), "");
+assert.equal(parseDateInput(""), "");
+console.log("PASS typed dates read as day/month/year and send ISO");
 
 assert.equal(plural(1, "day", "days"), "1 day");
 assert.equal(plural(0, "batch", "batches"), "0 batches");

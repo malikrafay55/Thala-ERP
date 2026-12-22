@@ -180,7 +180,12 @@ next_due: string | null,
 /**
  * True when the child is no longer active, so no next transfusion is shown.
  */
-stopped: boolean, };
+stopped: boolean, 
+/**
+ * The child's current photo (GET /media/{id}); null when none was saved or the
+ * caller may not view registration records.
+ */
+photo_id: string | null, };
 export type Lifecycle = { lifecycle_status: string, status_date: string, status_note: string | null, };
 export type Profile = { issues: Array<Issue> | null, assistance: Array<Aid> | null, transfusions: Array<Transfusion> | null, consultations: Array<Consultation> | null, reports: Array<LabReport> | null, orders: Array<LabOrder> | null, categories: Array<LabTestType>, metrics: Array<LabMetric>, last_hb: number | null, next_due: string | null, next_checkup: string | null, editable: Array<string>, donor_access: boolean, patient: Patient, documents: Array<Document>, history: Array<Support>, activity: Array<Activity>, area: string, family: Family | null, siblings: Array<PatientHit>, support: Support | null, age_months: number, warnings: Array<string>, };
 export type Document = { original_name: string | null, id: string, purpose: string, mime: string, created_at: string, bytes: number, };

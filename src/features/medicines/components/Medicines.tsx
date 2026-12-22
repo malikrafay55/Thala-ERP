@@ -1,7 +1,8 @@
 import { FundWarning } from "../../../shared/ui/FundWarning";
 import { useEffect, useState } from "react";
 import { Button } from "../../../shared/ui/button";
-import { Drawer, field, today, val, type Props } from "../../../shared/ui/Care";
+import { FormSheet } from "../../../shared/ui/FormSheet";
+import { field, today, val, type Props } from "../../../shared/ui/Care";
 import type {
   Stock,
   Medicine,
@@ -260,7 +261,7 @@ export function Inventory({
                     />
                   </td>
                   <td>
-                    {next ?? "—"}{" "}
+                    {next ?? ""}{" "}
                     {days <= 60 && (
                       <span className="badge">
                         {days < 0 ? "Expired" : "Expires in " + days + "d"}
@@ -341,7 +342,7 @@ export function Inventory({
         </table>
       </div>
       {mode && (
-        <Drawer title={mode} close={() => open("")} save={save}>
+        <FormSheet title={mode} close={() => open("")} save={save}>
           {mode === "Receive stock" ? (
             <>
               <label>
@@ -402,7 +403,7 @@ export function Inventory({
               {current && field("reason", "Reason for change")}
             </>
           )}
-        </Drawer>
+        </FormSheet>
       )}
     </section>
   );
@@ -602,7 +603,7 @@ export function Medicines({ p, add, close, saved }: Props) {
       {(error || problem) && <p role="alert">{error || problem}</p>}
       <IssueLog p={p} />
       {(add || preview) && (
-        <Drawer
+        <FormSheet
           title={preview ? "Review repeat for " + month : "Issue medicine"}
           close={() => {
             set(undefined);
@@ -640,7 +641,7 @@ export function Medicines({ p, add, close, saved }: Props) {
               </div>
             ))
           )}
-        </Drawer>
+        </FormSheet>
       )}
     </>
   );

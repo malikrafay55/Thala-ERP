@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Button } from "../../../shared/ui/button";
-import { Drawer, field, today, val } from "../../../shared/ui/Care";
+import { FormSheet } from "../../../shared/ui/FormSheet";
+import { field, today, val } from "../../../shared/ui/Care";
 import { request, all } from "../../../shared/api/client";
 import {
   type Access,
@@ -163,7 +164,7 @@ export function Ledger({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
       </div>
       {list.error || balances.error || accounts.error || categories.error}
       {transfer && (
-        <Drawer
+        <FormSheet
           title="Transfer between accounts"
           close={() => move(false)}
           save={async (f) => {
@@ -192,7 +193,7 @@ export function Ledger({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
           <Select label="Fund" name="fund_type" items={options} />
           {amount("amount", "Transfer")}
           {field("notes", "Notes", "text", true)}
-        </Drawer>
+        </FormSheet>
       )}
       <h2>Voucher History</h2>
       <div className="scroll-table">
@@ -274,7 +275,7 @@ export function Ledger({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
       </div>
       {list.more}
       {add && (
-        <Drawer
+        <FormSheet
           title="Add expense"
           close={() => open(false)}
           purpose="bill"
@@ -313,10 +314,10 @@ export function Ledger({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
             )}
           />
           {field("notes", "Notes", "text", true)}
-        </Drawer>
+        </FormSheet>
       )}
       {item && (
-        <Drawer
+        <FormSheet
           title={"Void " + item.voucher_no + ", " + money(item.amount_paisa)}
           close={() => select(undefined)}
           save={async (f) => {
@@ -339,7 +340,7 @@ export function Ledger({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
             </p>
           )}
           {field("reason", "Reason for void")}
-        </Drawer>
+        </FormSheet>
       )}
     </>
   );

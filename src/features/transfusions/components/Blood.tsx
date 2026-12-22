@@ -2,8 +2,8 @@ import { useRows, Select } from "../../../shared/ui/Operations";
 import { labelOf, reactions } from "../../../shared/ui/vocab";
 import type { BloodDonor } from "../../../shared/api/generated";
 import { useState } from "react";
+import { FormSheet } from "../../../shared/ui/FormSheet";
 import {
-  Drawer,
   field,
   Trend,
   today,
@@ -26,7 +26,7 @@ export function BloodLog({ p }: { p: Profile }) {
         <div className="event" key={r.id}>
           <strong>
             {r.performed_on ?? "Due " + r.due_on}
-            {r.facility ? " at " + r.facility + ": " : " — "}
+            {r.facility ? " at " + r.facility + ": " : ": "}
             {r.performed_on
               ? "Completed"
               : "arrangement " + r.arrangement_status.replaceAll("_", " ")}
@@ -141,7 +141,7 @@ export function Blood({ p, add, close, saved }: Props) {
             Edit due date
           </Button>
           {reschedule && (
-            <Drawer
+            <FormSheet
               title="Edit due date"
               close={() => changeDate(false)}
               save={async (f) => {
@@ -163,12 +163,12 @@ export function Blood({ p, add, close, saved }: Props) {
                 pending.due_on,
               )}
               {field("reason", "Reason for change")}
-            </Drawer>
+            </FormSheet>
           )}
         </>
       )}
       {(add || plan) && (
-        <Drawer
+        <FormSheet
           title={
             plan
               ? "Schedule transfusion"
@@ -330,7 +330,7 @@ export function Blood({ p, add, close, saved }: Props) {
               )}
             </>
           )}
-        </Drawer>
+        </FormSheet>
       )}
     </>
   );

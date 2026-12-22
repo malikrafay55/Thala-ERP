@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { Trash2 } from "lucide-react";
 import { Button } from "../../../shared/ui/button";
-import { Drawer, field, today, val } from "../../../shared/ui/Care";
+import { FormSheet } from "../../../shared/ui/FormSheet";
+import { field, today, val } from "../../../shared/ui/Care";
 import { all, request } from "../../../shared/api/client";
 import { useRows, Output, query } from "../../../shared/ui/Operations";
 import { money, paisa, amount, opt, post } from "../../../shared/ui/Finance";
@@ -177,12 +178,10 @@ export function Giving({
                         </button>
                       </td>
                       <td>{labelOf(donorTypes, x.kind)}</td>
-                      <td className="nowrap">{x.phone ?? "—"}</td>
-                      <td>
-                        {[x.city, x.country].filter(Boolean).join(", ") || "—"}
-                      </td>
+                      <td className="nowrap">{x.phone ?? ""}</td>
+                      <td>{[x.city, x.country].filter(Boolean).join(", ")}</td>
                       <td className="nowrap">
-                        {x.pledge_paisa > 0 ? money(x.pledge_paisa) : "—"}
+                        {x.pledge_paisa > 0 ? money(x.pledge_paisa) : ""}
                       </td>
                       <td className="actions">
                         <Button variant="outline" onClick={() => set(x.id)}>
@@ -261,19 +260,19 @@ export function Giving({
           <dl className="facts">
             <div>
               <dt>Phone</dt>
-              <dd>{d.phone ?? "—"}</dd>
+              <dd>{d.phone ?? "Not recorded"}</dd>
             </div>
             <div>
               <dt>Email</dt>
-              <dd>{d.email ?? "—"}</dd>
+              <dd>{d.email ?? "Not recorded"}</dd>
             </div>
             <div>
               <dt>City</dt>
-              <dd>{d.city ?? "—"}</dd>
+              <dd>{d.city ?? "Not recorded"}</dd>
             </div>
             <div>
               <dt>Country</dt>
-              <dd>{d.country ?? "—"}</dd>
+              <dd>{d.country ?? "Not recorded"}</dd>
             </div>
           </dl>
           <div className="toolbar">
@@ -362,7 +361,7 @@ export function Giving({
         />
       )}
       {mode === "Record donation" && d ? (
-        <Drawer
+        <FormSheet
           title={"Donation from " + d.name}
           close={() => open("")}
           save={async (f) => {
@@ -412,10 +411,10 @@ export function Giving({
           )}
           {field("reference", "Reference", "text", true)}
           {field("notes", "Notes", "text", true)}
-        </Drawer>
+        </FormSheet>
       ) : (
         (mode === "Add donor" || mode === "Edit donor") && (
-          <Drawer
+          <FormSheet
             title={mode === "Add donor" ? "Add Donor" : "Edit Donor"}
             close={() => open("")}
             save={async (f) => {
@@ -502,7 +501,7 @@ export function Giving({
               </fieldset>
             )}
             {old && <Field name="reason" label="Reason for Change" required />}
-          </Drawer>
+          </FormSheet>
         )
       )}
     </>

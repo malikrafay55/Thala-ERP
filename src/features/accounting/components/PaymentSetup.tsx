@@ -6,7 +6,8 @@ import type {
   ExpenseCategoryInput,
 } from "../../../shared/api/generated";
 import { Button } from "../../../shared/ui/button";
-import { Drawer, field, val } from "../../../shared/ui/Care";
+import { FormSheet } from "../../../shared/ui/FormSheet";
+import { field, val } from "../../../shared/ui/Care";
 import { Select, useRows } from "../../../shared/ui/Operations";
 import { post } from "../../../shared/ui/Finance";
 import { request } from "../../../shared/api/client";
@@ -100,7 +101,7 @@ export function PaymentSetup({ edit }: { edit: boolean }) {
         )}
       </div>
       {action && (
-        <Drawer
+        <FormSheet
           title={title}
           close={() => open(undefined)}
           save={async (f) => {
@@ -170,7 +171,7 @@ export function PaymentSetup({ edit }: { edit: boolean }) {
             </>
           )}
           {old && field("reason", "Reason for Change")}
-        </Drawer>
+        </FormSheet>
       )}
     </>
   );

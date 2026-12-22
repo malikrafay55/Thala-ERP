@@ -1,6 +1,6 @@
 import { useState } from "react";
+import { FormSheet } from "../../../shared/ui/FormSheet";
 import {
-  Drawer,
   field,
   Trend,
   today,
@@ -332,7 +332,7 @@ export function Labs({
         </div>
       )}
       {(add || mode || row) && (
-        <Drawer
+        <FormSheet
           title={mode || (row ? "Edit readings" : "External lab report")}
           close={reset}
           save={save}
@@ -463,7 +463,7 @@ export function Labs({
               </details>
             </>
           )}
-        </Drawer>
+        </FormSheet>
       )}
     </>
   );

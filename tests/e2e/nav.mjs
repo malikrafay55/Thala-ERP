@@ -136,3 +136,16 @@ export async function openPatient(page, name) {
   await hit.click();
   await page.getByRole("heading", { name: new RegExp(name) }).waitFor();
 }
+
+/** Any open modal: a native dialog still on a 0.1.6 screen, a sheet, a viewer or a confirm. */
+export const DIALOG = ":is(dialog[open], [role=dialog], [role=alertdialog])";
+
+/** Answers a ConfirmDialog by its button, e.g. "Discard", "Leave" or "Stay". */
+export async function answerConfirm(page, button, title) {
+  const d = title
+    ? page.getByRole("alertdialog", { name: title })
+    : page.getByRole("alertdialog");
+  await d.waitFor();
+  await d.getByRole("button", { name: button, exact: true }).click();
+  await d.waitFor({ state: "hidden" });
+}

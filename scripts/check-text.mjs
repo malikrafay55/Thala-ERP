@@ -16,17 +16,9 @@ const EM_DASH = /\u2014/g;
 const EM_DASH_ALLOWLIST = {
   "src/features/administration/components/Recovery.tsx": 2,
   "src/features/administration/pages/DeletedRecords.tsx": 3,
-  "src/features/alerts/components/Queues.tsx": 1,
-  "src/features/blood_donors/components/Donors.tsx": 1,
-  "src/features/donations/components/Giving.tsx": 7,
   "src/features/locations/pages/AreaMap.tsx": 1,
-  "src/features/medicines/components/Medicines.tsx": 1,
   "src/features/profile/components/Details.tsx": 3,
-  "src/features/profile/components/File.tsx": 4,
-  "src/features/profile/pages/PatientCare.tsx": 1,
   "src/features/profile/print/Print.tsx": 2,
-  "src/features/registration/pages/Registration.tsx": 2,
-  "src/features/transfusions/components/Blood.tsx": 1,
   "src/shared/ui/vocab.ts": 1,
 };
 

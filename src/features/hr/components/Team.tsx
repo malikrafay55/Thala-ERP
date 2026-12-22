@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import { Button } from "../../../shared/ui/button";
 import { ChoiceField } from "../../../shared/ui/Fields";
 import { labelOf, staffStatus } from "../../../shared/ui/vocab";
-import { Drawer, field, today, val } from "../../../shared/ui/Care";
+import { FormSheet } from "../../../shared/ui/FormSheet";
+import { field, today, val } from "../../../shared/ui/Care";
 import { request, all } from "../../../shared/api/client";
 import {
   type Access,
@@ -116,7 +117,7 @@ export function Team({ write }: Props) {
           </div>
         ))}
       {open && (
-        <Drawer
+        <FormSheet
           title={old ? "Edit staff" : "Add staff"}
           close={() => set(false)}
           purpose="staff_photo"
@@ -164,7 +165,7 @@ export function Team({ write }: Props) {
           />
           {amount("base", "Monthly salary", old?.base_paisa)}
           {old && field("reason", "Reason for edit")}
-        </Drawer>
+        </FormSheet>
       )}
     </>
   );
@@ -527,7 +528,7 @@ export function Payroll({ write }: Props) {
         </>
       )}
       {mode === "draft" && (
-        <Drawer
+        <FormSheet
           title="Create draft"
           close={() => open("")}
           save={async (f) => {
@@ -549,10 +550,10 @@ export function Payroll({ write }: Props) {
             Copies salaries of staff who are active or on leave. Adjust leave or
             advances before approval.
           </p>
-        </Drawer>
+        </FormSheet>
       )}
       {item && (
-        <Drawer
+        <FormSheet
           title={"Adjust Salary for " + item.name}
           close={() => set(undefined)}
           save={async (f) => {
@@ -572,10 +573,10 @@ export function Payroll({ write }: Props) {
           {amount("allowance", "Allowance", item.allowance_paisa)}
           {amount("deduction", "Deduction", item.deduction_paisa)}
           {amount("advance", "Advance", item.advance_paisa)}
-        </Drawer>
+        </FormSheet>
       )}
       {mode === "undo" && run && (
-        <Drawer
+        <FormSheet
           title="Undo salary approval"
           submitLabel="Undo approval"
           close={() => open("")}
@@ -596,10 +597,10 @@ export function Payroll({ write }: Props) {
             can do this.
           </p>
           {field("reason", "Reason")}
-        </Drawer>
+        </FormSheet>
       )}
       {mode === "approve" && run && (
-        <Drawer
+        <FormSheet
           title="Approve and post payroll"
           submitLabel="Approve & Post Payroll"
           close={() => open("")}
@@ -620,7 +621,7 @@ export function Payroll({ write }: Props) {
             General on {today()} from{" "}
             {accounts.rows.find((x) => x.id === run.account_id)?.name}.
           </label>
-        </Drawer>
+        </FormSheet>
       )}
     </>
   );

@@ -6,7 +6,8 @@ import {
   fundTypes,
   paymentMethods,
 } from "../../../shared/ui/vocab";
-import { Drawer, field, today, val, type Props } from "../../../shared/ui/Care";
+import { FormSheet } from "../../../shared/ui/FormSheet";
+import { field, today, val, type Props } from "../../../shared/ui/Care";
 import { request } from "../../../shared/api/client";
 import type {
   Profile,
@@ -106,7 +107,7 @@ export function Assistance({ p, add, close, saved }: Props) {
       <h2>Financial assistance</h2>
       <AidLog p={p} interactive />
       {add && (
-        <Drawer
+        <FormSheet
           title="Record financial aid"
           save={save}
           close={close}
@@ -207,7 +208,7 @@ export function Assistance({ p, add, close, saved }: Props) {
               separately.
             </p>
           )}
-        </Drawer>
+        </FormSheet>
       )}
     </>
   );

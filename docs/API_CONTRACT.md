@@ -242,7 +242,7 @@ Changed fields and filters
 - Transfusion gains cancelled_at, cancelled_by, cancel_reason and actual_donor_deferred (true when the recorded actual donor is deferred; saving is allowed and audited).
 - PayrollItem: absence_days is replaced by absent_days and half_days.
 - Attendance status vocabulary adds public_holiday and weekly_off (CSV codes PH and OFF); neither counts as an absence.
-- Directory rows: next_due is null and stopped is true for children who are not active. Directory accepts lifecycle and village_id; overdue pledges accept donor_id; blood donors and financial donors accept village_id.
+- Directory rows: next_due is null and stopped is true for children who are not active. photo_id is the child's current photo (GET /media/{id}); null when none is linked or the caller lacks registration.V. Directory accepts lifecycle and village_id; overdue pledges accept donor_id; blood donors and financial donors accept village_id.
 - AuditLog gains description (plain sentence), readable record_label, area, backup_target and backup_operation. GET /audit-logs accepts area.
 - CSV file names are built from the report title and date, for example Children_by_Area_2026-12-22.csv, or the month for monthly reports (Monthly_transfusions_2026-12.csv). Reserved Windows names, illegal characters and trailing dots are removed; Urdu is kept. Data columns keep ISO dates.
 

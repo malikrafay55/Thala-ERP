@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Button } from "../../../shared/ui/button";
-import { Drawer, field, today, val } from "../../../shared/ui/Care";
+import { FormSheet } from "../../../shared/ui/FormSheet";
+import { field, today, val } from "../../../shared/ui/Care";
 import { request, all } from "../../../shared/api/client";
 import {
   type Access,
@@ -358,13 +359,13 @@ export function Board({ p }: { p: Access }) {
         </section>
       </div>
       {release && (
-        <Drawer
+        <FormSheet
           title="Release arrangement"
           close={() => ask(undefined)}
           save={(f) => arrange(release, "pending", undefined, val(f, "reason"))}
         >
           {field("reason", "Reason")}
-        </Drawer>
+        </FormSheet>
       )}
     </>
   );
