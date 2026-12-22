@@ -115,7 +115,10 @@ function retire(token: string) {
       "Idempotency-Key": crypto.randomUUID(),
     },
     cache: "no-store",
-  }).catch(() => {});
+  })
+    // Read the short reply so the request finishes instead of staying open.
+    .then((r) => r.arrayBuffer())
+    .catch(() => {});
 }
 /** Screens drawn on the shared tokens only, outside the 0.1.6 layout styles. */
 const MODERN: Screen[] = [
