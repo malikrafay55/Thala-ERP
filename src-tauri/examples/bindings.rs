@@ -103,6 +103,7 @@ fn main() {
         ConsultationInput::decl(),
         LabTestType::decl(),
         LabTestTypeInput::decl(),
+        LabTypeUsage::decl(),
         LabMetric::decl(),
         LabMetricInput::decl(),
         LabOrder::decl(),

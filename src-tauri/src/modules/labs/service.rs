@@ -16,6 +16,10 @@ pub async fn lab_test_types(
 
     Ok(rows)
 }
+pub async fn lab_type_usage(tx: &mut Tx<'_>, a: &auth::Actor) -> Result<Vec<LabTypeUsage>> {
+    rbac::check(&a.grants, MODULE, false)?;
+    repo::lab_type_usage(tx).await
+}
 pub async fn get_lab_test_type(tx: &mut Tx<'_>, a: &auth::Actor, key: &str) -> Result<LabTestType> {
     lab_test_types(tx, a, Some(key)).await?.pop().ok_or(MISSING)
 }

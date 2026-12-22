@@ -79,12 +79,8 @@ export function CsvDesk({ permissions }: { permissions: Access }) {
         </div>
       </header>
       <div className="panel p-4 grid gap-3">
-        <p>
-          Use UTF-8 CSV. Import phones, CNICs and registration numbers as text
-          in spreadsheets to preserve leading zeros. Each new patient row
-          creates a household.
-        </p>
-        <fieldset disabled={busy} className="grid gap-3 mt-3 min-w-0">
+        <fieldset disabled={busy} className="grid gap-3 min-w-0">
+          <h3 className="font-semibold">Download</h3>
           <div className="toolbar">
             <label>
               Dataset
@@ -141,20 +137,32 @@ export function CsvDesk({ permissions }: { permissions: Access }) {
               Download records
             </Button>
           </div>
-          <p>
-            CSV files are unencrypted. Store them privately. Exports contain
-            entry fields only. Signed files, voids, approvals and linked
-            postings stay in the application.
+          <p className="muted">
+            CSV files are not encrypted, so keep them private. They hold the
+            entry fields only; signed files, cancellations, approvals and linked
+            postings stay in Thalas.
           </p>
           {write && (
             <>
-              <p>
-                Replace the example row. Use a unique source_ref for each new
-                entry and keep it unchanged on retry. Use YYYY-MM-DD, true or
-                false, integer paisa and text formatting for phone numbers and
-                IDs. Separate reference parts with “ / ”. Import referenced
-                records first.
-              </p>
+              <h3 className="font-semibold mt-4">Import</h3>
+              <ul className="list-disc grid gap-1 pl-5">
+                <li>
+                  Save the file as UTF-8 CSV. Format phone numbers, CNICs and
+                  registration numbers as text so leading zeros stay.
+                </li>
+                <li>
+                  Replace the example row. Give each new row its own source_ref
+                  and keep it the same if you import the file again.
+                </li>
+                <li>
+                  Write dates as YYYY-MM-DD, yes or no as true or false, and
+                  money in whole paisa. Separate reference parts with “ / ”.
+                </li>
+                <li>
+                  Import the records others refer to first. Each new patient row
+                  creates a household.
+                </li>
+              </ul>
               <p className="muted">
                 Required columns:{" "}
                 {header(s)

@@ -36,14 +36,15 @@ export async function controls({
   openArea,
 }) {
   await click("Backups and licence");
-  await click("↓ Back up to Local");
+  await click("Back up to this computer");
   await page
     .locator("tr")
-    .filter({ hasText: /localmanualverified/i })
+    .filter({ hasText: "This computer" })
+    .filter({ hasText: "Verified" })
     .first()
     .waitFor();
   await fill("password", "example-only-222");
-  await click("Print Recovery Sheet");
+  await click("Print recovery sheet");
   await button("Close sheet").waitFor();
   assert.equal(
     await page.locator(".paper .font-mono").evaluate((x) => x.innerText.length),
@@ -53,14 +54,11 @@ export async function controls({
   assert(await page.locator(".paper").isVisible());
   await page.emulateMedia({ media: "screen" });
   await click("Close sheet");
-  await page
-    .locator("summary")
-    .filter({ hasText: "Support diagnostics" })
-    .click();
+  await page.getByRole("button", { name: /^Support diagnostics/ }).click();
   await fill("operator", "tester");
   await fill("consent_ref", "example");
-  await click("Allow local diagnostics for 15 minutes");
-  await click("End consent");
+  await click("Allow diagnostics for 15 minutes");
+  await click("End diagnostics access");
   let token = "";
   page.on("request", (r) => {
     if (r.headers().authorization) token = r.headers().authorization;

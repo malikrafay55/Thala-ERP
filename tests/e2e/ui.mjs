@@ -17,6 +17,7 @@ import {
 } from "./nav.mjs";
 import { exerciseM3b } from "./m3b.mjs";
 import { exercisePatients } from "./patients.mjs";
+import { exerciseSettings } from "./m6.mjs";
 
 const WIDE = { width: 1366, height: 768 };
 const NARROW = { width: 390, height: 844 };
@@ -786,6 +787,8 @@ async function run({ page, browser, button, credentials, out }) {
     });
   await exercisePatients({ page, browser, api, village, raw });
   await exerciseM3b({ page, browser, api, raw, village });
+
+  await exerciseSettings({ page, api });
 
   // Shell screenshots of every screen in both themes for review, plus the
   // overlays and the sidebar at short heights (only when asked for).

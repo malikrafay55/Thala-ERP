@@ -142,6 +142,10 @@ pub async fn touch(tx: &mut Tx<'_>, key: &str) -> Result<()> {
         .await?;
     Ok(())
 }
+/// Reports and orders per live category (the history `used_lab_test_type` guards).
+pub async fn lab_type_usage(tx: &mut Tx<'_>) -> Result<Vec<LabTypeUsage>> {
+    Ok(sqlx::query_as("SELECT t.id test_type_id, (SELECT count(*) FROM lab_reports r WHERE r.test_type_id=t.id) reports, (SELECT count(*) FROM lab_orders o WHERE o.test_type_id=t.id) orders FROM lab_test_types t WHERE t.deleted_at IS NULL ORDER BY t.name,t.id").fetch_all(&mut **tx).await?)
+}
 pub async fn used_lab_test_type(tx: &mut Tx<'_>, key: &str) -> Result<bool> {
     Ok(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM lab_reports WHERE test_type_id=?1 UNION ALL SELECT 1 FROM lab_orders WHERE test_type_id=?1 UNION ALL SELECT 1 FROM lab_metrics WHERE test_type_id=?1 AND deleted_at IS NULL)").bind(key).fetch_one(&mut **tx).await?)
 }

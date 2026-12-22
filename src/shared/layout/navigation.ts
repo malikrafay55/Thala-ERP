@@ -30,7 +30,9 @@ export type Screen =
   | "backups"
   | "audit"
   | "deleted"
-  | "data";
+  | "data"
+  | "clinic"
+  | "lab_tests";
 
 type Access = { permissions: Session["permissions"]; role: string };
 const view = (a: Access, m: string) =>
@@ -167,6 +169,8 @@ export const groups: Group[] = [
         label: "Deleted records",
         allowed: (a) => view(a, "administration"),
       },
+      { id: "clinic", label: "Clinic settings", allowed: superAdmin },
+      { id: "lab_tests", label: "Lab tests", allowed: (a) => view(a, "labs") },
       {
         // Listed for anyone who may export at least one CSV dataset.
         id: "data",

@@ -44,6 +44,32 @@ impl Client {
         }
         v["data"].clone()
     }
+    /// Error code of a refused request.
+    async fn refused(
+        &self,
+        method: &str,
+        path: &str,
+        data: Value,
+        revision: &str,
+        status: u16,
+    ) -> String {
+        let req = Request::builder()
+            .uri(format!("/api/v1/{path}"))
+            .method(method)
+            .header("host", "localhost")
+            .header("x-setup", &self.setup)
+            .header("authorization", format!("Bearer {}", self.token))
+            .header("idempotency-key", id())
+            .header("if-match", revision)
+            .header("content-type", "application/json")
+            .body(Body::from(data.to_string()))
+            .unwrap();
+        let r = self.router.clone().oneshot(req).await.unwrap();
+        assert_eq!(r.status(), status, "{path}");
+        let v: Value =
+            serde_json::from_slice(&to_bytes(r.into_body(), 1000000).await.unwrap()).unwrap();
+        v["error"]["code"].as_str().unwrap_or_default().to_string()
+    }
     async fn post(&self, path: &str, data: Value, status: u16) -> Value {
         self.send("POST", path, data, "", status).await
     }
@@ -185,7 +211,7 @@ async fn setup_login_grants_revocation_and_location_integrity() {
         &format!("users/{}", admin["user"]["id"].as_str().unwrap()),
         json!({"active":false}),
         admin["user"]["updated_at"].as_str().unwrap(),
-        403,
+        409,
     )
     .await;
     assert_eq!(
@@ -5067,15 +5093,19 @@ async fn change_donor_moves_the_donation_and_clears_the_mismatch() {
 async fn last_active_super_admin_is_kept() {
     let (c, _dir, _, _) = Client::fixture().await;
     let me = c.get("users", 200).await[0].clone();
-    // Self-demotion and self-deactivation stay refused.
-    c.send(
-        "PATCH",
-        &format!("users/{}", key(&me)),
-        json!({"role":"manager"}),
-        rev(&me),
-        403,
-    )
-    .await;
+    // The only active Super Admin hears why demoting or turning off their own sign-in is refused.
+    for change in [json!({"role":"manager"}), json!({"active":false})] {
+        let code = c
+            .refused(
+                "PATCH",
+                &format!("users/{}", key(&me)),
+                change,
+                rev(&me),
+                409,
+            )
+            .await;
+        assert_eq!(code, "LAST_SUPER_ADMIN");
+    }
     let other = c
         .post(
             "users",
@@ -5094,6 +5124,37 @@ async fn last_active_super_admin_is_kept() {
         )
         .await;
     assert_eq!(demoted["role"], "manager");
+}
+
+#[tokio::test]
+async fn own_super_admin_role_stays_while_another_admin_exists() {
+    let (c, _dir, _, _) = Client::fixture().await;
+    let me = c.get("users", 200).await[0].clone();
+    c.post(
+        "users",
+        json!({"username":"second-admin","password":"synthetic-only-123","role":"super_admin"}),
+        201,
+    )
+    .await;
+    // With another Super Admin present, changing one's own role or sign-in is still refused.
+    for change in [json!({"role":"manager"}), json!({"active":false})] {
+        c.send(
+            "PATCH",
+            &format!("users/{}", key(&me)),
+            change,
+            rev(&me),
+            403,
+        )
+        .await;
+    }
+    let still = c.get(&format!("users/{}", key(&me)), 200).await;
+    assert_eq!(
+        (
+            still["user"]["role"].as_str(),
+            still["user"]["active"].as_bool()
+        ),
+        (Some("super_admin"), Some(true))
+    );
 }
 
 #[tokio::test]
@@ -5501,4 +5562,72 @@ async fn directory_rows_carry_the_photo_only_for_registration_viewers() {
     // Without profile view there is no directory at all.
     let viewer = c.restricted(&[("profile", "none")]).await;
     viewer.get("patients", 403).await;
+}
+
+#[tokio::test]
+async fn lab_category_usage_explains_why_retire_is_refused() {
+    let (c, _dir, p, _) = Client::fixture().await;
+    let unused = c
+        .post(
+            "lab-test-types",
+            json!({"name":"Synthetic empty panel"}),
+            201,
+        )
+        .await;
+    let used = c
+        .post(
+            "lab-test-types",
+            json!({"name":"Synthetic used panel"}),
+            201,
+        )
+        .await;
+    c.post(
+        "lab-orders",
+        json!({"patient_id":p,"test_type_id":used["id"],"due_on":"2024-01-02"}),
+        201,
+    )
+    .await;
+    let usage = c.get("lab-test-types/usage", 200).await;
+    let of = |id: &Value| {
+        usage
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|u| u["test_type_id"] == *id)
+            .cloned()
+            .unwrap()
+    };
+    assert_eq!(
+        (
+            of(&unused["id"])["reports"].as_i64(),
+            of(&unused["id"])["orders"].as_i64()
+        ),
+        (Some(0), Some(0))
+    );
+    assert_eq!(of(&used["id"])["orders"], 1);
+    // The category with an order stays; the empty one retires and leaves the usage list.
+    let code = c
+        .refused(
+            "POST",
+            &format!("lab-test-types/{}/retire", key(&used)),
+            json!({"reason":"Synthetic"}),
+            rev(&used),
+            409,
+        )
+        .await;
+    assert_eq!(code, "CONFLICT");
+    c.send(
+        "POST",
+        &format!("lab-test-types/{}/retire", key(&unused)),
+        json!({"reason":"Synthetic"}),
+        rev(&unused),
+        200,
+    )
+    .await;
+    let after = c.get("lab-test-types/usage", 200).await;
+    assert!(!after
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|u| u["test_type_id"] == unused["id"]));
 }

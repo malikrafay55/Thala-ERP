@@ -13,10 +13,7 @@ const MOJIBAKE =
   /\u00e2\u20ac|\u00c3[\u0080-\u00bf\u2018-\u203a]|\u00c2[\u00a0-\u00bf]/;
 const MIDDLE_DOT = /\u00b7/;
 const EM_DASH = /\u2014/g;
-const EM_DASH_ALLOWLIST = {
-  "src/features/administration/components/Recovery.tsx": 2,
-  "src/features/administration/pages/DeletedRecords.tsx": 3,
-};
+const EM_DASH_ALLOWLIST = {};
 
 function* walk(dir) {
   for (const name of readdirSync(dir)) {
