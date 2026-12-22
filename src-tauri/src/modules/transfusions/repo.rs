@@ -46,9 +46,8 @@ pub async fn donor(tx: &mut Tx<'_>, key: &str) -> Result<bool> {
 pub async fn supersede(
     tx: &mut Tx<'_>,
     patient: &str,
-    day: &str,
     scheduled: Option<&str>,
 ) -> Result<Vec<String>> {
-    Ok(sqlx::query_scalar("UPDATE transfusions SET deleted_at=?1,updated_at=?1 WHERE patient_id=?2 AND deleted_at IS NULL AND performed_on IS NULL AND (due_on<=?3 OR due_on=?4) RETURNING id")
-        .bind(now()).bind(patient).bind(day).bind(scheduled).fetch_all(&mut **tx).await?)
+    Ok(sqlx::query_scalar("UPDATE transfusions SET deleted_at=?1,updated_at=?1 WHERE patient_id=?2 AND deleted_at IS NULL AND performed_on IS NULL AND due_on=?3 RETURNING id")
+        .bind(now()).bind(patient).bind(scheduled).fetch_all(&mut **tx).await?)
 }

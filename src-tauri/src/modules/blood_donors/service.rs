@@ -5,6 +5,7 @@ use crate::{
     App,
 };
 use axum::http::HeaderMap;
+pub(crate) use repo::linked_donations;
 const MODULE: &str = "blood_donors";
 use axum::Json;
 use http::{Envelope, Filters};

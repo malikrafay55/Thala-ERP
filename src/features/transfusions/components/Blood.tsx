@@ -31,6 +31,12 @@ export function BloodLog({ p }: { p: Profile }) {
               ? "Completed"
               : "arrangement " + r.arrangement_status.replaceAll("_", " ")}
           </strong>
+          {r.donation_mismatch && (
+            <p role="status">
+              The donation is still on the original donor’s record. Ask a
+              supervisor to check it separately.
+            </p>
+          )}
           {r.assigned_donor_id && <p>Planned donor: {r.assigned_donor_id}</p>}
           {r.performed_on && (
             <>
@@ -68,7 +74,9 @@ export function Blood({ p, add, close, saved }: Props) {
     p.donor_access && add ? "/blood-donors" : "",
     true,
   );
-  const pending = p.transfusions?.find((x) => !x.performed_on),
+  const [matched, match] = useState(""),
+    booking = p.transfusions?.find((x) => !x.performed_on),
+    pending = add && matched !== booking?.id ? undefined : booking,
     [reschedule, changeDate] = useState(false),
     [plan, setPlan] = useState(false),
     [day, date] = useState(today),
@@ -80,6 +88,11 @@ export function Blood({ p, add, close, saved }: Props) {
     edit = p.editable.includes("transfusions");
   useEffect(() => {
     if (!add || !day || plan) return;
+    if (booking && !pending) {
+      setDue("");
+      setHint("The booked visit will stay open.");
+      return;
+    }
     let active = true;
     if (!manual) setDue("");
     request<Suggestion>(
@@ -104,11 +117,11 @@ export function Blood({ p, add, close, saved }: Props) {
     return () => {
       active = false;
     };
-  }, [day, add, manual, patient_id, plan]);
+  }, [day, add, manual, patient_id, plan, booking, pending]);
   return (
     <>
       <h2>Transfusions</h2>
-      {edit && !pending && (
+      {edit && !booking && (
         <Button variant="outline" onClick={() => setPlan(true)}>
           Schedule transfusion
         </Button>
@@ -123,7 +136,7 @@ export function Blood({ p, add, close, saved }: Props) {
       <BloodLog p={p} />
       {pending && edit && !add && (
         <>
-          <p>Use + Transfusion to complete the pending visit.</p>
+          <p>Use + Transfusion to record this visit.</p>
           <Button variant="outline" onClick={() => changeDate(true)}>
             Edit due date
           </Button>
@@ -164,6 +177,7 @@ export function Blood({ p, add, close, saved }: Props) {
                 : "Record transfusion"
           }
           close={() => {
+            match("");
             setPlan(false);
             close();
           }}
@@ -182,7 +196,7 @@ export function Blood({ p, add, close, saved }: Props) {
               reaction_notes: val(f, "reaction_notes") || null,
               actual_donor_id: val(f, "actual_donor_id") || null,
               transfused_group: plan ? null : group,
-              next_due_on: plan ? null : due || null,
+              next_due_on: plan || (booking && !pending) ? null : due || null,
               mismatch_reason: val(f, "mismatch_reason") || null,
             };
             await request(
@@ -191,10 +205,23 @@ export function Blood({ p, add, close, saved }: Props) {
               input,
               pending?.updated_at,
             );
+            match("");
             setPlan(false);
             await saved();
           }}
         >
+          {add && booking && (
+            <label className="flex! gap-2 items-center">
+              <input
+                className="w-auto!"
+                type="checkbox"
+                checked={matched === booking.id}
+                onChange={(e) => match(e.target.checked ? booking.id : "")}
+              />
+              This is the visit booked for {booking.due_on}
+              {booking.facility ? " at " + booking.facility : ""}
+            </label>
+          )}
           {field(
             "facility",
             "External hospital or blood centre",
@@ -287,18 +314,20 @@ export function Blood({ p, add, close, saved }: Props) {
               </label>
               {field("reaction_notes", "Reaction Notes", "text", true)}
               <p>{hint}</p>
-              <label>
-                Next due (editable, optional)
-                <input
-                  type="date"
-                  name="next_due_on"
-                  value={due}
-                  onChange={(e) => {
-                    override(true);
-                    setDue(e.target.value);
-                  }}
-                />
-              </label>
+              {(!booking || pending) && (
+                <label>
+                  Next due (editable, optional)
+                  <input
+                    type="date"
+                    name="next_due_on"
+                    value={due}
+                    onChange={(e) => {
+                      override(true);
+                      setDue(e.target.value);
+                    }}
+                  />
+                </label>
+              )}
             </>
           )}
         </Drawer>

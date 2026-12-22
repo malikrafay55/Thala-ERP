@@ -80,6 +80,9 @@ pub struct PayrollRunInput {
 #[derive(serde::Serialize, serde::Deserialize, ts_rs::TS, Clone, sqlx::FromRow)]
 #[serde(deny_unknown_fields)]
 pub struct PayrollItem {
+    #[ts(type = "number")]
+    pub absence_days: i64,
+    pub possible_partial_month: bool,
     pub id: String,
     pub created_at: String,
     pub updated_at: String,

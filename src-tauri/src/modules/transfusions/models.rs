@@ -42,6 +42,8 @@ pub struct Transfusion {
     pub arrangement_status: String,
     pub assigned_donor_id: Option<String>,
     #[sqlx(skip)]
+    pub donation_mismatch: bool,
+    #[sqlx(skip)]
     pub media_ids: Vec<String>,
 }
 #[derive(TS, Serialize)]

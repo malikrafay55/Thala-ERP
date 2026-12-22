@@ -1,3 +1,5 @@
+import assert from "node:assert/strict";
+
 export async function finance({
   page,
   click,
@@ -125,6 +127,7 @@ export async function finance({
   await click("Payroll");
   await click("Create draft");
   await saveRecord();
+  await page.getByText(/Check pay for absence/).waitFor();
   await click("Adjust salary");
   await fill("allowance", "500");
   await fill("advance", "300");
@@ -138,6 +141,12 @@ export async function finance({
   await click("Approve & Post Payroll");
   await page.getByText(/\(approved\), Net/).waitFor();
   await pdf("Salary slip", "salary", "5,200.00");
+  await click("Attendance");
+  await page.getByText(/Attendance is read-only/).waitFor();
+  assert.equal(
+    await page.getByRole("button", { name: "Save attendance" }).count(),
+    0,
+  );
   await click("Cash Book");
   await page
     .locator("td.expense")

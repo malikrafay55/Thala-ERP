@@ -193,6 +193,7 @@ pub fn correction<T: serde::de::DeserializeOwned>(
         "updated_at",
         "assigned_donor_id",
         "arrangement_status",
+        "donation_mismatch",
         "previous_id",
         "report_id",
         "values",

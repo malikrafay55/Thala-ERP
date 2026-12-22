@@ -28,25 +28,31 @@ Versions 0.1.2 and earlier have no updater key, so they cannot verify a release.
    - `src-tauri/Cargo.toml` (`version`)
    - `package.json` (`version`)
 
-   Then run `cargo check` and `npm install` so `Cargo.lock` and `package-lock.json` record the new version. The CI and release builds use `--locked` and fail if the lockfile is stale.
+   Update only the thalas package version in `Cargo.lock` and the top-level and root package versions in `package-lock.json`. Keep dependency versions fixed. Verify with `cargo check --locked`.
 2. Write the release notes in `docs/releases/v<version>.md`, for example `docs/releases/v0.1.4.md`. Administrators read these in the review window before installing, so describe what changes for them in plain language. Mention anything they must do afterwards.
-3. Open a pull request. The CI workflow runs the full verification gate on Windows. Merge it once it passes.
+3. Run `node scripts/release-assets.mjs candidate` before tagging. This checks both lockfiles, version fields, notes, edition identities, keys and feeds without signing or publishing anything. Run `node tests/release.mjs` for synthetic positive and negative release cases. Open a pull request, require the Windows verification gate and check the merged commit's main CI run before tagging.
 4. Tag the merged commit and push the tag:
 
    ```powershell
    git checkout main
    git pull
-   git tag v0.1.4
-   git push origin v0.1.4
+   $tag = "v" + (Get-Content -Raw src-tauri/tauri.conf.json | ConvertFrom-Json).version
+   git tag $tag
+   if ($LASTEXITCODE) { throw "Tag creation failed" }
+   git push origin "refs/tags/$tag"
    ```
+
+### v0.1.6 testing scope
+
+Both editions are for synthetic testing only. Updater signatures authenticate the installer files. Windows Authenticode publisher signing is separate and is absent for this test release. Recovery remains compatible across editions, including older archives without an edition marker. A key holder could restore a standard archive into Review, where standard licensing is not enforced. Never use production records or distribute the recovery key with the backup.
 
 ### Maintenance workflow after v0.1.5
 
 The historical M8 preflight script and seed-demo harness require the original extracted kit and its synthetic preview. They do not verify current installers.
 
-Before cutting a tag, confirm the current main commit has a successful push run of CI. Configure the signing and publication environments on GitHub with restricted release references and independent approval. Move signing secrets into the signing environment. The YAML alone cannot enforce reviewer rules or remove repository-level secret access.
+Before cutting a tag, confirm the current main commit has a successful push run of CI. For this synthetic release only, restrict creation, updates and deletion of v* tags to repository administrators. Both environments accept only v* tags and require the sole owner to approve each deployment manually. The owner can approve their own run, so this provides no independent review. The four updater secrets remain repository-wide to preserve installed update keys. Other eligible workflows could use them outside these gates. Review workflow changes and protect write access. Before production, require independent review and move keys into the signing environment with a tested recovery plan.
 
-The release workflow has three jobs so that no job holds two privileges at once:
+The release workflow separates build, signing and publication into three jobs.
 
 1. **Build** has no secrets and a read-only token. It requires the tag to be the current main commit with a successful push run of CI, runs `node scripts/release-assets.mjs source` (tag, the three versions and the release notes agree, and the tagged commit is an ancestor of `origin/main`), runs the type check, Rust tests and Clippy, and builds the standard NSIS and MSI installers and the Review NSIS installer with the unsigned overlay. The overlay only skips the detached updater signatures; the embedded public keys and feeds are the same.
 2. **Sign** runs in the `signing` environment. It compiles nothing and installs the locked Tauri CLI with package scripts disabled. It repeats the source check, signs each installer with `tauri signer sign --app-version`, one edition's key per step, and then runs `release-assets.mjs standard`, `review` and `seal`. These stage only installers whose signature verifies against that edition's own key, names that file and carries the tagged version, write both feeds, and write `SHA256SUMS` once the set is exactly the eight expected assets.

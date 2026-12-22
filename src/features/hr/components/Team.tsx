@@ -158,9 +158,14 @@ export function Team({ write }: Props) {
     </>
   );
 }
-export function AttendanceGrid({ write }: Props) {
+export function AttendanceGrid({ write: allowed }: Props) {
   const [month, choose] = useState(today().slice(0, 7)),
     staff = useRows<Staff>("/staff?sort=name", true),
+    runs = useRows<PayrollRun>("/payroll-runs?sort=date", true),
+    locked = runs.rows.some(
+      (r) => r.month === month && r.status === "approved",
+    ),
+    write = allowed && !locked,
     list = useRows<Attendance>(month ? "/attendance?month=" + month : ""),
     [entries, change] = useState<Record<string, AttendanceInput>>({}),
     [message, tell] = useState(""),
@@ -181,6 +186,11 @@ export function AttendanceGrid({ write }: Props) {
   return (
     <>
       <h1>Monthly Attendance</h1>
+      {locked && (
+        <p role="status">
+          Payroll approved. Attendance is read-only for this month.
+        </p>
+      )}
       <div className="toolbar">
         <label className="w-56">
           Month
@@ -427,7 +437,23 @@ export function Payroll({ write }: Props) {
                 {items.rows.map((x) => (
                   <tr key={x.id}>
                     <td>{x.staff_code}</td>
-                    <td>{x.name}</td>
+                    <td>
+                      {x.name}
+                      {draft &&
+                        (x.absence_days > 0 || x.possible_partial_month) && (
+                          <p>
+                            Check pay for{" "}
+                            {[
+                              x.absence_days > 0 && "absence or half day",
+                              x.possible_partial_month &&
+                                "possible partial month",
+                            ]
+                              .filter(Boolean)
+                              .join(" and ")}
+                            . Pay stays the same unless adjusted.
+                          </p>
+                        )}
+                    </td>
                     {[
                       x.base_paisa,
                       x.allowance_paisa,
@@ -529,7 +555,7 @@ export function Payroll({ write }: Props) {
         >
           <label className="flex! gap-2 items-center">
             <input className="w-auto!" type="checkbox" required /> Confirm{" "}
-            {run.month} will be frozen and{" "}
+            payroll and attendance for {run.month} will be locked and{" "}
             {money(items.rows.reduce((n, x) => n + x.net_paisa, 0))} charged to
             General on {today()} from{" "}
             {accounts.rows.find((x) => x.id === run.account_id)?.name}.

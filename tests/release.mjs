@@ -107,6 +107,17 @@ function fixture(change = {}) {
     "src-tauri/Cargo.toml",
     '[package]\nname="thalas"\nversion="' + VERSION + '"\n',
   );
+  write(
+    "package-lock.json",
+    JSON.stringify({
+      version: VERSION,
+      packages: { "": { version: VERSION } },
+    }),
+  );
+  write(
+    "Cargo.lock",
+    '[[package]]\nname = "thalas"\nversion = "' + VERSION + '"\n',
+  );
   write("docs/releases/" + TAG + ".md", "Synthetic release notes.\n");
   for (const [slot, [folder, name, edition]] of Object.entries(INSTALLERS)) {
     if (change.omit === slot) continue;
@@ -287,7 +298,8 @@ console.log("PASS missing installers, signatures and editions refused");
     "standard",
     /Wrong product name for standard/,
   );
-  const unbound = (base) => (base.plugins.updater.requireSignedVersion = false);
+  const unbound = (_base, overlay) =>
+    (overlay.plugins.updater.requireSignedVersion = false);
   refused(
     fixture({ config: unbound }),
     "review",
@@ -466,4 +478,35 @@ console.log("PASS altered installers and failed or foreign signatures refused");
 }
 console.log("PASS changes after sealing refused before publication");
 
+{
+  const dir = fixture();
+  ok(dir, "candidate", { GITHUB_REF_NAME: "" });
+  const stale = (file, contents, reason) => {
+    const path = join(dir, file);
+    const original = readFileSync(path);
+    writeFileSync(path, contents);
+    refused(dir, "candidate", reason);
+    writeFileSync(path, original);
+  };
+  stale(
+    "package-lock.json",
+    JSON.stringify({ version: "9.8.6" }),
+    /package-lock.json version differs/,
+  );
+  stale(
+    "package-lock.json",
+    JSON.stringify({
+      version: VERSION,
+      packages: { "": { version: "9.8.6" } },
+    }),
+    /npm root package version differs/,
+  );
+  stale(
+    "Cargo.lock",
+    '[[package]]\nname = "thalas"\nversion = "9.8.6"\n',
+    /Cargo.lock version differs/,
+  );
+  stale("docs/releases/" + TAG + ".md", "  ", /Release notes are empty/);
+  console.log("PASS untagged candidate, stale lockfiles and empty notes");
+}
 for (const dir of dirs) rmSync(dir, { recursive: true, force: true });

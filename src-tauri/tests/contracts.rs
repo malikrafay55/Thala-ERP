@@ -636,7 +636,10 @@ async fn clinical_supersession() {
         }
         c.post("consultations", json!({"patient_id":p,"scheduled_on":day,"status":"scheduled","doctor":"Demo","facility":"Centre","purpose":"Test"}), 201).await;
     }
-    c.post("transfusions",json!({"patient_id":p,"performed_on":"2024-02-10","facility":"Demo","transfused_group":"A+","pre_hb":8,"quantity":1,"unit":"units","reaction":"none","next_due_on":"2024-02-11"}),201).await;
+    let unscheduled = json!({"patient_id":p,"performed_on":"2024-02-10","facility":"Demo","transfused_group":"A+","pre_hb":8,"quantity":1,"unit":"units","reaction":"none","next_due_on":"2024-02-11"});
+    c.post("transfusions", unscheduled, 409).await;
+    assert_eq!(count(&db,"SELECT count(*) FROM transfusions WHERE performed_on IS NULL AND deleted_at IS NULL AND due_on='2024-02-10'").await,1);
+    c.post("transfusions",json!({"patient_id":p,"due_on":"2024-02-10","performed_on":"2024-02-10","facility":"Demo","transfused_group":"A+","pre_hb":8,"quantity":1,"unit":"units","reaction":"none","next_due_on":"2024-02-11"}),201).await;
     c.post("consultations",json!({"patient_id":p,"scheduled_on":"2024-02-10","completed_on":"2024-02-10","status":"completed","doctor":"Demo","facility":"Centre","purpose":"Test"}),201).await;
     for path in ["transfusions", "consultations"] {
         assert_eq!(
@@ -3174,7 +3177,7 @@ async fn donor_hold_days_89_and_90_linkage_correction_rollback_and_denials() {
     assert_eq!(count(&db, "SELECT count(*) FROM transfusions").await, rows);
     assert_eq!(c.get(&url(&second), 200).await, b);
     // Linking a real synthetic donation records its own date; the hold follows the latest evidence.
-    c.post("blood-donations", wrong, 201).await;
+    let donation = c.post("blood-donations", wrong, 201).await;
     let a = c.get(&url(&first), 200).await;
     assert_eq!(a["last_donation_date"], day(-89));
     assert_eq!(
@@ -3182,6 +3185,19 @@ async fn donor_hold_days_89_and_90_linkage_correction_rollback_and_denials() {
         (json!(false), json!(day(1)))
     );
     assert_eq!(by(&c.get("demand", 200).await, "group", "A+")["ready"], 1);
+    let updated = c
+        .send(
+            "PATCH",
+            &path,
+            json!({"actual_donor_id":key(&second),"reason":"Check link"}),
+            rev(&fixed),
+            200,
+        )
+        .await;
+    assert_eq!(updated["donation_mismatch"], true);
+    assert_eq!(no_donors.get(&path, 200).await["donation_mismatch"], false);
+    assert_eq!(count(&db,&format!("SELECT count(*) FROM blood_donations WHERE id='{}' AND donor_id='{}' AND deleted_at IS NULL",key(&donation),key(&first))).await,1);
+    assert_eq!(count(&db,"SELECT count(*) FROM audit_logs WHERE reason='Linked donation requires separate correction'").await,1);
 }
 
 #[tokio::test]
@@ -3465,7 +3481,7 @@ async fn two_child_household_archive_restore_and_inactive_child_in_reports() {
     // units dispensed, active children KPI, transfusion KPI. The transferred child leaves the
     // active-only counts but its events stay in the monthly activity reports (current rule).
     let (before, ledger) = snapshot().await;
-    assert_eq!(before, vec![2, 2, 2, 3, 3, 3, 3, 2, 3]);
+    assert_eq!(before, vec![2, 2, 1, 3, 3, 3, 3, 2, 3]);
     let archive = |child: String| {
         let c = &c;
         async move {
@@ -3483,11 +3499,11 @@ async fn two_child_household_archive_restore_and_inactive_child_in_reports() {
     archive(p.clone()).await;
     let (after, same) = snapshot().await;
     // The household keeps its place on the deserving list through the remaining child.
-    assert_eq!(after, vec![1, 1, 2, 2, 2, 2, 2, 1, 2]);
+    assert_eq!(after, vec![1, 1, 1, 2, 2, 2, 2, 1, 2]);
     assert_eq!(same, ledger);
     archive(s.clone()).await;
     let (empty, same) = snapshot().await;
-    assert_eq!(empty, vec![0, 0, 1, 1, 1, 1, 1, 0, 1]);
+    assert_eq!(empty, vec![0, 0, 0, 1, 1, 1, 1, 0, 1]);
     assert_eq!(same, ledger);
     let stamp: String = sqlx::query_scalar("SELECT updated_at FROM patients WHERE id=?")
         .bind(&p)
@@ -3503,7 +3519,7 @@ async fn two_child_household_archive_restore_and_inactive_child_in_reports() {
     )
     .await;
     let (restored, same) = snapshot().await;
-    assert_eq!(restored, vec![1, 1, 2, 2, 2, 2, 2, 1, 2]);
+    assert_eq!(restored, vec![1, 1, 1, 2, 2, 2, 2, 1, 2]);
     assert_eq!(same, ledger);
 }
 
@@ -3558,6 +3574,8 @@ async fn payroll_snapshot_boundaries_retries_reprint_and_denials() {
     );
     let run = &created["data"];
     let path = format!("payroll-runs/{}", key(run));
+    let marks = json!({"month":"2024-02","entries":[{"staff_id":key(&month_end),"work_date":"2024-02-29","status":"absent"}]});
+    c.send("PUT", "attendance", marks.clone(), "", 200).await;
     // Month boundary: joined on the last day of February is paid for February, March joiners are not.
     let items = c.get(&format!("{path}/items"), 200).await;
     let names: Vec<_> = items
@@ -3573,6 +3591,9 @@ async fn payroll_snapshot_boundaries_retries_reprint_and_denials() {
         .iter()
         .find(|i| i["name"] == "Month end")
         .unwrap();
+    assert_eq!(item["absence_days"], 1);
+    assert_eq!(item["possible_partial_month"], true);
+    assert_eq!(item["net_paisa"], 100001);
     let url = format!("payroll-items/{}", key(item));
     let change = json!({"allowance_paisa":99,"deduction_paisa":0,"advance_paisa":0});
     viewer.get(&format!("{path}/items"), 200).await;
@@ -3604,6 +3625,16 @@ async fn payroll_snapshot_boundaries_retries_reprint_and_denials() {
         .await;
     let voucher = &c.get("vouchers", 200).await[0];
     assert_eq!(voucher["amount_paisa"], 170100);
+    let mut attempt = marks;
+    attempt["entries"][0]["status"] = json!("present");
+    viewer
+        .send("PUT", "attendance", attempt.clone(), "", 403)
+        .await;
+    c.send("PUT", "attendance", attempt, "", 409).await;
+    assert_eq!(
+        c.get("attendance?month=2024-02", 200).await[0]["status"],
+        "absent"
+    );
     // Posting date follows approval, not the payroll month (current rule).
     assert_eq!(voucher["posted_on"], day(0));
     let sheet = || async {
@@ -3616,6 +3647,10 @@ async fn payroll_snapshot_boundaries_retries_reprint_and_denials() {
             .clone()
     };
     let printed = sheet().await;
+    assert!(printed["title"]
+        .as_str()
+        .unwrap()
+        .contains("current staff details"));
     assert_eq!(printed["totals_paisa"]["Net pay"], 170100);
     let row = |s: &Value| {
         s["rows"]
