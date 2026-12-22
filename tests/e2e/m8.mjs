@@ -196,9 +196,9 @@ export async function exerciseM8({ page, browser }) {
     .locator("[data-sonner-toast]")
     .filter({ hasText: "Saved " + name })
     .waitFor();
-  await page.getByRole("button", { name: "A4 report" }).click();
+  await page.getByRole("button", { name: "A4 report", exact: true }).click();
   await page.locator(".paper").waitFor();
-  await page.getByRole("button", { name: "Close preview" }).click();
+  await page.getByRole("button", { name: "Back", exact: true }).click();
   await page.locator(".paper").waitFor({ state: "hidden" });
   console.log("PASS dashboard Download CSV toast and A4 report preview");
 

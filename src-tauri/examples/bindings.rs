@@ -80,6 +80,7 @@ fn main() {
         Overview::decl(),
         Report::decl(),
         PrintData::decl(),
+        PrintFact::decl(),
         Medicine::decl(),
         MedicineInput::decl(),
         Batch::decl(),

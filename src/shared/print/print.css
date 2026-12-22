@@ -1,0 +1,479 @@
+/* One stylesheet for every A4 document: patient file, registration slip, transfusion log,
+   salary slip, payroll sheet, receipt, statement, voucher, weekly blood sheet and dashboard
+   reports. The paper reads the light tokens (index.css declares them on .paper), so it stays
+   white with dark text in dark mode. Page size, margins, "Page X of Y" and the print date come
+   from the @page rule PrintFrame adds while a preview is open. */
+
+.print-frame {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  overflow: auto;
+  background: var(--muted);
+  color: var(--foreground);
+}
+.print-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px 16px;
+  padding: 10px 16px;
+  background: var(--background);
+  border-bottom: 1px solid var(--border);
+}
+.print-toolbar .print-spacer {
+  flex: 1 1 auto;
+}
+.print-toolbar label {
+  display: grid;
+  gap: 4px;
+  font-size: var(--text-caption);
+  font-weight: 500;
+}
+.print-toolbar .print-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--text-body);
+  padding-bottom: 6px;
+}
+.print-toolbar .print-hint {
+  font-size: var(--text-caption);
+  color: var(--muted-foreground);
+  max-width: 22rem;
+}
+.print-stage {
+  padding: 24px 16px 48px;
+}
+.print-stage[aria-busy="true"] .doc {
+  opacity: 0.6;
+}
+
+.doc {
+  --doc-ink: #1b2a2d;
+  --doc-soft: #4f5d60;
+  --doc-rule: #cfd7d8;
+  --doc-strong-rule: #1b2a2d;
+  --doc-accent: #12766d;
+  box-sizing: border-box;
+  width: 210mm;
+  max-width: 100%;
+  min-height: 297mm;
+  margin: 0 auto;
+  padding: 14mm 14mm 16mm;
+  background: var(--paper);
+  color: var(--doc-ink);
+  border: 1px solid var(--border);
+  font-family:
+    "Segoe UI",
+    system-ui,
+    -apple-system,
+    sans-serif;
+  font-size: 9.5pt;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.doc * {
+  box-sizing: border-box;
+}
+.doc p {
+  margin: 0 0 4pt;
+}
+
+/* Letterhead: logo, organisation and place on their own lines, document title on the right. */
+.doc-letterhead {
+  display: flex;
+  align-items: center;
+  gap: 4mm;
+  padding-bottom: 4mm;
+  margin-bottom: 5mm;
+  border-bottom: 1.5pt solid var(--doc-accent);
+  break-inside: avoid;
+}
+.doc-letterhead .doc-logo {
+  width: 15mm;
+  height: 15mm;
+  object-fit: contain;
+}
+.doc-org-block {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.doc-org {
+  font-size: 13pt;
+  font-weight: 600;
+  line-height: 1.2;
+}
+.doc-place {
+  color: var(--doc-soft);
+  font-size: 9pt;
+}
+.doc-heading {
+  text-align: right;
+}
+.doc-heading h1 {
+  margin: 0;
+  font-size: 15pt;
+  font-weight: 600;
+  line-height: 1.2;
+}
+.doc-heading p {
+  margin: 1pt 0 0;
+  color: var(--doc-soft);
+  font-size: 9pt;
+}
+
+/* Two-column facts list: label above value, read left to right. */
+.doc-facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2.5mm 8mm;
+  margin: 0 0 5mm;
+}
+.doc-facts.three {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.doc-facts > div {
+  break-inside: avoid;
+  min-width: 0;
+}
+.doc-facts dt {
+  color: var(--doc-soft);
+  font-size: 8pt;
+}
+.doc-facts dd {
+  margin: 0;
+  font-size: 9.5pt;
+}
+.doc-facts .wide {
+  grid-column: 1 / -1;
+}
+
+.doc-section {
+  margin: 0 0 5mm;
+}
+.doc-section > h2 {
+  margin: 0 0 2mm;
+  font-size: 11pt;
+  font-weight: 600;
+  line-height: 1.25;
+  break-after: avoid;
+}
+.doc-section h3 {
+  margin: 3mm 0 1.5mm;
+  font-size: 9.5pt;
+  font-weight: 600;
+  break-after: avoid;
+}
+.doc-keep {
+  break-inside: avoid;
+}
+.doc-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 8mm;
+}
+.doc-muted {
+  color: var(--doc-soft);
+}
+.doc-empty {
+  color: var(--doc-soft);
+  font-style: normal;
+}
+.doc-alert {
+  color: #b42318;
+  font-weight: 600;
+}
+.doc-warn {
+  color: #995200;
+  font-weight: 600;
+}
+.doc-notes {
+  margin-top: 3mm;
+  color: var(--doc-soft);
+  font-size: 8.5pt;
+  break-inside: avoid;
+}
+.doc-notes.doc-lead {
+  margin: 0 0 5mm;
+}
+.doc-notes p {
+  margin: 0 0 1.5pt;
+}
+
+/* Tables: fixed layout with explicit widths, header repeated on each page, rows kept whole,
+   the Total row printed once at the end. */
+.doc-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  margin: 0 0 2mm;
+}
+.doc-table.compact {
+  width: 62%;
+}
+.doc-table.dense {
+  font-size: 8pt;
+}
+.doc-table.dense thead th,
+.doc-table.dense .doc-sub {
+  font-size: 7pt;
+}
+.doc-table thead {
+  display: table-header-group;
+}
+.doc-table tfoot {
+  display: table-row-group;
+}
+.doc-table tr {
+  break-inside: avoid;
+}
+.doc-table th,
+.doc-table td {
+  padding: 2.2pt 3pt;
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.doc-table th:first-child,
+.doc-table td:first-child {
+  padding-left: 0;
+}
+.doc-table th:last-child,
+.doc-table td:last-child {
+  padding-right: 0;
+}
+.doc-table thead th {
+  overflow-wrap: normal;
+  font-size: 8pt;
+  font-weight: 600;
+  color: var(--doc-soft);
+  border-bottom: 0.75pt solid var(--doc-strong-rule);
+  vertical-align: bottom;
+}
+.doc-table tbody td {
+  border-bottom: 0.5pt solid var(--doc-rule);
+}
+.doc-table .num {
+  text-align: right;
+  white-space: nowrap;
+}
+.doc-table thead th.num {
+  white-space: normal;
+}
+.doc-table .nowrap {
+  white-space: nowrap;
+}
+.doc-table tfoot th,
+.doc-table tfoot td {
+  font-weight: 600;
+  border-top: 0.75pt solid var(--doc-strong-rule);
+  border-bottom: 0;
+}
+.doc-table .doc-sub {
+  display: block;
+  color: var(--doc-soft);
+  font-size: 8pt;
+}
+
+.doc-totals {
+  margin: 2mm 0 0;
+  break-inside: avoid;
+  break-before: avoid;
+}
+.doc-totals p {
+  margin: 0 0 1pt;
+  font-size: 10pt;
+}
+.doc-totals strong {
+  font-weight: 600;
+}
+
+/* Signature lines (and stamp boxes on the registration slip) stay together at the end. */
+.doc-signatures {
+  display: flex;
+  gap: 12mm;
+  margin-top: 16mm;
+  break-inside: avoid;
+  break-before: avoid;
+}
+.doc-signatures > div {
+  flex: 1 1 0;
+  padding-top: 2pt;
+  border-top: 0.75pt solid var(--doc-strong-rule);
+  font-size: 8.5pt;
+  color: var(--doc-soft);
+}
+.doc-boxes {
+  padding: 0 0.5pt;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10mm;
+  margin-top: 8mm;
+  break-inside: avoid;
+}
+.doc-boxes > div {
+  display: flex;
+  align-items: flex-end;
+  height: 28mm;
+  padding: 2mm 3mm;
+  border: 0.75pt solid var(--doc-rule);
+  font-size: 8.5pt;
+  color: var(--doc-soft);
+}
+
+/* Patient photo in a hairline frame. */
+.doc-photo {
+  width: 30mm;
+  height: 36mm;
+  object-fit: cover;
+  border: 0.75pt solid var(--doc-rule);
+}
+.doc-photo-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30mm;
+  height: 36mm;
+  border: 0.75pt solid var(--doc-rule);
+  color: var(--doc-soft);
+  font-size: 8pt;
+  text-align: center;
+}
+.doc-identity {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6mm;
+  align-items: start;
+  margin-bottom: 4mm;
+  break-inside: avoid;
+}
+.doc-name {
+  margin: 0 0 2mm;
+  font-size: 14pt;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+/* Registration slip: solid primary header bar, large registration number. */
+.slip-bar {
+  display: flex;
+  align-items: center;
+  gap: 4mm;
+  margin: 0 0 6mm;
+  padding: 4mm 5mm;
+  background: var(--doc-accent);
+  color: #ffffff;
+  print-color-adjust: exact;
+  -webkit-print-color-adjust: exact;
+}
+.slip-bar .doc-logo-tile {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 15mm;
+  height: 15mm;
+  background: #ffffff;
+  border-radius: 1.5mm;
+}
+.slip-bar .doc-logo {
+  width: 12mm;
+  height: 12mm;
+  object-fit: contain;
+}
+.slip-bar .doc-org,
+.slip-bar .doc-place {
+  color: #ffffff;
+}
+.slip-bar .doc-place {
+  opacity: 0.9;
+}
+.slip-bar h1 {
+  margin: 0;
+  font-size: 13pt;
+  font-weight: 600;
+  text-align: right;
+}
+.slip-bar p {
+  margin: 1pt 0 0;
+  font-size: 9pt;
+  text-align: right;
+}
+.slip-reg {
+  margin: 0 0 1mm;
+  font-size: 22pt;
+  font-weight: 700;
+  letter-spacing: 0;
+  line-height: 1.1;
+}
+.slip-reminder {
+  margin-top: 5mm;
+  padding: 2.5mm 3.5mm;
+  border-left: 2pt solid var(--doc-accent);
+  font-size: 9.5pt;
+  break-inside: avoid;
+}
+
+@media screen and (max-width: 860px) {
+  .doc {
+    padding: 8mm 6mm;
+    min-height: 0;
+  }
+  .doc-facts,
+  .doc-facts.three,
+  .doc-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .doc-letterhead,
+  .slip-bar {
+    flex-wrap: wrap;
+  }
+  .doc-heading,
+  .slip-bar > div:last-child {
+    flex-basis: 100%;
+    text-align: left;
+  }
+  .slip-bar h1,
+  .slip-bar p {
+    text-align: left;
+  }
+}
+
+@media print {
+  html,
+  body {
+    background: #ffffff !important;
+  }
+  .print-frame {
+    position: static;
+    overflow: visible;
+    background: #ffffff;
+  }
+  .print-toolbar {
+    display: none !important;
+  }
+  .print-stage {
+    padding: 0;
+  }
+  .doc {
+    width: auto;
+    max-width: none;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+  .doc-facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .doc-facts.three {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .doc-columns {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

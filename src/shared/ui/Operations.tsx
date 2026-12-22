@@ -1,5 +1,5 @@
-import { Seal, useEmergency } from "./License";
-import { createPortal } from "react-dom";
+import { useEmergency } from "./License";
+import { ReportPreview } from "../print/ReportDocument";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Session, PrintData, Location, Report } from "../api/generated";
 import { Button } from "./button";
@@ -441,25 +441,13 @@ export function Output({
           {message}
         </span>
       )}
-      {result &&
-        createPortal(
-          <Preview label={label + " preview"} close={() => set(undefined)}>
-            <div className="flex gap-2 justify-center print:hidden">
-              <Button onClick={() => set(undefined)}>Close preview</Button>
-              <Button onClick={() => window.print()}>Print A4</Button>
-            </div>
-            <article className="paper">
-              <header>
-                <Seal />
-                {result.branding}, {result.as_of}
-              </header>
-              {result.sections.map((r, i) => (
-                <Table key={i} r={r} />
-              ))}
-            </article>
-          </Preview>,
-          document.querySelector("main")!,
-        )}
+      {result && (
+        <ReportPreview
+          data={result}
+          label={label}
+          close={() => set(undefined)}
+        />
+      )}
     </>
   );
 }

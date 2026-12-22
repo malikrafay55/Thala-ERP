@@ -142,7 +142,24 @@ export type PrintData = { branding: string, as_of: string, sections: Array<Repor
 /**
  * Footnote sentences printed under the tables.
  */
-notes: Array<string>, };
+notes: Array<string>, 
+/**
+ * Heading of the printed document ("Donation receipt"); empty for a plain report.
+ */
+title: string, 
+/**
+ * Label and value pairs printed as a two-column list above the tables.
+ */
+facts: Array<PrintFact>, 
+/**
+ * Labels of the signature lines at the foot of a signed document.
+ */
+signatures: Array<string>, 
+/**
+ * Parts of the saved PDF file name, joined by `core::export_name::stem`.
+ */
+file_parts: Array<string>, };
+export type PrintFact = { label: string, value: string, };
 export type Medicine = { id: string, created_at: string, updated_at: string, created_by: string, name: string, strength: string, unit: string, low_threshold: number, };
 export type MedicineInput = { name: string, strength: string, unit: string, low_threshold: number, };
 export type Batch = { id: string, created_at: string, updated_at: string, created_by: string, medicine_id: string, batch_no: string, expires_on: string, received_on: string, source: string, received: number, remaining: number, };
@@ -232,7 +249,11 @@ export type Profile = { issues: Array<Issue> | null, assistance: Array<Aid> | nu
 export type Document = { original_name: string | null, id: string, purpose: string, mime: string, created_at: string, bytes: number, };
 export type Links = { media_ids: Array<string>, };
 export type Activity = { date: string, event: string, actor: string, };
-export type Output = { father_name: string | null, father_cnic: string | null, branding: string, as_of: string, sections: Profile, 
+export type Output = { father_name: string | null, father_cnic: string | null, 
+/**
+ * Family code printed on the registration slip; null on other templates.
+ */
+family_code: string | null, branding: string, as_of: string, sections: Profile, 
 /**
  * "full" or "donor_safe".
  */

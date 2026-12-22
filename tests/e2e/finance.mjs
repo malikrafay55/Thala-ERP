@@ -29,7 +29,7 @@ export async function finance({
       path: ".tools/m6-" + name + ".pdf",
       preferCSSPageSize: true,
     });
-    await click("Close preview");
+    await click("Back");
     await page.locator(".paper").waitFor({ state: "hidden" });
   }
 
@@ -82,7 +82,11 @@ export async function finance({
     "receipt",
     "7,700.55",
   );
-  await pdf(() => click("Annual statement"), "statement", "Annual donations");
+  await pdf(
+    () => click("Annual statement"),
+    "statement",
+    "Annual donation statement",
+  );
   await click("Back to all donors");
   await page.getByRole("heading", { name: "Donors", exact: true }).waitFor();
   await page

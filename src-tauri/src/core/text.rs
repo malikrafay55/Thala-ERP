@@ -50,6 +50,22 @@ pub fn date_time(stamp: &str) -> String {
     )
 }
 
+/// Calendar day in Asia/Karachi of a stored timestamp, as an ISO date ("2026-12-22"). An RFC 3339
+/// UTC stamp moves to Karachi time; a display stamp ("Tue 2026-12-22 3:40 PM PKT (UTC+05:00)")
+/// already reads in Karachi time. Anything else is returned unchanged.
+pub fn local_day(stamp: &str) -> String {
+    if let Ok(t) = chrono::DateTime::parse_from_rfc3339(stamp) {
+        return (t.naive_utc() + chrono::Duration::hours(5))
+            .date()
+            .to_string();
+    }
+    stamp
+        .split_whitespace()
+        .find(|w| w.len() == 10 && w.parse::<chrono::NaiveDate>().is_ok())
+        .map(String::from)
+        .unwrap_or_else(|| stamp.to_string())
+}
+
 /// "2026-12" to "December 2026". Anything else is returned unchanged.
 pub fn month(ym: &str) -> String {
     match format!("{ym}-01").parse::<chrono::NaiveDate>() {
@@ -230,6 +246,13 @@ mod tests {
     use super::*;
     #[test]
     fn dates_read_as_day_month_year_in_karachi_time() {
+        assert_eq!(local_day("2026-12-22T19:30:00.000000Z"), "2026-12-23");
+        assert_eq!(local_day("2026-12-22T18:59:59Z"), "2026-12-22");
+        assert_eq!(
+            local_day("Tue 2026-12-22 3:40 PM PKT (UTC+05:00)"),
+            "2026-12-22"
+        );
+        assert_eq!(local_day("not a stamp"), "not a stamp");
         assert_eq!(date("2026-12-22"), "22 Dec 2026");
         assert_eq!(date("2026-01-05"), "5 Jan 2026");
         assert_eq!(date("not a date"), "not a date");

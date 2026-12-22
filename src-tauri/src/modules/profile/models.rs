@@ -60,6 +60,8 @@ pub struct PrintQuery {
 pub struct Output {
     pub father_name: Option<String>,
     pub father_cnic: Option<String>,
+    /// Family code printed on the registration slip; null on other templates.
+    pub family_code: Option<String>,
     pub branding: String,
     pub as_of: String,
     pub sections: Profile,

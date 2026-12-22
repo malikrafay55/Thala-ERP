@@ -62,20 +62,20 @@ import {
 } from "../../alerts/components/worklist";
 import { chartFor, ReportChart } from "./ReportChart";
 
-/** Report keys as staff read them, with the module whose view right each needs. */
+/** Report keys with the plain names the A4 copy and file names use (dashboard service), and the module whose view right each needs. */
 export const REPORTS: [key: string, title: string, module: string][] = [
   ["area", "Children by area", "registration"],
   ["blood-groups", "Children by blood group", "registration"],
   ["deserving-families", "Deserving families", "registration"],
-  ["monthly-transfusions", "Transfusions in the month", "transfusions"],
-  ["monthly-checkups", "Checkups in the month", "consultations"],
-  ["dispensed", "Medicines given out in the month", "medicines"],
+  ["monthly-transfusions", "Monthly transfusions", "transfusions"],
+  ["monthly-checkups", "Monthly checkups", "consultations"],
+  ["dispensed", "Medicines dispensed", "medicines"],
   ["stock", "Medicine stock", "medicines"],
-  ["assistance", "Financial aid paid in the month", "aid"],
-  ["ledger", "Cash book entries in the month", "accounting"],
-  ["categories", "Spending by category", "accounting"],
-  ["utilization", "Zakat spending", "accounting"],
-  ["income-expense", "Money in and out by account", "accounting"],
+  ["assistance", "Financial assistance paid", "aid"],
+  ["ledger", "Cash book entries", "accounting"],
+  ["categories", "Spending by kind", "accounting"],
+  ["utilization", "Zakat use", "accounting"],
+  ["income-expense", "Income and expense", "accounting"],
 ];
 const MONTHLY = new Set([
   "monthly-transfusions",

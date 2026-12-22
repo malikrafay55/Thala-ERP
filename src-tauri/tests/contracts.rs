@@ -2068,28 +2068,39 @@ async fn cash_book_entry_prints_as_a_voucher_and_shows_its_cancellation() {
         }
     };
     let a4 = print(v["id"].clone(), "a4", 200).await;
-    let section = &a4["sections"][0];
-    let title = section["title"].as_str().unwrap();
-    assert!(title.starts_with("Payment voucher EXP-"), "{title}");
-    assert!(!title.contains("  "), "{title}");
+    // A voucher prints as a labelled list with signature lines, not a one-row table.
+    assert_eq!(a4["title"], "Payment voucher");
+    assert_eq!(a4["sections"], json!([]));
+    let fact = |label: &str| {
+        a4["facts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["label"] == label)
+            .map(|f| f["value"].as_str().unwrap().to_string())
+            .unwrap_or_default()
+    };
+    let number = fact("Voucher number");
+    assert!(number.starts_with("EXP-"), "{number}");
+    assert!(!number.contains("  "), "{number}");
+    assert_eq!(fact("Date"), "29 Feb 2024");
+    assert_eq!(fact("Paid to"), "Kotli Printers");
+    assert_eq!(fact("Kind of spending"), "Rent");
+    assert_eq!(fact("Fund"), "General");
+    assert_eq!(fact("Amount"), "PKR 1,200.00");
     assert_eq!(
-        section["columns"],
-        json!([
-            "Date",
-            "Paid to",
-            "Kind of spending",
-            "Account",
-            "Fund",
-            "PKR"
-        ])
+        fact("Amount in words"),
+        "Rupees one thousand two hundred only"
     );
-    assert_eq!(section["rows"][0][0], "29 Feb 2024");
-    assert_eq!(section["rows"][0][1], "Kotli Printers");
-    assert_eq!(section["rows"][0][4], "General");
-    assert_eq!(section["rows"][0][5], "1,200.00");
-    let notes = a4["notes"].as_array().unwrap();
-    assert!(notes[0].as_str().unwrap().starts_with("Amount in words: "));
-    assert_eq!(notes[1], "Notes: Registration slips");
+    assert_eq!(fact("Notes"), "Registration slips");
+    assert_eq!(
+        a4["signatures"],
+        json!(["Prepared by", "Approved by", "Received by"])
+    );
+    assert_eq!(
+        a4["file_parts"],
+        json!(["Payment voucher", number, "2024-02-29"])
+    );
     // Invalid: no id, unknown id, text format.
     c.post("outputs/voucher", json!({"format":"a4"}), 400).await;
     print(json!("missing"), "a4", 404).await;
@@ -2109,10 +2120,7 @@ async fn cash_book_entry_prints_as_a_voucher_and_shows_its_cancellation() {
     )
     .await;
     let again = print(v["id"].clone(), "a4", 200).await;
-    assert!(again["sections"][0]["title"]
-        .as_str()
-        .unwrap()
-        .starts_with("Cancelled: Payment voucher"));
+    assert_eq!(again["title"], "Payment voucher, cancelled");
     assert!(again["notes"]
         .as_array()
         .unwrap()
@@ -5277,23 +5285,35 @@ async fn every_report_saves_with_a_readable_file_name_and_bom() {
         .to_string();
     for (key, name) in [
         ("area", format!("Children_by_Area_{today}.csv")),
-        ("blood-groups", format!("Blood_Groups_{today}.csv")),
+        (
+            "blood-groups",
+            format!("Children_by_Blood_Group_{today}.csv"),
+        ),
         (
             "deserving-families",
             format!("Deserving_Families_{today}.csv"),
         ),
         (
             "monthly-transfusions",
-            "Monthly_Transfusions_2024-02.csv".into(),
+            "Monthly_Transfusions_February_2024.csv".into(),
         ),
-        ("monthly-checkups", "Monthly_Checkups_2024-02.csv".into()),
-        ("dispensed", "Dispensed_2024-02.csv".into()),
-        ("stock", format!("Stock_{today}.csv")),
-        ("assistance", "Assistance_2024-02.csv".into()),
-        ("ledger", "ledger_2024-02.csv".into()),
-        ("income-expense", "income-expense_2024-02.csv".into()),
-        ("categories", "categories_2024-02.csv".into()),
-        ("utilization", "Zakat_utilization_2024-02.csv".into()),
+        (
+            "monthly-checkups",
+            "Monthly_Checkups_February_2024.csv".into(),
+        ),
+        ("dispensed", "Medicines_Dispensed_February_2024.csv".into()),
+        ("stock", format!("Medicine_Stock_{today}.csv")),
+        (
+            "assistance",
+            "Financial_Assistance_Paid_February_2024.csv".into(),
+        ),
+        ("ledger", "Cash_Book_Entries_February_2024.csv".into()),
+        (
+            "income-expense",
+            "Income_and_Expense_February_2024.csv".into(),
+        ),
+        ("categories", "Spending_by_Kind_February_2024.csv".into()),
+        ("utilization", "Zakat_Use_February_2024.csv".into()),
     ] {
         let saved = c
             .post(
@@ -5306,6 +5326,22 @@ async fn every_report_saves_with_a_readable_file_name_and_bom() {
         let bytes = std::fs::read(csv.join(&name)).unwrap();
         assert!(bytes.starts_with("\u{feff}\"".as_bytes()), "{key}");
     }
+    // Screens, paper and files read the same plain report names.
+    let ie = c.get("reports/income-expense?month=2024-02", 200).await;
+    assert_eq!(ie["title"], "Income and expense, February 2024");
+    assert_eq!(c.get("reports/stock", 200).await["title"], "Medicine stock");
+    let a4 = c
+        .post(
+            "outputs/report",
+            json!({"format":"a4","id":"income-expense","filters":{"month":"2024-02"}}),
+            200,
+        )
+        .await;
+    assert_eq!(a4["title"], "Income and expense, February 2024");
+    assert_eq!(
+        a4["file_parts"],
+        json!(["Income and Expense", "February 2024"])
+    );
     // Blood groups keep every group with zero and end with the total.
     let groups = c.get("reports/blood-groups", 200).await["rows"].clone();
     assert_eq!(groups.as_array().unwrap().len(), 9);
@@ -5630,4 +5666,286 @@ async fn lab_category_usage_explains_why_retire_is_refused() {
         .unwrap()
         .iter()
         .any(|u| u["test_type_id"] == unused["id"]));
+}
+
+fn fact(doc: &Value, label: &str) -> String {
+    doc["facts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["label"] == label)
+        .map(|f| f["value"].as_str().unwrap().to_string())
+        .unwrap_or_default()
+}
+
+#[tokio::test]
+async fn m7_receipt_and_statement_print_as_signed_documents_with_contact_and_words() {
+    let (c, _dir, _, _db) = Client::fixture().await;
+    let d = c
+        .post(
+            "financial-donors",
+            json!({"name":"Synthetic Print Donor","kind":"one_time","pledge_paisa":0,"phone":"03001112233","email":"donor@example.org","city":"Mirpur","country":"Pakistan"}),
+            201,
+        )
+        .await;
+    let cash = &c.get("payment-accounts", 200).await[0];
+    let gift = c
+        .post(
+            "donations",
+            json!({"donor_id":key(&d),"amount_paisa":12000000,"fund":"zakat","method":"cash","received_on":"2024-03-05","account_id":key(cash),"reference":"TRX-1"}),
+            201,
+        )
+        .await;
+    let receipt = c
+        .post(
+            "outputs/receipt",
+            json!({"format":"a4","id":key(&gift)}),
+            200,
+        )
+        .await;
+    assert_eq!(receipt["title"], "Donation receipt");
+    assert_eq!(receipt["sections"], json!([]));
+    assert_eq!(fact(&receipt, "Receipt number"), "REC-2024-0001");
+    assert_eq!(fact(&receipt, "Date received"), "5 Mar 2024");
+    assert_eq!(fact(&receipt, "Received from"), "Synthetic Print Donor");
+    assert_eq!(fact(&receipt, "Phone"), "03001112233");
+    assert_eq!(fact(&receipt, "Email"), "donor@example.org");
+    assert_eq!(fact(&receipt, "City"), "Mirpur, Pakistan");
+    assert_eq!(fact(&receipt, "Paid by"), "Cash");
+    assert_eq!(fact(&receipt, "Fund"), "Zakat");
+    assert_eq!(fact(&receipt, "Reference"), "TRX-1");
+    assert_eq!(fact(&receipt, "Amount"), "PKR 120,000.00");
+    // Owner decision D7: lakh and crore.
+    assert_eq!(
+        fact(&receipt, "Amount in words"),
+        "Rupees one lakh twenty thousand only"
+    );
+    assert_eq!(
+        receipt["signatures"],
+        json!(["Received by", "Authorised signature and stamp"])
+    );
+    assert_eq!(
+        receipt["file_parts"],
+        json!([
+            "Synthetic Print Donor",
+            "REC-2024-0001",
+            "Donation Receipt",
+            "2024-03-05"
+        ])
+    );
+    // A donor without contact details prints no empty contact lines.
+    let bare = c
+        .post(
+            "financial-donors",
+            json!({"name":"Bare Donor","kind":"one_time","pledge_paisa":0}),
+            201,
+        )
+        .await;
+    let small = c
+        .post(
+            "donations",
+            json!({"donor_id":key(&bare),"amount_paisa":150,"fund":"general","method":"cash","received_on":"2024-03-06","account_id":key(cash)}),
+            201,
+        )
+        .await;
+    let printed = c
+        .post(
+            "outputs/receipt",
+            json!({"format":"a4","id":key(&small)}),
+            200,
+        )
+        .await;
+    let labels: Vec<&str> = printed["facts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["label"].as_str().unwrap())
+        .collect();
+    assert!(!labels.contains(&"Phone") && !labels.contains(&"Email") && !labels.contains(&"City"));
+    assert_eq!(
+        fact(&printed, "Amount in words"),
+        "Rupees one and fifty paisa only"
+    );
+    // The annual statement: two total lines, cancelled receipts listed but not counted.
+    let statement = c
+        .post(
+            "outputs/statement",
+            json!({"format":"a4","id":key(&d),"filters":{"year":2024}}),
+            200,
+        )
+        .await;
+    assert_eq!(statement["title"], "Annual donation statement 2024");
+    assert_eq!(
+        statement["sections"][0]["totals_paisa"],
+        json!({"In kind":0,"Total donations":12000000})
+    );
+    assert_eq!(
+        statement["sections"][0]["columns"],
+        json!(["Received", "Receipt", "Paid by", "Fund", "PKR", "Status"])
+    );
+    assert_eq!(
+        statement["file_parts"],
+        json!(["Synthetic Print Donor", "Annual Statement", "2024"])
+    );
+    assert_eq!(fact(&statement, "Phone"), "03001112233");
+    // Invalid and denied.
+    c.post("outputs/receipt", json!({"format":"a4"}), 400).await;
+    c.post(
+        "outputs/receipt",
+        json!({"format":"pdf","id":key(&gift)}),
+        400,
+    )
+    .await;
+    let other = c.restricted(&[("donations", "none")]).await;
+    other
+        .post(
+            "outputs/receipt",
+            json!({"format":"a4","id":key(&gift)}),
+            403,
+        )
+        .await;
+    other
+        .post(
+            "outputs/statement",
+            json!({"format":"a4","id":key(&d),"filters":{"year":2024}}),
+            403,
+        )
+        .await;
+}
+
+#[tokio::test]
+async fn m7_salary_slip_and_payroll_sheet_print_earnings_totals_and_account() {
+    let (c, _dir, _, _db) = Client::fixture().await;
+    let mut staff = vec![];
+    for (i, base) in [100000i64, 250050].iter().enumerate() {
+        staff.push(
+            c.post(
+                "staff",
+                json!({"name":format!("Print staff {i}"),"phone":"000","cnic":format!("123450000000{i}"),"designation":"Counsellor","address":"Test","joined_on":"2024-01-01","base_paisa":base,"status":"active"}),
+                201,
+            )
+            .await,
+        );
+    }
+    let cash = &c.get("payment-accounts", 200).await[0];
+    let run = c
+        .post(
+            "payroll-runs",
+            json!({"month":"2024-02","account_id":key(cash)}),
+            201,
+        )
+        .await;
+    let path = format!("payroll-runs/{}", key(&run));
+    let items = c.get(&format!("{path}/items"), 200).await;
+    let first = by(&items, "name", "Print staff 0");
+    c.send(
+        "PATCH",
+        &format!("payroll-items/{}", key(first)),
+        json!({"allowance_paisa":5000,"deduction_paisa":2000,"advance_paisa":1000}),
+        rev(first),
+        200,
+    )
+    .await;
+    let items = c.get(&format!("{path}/items"), 200).await;
+    let first = by(&items, "name", "Print staff 0");
+    let slip = c
+        .post(
+            "outputs/salary-slip",
+            json!({"format":"a4","id":key(first)}),
+            200,
+        )
+        .await;
+    assert_eq!(slip["title"], "Salary slip, February 2024");
+    assert_eq!(fact(&slip, "Name"), "Print staff 0");
+    assert_eq!(fact(&slip, "CNIC"), "12345-0000000-0");
+    assert_eq!(fact(&slip, "Status"), "Draft");
+    assert_eq!(fact(&slip, "Paid from"), cash["name"].as_str().unwrap());
+    let table = &slip["sections"][0];
+    assert_eq!(table["columns"], json!(["Item", "Earnings", "Deductions"]));
+    assert_eq!(
+        table["rows"].as_array().unwrap().last().unwrap(),
+        &json!(["Total", "1,050.00", "30.00"])
+    );
+    assert_eq!(table["totals_paisa"]["Net pay"], 102000);
+    assert_eq!(
+        slip["notes"],
+        json!([
+            "Net pay in words: Rupees one thousand twenty only",
+            "Names and staff codes are as they are in staff records today."
+        ])
+    );
+    assert_eq!(
+        slip["signatures"],
+        json!(["Employee signature", "Authorised signature"])
+    );
+    assert_eq!(slip["file_parts"][1], first["staff_code"]);
+    assert_eq!(slip["file_parts"][2], "Salary Slip");
+    assert_eq!(slip["file_parts"][3], "2024-02");
+    let sheet = c
+        .post(
+            "outputs/payroll-sheet",
+            json!({"format":"a4","id":key(&run)}),
+            200,
+        )
+        .await;
+    assert_eq!(sheet["title"], "Payroll sheet, February 2024");
+    assert_eq!(fact(&sheet, "Staff paid"), "2");
+    let rows = sheet["sections"][0]["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 3);
+    assert_eq!(
+        rows.last().unwrap(),
+        &json!(["Total", "", "3,500.50", "50.00", "20.00", "10.00", "3,520.50"])
+    );
+    assert_eq!(sheet["file_parts"], json!(["Payroll Sheet", "2024-02"]));
+    let blocked = c.restricted(&[("hr", "none")]).await;
+    blocked
+        .post(
+            "outputs/salary-slip",
+            json!({"format":"a4","id":key(first)}),
+            403,
+        )
+        .await;
+}
+
+#[tokio::test]
+async fn m7_cancelled_booking_reads_on_the_day_it_was_cancelled() {
+    let (c, _dir, p, _db) = Client::fixture().await;
+    let booking = c
+        .post(
+            "transfusions",
+            json!({"patient_id":p,"due_on":day(30)}),
+            201,
+        )
+        .await;
+    c.send(
+        "POST",
+        &format!("transfusions/{}/cancel", key(&booking)),
+        json!({"reason":"booked_by_mistake"}),
+        rev(&booking),
+        200,
+    )
+    .await;
+    let profile = c.get(&format!("patients/{p}"), 200).await;
+    let activity = profile["activity"].as_array().unwrap();
+    let row = activity
+        .iter()
+        .find(|a| a["event"].as_str().unwrap().contains("cancelled"))
+        .unwrap();
+    let due = thalas::core::text::date(&day(30));
+    assert_eq!(
+        row["event"],
+        format!("Booking for {due} cancelled: Booked by mistake")
+    );
+    assert_eq!(row["date"], day(0), "listed on the day it was cancelled");
+    // Nothing dated in the future sorts above it for this child.
+    assert_eq!(activity[0]["date"], day(0));
+    // The full print carries the same row; the date range filters on the booking's own date.
+    let printed = c
+        .post("outputs/patient-file", json!({"format":"a4","id":p}), 200)
+        .await;
+    assert!(printed["sections"]["activity"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|a| a["event"] == row["event"]));
 }

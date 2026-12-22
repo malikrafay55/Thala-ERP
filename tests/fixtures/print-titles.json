@@ -1,0 +1,20 @@
+{
+  "comment": "Saved PDF names of every printed document (document.title while the preview is open). Checked by Rust core/export_name.rs print_parts and TypeScript printParts in src/shared/format/exportName.ts.",
+  "cases": [
+    { "kind": "complete_file", "fields": { "name": "Ayesha Bibi", "reg_no": "REG-2026-0001", "date": "2026-12-22" }, "name": "Ayesha_Bibi_REG-2026-0001_Complete_File_2026-12-22" },
+    { "kind": "donor_copy", "fields": { "name": "Ayesha Bibi", "reg_no": "REG-2026-0001", "date": "2026-12-22" }, "name": "Ayesha_Bibi_REG-2026-0001_Complete_File_Donor_Copy_2026-12-22" },
+    { "kind": "registration_slip", "fields": { "name": "Ayesha Bibi", "reg_no": "REG-2026-0001", "date": "2026-12-22" }, "name": "Ayesha_Bibi_REG-2026-0001_Registration_Slip_2026-12-22" },
+    { "kind": "transfusion_log", "fields": { "name": "Ayesha Bibi", "reg_no": "REG-2026-0001", "date": "2026-12-22" }, "name": "Ayesha_Bibi_REG-2026-0001_Transfusion_Log_2026-12-22" },
+    { "kind": "salary_slip", "fields": { "name": "Bilal Ahmed", "staff_code": "STF-0003", "month": "2026-12" }, "name": "Bilal_Ahmed_STF-0003_Salary_Slip_2026-12" },
+    { "kind": "payroll_sheet", "fields": { "month": "2026-12" }, "name": "Payroll_Sheet_2026-12" },
+    { "kind": "receipt", "fields": { "donor": "Sana Traders (Pvt) Ltd.", "receipt_no": "RCP-2026-0007", "date": "2026-12-22" }, "name": "Sana_Traders_(Pvt)_Ltd_RCP-2026-0007_Donation_Receipt_2026-12-22" },
+    { "kind": "annual_statement", "fields": { "donor": "Sana Traders", "year": "2026" }, "name": "Sana_Traders_Annual_Statement_2026" },
+    { "kind": "weekly_blood_sheet", "fields": { "date": "2026-12-22" }, "name": "Weekly_Blood_Sheet_2026-12-22" },
+    { "kind": "voucher", "fields": { "kind": "Payment voucher", "voucher_no": "EXP-2026-0012", "date": "2026-12-22" }, "name": "Payment_voucher_EXP-2026-0012_2026-12-22" },
+    { "kind": "report", "fields": { "title": "Children by area", "date": "2026-12-22" }, "name": "Children_by_area_2026-12-22" },
+    { "kind": "complete_file", "fields": { "name": "عائشہ بی بی", "reg_no": "REG/2026/0002", "date": "2026-12-22" }, "name": "عائشہ_بی_بی_REG20260002_Complete_File_2026-12-22" },
+    { "kind": "complete_file", "fields": { "name": "  Ali: \"Khan\"? ", "reg_no": "", "date": "2026-12-22" }, "name": "Ali_Khan_Complete_File_2026-12-22" },
+    { "kind": "registration_slip", "fields": { "name": "CON", "reg_no": "", "date": "" }, "name": "CON_Registration_Slip" },
+    { "kind": "unknown_kind", "fields": {}, "name": "Export" }
+  ]
+}
