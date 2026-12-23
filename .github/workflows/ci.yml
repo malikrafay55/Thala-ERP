@@ -40,6 +40,17 @@ jobs:
       - name: Install JavaScript dependencies
         run: npm ci
 
+      - name: Known vulnerabilities in shipped JavaScript packages
+        run: npm audit --omit=dev
+
+      - name: Known vulnerabilities in Rust crates
+        # The tool is pinned and built from its own lock file; the advisory list is read fresh.
+        run: |
+          cargo install cargo-audit --version 0.21.2 --locked
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo audit --file Cargo.lock
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
       - name: Frontend formatting, text encoding, integer currency, date and file name helpers, list paging and spreadsheet file checks
         # PowerShell only reports the last command's exit code, so check each one.
         run: |
@@ -105,6 +116,11 @@ jobs:
       - name: Keyboard, dialogs, narrow layout and A4 printing
         env:
           TEST_UI: "1"
+        run: node tests/e2e/foundation.mjs
+
+      - name: Native Windows save dialog for a CSV export
+        env:
+          TEST_NATIVE_CSV: "1"
         run: node tests/e2e/foundation.mjs
 
       - name: Check vendor worker using the repository TypeScript lock
