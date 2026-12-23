@@ -74,7 +74,6 @@
     sans-serif;
   font-size: 9.5pt;
   line-height: 1.4;
-  overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
 }
 .doc * {
@@ -237,7 +236,6 @@
   padding: 2.2pt 3pt;
   text-align: left;
   vertical-align: top;
-  overflow-wrap: anywhere;
 }
 .doc-table th:first-child,
 .doc-table td:first-child {
@@ -476,4 +474,11 @@
   .doc-columns {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+}
+
+/* The backup recovery key: one line of grouped characters in a fixed-width face. */
+.doc-facts dd.doc-key {
+  font-family: Consolas, "Cascadia Mono", ui-monospace, monospace;
+  font-size: 12pt;
+  word-spacing: 0.25em;
 }

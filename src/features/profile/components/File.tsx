@@ -422,7 +422,16 @@ export function File({
                     className="w-60"
                     onCloseAutoFocus={runPending}
                   >
-                    {!emergency && (
+                    {emergency ? (
+                      <DropdownMenuItem
+                        disabled
+                        data-print-off
+                        className="whitespace-normal"
+                      >
+                        Printing is off in read-only emergency mode. It comes
+                        back when the licence is activated.
+                      </DropdownMenuItem>
+                    ) : (
                       <DropdownMenuSub>
                         <DropdownMenuSubTrigger>
                           Print or save PDF

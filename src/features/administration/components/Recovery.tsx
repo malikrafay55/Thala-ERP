@@ -1,8 +1,8 @@
-import { createPortal } from "react-dom";
+import { PasswordInput } from "../../../shared/ui/PasswordInput";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, Copy, FileUp, HardDrive } from "lucide-react";
 import { toast } from "sonner";
-import { request } from "../../../shared/api/client";
+import { isPaused, request } from "../../../shared/api/client";
 import type {
   License,
   Job,
@@ -29,8 +29,9 @@ import {
   TableRow,
 } from "../../../shared/ui/table";
 import { ConfirmDialog } from "../../../shared/ui/ConfirmDialog";
-import { Seal, useEmergency } from "../../../shared/ui/License";
-import { Preview } from "../../../shared/ui/Operations";
+import { useEmergency } from "../../../shared/ui/License";
+import { Leftovers, RecoveryInventory } from "./Leftovers";
+import { RecoveryKeySheet } from "./RecoveryKeySheet";
 import { cn } from "../../../shared/ui/utils";
 import { formatDate, formatDateTime, plural } from "../../../shared/format";
 import { FieldRow, Note, Section } from "./bits";
@@ -66,8 +67,20 @@ function Result({ job }: { job: Job }) {
     job.retries > 0
       ? ", tried again " + plural(job.retries, "time", "times")
       : "";
+  if (job.status === "verified" && job.error_code === "EDITION_UNKNOWN")
+    return (
+      <span className="font-medium text-warn">
+        Verified. Made by an older version that did not record its edition
+      </span>
+    );
   if (job.status === "verified")
     return <span className="font-medium text-ok">Verified{tries}</span>;
+  if (job.status === "failed" && job.error_code === "OTHER_EDITION")
+    return (
+      <span className="font-medium text-danger">
+        Refused. Made by the other edition of Thalas
+      </span>
+    );
   if (job.status === "failed")
     return (
       <span className="font-medium text-danger">
@@ -180,7 +193,9 @@ export function Recovery({ admin, write }: { admin: boolean; write: boolean }) {
         if (live) list([j.data]);
       }
     }
-    const tick = () => poll().catch((e) => tell(e.message));
+    const tick = () => {
+      if (!isPaused()) poll().catch((e) => tell(e.message));
+    };
     void tick();
     const timer = setInterval(tick, 2500);
     return () => {
@@ -206,6 +221,13 @@ export function Recovery({ admin, write }: { admin: boolean; write: boolean }) {
     (await request<NativeSelection>("/backup/select", "POST", { kind })).data
       .selection_token;
   const selected = jobs.find((j) => j.id === ready && j.status === "verified");
+  const refused = jobs.find(
+    (j) =>
+      j.id === ready &&
+      j.status === "failed" &&
+      j.error_code === "OTHER_EDITION",
+  );
+  const problems = status?.media_problems ?? 0;
   const backups = !emergency && write;
   const targets = [
     "local",
@@ -356,6 +378,19 @@ export function Recovery({ admin, write }: { admin: boolean; write: boolean }) {
                 id="backups-title"
                 description="Each backup is locked with the clinic's recovery key. Keep the objects folder with each .thalas archive."
               >
+                {problems > 0 && (
+                  <Note tone="warn" className="font-medium">
+                    {plural(problems, "attachment was", "attachments were")}{" "}
+                    missing or damaged at the last check
+                    {status?.media_checked_at
+                      ? " on " + formatDateTime(status.media_checked_at)
+                      : ""}
+                    . {problems === 1 ? "It was" : "They were"} left out of the
+                    backup; everything else was backed up. Attach the scan or
+                    photo again from the original paper, or ask support to look
+                    at the data folder.
+                  </Note>
+                )}
                 <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-sm">
                   <dt className="text-muted-foreground">This computer</dt>
                   <dd className="tabular-nums">
@@ -474,10 +509,9 @@ export function Recovery({ admin, write }: { admin: boolean; write: boolean }) {
                     }}
                   >
                     <FieldRow id="recovery-password" label="Your password">
-                      <Input
+                      <PasswordInput
                         id="recovery-password"
                         name="password"
-                        type="password"
                         required
                         autoComplete="current-password"
                         className="max-w-xs"
@@ -502,7 +536,10 @@ export function Recovery({ admin, write }: { admin: boolean; write: boolean }) {
                     onSubmit={(e) => {
                       e.preventDefault();
                       const form = e.currentTarget;
-                      const key = String(new FormData(form).get("key") ?? "");
+                      // Typed as printed: groups of four with spaces, any case.
+                      const key = String(new FormData(form).get("key") ?? "")
+                        .replace(/[\s-]+/g, "")
+                        .toLowerCase();
                       form.reset();
                       void run(async () => {
                         verify("");
@@ -538,6 +575,13 @@ export function Recovery({ admin, write }: { admin: boolean; write: boolean }) {
                       </Button>
                     </div>
                   </form>
+                  {refused && (
+                    <Note tone="danger" className="border-t pt-4">
+                      This backup was made by the other edition of Thalas
+                      (Thalas or Thalas Review), so it cannot be restored here.
+                      Each edition keeps its own records.
+                    </Note>
+                  )}
                   {selected && (
                     <form
                       className="grid gap-3 border-t pt-4"
@@ -549,6 +593,13 @@ export function Recovery({ admin, write }: { admin: boolean; write: boolean }) {
                       <Note tone="ok">
                         The archive was checked and can be restored.
                       </Note>
+                      {selected.error_code === "EDITION_UNKNOWN" && (
+                        <Note tone="warn">
+                          This backup was made by an older version that did not
+                          record whether it came from Thalas or Thalas Review.
+                          Restore it only if it came from this clinic.
+                        </Note>
+                      )}
                       <div>
                         <Button type="submit" variant="danger">
                           Apply restore
@@ -689,6 +740,18 @@ export function Recovery({ admin, write }: { admin: boolean; write: boolean }) {
                   Disconnect sync folder
                 </Button>
               </div>
+            </div>
+          </Fold>
+        )}
+        {backups && admin && (
+          <Fold
+            id="leftovers-title"
+            title="Copies kept after updates and restores"
+            description="See and remove old copies of the records that updates and restores leave on this computer, and check the data folder."
+          >
+            <Leftovers busy={busy} />
+            <div className="border-t pt-5">
+              <RecoveryInventory busy={busy} />
             </div>
           </Fold>
         )}
@@ -840,34 +903,13 @@ export function Recovery({ admin, write }: { admin: boolean; write: boolean }) {
           })
         }
       />
-      {paper &&
-        createPortal(
-          <div className="legacy">
-            <Preview label="Recovery key sheet" close={() => sheet("")}>
-              <div className="print:hidden">
-                <Button onClick={() => window.print()}>
-                  Print recovery key
-                </Button>
-                <Button variant="outline" onClick={() => sheet("")}>
-                  Close sheet
-                </Button>
-              </div>
-              <article className="paper">
-                <header>
-                  <Seal />
-                  {info?.organization}
-                </header>
-                <h2>Backup recovery key</h2>
-                <p className="break-all font-mono">{paper}</p>
-                <p>
-                  Keep this sheet locked away, apart from your backups. Anyone
-                  with this key and an archive can read its contents.
-                </p>
-              </article>
-            </Preview>
-          </div>,
-          document.querySelector("main")!,
-        )}
+      {paper && (
+        <RecoveryKeySheet
+          recoveryKey={paper}
+          organisation={info?.organization ?? ""}
+          close={() => sheet("")}
+        />
+      )}
     </div>
   );
 }

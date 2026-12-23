@@ -43,17 +43,40 @@ export async function controls({
     .filter({ hasText: "Verified" })
     .first()
     .waitFor();
+  // The recovery sheet prints like every other document, also in dark mode: white paper,
+  // dark ink, and nothing of the screen behind it on the printout.
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.waitForFunction(() =>
+    document.documentElement.classList.contains("dark"),
+  );
   await fill("password", "example-only-222");
   await click("Print recovery sheet");
   await button("Close sheet").waitFor();
-  assert.equal(
-    await page.locator(".paper .font-mono").evaluate((x) => x.innerText.length),
-    64,
+  const sheet = page.locator(
+    "body > [data-print-preview] [data-recovery-sheet]",
   );
+  const key = await sheet.locator(".doc-key").innerText();
+  assert.match(key, /^([0-9a-f]{4} ){15}[0-9a-f]{4}$/);
+  const ink = () =>
+    sheet.evaluate((x) => {
+      const dd = x.querySelector(".doc-key");
+      return [getComputedStyle(x).backgroundColor, getComputedStyle(dd).color];
+    });
+  assert.deepEqual(await ink(), ["rgb(255, 255, 255)", "rgb(27, 42, 45)"]);
   await page.emulateMedia({ media: "print" });
-  assert(await page.locator(".paper").isVisible());
-  await page.emulateMedia({ media: "screen" });
+  assert(await sheet.isVisible());
+  assert.deepEqual(await ink(), ["rgb(255, 255, 255)", "rgb(27, 42, 45)"]);
+  for (const behind of [
+    page.getByRole("heading", { name: "Backups and licence" }),
+    page.getByRole("heading", { name: "Encrypted backups" }),
+    page.locator("[data-print-preview] .print-toolbar"),
+  ])
+    assert.equal(await behind.first().isVisible(), false, behind + " printed");
+  await page.emulateMedia({ media: "screen", colorScheme: "light" });
   await click("Close sheet");
+  console.log(
+    "PASS recovery key sheet prints on white paper with dark ink in dark mode and alone",
+  );
   await page.getByRole("button", { name: /^Support diagnostics/ }).click();
   await fill("operator", "tester");
   await fill("consent_ref", "example");
@@ -162,6 +185,16 @@ export async function controls({
   assert.equal(
     await page.getByRole("menuitem", { name: "Print or save PDF" }).count(),
     0,
+  );
+  // The menu says why printing is missing instead of leaving it out silently.
+  await page
+    .getByRole("menuitem", {
+      name: /Printing is off in read-only emergency mode/,
+    })
+    .waitFor();
+  assert.equal(
+    await page.locator("[data-print-off]").getAttribute("aria-disabled"),
+    "true",
   );
   await page.keyboard.press("Escape");
   const addMenu = page
