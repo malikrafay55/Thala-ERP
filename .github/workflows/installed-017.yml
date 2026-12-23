@@ -24,7 +24,7 @@ jobs:
           $PSNativeCommandUseErrorActionPreference=$true
           if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') {throw 'GitHub-hosted runners only'}
           $base='90e2d31b0ea596e61a1f21b5f693b4724abd7fc6'
-          $candidate='5fd964c421ea4ccae159c24acf8b82d7bf1a6d11'
+          $candidate='3050c8a24bbd46b2b87f74168cd1f6f46c0e9ac5'
           git diff --exit-code $candidate HEAD -- . ':(exclude).github/workflows/installed-017.yml' ':(exclude)scripts/installed-017.mjs'
           if ((git rev-parse v0.1.6) -ne $base) {throw 'Wrong baseline'}
           if (Test-Path "$env:LOCALAPPDATA/org.thalas.review") {throw 'Unexpected profile'}
@@ -77,8 +77,8 @@ jobs:
           node scripts/installed-017.mjs
           if ($LASTEXITCODE) {exit $LASTEXITCODE}
           if ((Get-Item $env:TEST_EXE).VersionInfo.ProductVersion -notlike '0.1.7*') {throw 'Wrong installed version'}
-          if ((Get-FileHash $env:TEST_EXE).Hash -ne (Get-FileHash "$env:CARGO_TARGET_DIR/release/thalas.exe").Hash) {throw 'Installed bytes differ'}
-          Write-Output 'PASS installed executable matches the candidate.'
+          node scripts/installed-017.mjs compare
+          if ($LASTEXITCODE) {exit $LASTEXITCODE}
       - name: Require native smoke success
         if: steps.smoke.outcome != 'success'
         run: throw 'Native smoke test failed'

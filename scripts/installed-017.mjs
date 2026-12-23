@@ -15,6 +15,24 @@ if(process.argv[2]==="prepare"){
  }
  process.exit(0);
 }
+if(process.argv[2]==="compare"){
+ const raw=readFileSync(process.env.CARGO_TARGET_DIR+"/release/thalas.exe");
+ const installed=readFileSync(TEST_EXE);
+ assert.equal(installed.length,raw.length);
+ const marker="__TAURI_BUNDLE_TYPE_VAR_UNK";
+ const offset=raw.indexOf(marker);
+ const changes=[];
+ for(let i=0;i<raw.length;i++) if(raw[i]!==installed[i] && changes.length<10) changes.push(i);
+ console.log("Packaging marker offset",offset,"different byte offsets",changes);
+ if(changes.length){
+  assert(offset>=0 && raw.lastIndexOf(marker)===offset);
+  assert.equal(installed.toString("ascii",offset,offset+marker.length),"__TAURI_BUNDLE_TYPE_VAR_NSS");
+  raw.write("__TAURI_BUNDLE_TYPE_VAR_NSS",offset,"ascii");
+ }
+ assert(installed.equals(raw),"Unexplained byte change");
+ console.log("PASS installed bytes match candidate with NSIS packaging marker");
+ process.exit(0);
+}
 let completed=false, failed=false;
 
 const sig = readFileSync(TEST_INSTALLER+".sig","utf8").trim();
