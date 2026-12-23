@@ -34,7 +34,7 @@ tauri-plugin-updater="2"
 rfd="0.15"
 machine-uid="0.5"
 reqwest= {version="0.12",default-features=false,features= ["rustls-tls", "json"] }
-rusty-s3="0.8"
+rusty-s3="0.12"
 tempfile="3"
 [dev-dependencies]
 tower= {version="0.5",features= ["util"] }
