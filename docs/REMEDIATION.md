@@ -274,3 +274,20 @@ Recorded 22 Dec 2026. Each default lives in one named constant or clinic setting
 ## v0.1.7 navigation change approved by the owner
 
 On 22 Dec 2026 the owner approved the redesigned shell from the reviewed prototype. The sidebar now has six destinations instead of the four workspaces: Today (Alerts and reminders, Dashboard), Patients (Patient list, Register child), Blood bank (Blood demand, Blood donors, Area map), Stock, Money and staff (Cash book, Attendance, Salaries, Donors, Staff, Payment setup) and Settings (Users and permissions, Backups and licence, Audit log, Deleted records, Data import and export). Every 0.1.6 screen keeps its permission rule and stays reachable. The CSV desk moved from the top of every screen to Settings, Data import and export. AGENTS.md and the UI end-to-end checks were updated in the same change.
+
+## v0.1.7 release checkpoint
+
+Recorded 23 Dec 2026 on branch upgrade/0.1.7 (base 90e2d31, tag v0.1.6). Release notes: [v0.1.7](releases/v0.1.7.md).
+
+- Version 0.1.7 in package.json, package-lock.json (top level and root package), src-tauri/Cargo.toml, the thalas entry in Cargo.lock and src-tauri/tauri.conf.json. The Review configuration carries no version and is unchanged.
+- Migrations 010 to 016 are released and their SHA-384 checksums are locked in `released_sql_is_immutable` with 001 to 009. Later schema changes go in 017 and up.
+- 010 lab reading order and the empty LFT/RFT retirement, 011 booking cancellation, 012 attendance codes (table rebuild), 013 payroll undo (table rebuild of a referenced table), 014 change donor, 015 clinic settings, 016 audit log indexes. Each has a file-backed upgrade test on an encrypted database with rows in every touched table, ending with empty integrity and foreign key checks.
+- Large synthetic clinic upgrade (3,000 children, 216,239 audit entries, 8,524 vouchers, 31,612 attendance days and more, entered through the 0.1.6 API): every table kept every row, ids and 0.1.6 column contents identical apart from the intended changes, balances identical to the paisa, one verified pre-migration copy that opens in 0.1.6 with the same data, restart applies nothing, every list shows its first page in under 2 seconds. First 0.1.7 start about 11 seconds on that clinic, later starts under 1 second (debug builds on Linux).
+- Local gate on Linux: format, text guard, money, date and file name helpers, paging, CSV, release candidate and release checks, worker, Rust tests, Clippy with no warnings, type check with no binding drift, production build and the six browser end-to-end modes. CI runs the file name helper check (tests/filenames.mjs) next to the date helper check.
+- Owner decisions D1 to D12 stay as recorded above. D5, D8 and D12 are clinic settings a Super Admin changes in Settings; the rest change in code once confirmed.
+
+### Still open after v0.1.7
+
+- Not tested on Windows: the real Tauri build and installer, `cfg(windows)` code (including opening archived objects without following reparse points), native save and open dialogs, WebView2 printing and Save as PDF, release build timings and the in-app update from 0.1.6.
+- Medicines, stock batches, issues, accounts, spending kinds, blood donors, blood donations, financial donors, staff and payroll runs still page in memory after reading the full list. The alerts list is not paged on the server. The dashboard reads every area for its summary.
+- The vite 8 configuration change was not included; vite stays on 7.

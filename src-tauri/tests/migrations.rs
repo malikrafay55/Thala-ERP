@@ -2,6 +2,8 @@ use thalas::core::db;
 
 #[test]
 fn released_sql_is_immutable() {
+    // SHA-384 of the exact bytes (CRLF) of every released migration: 001-009 up to 0.1.6 and
+    // 010-016 in 0.1.7. Released files never change; new SQL goes in 017 and up.
     let hashes = [
         "af7fd891e6b2068233b78b6fee357a23b15646c917d3f05d5b200bc9fccd53af6e3427a98e378c588088f95862c20289",
         "54c0e4da59d0f8e48e2787b3c1db69885dd7e083ab5f1325c19c30f0e73db44922dc31ac11d7b4673c6e68fb642fc7b4",
@@ -12,6 +14,13 @@ fn released_sql_is_immutable() {
         "45ad224a19c2e53c249928819bf5ef28a5e5ca82a4caa0cc967b50faf43315c8d436e7251d4aba92fcc6748a96e0725a",
         "1bfb788841d8984350fd3bd0d08ccf12d5ea2269556d306b1fdff030b6f73dc628d9f14b03a6bafd6da71b246c78fa3a",
         "b12257ad8e8e9a79e90d310ad5d64031423cdcffd32f74405773280d3c58a78f8dd1042d3af7a0f658f5b9e68ce8700c",
+        "efc3f92f83be18c8222ab80c3377a1fccaf466e9f81a4567656fd9d5576c1c5c2c9a2a1a1e7502e6df0e3a142dff9747",
+        "fd49e928b28724fa049842254b03a0e8faff63554304325da9686e18a8e02c220cead4fe42ec78f2bbd935941b4598eb",
+        "5554a93ac1802f659c6d9ee100326979b3385b706487ec36a1429b8b80e4e05ec4f7952e9ebb5efbf015122c588503be",
+        "3ad9528fd962521af7042a8c4cde1e23a288532e6d694f9585a9d4c68f3a812973d4282d59e85637d3cad45cb861cc7e",
+        "2b436c1523c5ac89141fc755e5a007e81f62cf3bfdd6436eb18b30fec23c958f32b86b75ed59fb1f469b17329b4bc5b8",
+        "525edfb44afdaccc47ab5fad96823dc701a942ba4229964e64eed50e9f01598c51788c623e58f74916625e6c744708f5",
+        "16e2152ac5e8971851b9aca997505d7a355b90fddd3a36b9c12810fd7c2038f8b3c755f7c8dc76c79be6abc0f00c5f00",
     ];
     let released: Vec<_> = sqlx::migrate!()
         .iter()
@@ -406,7 +415,7 @@ async fn v016_connection(path: &std::path::Path, key: &str) -> sqlx::SqliteConne
 }
 
 /// Builds an encrypted 0.1.6 clinic (migrations 001-009 only) with rows in every table that
-/// 010-015 touch. `legacy_cbc` adds CBC metrics created before 008 (display order 1000);
+/// 010-016 touch. `legacy_cbc` adds CBC metrics created before 008 (display order 1000);
 /// `used_lft_rft` puts a lab order on the old combined LFT/RFT category.
 async fn v016_clinic(dir: &std::path::Path, legacy_cbc: bool, used_lft_rft: bool) -> Legacy {
     use sqlx::{migrate::Migrate, Connection};

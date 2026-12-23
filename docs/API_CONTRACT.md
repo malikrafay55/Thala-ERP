@@ -73,7 +73,7 @@ POST /auth/password A {current_password,new_password} → {revoked:true}
 R(/users, S, User)   all methods S, password changes via reset only
 POST /users/{id}/reset-password S {new_password} → User
 PUT /users/{id}/permissions S Record<Module,Level> → effective matrix
-GET /audit-logs administration.V ?module,record_id,created_by,action → AuditLog[]
+GET /audit-logs administration.V ?module,record_id,created_by,action,area,q → AuditLog[]
 GET /admin/deleted-records administration.V → DeletedRecord[]
 POST /media owner.E multipart(file,purpose,owner_kind) → {id,mime,bytes}
 GET /media/{id} owner.V → inline image or PDF bytes
@@ -258,5 +258,11 @@ New error codes
 | DONOR_DEFERRED | 409 | Logging a donation, or an edit that would log one, for a permanently or temporarily deferred donor |
 | LAST_SUPER_ADMIN | 409 | Changing the role of, or deactivating, the last active Super Admin, including the last one changing their own account (checked before the self-change refusal, which stays 403 while another Super Admin exists) |
 | FILE_WRITE | 500 | A file could not be written to the chosen folder |
+
+503 BUSY is also returned when another save holds the database past the busy timeout (SQLite busy or locked). Nothing was written and the request can be sent again; the client says "The clinic database is busy. Nothing was saved. Wait a moment and try again."
+
+GET /audit-logs reads one page (numeric offset, newest first) before it builds the readable labels, so a page costs the same however long the log is.
+
+Schema: migrations 010 to 016 ship in 0.1.7 and are locked with 001 to 009 in `released_sql_is_immutable` (SHA-384 of the exact CRLF bytes). Any further schema change goes in 017 and up. A clinic upgrading from 0.1.6 gets one checked pre-migration copy of its database before 010 runs.
 
 ATTENDANCE_LOCKED now carries a worded message naming the month, for example "Salary for December 2026 is approved. Undo it to change attendance." When error.message differs from error.code, the client shows the message as given.

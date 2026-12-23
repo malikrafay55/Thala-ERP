@@ -51,6 +51,8 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node --experimental-strip-types tests/format.mjs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node --experimental-strip-types tests/filenames.mjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node --experimental-strip-types tests/paging.mjs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node --experimental-strip-types tests/csv.mjs

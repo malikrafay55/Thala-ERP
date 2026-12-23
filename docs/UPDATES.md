@@ -42,9 +42,11 @@ Versions 0.1.2 and earlier have no updater key, so they cannot verify a release.
    git push origin "refs/tags/$tag"
    ```
 
-### v0.1.6 testing scope
+### v0.1.6 and v0.1.7 testing scope
 
 Both editions are for synthetic testing only. Updater signatures authenticate the installer files. Windows Authenticode publisher signing is separate and is absent for this test release. Recovery remains compatible across editions, including older archives without an edition marker. A key holder could restore a standard archive into Review, where standard licensing is not enforced. Never use production records or distribute the recovery key with the backup.
+
+The first start of 0.1.7 on a 0.1.6 clinic makes a checked pre-migration copy of the database and applies migrations 010 to 016, which can take several seconds on a large clinic (about 11 seconds on the synthetic large-clinic test). Later starts apply nothing. The release notes ask administrators to back up first and not to close the window during that start.
 
 ### Maintenance workflow after v0.1.5
 
