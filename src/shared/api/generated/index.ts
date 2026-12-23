@@ -83,7 +83,18 @@ export type BloodDonorInput = { name: string, blood_group: string, phone: string
  */
 last_donation_date?: string | null, };
 export type BloodDonation = { id: string, created_at: string, updated_at: string, created_by: string, donor_id: string, donated_on: string, facility: string | null, transfusion_id: string | null, notes: string | null, };
-export type BloodDonationInput = { donor_id: string, donated_on: string, facility: string | null, transfusion_id: string | null, notes: string | null, };
+export type BloodDonationInput = { donor_id: string, donated_on: string, facility: string | null, transfusion_id: string | null, notes: string | null, 
+/**
+ * True when staff enter an old donation (dated before today) from paper records. Such an
+ * entry may fall within 90 days of another donation of this donor if `reason` says why;
+ * the reason is kept in the audit log. Without it, a donation within 90 days is refused
+ * with 409 DONOR_COOLDOWN.
+ */
+historical?: boolean | null, 
+/**
+ * Why an old donation within 90 days of another is entered. Needed with `historical`.
+ */
+reason?: string | null, };
 export type Deferral = { status: string, reason: string, };
 export type DonationReplace = { donor_id: string, reason: string, };
 export type DemandRow = { group: string, active: number, unscheduled: number, overdue: number, today_to_7: number, day_8_to_14: number, day_15_to_30: number, gross_bags: number, remaining_bags: number, ready: number, unassigned: number, shortage: boolean, };
@@ -169,9 +180,19 @@ export type MedicineInput = { name: string, strength: string, unit: string, low_
 export type Batch = { id: string, created_at: string, updated_at: string, created_by: string, medicine_id: string, batch_no: string, expires_on: string, received_on: string, source: string, received: number, remaining: number, };
 export type BatchInput = { medicine_id: string, batch_no: string, expires_on: string, received_on: string, source: string, received: number, };
 export type Issue = { id: string, created_at: string, updated_at: string, created_by: string, patient_id: string, batch_id: string, issued_on: string, dosage: string, quantity: number, duration_days: number, funding: string, issued_by: string, medicine_id: string, name: string, strength: string, unit: string, batch_no: string, issuer: string, };
-export type IssueInput = { patient_id: string, batch_id: string, issued_on: string, dosage: string, quantity: number, duration_days: number, funding: string, };
+export type IssueInput = { patient_id: string, batch_id: string, issued_on: string, dosage: string, quantity: number, duration_days: number, funding: string, 
+/**
+ * Why Zakat-funded medicine is issued to a family that is not marked Zakat eligible.
+ * Required in that case (409 ZAKAT_NOT_ELIGIBLE without it) and kept in the audit log.
+ */
+zakat_reason?: string | null, };
 export type Aid = { id: string, created_at: string, updated_at: string, created_by: string, patient_id: string, paid_on: string, kind: string, amount_paisa: number, fund: string, method: string, account_id: string, recipient: string, notes: string | null, auto_post: boolean, media_ids: Array<string>, voided: boolean, voucher_no: string | null, };
-export type AidInput = { patient_id: string, paid_on: string, kind: string, amount_paisa: number, fund: string, method: string, account_id: string, recipient: string, notes: string | null, auto_post: boolean, media_ids: Array<string>, };
+export type AidInput = { patient_id: string, paid_on: string, kind: string, amount_paisa: number, fund: string, method: string, account_id: string, recipient: string, notes: string | null, auto_post: boolean, media_ids: Array<string>, 
+/**
+ * Why Zakat is given to a family that is not marked Zakat eligible. Required in that case
+ * (409 ZAKAT_NOT_ELIGIBLE without it) and kept in the audit log.
+ */
+zakat_reason?: string | null, };
 export type LedgerAccount = { id: string, created_at: string, updated_at: string, created_by: string, name: string, kind: string, };
 export type LedgerAccountInput = { name: string, kind: string, };
 export type ExpenseCategory = { id: string, created_at: string, updated_at: string, created_by: string, name: string, classification: string, zakat_allowed: boolean, };
@@ -268,6 +289,11 @@ copy: string,
 hidden: Array<string>, };
 export type Envelope<T> = { data: T, meta: Meta, };
 export type Login = { username: string, password: string, };
+export type Recover = { username: string, 
+/**
+ * The 64 hexadecimal characters of the recovery sheet; spaces and dashes are ignored.
+ */
+recovery_key: string, new_password: string, };
 export type NewUser = { username: string, password: string, role: string, };
 export type EditUser = { active: boolean | null, username: string | null, role: string | null, };
 export type Password = { current_password: string | null, new_password: string, };

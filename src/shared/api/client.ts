@@ -25,6 +25,16 @@ const messages: Record<string, string> = {
     "Salary for this month is approved. Undo it to change attendance.",
   DONOR_DEFERRED:
     "This donor is deferred and cannot donate. Clear the deferral on the donor's record first if it no longer applies.",
+  DONOR_AGE:
+    "Blood donors must be 18 to 60 years old on the donation day. Check the date of birth.",
+  DONOR_COOLDOWN:
+    "This donor gave blood less than 90 days ago. For an old paper record, mark it as an old donation and write the reason.",
+  DONATION_SAME_DAY:
+    "This donor already has a donation on this day. Open that donation instead of adding another.",
+  GROUP_NOTE_REQUIRED:
+    "This donor has a different but compatible blood group. Write a note saying why this donor is used.",
+  ZAKAT_NOT_ELIGIBLE:
+    "This family is not marked Zakat eligible. Write the reason for giving Zakat, or choose another fund.",
   LAST_SUPER_ADMIN:
     "This is the last active Super Admin. Give another user the Super Admin role first.",
   FILE_WRITE:

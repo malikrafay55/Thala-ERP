@@ -137,6 +137,7 @@ fn main() {
         thalas::modules::profile::models::Output::decl(),
         Envelope::<String>::decl(),
         Login::decl(),
+        Recover::decl(),
         NewUser::decl(),
         EditUser::decl(),
         Password::decl(),
