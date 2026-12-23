@@ -94,7 +94,7 @@ export function ImageViewer({
             if (!pdf && e.key === "-")
               setZoom((z) => Math.max(ZOOM_MIN, z - ZOOM_STEP));
           }}
-          className="fixed inset-2 z-50 mx-auto flex max-w-6xl flex-col overflow-hidden rounded-lg border bg-background shadow-lg outline-none data-[state=open]:animate-in data-[state=open]:fade-in-0 sm:inset-x-8 sm:inset-y-6"
+          className="fixed inset-2 z-50 mx-auto flex max-w-6xl flex-col overflow-hidden rounded-lg border bg-card shadow-lg outline-none data-[state=open]:animate-in data-[state=open]:fade-in-0 sm:inset-x-8 sm:inset-y-6"
         >
           {item && (
             <>

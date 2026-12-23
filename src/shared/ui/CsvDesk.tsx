@@ -81,7 +81,7 @@ export function CsvDesk({ permissions }: { permissions: Access }) {
     }
   }
   const fileClass =
-    "h-10 cursor-pointer py-1.5 file:mr-3 file:h-7 file:rounded-md file:border file:border-input file:bg-background file:px-3";
+    "h-10 cursor-pointer py-1.5 file:mr-3 file:h-7 file:rounded-md file:border file:border-input file:bg-card file:px-3";
   return (
     <div
       className="csv-desk mx-auto grid max-w-5xl gap-6"

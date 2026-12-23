@@ -318,7 +318,7 @@ export function FormSheet({
                 )}
               </fieldset>
             </div>
-            <SheetFooter className="mt-0 gap-3 border-t bg-background px-5 py-3">
+            <SheetFooter className="mt-0 gap-3 border-t bg-card px-5 py-3">
               {error && (
                 <p
                   role="alert"

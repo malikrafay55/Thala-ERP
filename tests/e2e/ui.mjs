@@ -723,7 +723,24 @@ async function run({ page, browser, button, credentials, out }) {
   assert.equal(await isDark(), true, "dark at once");
   const background = () =>
     page.evaluate(() => getComputedStyle(document.body).backgroundColor);
-  assert.equal(await background(), "rgb(16, 23, 24)");
+  assert.equal(await background(), "rgb(15, 15, 16)");
+  // Dark is neutral grey with no green tint: page, cards and the sidebar alike.
+  const tints = await page.evaluate(() =>
+    ["body", "[data-slot=sidebar-inner]", ".app-header", "main section"].map(
+      (q) => {
+        const el = document.querySelector(q);
+        const m = el && getComputedStyle(el).backgroundColor.match(/\d+/g);
+        return m
+          ? Math.max(...m.slice(0, 3).map(Number)) -
+              Math.min(...m.slice(0, 3).map(Number))
+          : 0;
+      },
+    ),
+  );
+  assert(
+    tints.every((t) => t <= 3),
+    "tinted dark surface " + tints,
+  );
   await page.reload();
   await page.locator("main h1").first().waitFor();
   assert.equal(await isDark(), true, "dark after reload");
