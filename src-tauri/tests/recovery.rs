@@ -821,7 +821,17 @@ async fn inventory_is_read_only_and_legacy_media_converts_only_after_a_verified_
         .execute(&c.pool).await.unwrap();
     // One linked document whose file went missing.
     let rows = db::inspect(&root.join("clinic.db"), &key).await.unwrap();
-    let encrypted_row = rows.iter().find(|r| r.id != legacy_id.to_string()).unwrap();
+    // A file whose content no other record shares: with a shared content the archive still
+    // holds the object from the other record, so nothing would be missing. Rows come back in
+    // id order (random), so the choice must not depend on it.
+    let unique = |r: &&thalas::core::storage::Stored| {
+        rows.iter().filter(|o| o.sha256 == r.sha256).count() == 1
+    };
+    let encrypted_row = rows
+        .iter()
+        .filter(unique)
+        .find(|r| r.id != legacy_id.to_string())
+        .unwrap();
     let gone = root.join("media").join(&encrypted_row.relative_key);
     let gone_bytes = fs::read(&gone).unwrap();
     fs::remove_file(&gone).unwrap();
@@ -1088,7 +1098,13 @@ async fn repeated_snapshots_reuse_verified_objects_and_rewrite_damaged_ones() {
     assert_eq!(fs::read(&objects[2]).unwrap(), untouched);
     // Live media are still verified on every snapshot.
     let rows = db::inspect(&root.join("clinic.db"), &key).await.unwrap();
-    let live_file = root.join("media").join(&rows[0].relative_key);
+    // A record whose content no other record shares (see the inventory test): rows come back
+    // in random id order.
+    let live = rows
+        .iter()
+        .find(|r| rows.iter().filter(|o| o.sha256 == r.sha256).count() == 1)
+        .unwrap();
+    let live_file = root.join("media").join(&live.relative_key);
     let live_bytes = fs::read(&live_file).unwrap();
     let mut broken = live_bytes.clone();
     let last = broken.len() - 1;
@@ -1103,7 +1119,7 @@ async fn repeated_snapshots_reuse_verified_objects_and_rewrite_damaged_ones() {
     )
     .await
     .unwrap();
-    assert_eq!(missing, vec![rows[0].id.clone()]);
+    assert_eq!(missing, vec![live.id.clone()]);
     fs::write(&live_file, &live_bytes).unwrap();
     // Both archives restore with every object verified.
     for path in [first, second] {
