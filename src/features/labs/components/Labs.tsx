@@ -11,7 +11,8 @@ import {
 } from "../../../shared/ui/dropdown-menu";
 import { formatDate } from "../../../shared/format";
 import { SectionTitle, SimpleTable } from "../../profile/components/parts";
-import { request } from "../../../shared/api/client";
+import { addRecord, request, revivedNote } from "../../../shared/api/client";
+import { toast } from "sonner";
 import type {
   Profile,
   Reading,
@@ -122,9 +123,13 @@ export function Labs({
         test_type_id: type,
         unit: val(f, "unit"),
       });
-    else if (mode === "Add category")
-      await request("/lab-test-types", "POST", { name: val(f, "name") });
-    else {
+    else if (mode === "Add category") {
+      const name = val(f, "name");
+      const added = await addRecord<{ id: string }>("/lab-test-types", {
+        name,
+      });
+      if (added.revived) toast.success(revivedNote(name));
+    } else {
       const values: Reading[] = [];
       for (const m of metrics) {
         const value = num(f, m.id),

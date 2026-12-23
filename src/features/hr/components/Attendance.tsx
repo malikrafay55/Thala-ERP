@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "../../../shared/ui/button";
@@ -15,6 +15,8 @@ import { FormSheet } from "../../../shared/ui/FormSheet";
 import { field, today, val } from "../../../shared/ui/Care";
 import { useEmergency } from "../../../shared/ui/License";
 import { request } from "../../../shared/api/client";
+import { ConfirmDialog, confirmAction } from "../../../shared/ui/ConfirmDialog";
+import type { LeaveDetail } from "../../../shared/ui/leave";
 import { useList } from "../../../shared/hooks/useList";
 import { formatDate, formatMonth } from "../../../shared/format";
 import { cn } from "../../../shared/ui/utils";
@@ -123,12 +125,49 @@ export function AttendanceGrid({
     [entries, change] = useState<Record<string, AttendanceInput>>({}),
     [message, tell] = useState(""),
     [busy, setBusy] = useState(false),
-    [undoing, setUndoing] = useState(false);
+    [undoing, setUndoing] = useState(false),
+    // The month asked for while marks are unsaved: save or discard them first.
+    [switchTo, setSwitchTo] = useState<string>();
   const locked = summary.data?.locked ?? true;
   const write = allowed && !emergency && !!summary.data && !locked;
   const offDay = WEEKDAYS.indexOf(summary.data?.weekly_off_day ?? "sunday");
   const offName = offDay >= 0 ? DAY_NAME[offDay] + "s" : "";
   const dirty = Object.keys(entries).length > 0;
+  const changedDays = Object.keys(entries).length;
+  // Unsaved marks: leaving the screen or closing Thalas asks first.
+  useEffect(() => {
+    if (!dirty) return;
+    const leave = (e: Event) => {
+      e.preventDefault();
+      const { retry } = (e as CustomEvent<LeaveDetail>).detail;
+      void confirmAction({
+        title: "Leave attendance without saving?",
+        description: `${changedDays === 1 ? "1 change" : changedDays + " changes"} in ${formatMonth(month)} are not saved. Leaving discards them.`,
+        confirmLabel: "Discard and leave",
+        cancelLabel: "Stay",
+        destructive: true,
+      }).then((yes) => {
+        if (!yes) return;
+        change({});
+        retry();
+      });
+    };
+    const unload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = true;
+    };
+    window.addEventListener("leave-form", leave);
+    window.addEventListener("beforeunload", unload);
+    return () => {
+      window.removeEventListener("leave-form", leave);
+      window.removeEventListener("beforeunload", unload);
+    };
+  }, [dirty, changedDays, month]);
+  function goMonth(to: string) {
+    tell("");
+    if (dirty) setSwitchTo(to);
+    else setMonth(to);
+  }
   const approvedRun = runs.data?.find(
     (r) => r.month === month && r.status === "approved",
   );
@@ -215,6 +254,7 @@ export function AttendanceGrid({
   }
   async function save() {
     setBusy(true);
+    let ok = false;
     try {
       await request("/attendance", "PUT", {
         month,
@@ -224,6 +264,7 @@ export function AttendanceGrid({
       marks.refresh();
       summary.refresh();
       tell("Attendance saved");
+      ok = true;
       toast.success("Saved", {
         description: `Attendance for ${formatMonth(month)} is saved.`,
       });
@@ -232,6 +273,7 @@ export function AttendanceGrid({
     } finally {
       setBusy(false);
     }
+    return ok;
   }
 
   const loadError = staff.error || summary.error || marks.error;
@@ -305,11 +347,8 @@ export function AttendanceGrid({
             variant="ghost"
             size="icon-sm"
             aria-label="Previous month"
-            disabled={dirty || busy}
-            onClick={() => {
-              setMonth(shiftMonth(month, -1));
-              tell("");
-            }}
+            disabled={busy}
+            onClick={() => goMonth(shiftMonth(month, -1))}
           >
             <ChevronLeft className="size-4" aria-hidden />
           </Button>
@@ -323,11 +362,8 @@ export function AttendanceGrid({
             variant="ghost"
             size="icon-sm"
             aria-label="Next month"
-            disabled={dirty || busy || month >= thisMonth}
-            onClick={() => {
-              setMonth(shiftMonth(month, 1));
-              tell("");
-            }}
+            disabled={busy || month >= thisMonth}
+            onClick={() => goMonth(shiftMonth(month, 1))}
           >
             <ChevronRight className="size-4" aria-hidden />
           </Button>
@@ -351,6 +387,7 @@ export function AttendanceGrid({
         )}
         role="region"
         aria-label="Attendance grid"
+        data-unsaved={dirty ? "true" : undefined}
         tabIndex={0}
       >
         <table
@@ -572,6 +609,38 @@ export function AttendanceGrid({
           </Button>
         </div>
       )}
+      <ConfirmDialog
+        open={!!switchTo}
+        onOpenChange={(o) => !o && setSwitchTo(undefined)}
+        title={`Save the changes to ${formatMonth(month)} first?`}
+        description={`${changedDays === 1 ? "1 change is" : changedDays + " changes are"} not saved yet. Save them before going to ${switchTo ? formatMonth(switchTo) : "the other month"}, or discard them.`}
+        confirmLabel="Save and go on"
+        cancelLabel="Stay"
+        busy={busy}
+        onConfirm={async () => {
+          const to = switchTo;
+          if (!(await save())) {
+            setSwitchTo(undefined);
+            return;
+          }
+          setSwitchTo(undefined);
+          if (to) setMonth(to);
+        }}
+      >
+        <Button
+          variant="outline"
+          className="justify-self-start"
+          disabled={busy}
+          onClick={() => {
+            const to = switchTo;
+            change({});
+            setSwitchTo(undefined);
+            if (to) setMonth(to);
+          }}
+        >
+          Discard changes
+        </Button>
+      </ConfirmDialog>
       {undoing && approvedRun && (
         <FormSheet
           title={`Undo salary approval for ${formatMonth(month)}`}

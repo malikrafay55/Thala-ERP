@@ -20,8 +20,7 @@ import {
 } from "../../../shared/ui/tooltip";
 import { field, val } from "../../../shared/ui/Care";
 import { Select } from "../../../shared/ui/Operations";
-import { post } from "../../../shared/ui/Finance";
-import { request } from "../../../shared/api/client";
+import { addRecord, request, revivedNote } from "../../../shared/api/client";
 import { useList } from "../../../shared/hooks/useList";
 
 type Action = {
@@ -283,7 +282,20 @@ export function PaymentSetup({ edit }: { edit: boolean }) {
                     { ...value, reason },
                     old.updated_at,
                   );
-                else await post(path, f, value);
+                else {
+                  const added = await addRecord<{ id: string }>(
+                    path,
+                    value,
+                    val(f, "submission_id"),
+                  );
+                  if (added.revived) {
+                    toast.success(revivedNote(value.name));
+                    open(undefined);
+                    accounts.refresh();
+                    categories.refresh();
+                    return;
+                  }
+                }
               }
               toast.success("Saved");
               open(undefined);

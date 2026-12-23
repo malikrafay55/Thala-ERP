@@ -111,6 +111,8 @@ export function Assistance({
       notes: val(f, "notes") || null,
       auto_post: f.has("auto_post"),
       media_ids,
+      zakat_reason:
+        val(f, "fund") === "zakat" ? val(f, "zakat_reason") || null : null,
     };
     await request("/aid", "POST", input, undefined, val(f, "submission_id"));
     await saved();

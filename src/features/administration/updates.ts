@@ -152,6 +152,8 @@ function holdsEntry(form: HTMLFormElement) {
 }
 /** True while any form on screen holds work the user has not saved. */
 export function hasUnsavedWork() {
+  // Editors that are not forms (the attendance grid) mark themselves while they hold changes.
+  if (document.querySelector('[data-unsaved="true"]')) return true;
   for (const form of touched) {
     if (!form.isConnected) touched.delete(form);
     else if (holdsEntry(form)) return true;

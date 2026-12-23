@@ -25,7 +25,8 @@ import type {
   IssueInput,
   Repeat,
 } from "../../../shared/api/generated";
-import { request } from "../../../shared/api/client";
+import { addRecord, request, revivedNote } from "../../../shared/api/client";
+import { toast } from "sonner";
 import { inventory } from "../api";
 import { formatDate, formatMonth, plural } from "../../../shared/format";
 import { SectionTitle, SimpleTable } from "../../profile/components/parts";
@@ -185,14 +186,14 @@ export function Inventory({
           { ...input, reason: val(f, "reason") },
           current.updated_at,
         );
-      else
-        await request(
+      else {
+        const added = await addRecord<{ id: string }>(
           "/medicines",
-          "POST",
           input,
-          undefined,
           val(f, "submission_id"),
         );
+        if (added.revived) toast.success(revivedNote(input.name));
+      }
     }
     open("");
     refresh();
@@ -633,7 +634,9 @@ function Line({
           )}
         </select>
       </label>
-      {!donated && <FundWarning profile={profile} fund={fund} />}
+      {!donated && (
+        <FundWarning profile={profile} fund={fund} name={"zakat_reason" + i} />
+      )}
     </div>
   );
 }
@@ -655,6 +658,10 @@ export function Medicines({ p, add, close, saved }: Props) {
       duration_days: Number(val(f, "duration" + i)),
       dosage: val(f, "dosage" + i),
       funding: val(f, "funding" + i),
+      zakat_reason:
+        val(f, "funding" + i) === "zakat"
+          ? val(f, "zakat_reason" + i) || null
+          : null,
     }));
     if (preview)
       await request(

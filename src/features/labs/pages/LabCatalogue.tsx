@@ -1,7 +1,12 @@
 import { useEffect, useState } from "react";
 import { MoreHorizontal, Plus } from "lucide-react";
 import { toast } from "sonner";
-import { all, request } from "../../../shared/api/client";
+import {
+  addRecord,
+  all,
+  request,
+  revivedNote,
+} from "../../../shared/api/client";
 import type {
   LabMetric,
   LabTestType,
@@ -316,8 +321,10 @@ function Change({
           onSubmit={(form) => {
             const name = text(new FormData(form), "name");
             void run(async () => {
-              await request("/lab-test-types", "POST", { name });
-              return name + " was added";
+              const added = await addRecord<{ id: string }>("/lab-test-types", {
+                name,
+              });
+              return added.revived ? revivedNote(name) : name + " was added";
             });
           }}
         >

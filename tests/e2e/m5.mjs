@@ -163,6 +163,28 @@ export async function exerciseM5({ page, browser }) {
     .evaluateAll((xs) => xs.map((x) => x.getAttribute("aria-label")));
   assert(holidays.length >= 30, "holiday cells " + holidays.length);
   assert(holidays.every((l) => /Public holiday$/.test(l)));
+  // Unsaved marks: the grid says so (the update check reads it), changing the month asks
+  // to save or discard, and leaving the screen asks first.
+  assert.equal(await page.locator('[data-unsaved="true"]').count(), 1);
+  await page.getByRole("button", { name: "Next month" }).click();
+  const ask = page.getByRole("alertdialog", { name: /^Save the changes to / });
+  await ask.getByRole("button", { name: "Discard changes" }).waitFor();
+  await ask.getByRole("button", { name: "Stay" }).click();
+  await ask.waitFor({ state: "hidden" });
+  assert.match(
+    await page
+      .locator(`tbody button[data-date="${holiday}"]`)
+      .first()
+      .getAttribute("aria-label"),
+    /Public holiday$/,
+  );
+  await go("Salaries");
+  const leave = page.getByRole("alertdialog", {
+    name: "Leave attendance without saving?",
+  });
+  await leave.getByRole("button", { name: "Stay" }).click();
+  await leave.waitFor({ state: "hidden" });
+  await page.getByRole("button", { name: "Save attendance" }).waitFor();
   await page.getByRole("button", { name: "Save attendance" }).click();
   await page.getByText("Attendance saved").waitFor();
   const summary = await call("GET", "/attendance/summary?month=" + previous);
@@ -180,7 +202,7 @@ export async function exerciseM5({ page, browser }) {
     )
     .waitFor({ state: "attached" });
   console.log(
-    "PASS attendance: Fill writes OFF on the weekly off day, a date column becomes a public holiday, saved totals match the summary API",
+    "PASS attendance: Fill writes OFF on the weekly off day, a date column becomes a public holiday, unsaved marks ask before a month change or leaving, saved totals match the summary API",
   );
 
   // Approve the previous month: attendance locks with the owner's message;
@@ -347,9 +369,14 @@ export async function exerciseM5({ page, browser }) {
   assert.equal(await lastBalance(), figure(await closing()));
   assert(
     (await summaryText()).includes(
-      "balance now PKR " + figure(await closing()),
+      "balance now, all funds together, PKR " + figure(await closing()),
     ),
     await summaryText(),
+  );
+  // With every fund shown, each fund's own balance sits right under it.
+  assert.match(
+    await page.locator("[data-fund-balances]").innerText(),
+    /^By fund on .*: General PKR [-\d,.]+, Sadaqah PKR [-\d,.]+ and Zakat PKR [-\d,.]+\.$/,
   );
   // Spend far more than there is: allowed, and flagged.
   const accounts = await call("GET", "/accounts");

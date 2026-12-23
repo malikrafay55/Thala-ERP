@@ -231,8 +231,19 @@ export async function exerciseSettings({ page, api }) {
       (t) => t.name === "Synthetic empty panel",
     ),
   );
+  // Adding the same name again brings the retired category back and says so.
+  await page.getByRole("button", { name: "Add category" }).first().click();
+  d = page.getByRole("dialog", { name: "Add lab category" });
+  await d.locator("[name=name]").fill("Synthetic empty panel");
+  await d.getByRole("button", { name: "Add category" }).click();
+  await d.waitFor({ state: "hidden" });
+  await page
+    .getByText("Brought back the retired Synthetic empty panel.")
+    .first()
+    .waitFor();
+  await retire.waitFor();
   console.log(
-    "PASS lab tests: in-use category shows why Retire is off, empty category retired with a reason",
+    "PASS lab tests: in-use category shows why Retire is off, empty category retired with a reason, adding it again brings it back with a note",
   );
 
   if (process.env.M6_SHOTS) await reviewShots(page, self);
