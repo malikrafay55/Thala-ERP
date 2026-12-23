@@ -85,6 +85,10 @@ A repeat of the restore test hit Windows sharing violation 32 on a journal renam
 - Headless browser checks passed for baseline, intake, CSV, all 25 datasets, sessions and UI. The UI suite covered 18 screens at both 390 and 1280 pixels, keyboard use and five synthetic A4 outputs. These checks use a browser and disposable QA backend. Packaged Windows testing remains separate.
 - Preserve the existing payment and Review rules. The dashboard and report DTOs now use integer paisa. Deploy matching frontend and backend builds together. Restart any in-progress paginated reads after updating.
 
+### Booking change for v0.1.7
+
+The owner approved linking Record visit to the open booking by default, including early visits. Choose Change, then Not a booked visit to save a separate event and preserve the booking. Standalone API submissions without a due date still leave bookings open.
+
 ### Decisions for v0.1.6
 
 The [API contract](API_CONTRACT.md#v016-synthetic-release-rules) records the booking, donor, reporting and payroll rules. Each open booking requires an explicit match. Donor history is preserved and discrepancies are flagged. Historical activity remains available while current assistance lists require an active child. Payroll posts on approval, locks attendance and leaves pay adjustments manual. Reprints use current staff details.

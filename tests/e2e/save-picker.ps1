@@ -27,7 +27,7 @@ public static class QaSave {
             GetClassName(child,text,1024);
             if(text.ToString()!="Edit")return true;
             SendMessage(child,13,(IntPtr)1024,text);
-            if(!System.Text.RegularExpressions.Regex.IsMatch(text.ToString(),@"^area-\d{4}-\d\d(\.csv)?$"))return true;
+            if(!System.Text.RegularExpressions.Regex.IsMatch(text.ToString(),@"^Children_by_Area_\d{4}-\d\d-\d\d(\.csv)?$"))return true;
             SendMessage(child,12,IntPtr.Zero,new StringBuilder(destination));
             SendMessage(child,13,(IntPtr)1024,text);
             if(text.ToString()==destination)ok=PostMessage(button,245,IntPtr.Zero,IntPtr.Zero);

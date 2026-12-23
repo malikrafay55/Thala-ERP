@@ -63,7 +63,7 @@
     await click("Confirm import");
     await until(()=>desk.innerText.includes("Import complete"));
     await click("Download records");
-    await until(()=>desk.innerText.includes("Saved medicines.csv"));
+    await until(()=>/Saved Medicines_\d{4}-\d{2}-\d{2}\.csv/.test(desk.innerText));
   }
   document.title = "setup-ready";
 })();
