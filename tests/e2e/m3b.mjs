@@ -373,6 +373,35 @@ export async function exerciseM3b({ page, browser, api, raw, village }) {
     "PASS M3b Record visit auto-links the open booking, Change offers Not a booked visit, save closes the booking",
   );
 
+  // Save a separate visit despite the new future booking, then check persisted state.
+  await page.getByRole("button", { name: "Record visit" }).click();
+  await sheet.getByText(/Linked to booking on/).waitFor();
+  await sheet.getByRole("button", { name: "Change" }).click();
+  await which.selectOption({ label: "Not a booked visit" });
+  await sheet.getByRole("button", { name: "Done" }).click();
+  await sheet.locator('[name="facility"]').fill("Synthetic separate visit");
+  await sheet.locator('[name="pre_hb"]').fill("8");
+  await sheet.locator('[name="quantity"]').fill("1");
+  await sheet.getByRole("button", { name: "Save visit" }).click();
+  await sheet.waitFor({ state: "hidden" });
+  assert.deepEqual(
+    await api("GET", "/patients/" + child.id + "/open-booking"),
+    after,
+  );
+  const history = await api("GET", "/patients/" + child.id);
+  assert.equal(
+    history.transfusions.filter(
+      (r) =>
+        r.facility === "Synthetic separate visit" &&
+        r.performed_on &&
+        !r.due_on,
+    ).length,
+    1,
+  );
+  console.log(
+    "PASS Record visit opt-out saves a separate event and preserves the original booking",
+  );
+
   // Cancel the new booking with a reason from the list (D3).
   await page.getByRole("button", { name: "Cancel booking" }).first().click();
   const ask = page.getByRole("alertdialog", { name: /Cancel the booking on/ });
