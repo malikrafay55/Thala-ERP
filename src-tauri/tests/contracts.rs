@@ -1567,12 +1567,14 @@ async fn m5_cooldown_and_deferral() {
         .await;
     let url = format!("blood-donors/{}", key(&d));
     for n in [-90, -200, -89] {
-        c.post(
-            "blood-donations",
-            json!({"donor_id":key(&d),"donated_on":day(n)}),
-            201,
-        )
-        .await;
+        let mut gift = json!({"donor_id":key(&d),"donated_on":day(n)});
+        if n == -89 {
+            // One day after another donation: refused unless entered as an old record with a reason.
+            c.post("blood-donations", gift.clone(), 409).await;
+            gift["historical"] = json!(true);
+            gift["reason"] = json!("Synthetic paper record");
+        }
+        c.post("blood-donations", gift, 201).await;
         let r = c.get(&url, 200).await;
         assert_eq!(r["ready"], n != -89);
         assert_eq!(r["next_eligible_date"], day(if n == -89 { 1 } else { 0 }));
@@ -3371,6 +3373,12 @@ async fn donor_hold_days_89_and_90_linkage_correction_rollback_and_denials() {
     assert_eq!(count(&db, "SELECT count(*) FROM transfusions").await, rows);
     assert_eq!(c.get(&url(&second), 200).await, b);
     // Linking a real synthetic donation records its own date; the hold follows the latest evidence.
+    // The first donor also gave for an unlinked transfusion the day before, so it is entered as
+    // an old record with a reason (0.1.8 90-day rule).
+    let mut wrong = wrong;
+    c.post("blood-donations", wrong.clone(), 409).await;
+    wrong["historical"] = json!(true);
+    wrong["reason"] = json!("Synthetic paper record");
     let donation = c.post("blood-donations", wrong, 201).await;
     let a = c.get(&url(&first), 200).await;
     assert_eq!(a["last_donation_date"], day(-89));
@@ -6241,3 +6249,375 @@ async fn alert_list_reads_contacts_once_and_only_the_coming_week() {
     assert_ne!(moved["source"]["id"], key(&visit));
     assert_eq!(moved["contacts"][0]["notes"], "Asked to come later");
 }
+
+// ---- 0.1.8 rules (owner decisions 2026-12-24) ----
+
+impl Client {
+    /// A second handle on the same router and session, for closures that outlive a borrow.
+    fn clone_ref(&self) -> Client {
+        Client {
+            router: self.router.clone(),
+            setup: self.setup.clone(),
+            token: self.token.clone(),
+        }
+    }
+}
+fn years_ago(n: u32) -> String {
+    (thalas::modules::registration::service::today() - chrono::Months::new(12 * n)).to_string()
+}
+async fn audit_reason(db: &sqlx::SqlitePool, record: &str, like: &str) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM audit_logs WHERE record_id=? AND reason LIKE ?")
+        .bind(record)
+        .bind(like)
+        .fetch_one(db)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn donor_age_cooldown_same_day_and_replacement_round_trip() {
+    let (c, _dir, p, db) = Client::fixture().await;
+    let v = c.get(&format!("patients/{p}"), 200).await["patient"]["village_id"].clone();
+    let body = |dob: &str| {
+        json!({"name":"Synthetic donor","village_id":v,"blood_group":"A+","phone":"00000000000",
+            "gender":"male","dob":dob,"status":"eligible"})
+    };
+    // Age 18 to 60 at registration, whole years.
+    let too_young = (thalas::modules::registration::service::today()
+        - chrono::Months::new(12 * 18)
+        + chrono::Duration::days(1))
+    .to_string();
+    for dob in [too_young.as_str(), &years_ago(61)] {
+        assert_eq!(
+            c.refused("POST", "blood-donors", body(dob), "", 422).await,
+            "DONOR_AGE"
+        );
+    }
+    let young = c.post("blood-donors", body(&years_ago(18)), 201).await;
+    c.post("blood-donors", body(&years_ago(60)), 201).await;
+    // On the donation day too: an 18-year-old was 17 a year ago.
+    assert_eq!(
+        c.refused(
+            "POST",
+            "blood-donations",
+            json!({"donor_id":key(&young),"donated_on":day(-200)}),
+            "",
+            422
+        )
+        .await,
+        "DONOR_AGE"
+    );
+    // 90-day spacing.
+    let a = c.donor(&p, "A+").await;
+    let give = |on: i64| json!({"donor_id":key(&a),"donated_on":day(on)});
+    c.post("blood-donations", give(-300), 201).await;
+    assert_eq!(
+        c.refused("POST", "blood-donations", give(-300), "", 409)
+            .await,
+        "DONATION_SAME_DAY"
+    );
+    assert_eq!(
+        c.refused("POST", "blood-donations", give(-211), "", 409)
+            .await,
+        "DONOR_COOLDOWN"
+    );
+    // Day 90 is allowed; an old record within 90 days needs historical and a reason.
+    c.post("blood-donations", give(-210), 201).await;
+    let mut old = give(-250);
+    old["historical"] = json!(true);
+    c.post("blood-donations", old.clone(), 400).await;
+    old["reason"] = json!("   ");
+    c.post("blood-donations", old.clone(), 400).await;
+    old["reason"] = json!("Entered from the paper register");
+    let entered = c.post("blood-donations", old, 201).await;
+    assert_eq!(
+        audit_reason(
+            &db,
+            key(&entered),
+            "Old donation entered within 90 days%paper register"
+        )
+        .await,
+        1
+    );
+    // Today is not an old record: still refused.
+    c.post("blood-donations", give(-110), 201).await;
+    let mut now = give(-60);
+    now["historical"] = json!(true);
+    now["reason"] = json!("Synthetic");
+    c.post("blood-donations", now.clone(), 201).await;
+    now["donated_on"] = json!(day(0));
+    assert_eq!(
+        c.refused("POST", "blood-donations", now, "", 409).await,
+        "DONOR_COOLDOWN"
+    );
+    // Change donor A -> B -> A on the same date (migration 017 keeps replaced rows out of the rule).
+    let b = c.donor(&p, "A+").await;
+    let first = c
+        .get(&format!("blood-donations?donor_id={}", key(&a)), 200)
+        .await
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["donated_on"] == day(-300))
+        .unwrap()
+        .clone();
+    let moved = c
+        .send(
+            "POST",
+            &format!("blood-donations/{}/replace", key(&first)),
+            json!({"donor_id":key(&b),"reason":"Wrong donor picked"}),
+            rev(&first),
+            200,
+        )
+        .await;
+    assert_eq!(moved["donor_id"], b["id"]);
+    let back = c
+        .send(
+            "POST",
+            &format!("blood-donations/{}/replace", key(&moved)),
+            json!({"donor_id":key(&a),"reason":"It was the first donor after all"}),
+            rev(&moved),
+            200,
+        )
+        .await;
+    assert_eq!(
+        (back["donor_id"].clone(), back["donated_on"].clone()),
+        (a["id"].clone(), json!(day(-300)))
+    );
+    assert_eq!(
+        count(
+            &db,
+            &format!(
+                "SELECT count(*) FROM blood_donations WHERE donated_on='{}' AND donor_id='{}'",
+                day(-300),
+                key(&a)
+            )
+        )
+        .await,
+        2
+    );
+    assert_eq!(
+        count(
+            &db,
+            &format!(
+                "SELECT count(*) FROM blood_donations WHERE donated_on='{}' AND deleted_at IS NULL",
+                day(-300)
+            )
+        )
+        .await,
+        1
+    );
+    // Moving a donation to a donor who already gave that day says so.
+    let other = c.donor(&p, "A+").await;
+    let theirs = c
+        .post(
+            "blood-donations",
+            json!({"donor_id":key(&other),"donated_on":day(-100)}),
+            201,
+        )
+        .await;
+    let mine = c
+        .post(
+            "blood-donations",
+            json!({"donor_id":key(&b),"donated_on":day(-100)}),
+            201,
+        )
+        .await;
+    assert_eq!(
+        c.refused(
+            "POST",
+            &format!("blood-donations/{}/replace", key(&mine)),
+            json!({"donor_id":key(&other),"reason":"Synthetic"}),
+            rev(&mine),
+            409
+        )
+        .await,
+        "DONATION_SAME_DAY"
+    );
+    assert!(!theirs["id"].is_null());
+    // A last donation date entered on edit within 90 days of another is an old record: the edit
+    // reason is kept; on today it is refused.
+    let fresh = c.get(&format!("blood-donors/{}", key(&other)), 200).await;
+    c.send(
+        "PATCH",
+        &format!("blood-donors/{}", key(&other)),
+        json!({"last_donation_date":day(-40),"reason":"Gave at the district hospital"}),
+        rev(&fresh),
+        200,
+    )
+    .await;
+    assert_eq!(
+        count(&db, "SELECT count(*) FROM audit_logs WHERE reason LIKE 'Old donation entered within 90 days%district hospital'").await,
+        1
+    );
+}
+
+#[tokio::test]
+async fn arranged_blood_stays_on_donation_and_is_released_on_deferral_and_archive() {
+    let (c, _dir, p, db) = Client::fixture().await;
+    let arrange = |c: &Client, booking: Value, donor: Value| {
+        let c = c.clone_ref();
+        async move {
+            let committed = c
+                .send(
+                    "POST",
+                    &format!("demand/{}/arrangement", key(&booking)),
+                    json!({"arrangement_status":"donor_committed","assigned_donor_id":key(&donor)}),
+                    rev(&booking),
+                    200,
+                )
+                .await;
+            c.send(
+                "POST",
+                &format!("demand/{}/arrangement", key(&booking)),
+                json!({"arrangement_status":"blood_arranged"}),
+                rev(&committed),
+                200,
+            )
+            .await
+        }
+    };
+    let booking = c
+        .post("transfusions", json!({"patient_id":p,"due_on":day(3)}), 201)
+        .await;
+    let d = c.donor(&p, "A+").await;
+    arrange(&c, booking.clone(), d.clone()).await;
+    // A donation by the arranged donor keeps the arrangement.
+    c.post(
+        "blood-donations",
+        json!({"donor_id":key(&d),"donated_on":day(0)}),
+        201,
+    )
+    .await;
+    let row = &c.get("demand/A%2B/children", 200).await[0];
+    assert_eq!(row["arrangement_status"], "blood_arranged");
+    assert_eq!(row["assigned_donor_id"], d["id"]);
+    // Deferring that donor releases it to pending with no donor, audited.
+    let fresh = c.get(&format!("blood-donors/{}", key(&d)), 200).await;
+    c.send(
+        "POST",
+        &format!("blood-donors/{}/status", key(&d)),
+        json!({"status":"temporarily_deferred","reason":"Synthetic illness"}),
+        rev(&fresh),
+        200,
+    )
+    .await;
+    let row = &c.get("demand/A%2B/children", 200).await[0];
+    assert_eq!(row["arrangement_status"], "pending");
+    assert!(row["assigned_donor_id"].is_null());
+    assert_eq!(audit_reason(&db, key(&booking), "Donor deferred").await, 1);
+    // Archiving an arranged donor releases too.
+    let e = c.donor(&p, "A+").await;
+    let pending = c.get(&format!("transfusions/{}", key(&booking)), 200).await;
+    arrange(&c, pending, e.clone()).await;
+    let fresh = c.get(&format!("blood-donors/{}", key(&e)), 200).await;
+    c.send(
+        "DELETE",
+        &format!("blood-donors/{}", key(&e)),
+        json!({"reason":"Moved abroad"}),
+        rev(&fresh),
+        200,
+    )
+    .await;
+    let row = &c.get("demand/A%2B/children", 200).await[0];
+    assert_eq!(row["arrangement_status"], "pending");
+    assert_eq!(audit_reason(&db, key(&booking), "Donor archived").await, 1);
+}
+
+#[tokio::test]
+async fn demand_counts_bags_from_ml_and_takes_a_compatible_donor_with_a_note() {
+    let (c, _dir, p, db) = Client::fixture().await;
+    c.post("transfusions", json!({"patient_id":p,"performed_on":day(-20),"facility":"Demo","transfused_group":"A+","pre_hb":8,"quantity":450,"unit":"ml","reaction":"none","next_due_on":day(5)}), 201).await;
+    let row = &c.get("demand/A%2B/children", 200).await[0];
+    assert_eq!(
+        (row["bags"].clone(), row["estimated"].clone()),
+        (json!(2), json!(true))
+    );
+    let booking = c
+        .get(&format!("transfusions/{}", s(&row["transfusion_id"])), 200)
+        .await;
+    let universal = c.donor(&p, "O-").await;
+    let wrong = c.donor(&p, "B+").await;
+    let commit = |d: &Value, reason: Option<&str>| json!({"arrangement_status":"donor_committed","assigned_donor_id":key(d),"reason":reason});
+    let path = format!("demand/{}/arrangement", key(&booking));
+    c.send(
+        "POST",
+        &path,
+        commit(&wrong, Some("Synthetic")),
+        rev(&booking),
+        409,
+    )
+    .await;
+    assert_eq!(
+        c.refused("POST", &path, commit(&universal, None), rev(&booking), 422)
+            .await,
+        "GROUP_NOTE_REQUIRED"
+    );
+    let done = c
+        .send(
+            "POST",
+            &path,
+            commit(&universal, Some("No A+ donor this week")),
+            rev(&booking),
+            200,
+        )
+        .await;
+    assert_eq!(done["assigned_donor_id"], universal["id"]);
+    assert_eq!(
+        audit_reason(
+            &db,
+            key(&booking),
+            "Compatible donor of group O- for a child of group A+: No A+ donor this week"
+        )
+        .await,
+        1
+    );
+    // The arranged step accepts the compatible donor too.
+    c.send(
+        "POST",
+        &path,
+        json!({"arrangement_status":"blood_arranged"}),
+        rev(&done),
+        200,
+    )
+    .await;
+    // Nearby donors list other compatible groups only when asked, after the child's own group.
+    let own = c.donor(&p, "A+").await;
+    let spare = c.donor(&p, "O+").await;
+    let list = c
+        .get(&format!("demand/A%2B/donors?patient_id={p}"), 200)
+        .await;
+    assert_eq!(list.as_array().unwrap().len(), 1);
+    let wide = c
+        .get(
+            &format!("demand/A%2B/donors?patient_id={p}&compatible=true"),
+            200,
+        )
+        .await;
+    let ids: Vec<_> = wide
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x["id"].clone())
+        .collect();
+    assert_eq!(ids, vec![own["id"].clone(), spare["id"].clone()]);
+    for (d, r, ok) in [
+        ("O-", "AB+", true),
+        ("A-", "A+", true),
+        ("A+", "A-", false),
+        ("AB+", "AB-", false),
+        ("B-", "AB-", true),
+        ("B+", "A+", false),
+    ] {
+        assert_eq!(
+            thalas::modules::demand::service::compatible(d, r),
+            ok,
+            "{d}->{r}"
+        );
+    }
+}
+
+fn s(v: &Value) -> &str {
+    v.as_str().unwrap()
+}
+

@@ -621,6 +621,8 @@ pub struct Filters {
     pub fund: Option<String>,
     pub staff_id: Option<String>,
     pub as_of: Option<String>,
+    /// Nearby donors: also list ready donors of other groups the child may receive.
+    pub compatible: Option<bool>,
 }
 impl Filters {
     pub fn validate(&self, allowed: &str) -> Result<()> {

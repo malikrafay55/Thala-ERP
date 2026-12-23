@@ -17,7 +17,7 @@ pub fn normalized(s: &str) -> String {
         .join(" ")
         .to_lowercase()
 }
-fn date(s: &str) -> Result<chrono::NaiveDate> {
+pub fn date(s: &str) -> Result<chrono::NaiveDate> {
     chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").map_err(|_| INVALID)
 }
 fn validate_family(f: &mut FamilyInput) -> Result<()> {
