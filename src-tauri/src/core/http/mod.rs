@@ -7,6 +7,15 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
+/// One native file dialog at a time for the whole app (backup folder or archive pick, report and
+/// attachment save).
+static DIALOG: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+/// Another file dialog is already open; the screen asks the user to finish that one first.
+pub const DIALOG_OPEN: Error = Error(409, "DIALOG_OPEN");
+/// Holds the dialog slot while a native dialog is open.
+pub fn dialog_slot() -> Result<tokio::sync::MutexGuard<'static, ()>> {
+    DIALOG.try_lock().map_err(|_| DIALOG_OPEN)
+}
 #[derive(Serialize, TS)]
 pub struct Envelope<T> {
     pub data: T,

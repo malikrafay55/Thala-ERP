@@ -7160,3 +7160,107 @@ async fn recovery_without_a_configured_key_is_not_available() {
     )
     .await;
 }
+
+#[tokio::test]
+async fn a_locked_session_is_refused_until_unlocked_or_signed_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = db::memory().await.unwrap();
+    let state = App::new(
+        db.clone(),
+        LocalFsStorage::new(dir.path().to_owned(), &"ab".repeat(32)).unwrap(),
+    );
+    let mut c = Client {
+        setup: state.setup.clone(),
+        router: thalas::router(state, "localhost".into(), "http://localhost:5173"),
+        token: String::new(),
+    };
+    let seed = json!({"username":"lockadmin","password":"synthetic-example","role":"super_admin"});
+    c.post("setup", seed, 201).await;
+    let login = json!({"username":"lockadmin","password":"synthetic-example"});
+    let first = c.post("auth/login", login.clone(), 200).await;
+    let second = c.post("auth/login", login, 200).await;
+    c.token = first["token"].as_str().unwrap().into();
+    c.get("auth/me", 200).await;
+    c.post("auth/lock", json!({}), 200).await;
+    // Locking again is harmless; everything else answers LOCKED, including token refresh.
+    c.post("auth/lock", json!({}), 200).await;
+    assert_eq!(
+        c.refused("GET", "auth/me", Value::Null, "", 401).await,
+        "LOCKED"
+    );
+    assert_eq!(
+        c.refused("GET", "backup/status", Value::Null, "", 401)
+            .await,
+        "LOCKED"
+    );
+    assert_eq!(
+        c.refused("POST", "auth/refresh", json!({}), "", 401).await,
+        "LOCKED"
+    );
+    // Another session of the same account is not locked.
+    let other = Client {
+        setup: c.setup.clone(),
+        router: c.router.clone(),
+        token: second["token"].as_str().unwrap().into(),
+    };
+    other.get("auth/me", 200).await;
+    // A wrong password keeps it locked.
+    assert_eq!(
+        c.refused(
+            "POST",
+            "auth/unlock",
+            json!({"password":"wrong-password"}),
+            "",
+            401
+        )
+        .await,
+        "UNAUTHENTICATED"
+    );
+    assert_eq!(
+        c.refused("GET", "auth/me", Value::Null, "", 401).await,
+        "LOCKED"
+    );
+    c.post("auth/unlock", json!({"password":"synthetic-example"}), 200)
+        .await;
+    c.get("auth/me", 200).await;
+    // Locked, then signed out: the session is gone, not just locked.
+    c.post("auth/lock", json!({}), 200).await;
+    c.post("auth/logout", json!({}), 200).await;
+    assert_eq!(
+        c.refused("GET", "auth/me", Value::Null, "", 401).await,
+        "UNAUTHENTICATED"
+    );
+    assert_eq!(
+        c.refused(
+            "POST",
+            "auth/unlock",
+            json!({"password":"synthetic-example"}),
+            "",
+            401
+        )
+        .await,
+        "UNAUTHENTICATED"
+    );
+    let audited: Vec<String> = sqlx::query_scalar(
+        "SELECT reason FROM audit_logs WHERE module='auth' AND reason LIKE 'Screen%' ORDER BY created_at",
+    )
+    .fetch_all(&db)
+    .await
+    .unwrap();
+    assert_eq!(
+        audited,
+        ["Screen locked", "Screen unlocked", "Screen locked"]
+    );
+    // Unlock attempts are rate limited like sign-in: twelve a minute per account (two were used).
+    c.token = other.token.clone();
+    c.post("auth/lock", json!({}), 200).await;
+    let wrong = json!({"password":"wrong-password"});
+    for _ in 0..10 {
+        c.refused("POST", "auth/unlock", wrong.clone(), "", 401)
+            .await;
+    }
+    assert_eq!(
+        c.refused("POST", "auth/unlock", wrong, "", 429).await,
+        "RATE_LIMITED"
+    );
+}

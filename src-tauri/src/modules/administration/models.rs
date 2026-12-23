@@ -199,3 +199,18 @@ pub struct ClinicSettingsInput {
     pub settings: ClinicSettings,
     pub reason: String,
 }
+/// Leftover recovery copies a Super Admin chose to remove (names from GET /backup/leftovers).
+#[derive(Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct LeftoverCleanup {
+    pub names: Vec<String>,
+}
+#[derive(Serialize, TS)]
+pub struct CleanupResult {
+    pub removed: Vec<crate::core::backup::inventory::Leftover>,
+    pub remaining: Vec<crate::core::backup::inventory::Leftover>,
+}
+#[derive(Serialize, TS)]
+pub struct Acknowledged {
+    pub audit_id: String,
+}

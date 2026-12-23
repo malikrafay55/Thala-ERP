@@ -24,6 +24,10 @@ pub fn router() -> Router<App> {
         .route("/backup/configure", axum::routing::post(configure))
         .route("/backup/recovery", axum::routing::post(recovery))
         .route("/backups", axum::routing::post(start_backup))
+        .route("/backup/leftovers", get(leftovers))
+        .route("/backup/leftovers/cleanup", post(cleanup))
+        .route("/backup/inventory", get(inventory))
+        .route("/backup/inventory/acknowledge", post(acknowledge))
         .route("/restores/verify", axum::routing::post(verify_restore))
         .route("/restores/{id}/apply", axum::routing::post(apply_restore))
         .route("/license", axum::routing::get(license))
@@ -43,6 +47,8 @@ pub fn router() -> Router<App> {
         .route("/auth/refresh", post(refresh))
         .route("/auth/me", get(me))
         .route("/auth/logout", post(logout))
+        .route("/auth/lock", post(lock))
+        .route("/auth/unlock", post(unlock))
         .route("/auth/password", post(password))
         .route("/auth/recover", post(recover_password))
         .route("/users", get(users).post(create))
@@ -92,9 +98,10 @@ async fn me(State(s): State<App>, h: HeaderMap) -> Result<Json<Envelope<CurrentA
 }
 async fn logout(State(s): State<App>, h: HeaderMap) -> Result<Json<Envelope<Value>>> {
     let mut tx = s.db.begin_with("BEGIN IMMEDIATE").await?;
-    let a = auth::actor(&mut tx, &h, &s).await?;
+    let a = auth::actor_even_locked(&mut tx, &h, &s).await?;
     service::revoke(&mut tx, &a.id, &a.id, Some(&a.sid)).await?;
     tx.commit().await?;
+    s.locked.lock().map_err(|_| INTERNAL)?.remove(&a.sid);
     Ok(ok(json!({"revoked":true})))
 }
 async fn password(
@@ -339,4 +346,38 @@ async fn put_clinic_settings(
     Json(v): Json<ClinicSettingsInput>,
 ) -> Result<Json<Envelope<ClinicSettings>>> {
     Ok(ok(service::put_clinic_settings(&s, &h, v).await?))
+}
+async fn lock(State(s): State<App>, h: HeaderMap) -> Result<Json<Envelope<Value>>> {
+    service::lock(&s, &h).await?;
+    Ok(ok(json!({"locked":true})))
+}
+async fn unlock(
+    State(s): State<App>,
+    h: HeaderMap,
+    Json(v): Json<Reauth>,
+) -> Result<Json<Envelope<Value>>> {
+    service::unlock(&s, &h, v).await?;
+    Ok(ok(json!({"locked":false})))
+}
+async fn leftovers(
+    State(s): State<App>,
+    h: HeaderMap,
+) -> Result<Json<Envelope<Vec<crate::core::backup::inventory::Leftover>>>> {
+    Ok(ok(service::leftovers(&s, &h).await?))
+}
+async fn cleanup(
+    State(s): State<App>,
+    h: HeaderMap,
+    Json(v): Json<LeftoverCleanup>,
+) -> Result<Json<Envelope<CleanupResult>>> {
+    Ok(ok(service::cleanup(&s, &h, v).await?))
+}
+async fn inventory(
+    State(s): State<App>,
+    h: HeaderMap,
+) -> Result<Json<Envelope<crate::core::backup::inventory::Inventory>>> {
+    Ok(ok(service::inventory(&s, &h).await?))
+}
+async fn acknowledge(State(s): State<App>, h: HeaderMap) -> Result<Json<Envelope<Acknowledged>>> {
+    Ok(ok(service::acknowledge(&s, &h).await?))
 }
