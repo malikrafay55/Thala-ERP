@@ -1,7 +1,24 @@
 use super::models::*;
+/// CBC readings in the order clinicians read them (names compared lower case without spaces).
+pub const CBC_ORDER: [&str; 8] = [
+    "hb",
+    "wbc",
+    "platelets",
+    "rbc",
+    "hct/pcv",
+    "mcv",
+    "mch",
+    "mchc",
+];
 use crate::core::{error::*, *};
 pub async fn lab_test_types(tx: &mut Tx<'_>, key: Option<&str>) -> Result<Vec<LabTestType>> {
-    Ok(sqlx::query_as("SELECT * FROM lab_test_types WHERE deleted_at IS NULL AND (?1 IS NULL OR id=?1) ORDER BY name,id").bind(key).fetch_all(&mut **tx).await?)
+    Ok(sqlx::query_as(&format!(
+        "SELECT * FROM lab_test_types WHERE deleted_at IS NULL AND {} ORDER BY name,id",
+        only("id", 1, key)
+    ))
+    .bind(key)
+    .fetch_all(&mut **tx)
+    .await?)
 }
 pub async fn save_lab_test_type(
     tx: &mut Tx<'_>,
@@ -20,7 +37,13 @@ pub async fn historical_metrics(tx: &mut Tx<'_>) -> Result<Vec<LabMetric>> {
     )
 }
 pub async fn lab_metrics(tx: &mut Tx<'_>, key: Option<&str>) -> Result<Vec<LabMetric>> {
-    Ok(sqlx::query_as("SELECT * FROM lab_metrics WHERE deleted_at IS NULL AND (?1 IS NULL OR id=?1) ORDER BY display_order,name,id").bind(key).fetch_all(&mut **tx).await?)
+    Ok(sqlx::query_as(&format!(
+        "SELECT * FROM lab_metrics WHERE deleted_at IS NULL AND {} ORDER BY display_order,name,id",
+        only("id", 1, key)
+    ))
+    .bind(key)
+    .fetch_all(&mut **tx)
+    .await?)
 }
 pub async fn restore_matching_metric(
     tx: &mut Tx<'_>,
@@ -44,7 +67,7 @@ pub async fn lab_orders(
     key: Option<&str>,
     patient: Option<&str>,
 ) -> Result<Vec<LabOrder>> {
-    Ok(sqlx::query_as("SELECT * FROM lab_orders WHERE deleted_at IS NULL AND (?1 IS NULL OR id=?1) AND (?2 IS NULL OR patient_id=?2) ORDER BY due_on DESC,created_at DESC,id").bind(key).bind(patient).fetch_all(&mut **tx).await?)
+    Ok(sqlx::query_as(&format!("SELECT * FROM lab_orders WHERE deleted_at IS NULL AND {} AND {} ORDER BY due_on DESC,created_at DESC,id", only("id", 1, key), only("patient_id", 2, patient))).bind(key).bind(patient).fetch_all(&mut **tx).await?)
 }
 pub async fn save_lab_order(
     tx: &mut Tx<'_>,
@@ -62,14 +85,15 @@ pub async fn clinical_page(
     seek: &http::Seek,
 ) -> Result<Vec<LabReport>> {
     let (from, to, status) = q.criteria();
-    Ok(sqlx::query_as(
+    Ok(sqlx::query_as(&format!(
         "SELECT * FROM lab_reports WHERE deleted_at IS NULL
-        AND (?1 IS NULL OR patient_id=?1) AND (?2 IS NULL OR test_date>=?2)
+        AND {} AND (?2 IS NULL OR test_date>=?2)
         AND (?3 IS NULL OR test_date<=?3) AND (?4 IS NULL OR ''=?4)
         AND (?5 IS NULL OR test_date<?5 OR (test_date=?5
             AND (created_at<?6 OR (created_at=?6 AND id>?7))))
         ORDER BY test_date DESC,created_at DESC,id LIMIT ?8",
-    )
+        only("patient_id", 1, q.patient_id.as_deref())
+    ))
     .bind(q.patient_id.as_deref())
     .bind(from)
     .bind(to)
@@ -86,7 +110,7 @@ pub async fn lab_reports(
     key: Option<&str>,
     patient: Option<&str>,
 ) -> Result<Vec<LabReport>> {
-    Ok(sqlx::query_as("SELECT * FROM lab_reports WHERE deleted_at IS NULL AND (?1 IS NULL OR id=?1) AND (?2 IS NULL OR patient_id=?2) ORDER BY test_date DESC,created_at DESC,id").bind(key).bind(patient).fetch_all(&mut **tx).await?)
+    Ok(sqlx::query_as(&format!("SELECT * FROM lab_reports WHERE deleted_at IS NULL AND {} AND {} ORDER BY test_date DESC,created_at DESC,id", only("id", 1, key), only("patient_id", 2, patient))).bind(key).bind(patient).fetch_all(&mut **tx).await?)
 }
 pub async fn save_lab_report(
     tx: &mut Tx<'_>,
@@ -106,7 +130,7 @@ pub async fn readings(
     if ids.is_empty() {
         return Ok(groups);
     }
-    for row in sqlx::query("SELECT * FROM lab_report_values WHERE report_id IN (SELECT value FROM json_each(?)) AND deleted_at IS NULL ORDER BY metric_id")
+    for row in sqlx::query("SELECT v.* FROM lab_report_values v LEFT JOIN lab_metrics m ON m.id=v.metric_id WHERE v.report_id IN (SELECT value FROM json_each(?)) AND v.deleted_at IS NULL ORDER BY coalesce(m.display_order,1000),lower(m.name),v.metric_id")
         .bind(serde_json::to_string(ids).map_err(|_| INTERNAL)?).fetch_all(&mut **tx).await? {
         groups.entry(row.try_get("report_id")?).or_default().push(Reading::from_row(&row)?);
     }
@@ -130,6 +154,10 @@ pub async fn touch(tx: &mut Tx<'_>, key: &str) -> Result<()> {
         .execute(&mut **tx)
         .await?;
     Ok(())
+}
+/// Reports and orders per live category (the history `used_lab_test_type` guards).
+pub async fn lab_type_usage(tx: &mut Tx<'_>) -> Result<Vec<LabTypeUsage>> {
+    Ok(sqlx::query_as("SELECT t.id test_type_id, (SELECT count(*) FROM lab_reports r WHERE r.test_type_id=t.id) reports, (SELECT count(*) FROM lab_orders o WHERE o.test_type_id=t.id) orders FROM lab_test_types t WHERE t.deleted_at IS NULL ORDER BY t.name,t.id").fetch_all(&mut **tx).await?)
 }
 pub async fn used_lab_test_type(tx: &mut Tx<'_>, key: &str) -> Result<bool> {
     Ok(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM lab_reports WHERE test_type_id=?1 UNION ALL SELECT 1 FROM lab_orders WHERE test_type_id=?1 UNION ALL SELECT 1 FROM lab_metrics WHERE test_type_id=?1 AND deleted_at IS NULL)").bind(key).fetch_one(&mut **tx).await?)
@@ -187,5 +215,10 @@ pub async fn seed_defaults(tx: &mut Tx<'_>, actor: &str) -> Result<()> {
             .await?;
     }
     sqlx::query("INSERT OR IGNORE INTO lab_test_types(id,created_at,updated_at,created_by,name) VALUES(?1,?2,?2,?3,'Other')").bind(id()).bind(now()).bind(actor).execute(&mut **tx).await?;
+    // 008 seeds MCV before RBC; new clinics get the reading order migration 010 gives older ones.
+    for (position, label) in CBC_ORDER.iter().enumerate() {
+        sqlx::query("UPDATE lab_metrics SET display_order=?1 WHERE replace(lower(trim(name)),' ','')=?2 AND test_type_id IN (SELECT id FROM lab_test_types WHERE lower(trim(name))='cbc')")
+            .bind(position as i64 + 1).bind(label).execute(&mut **tx).await?;
+    }
     Ok(())
 }

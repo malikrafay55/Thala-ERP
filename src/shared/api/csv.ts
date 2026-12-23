@@ -1,17 +1,54 @@
 import { decimalPkr } from "./money";
 import { all, ApiError, request } from "./client";
 import type { Profile, Report } from "./generated";
+import { exportStem } from "../format/exportName";
+import { isoToday } from "../format/date";
 
 type Row = Record<string, unknown>;
 type Ref = Record<string, string>;
 type Spec = {
   module: string;
   path: string;
+  label: string;
   fields: string[];
   refs: Ref;
   example: string[];
   media: boolean;
 };
+/** Dataset names in plain words, shown in the CSV desk and used in file names. */
+const LABELS: Record<string, string> = {
+  districts: "Districts",
+  tehsils: "Tehsils",
+  villages: "Villages",
+  patients: "Patients",
+  transfusions: "Transfusions",
+  consultations: "Checkups",
+  "lab-test-types": "Lab test types",
+  "lab-metrics": "Lab test readings",
+  "lab-orders": "Lab tests ordered",
+  "lab-reports": "Lab reports",
+  medicines: "Medicines",
+  "stock-batches": "Medicine stock batches",
+  issues: "Medicines given",
+  aid: "Financial aid",
+  "blood-donors": "Blood donors",
+  "blood-donations": "Blood donations",
+  "financial-donors": "Money donors",
+  donations: "Money donations",
+  accounts: "Payment accounts",
+  "expense-categories": "Spending categories",
+  transfers: "Money moved between accounts",
+  vouchers: "Cash book entries",
+  staff: "Staff",
+  attendance: "Attendance",
+  "payroll-runs": "Salary months",
+};
+/**
+ * CSV file title from the dataset name and today's date, such as
+ * "Medicine_stock_batches_template_2026-12-22". The server adds ".csv".
+ */
+export const csvTitle = (s: { path: string }, kind = "") =>
+  exportStem([LABELS[s.path] ?? s.path, kind, isoToday()]);
 const spec = (
   module: string,
   path: string,
@@ -22,6 +59,7 @@ const spec = (
 ): Spec => ({
   module,
   path,
+  label: LABELS[path] ?? path,
   fields: fields.split(" "),
   example: example.split("|"),
   refs,
@@ -531,7 +569,7 @@ export async function download(
   signal?.throwIfAborted();
   return (
     await request<string>("/csv/" + s.module, "POST", {
-      title: s.path + (template ? "-template" : ""),
+      title: csvTitle(s, template ? "template" : ""),
       columns,
       rows,
       totals_paisa: {},
@@ -843,7 +881,7 @@ export async function exportPending(s: Spec, rows: Preview[]) {
     throw Error("Check the column count in the original file.");
   return (
     await request<string>("/csv/" + s.module, "POST", {
-      title: s.path + "-unsaved",
+      title: csvTitle(s, "unsaved rows"),
       columns: header(s),
       rows: pending.map((r) => r.cells),
       totals_paisa: {},

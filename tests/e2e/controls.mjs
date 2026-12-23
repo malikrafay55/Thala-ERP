@@ -1,5 +1,6 @@
 import { generateKeyPairSync, sign } from "node:crypto";
 import assert from "node:assert/strict";
+import { canOpen, sidebar } from "./nav.mjs";
 const { publicKey, privateKey } = generateKeyPairSync("ed25519");
 export const QA_PUBLIC = publicKey
   .export({ format: "der", type: "spki" })
@@ -34,15 +35,16 @@ export async function controls({
   credentials,
   openArea,
 }) {
-  await click("Backups & License");
-  await click("↓ Back up to Local");
+  await click("Backups and licence");
+  await click("Back up to this computer");
   await page
     .locator("tr")
-    .filter({ hasText: /localmanualverified/i })
+    .filter({ hasText: "This computer" })
+    .filter({ hasText: "Verified" })
     .first()
     .waitFor();
   await fill("password", "example-only-222");
-  await click("Print Recovery Sheet");
+  await click("Print recovery sheet");
   await button("Close sheet").waitFor();
   assert.equal(
     await page.locator(".paper .font-mono").evaluate((x) => x.innerText.length),
@@ -52,14 +54,11 @@ export async function controls({
   assert(await page.locator(".paper").isVisible());
   await page.emulateMedia({ media: "screen" });
   await click("Close sheet");
-  await page
-    .locator("summary")
-    .filter({ hasText: "Support diagnostics" })
-    .click();
+  await page.getByRole("button", { name: /^Support diagnostics/ }).click();
   await fill("operator", "tester");
   await fill("consent_ref", "example");
-  await click("Allow local diagnostics for 15 minutes");
-  await click("End consent");
+  await click("Allow diagnostics for 15 minutes");
+  await click("End diagnostics access");
   let token = "";
   page.on("request", (r) => {
     if (r.headers().authorization) token = r.headers().authorization;
@@ -90,15 +89,17 @@ export async function controls({
       buffer: bytes,
     });
     await reloaded;
-    await button("Users & Permissions").waitFor();
+    await sidebar(page)
+      .getByRole("button", { name: "Settings", exact: true })
+      .waitFor();
   }
   await activate(46 * 86400);
   await page
     .getByText(/Read-only emergency mode/)
     .first()
     .waitFor();
-  // Users & Permissions stays listed for Super Admin in emergency mode.
-  await button("Users & Permissions").waitFor();
+  // Users and permissions stays listed for Super Admin in emergency mode.
+  assert(await canOpen(page, "Users and permissions"));
   await openArea("Kotli", "Kotli");
   await page
     .locator(".villages")
@@ -111,15 +112,15 @@ export async function controls({
       .count(),
     0,
   );
-  await click("Blood Donors");
+  await click("Blood donors");
   assert.equal(await button("Add blood donor").count(), 0);
-  await click("Payment Setup");
+  await click("Payment setup");
   assert.equal(await button("Add account").count(), 0);
-  await click("Cash Book");
-  assert.equal(await button("Add expense").count(), 0);
-  await click("Financial Donors");
+  await click("Cash book");
+  assert.equal(await button("Add money spent").count(), 0);
+  await click("Donors");
   assert.equal(await button("Add donor").count(), 0);
-  await click("Deleted Records");
+  await click("Deleted records");
   assert.equal(
     await page
       .locator("main button:enabled")
@@ -130,18 +131,18 @@ export async function controls({
   await page.evaluate(() => {
     window.__CLINIC__.licenseConfigured = false;
   });
-  await click("Backups & License");
+  await click("Backups and licence");
   await page.getByText("Activation unavailable").waitFor();
   assert.equal(await page.locator('input[accept=".lic"]').count(), 0);
   await page.evaluate(() => {
     window.__CLINIC__.licenseConfigured = true;
   });
   await click("Patients");
-  // The Register Child CTA on Patients is hidden; only the sidebar link remains.
+  // The Register child button on Patients is hidden; only the sidebar link remains.
   assert.equal(
     await page
       .locator("main")
-      .getByRole("button", { name: "Register Child", exact: true })
+      .getByRole("button", { name: "Register child", exact: true })
       .count(),
     0,
   );
@@ -149,12 +150,35 @@ export async function controls({
     .locator("main tbody tr")
     .filter({ hasText: /Synthetic/ })
     .first()
-    .getByRole("button", { name: "View" })
     .click();
-  await button("Overview").waitFor();
-  assert.equal(await button("Complete file").count(), 0);
-  assert.equal(await button("+ Financial Aid").count(), 0);
-  assert.match(await page.locator(".summary").first().innerText(), /B\+/);
+  await page.getByRole("tab", { name: "Overview" }).waitFor();
+  // No print or aid entry for this role: the More menu has no Print or save PDF
+  // and there is no Add menu with Financial aid.
+  await page
+    .locator("main")
+    .getByRole("button", { name: "More", exact: true })
+    .click();
+  await page.getByRole("menu").waitFor();
+  assert.equal(
+    await page.getByRole("menuitem", { name: "Print or save PDF" }).count(),
+    0,
+  );
+  await page.keyboard.press("Escape");
+  const addMenu = page
+    .locator("main")
+    .getByRole("button", { name: "Add", exact: true });
+  if (await addMenu.count()) {
+    await addMenu.click();
+    assert.equal(
+      await page.getByRole("menuitem", { name: "Financial aid" }).count(),
+      0,
+    );
+    await page.keyboard.press("Escape");
+  }
+  assert.match(
+    await page.getByRole("region", { name: "Child summary" }).innerText(),
+    /B\+/,
+  );
   const host = await page.evaluate(() => window.__CLINIC__.url);
   for (const [path, method] of [
     ["patients", "POST"],
@@ -170,33 +194,38 @@ export async function controls({
     assert.equal(r.status(), 403);
     assert.equal((await r.json()).error.code, "EMERGENCY_MODE");
   }
-  await click("Backups & License");
+  await click("Backups and licence");
   await activate(0);
   await openArea("Kotli", "Kotli");
   await button("Add village").waitFor();
-  await click("Blood Donors");
+  await click("Blood donors");
   await button("Add blood donor").waitFor();
   await click("Patients");
   await page
     .locator("main")
-    .getByRole("button", { name: "Register Child", exact: true })
+    .getByRole("button", { name: "Register child", exact: true })
     .waitFor();
-  await click("Payment Setup");
+  await click("Payment setup");
   await button("Add account").waitFor();
-  await click("Cash Book");
-  await button("Add expense").waitFor();
-  await click("Financial Donors");
+  await click("Cash book");
+  await button("Add money spent").waitFor();
+  await click("Donors");
   await button("Add donor").waitFor();
   console.log(
     "PASS entry controls locked in emergency and restored after signed activation",
   );
-  await click("A4 receipt");
+  await page
+    .getByRole("table", { name: "Recent donations" })
+    .getByRole("button", { name: /^More for receipt / })
+    .first()
+    .click();
+  await page.getByRole("menuitem", { name: "Print receipt" }).click();
   await page
     .locator(".paper header")
     .filter({ hasText: "Synthetic Foundation" })
     .waitFor();
   await page.locator(".paper img").waitFor();
-  await click("Close preview");
+  await click("Back");
   console.log(
     "PASS encrypted backup, recovery print protection, consent, emergency history and API denials, signed reactivation and receipt branding",
   );

@@ -33,16 +33,49 @@ export type AttendanceInput = { staff_id: string, work_date: string, status: str
 export type AttendanceBatch = { month: string, entries: Array<AttendanceInput>, };
 export type PayrollRun = { id: string, created_at: string, updated_at: string, created_by: string, month: string, status: string, account_id: string, approved_by: string | null, approved_at: string | null, voided: boolean, };
 export type PayrollRunInput = { month: string, account_id: string, };
-export type PayrollItem = { absence_days: number, possible_partial_month: boolean, id: string, created_at: string, updated_at: string, created_by: string, run_id: string, staff_id: string, name: string, staff_code: string, base_paisa: number, allowance_paisa: number, deduction_paisa: number, advance_paisa: number, net_paisa: number, };
+export type PayrollItem = { 
+/**
+ * Whole days marked absent in the run's month (advisory; salary amounts stay manual).
+ */
+absent_days: number, 
+/**
+ * Days marked half day in the run's month; a half day is not a whole absence.
+ */
+half_days: number, possible_partial_month: boolean, id: string, created_at: string, updated_at: string, created_by: string, run_id: string, staff_id: string, name: string, staff_code: string, base_paisa: number, allowance_paisa: number, deduction_paisa: number, advance_paisa: number, net_paisa: number, };
 export type Adjustment = { allowance_paisa: number, deduction_paisa: number, advance_paisa: number, };
 export type Approval = { confirmation: boolean, };
+export type PayrollUndo = { reason: string, };
+export type StaffAttendanceSummary = { staff_id: string, name: string, staff_code: string, 
+/**
+ * First and last day counted: joining date or the 1st, and the month end, today or (for a
+ * resigned member, since no resignation date is stored) the last marked day.
+ */
+from: string, to: string, present: number, absent: number, paid_leave: number, half_days: number, public_holidays: number, weekly_off: number, 
+/**
+ * Days in the counted range that are not the weekly off day and have no mark.
+ */
+unmarked_working_days: number, };
+export type AttendanceSummary = { month: string, 
+/**
+ * True while an approved salary run exists for the month.
+ */
+locked: boolean, lock_message: string | null, 
+/**
+ * The clinic's weekly off day (owner decision D5, default "sunday"), or "none".
+ */
+weekly_off_day: string, rows: Array<StaffAttendanceSummary>, };
 export type Voucher = { id: string, created_at: string, updated_at: string, created_by: string, voucher_no: string, posted_on: string, kind: string, account_id: string | null, fund: string, amount_paisa: number, category_id: string | null, payee: string | null, notes: string | null, donation_id: string | null, aid_id: string | null, payroll_id: string | null, account: string | null, category: string | null, void_reason: string | null, voided_at: string | null, media_ids: Array<string>, };
 export type VoucherInput = { posted_on: string, account_id: string, fund: string, amount_paisa: number, category_id: string, payee: string, notes: string | null, media_ids: Array<string>, };
 export type TransferInput = { transfer_date: string, from_account_id: string, to_account_id: string, fund_type: string, amount_pkr: string, notes: string | null, };
 export type VoucherVoid = { id: string, created_at: string, updated_at: string, created_by: string, voucher_id: string, reason: string, };
 export type VoidInput = { reason: string, };
 export type Balance = { account_id: string, account: string, fund: string, balance_paisa: number, };
-export type BloodDonor = { id: string, created_at: string, updated_at: string, created_by: string, name: string, blood_group: string, phone: string, village_id: string, dob: string, gender: string, last_donation_date: string | null, next_eligible_date: string | null, status: string, reason: string | null, district_id: string, tehsil_id: string, area: string, reserved: string | null, ready: boolean, };
+export type BloodDonor = { id: string, created_at: string, updated_at: string, created_by: string, name: string, blood_group: string, phone: string, village_id: string, dob: string, gender: string, last_donation_date: string | null, next_eligible_date: string | null, status: string, reason: string | null, district_id: string, tehsil_id: string, area: string, reserved: string | null, ready: boolean, 
+/**
+ * "Permanently deferred" or "Temporarily deferred" while the donor may not give blood; null
+ * when eligible. Owner decision D1: no end date is stored; staff clear a deferral by hand.
+ */
+eligibility_note: string | null, };
 export type BloodDonorInput = { name: string, blood_group: string, phone: string, village_id: string, dob: string, gender: string, status: string, reason: string | null, 
 /**
  * Optional most recent donation before registration. Recorded as a donation history entry,
@@ -52,19 +85,85 @@ last_donation_date?: string | null, };
 export type BloodDonation = { id: string, created_at: string, updated_at: string, created_by: string, donor_id: string, donated_on: string, facility: string | null, transfusion_id: string | null, notes: string | null, };
 export type BloodDonationInput = { donor_id: string, donated_on: string, facility: string | null, transfusion_id: string | null, notes: string | null, };
 export type Deferral = { status: string, reason: string, };
+export type DonationReplace = { donor_id: string, reason: string, };
 export type DemandRow = { group: string, active: number, unscheduled: number, overdue: number, today_to_7: number, day_8_to_14: number, day_15_to_30: number, gross_bags: number, remaining_bags: number, ready: number, unassigned: number, shortage: boolean, };
-export type DemandChild = { patient_id: string, reg_no: string, name: string, blood_group: string, village_id: string, district_id: string, tehsil_id: string, area: string, supported: boolean, due_on: string | null, last_hb: number | null, bags: number, estimated: boolean, arrangement_status: string, transfusion_id: string | null, assigned_donor_id: string | null, updated_at: string | null, };
+export type DemandChild = { patient_id: string, reg_no: string, name: string, blood_group: string, village_id: string, district_id: string, tehsil_id: string, area: string, supported: boolean, due_on: string | null, last_hb: number | null, bags: number, estimated: boolean, arrangement_status: string, transfusion_id: string | null, assigned_donor_id: string | null, 
+/**
+ * The assigned donor's name, so the board need not read every donor to show it.
+ */
+assigned_donor_name: string | null, updated_at: string | null, };
 export type Arrangement = { arrangement_status: string, assigned_donor_id: string | null, reason: string | null, };
 export type AlertSource = { kind: string, id: string, };
-export type AlertRow = { source: AlertSource, medicine_id: string | null, due_on: string | null, bucket: string, summary: string, patient_id: string | null, updated_at: string, contacts: Array<Reminder>, };
+export type AlertRow = { source: AlertSource, medicine_id: string | null, due_on: string | null, bucket: string, summary: string, patient_id: string | null, updated_at: string, contacts: Array<Reminder>, 
+/**
+ * Child's full name, or the medicine's name with its strength.
+ */
+name: string | null, 
+/**
+ * Child's registration number.
+ */
+reg_no: string | null, 
+/**
+ * What is due in plain words: "Transfusion", "Checkup with Dr X", "Lab test: CBC".
+ */
+label: string | null, blood_group: string | null, 
+/**
+ * Village and tehsil of the child.
+ */
+place: string | null, 
+/**
+ * Latest photo of the child; only with registration view (owner module of identity media).
+ */
+photo_id: string | null, 
+/**
+ * Parent's phone on the registration; only with registration view.
+ */
+phone: string | null, 
+/**
+ * Stock rows: batch number of an expiring or expired batch.
+ */
+batch_no: string | null, 
+/**
+ * Stock rows: units left (in the batch, or of the item when stock is low).
+ */
+remaining: number | null, 
+/**
+ * Low stock rows: the item's low-stock threshold.
+ */
+threshold: number | null, };
 export type AlertSummary = { critical_count: number, warning_count: number, upcoming_count: number, total_count: number, transfusions: number, consultations: number, lab_tests: number, medicine_stock: number, preview: Array<AlertPreview>, };
-export type AlertPreview = { title: string, queue: string, severity: string, target: string, };
+export type AlertPreview = { title: string, 
+/**
+ * What is due and when, in words: "Transfusion overdue 3 days", "Out of stock".
+ */
+detail: string, queue: string, severity: string, target: string, };
 export type Reminder = { id: string, created_at: string, updated_at: string, created_by: string, transfusion_id: string | null, consultation_id: string | null, lab_order_id: string | null, contacted_at: string, notes: string | null, };
 export type Contact = { source: AlertSource, notes: string | null, };
 export type Reschedule = { source: AlertSource, due_on: string, reason: string, };
 export type Overview = { finance_paisa: { [key in string]?: number } | null, active: number | null, by_support: { [key in string]?: number } | null, overdue: number | null, transfusions: number | null, demand: Array<DemandRow> | null, };
 export type Report = { title: string, columns: Array<string>, rows: Array<Array<string>>, totals_paisa: { [key in string]?: number }, };
-export type PrintData = { branding: string, as_of: string, sections: Array<Report>, text: string | null, };
+export type PrintData = { branding: string, as_of: string, sections: Array<Report>, text: string | null, 
+/**
+ * Footnote sentences printed under the tables.
+ */
+notes: Array<string>, 
+/**
+ * Heading of the printed document ("Donation receipt"); empty for a plain report.
+ */
+title: string, 
+/**
+ * Label and value pairs printed as a two-column list above the tables.
+ */
+facts: Array<PrintFact>, 
+/**
+ * Labels of the signature lines at the foot of a signed document.
+ */
+signatures: Array<string>, 
+/**
+ * Parts of the saved PDF file name, joined by `core::export_name::stem`.
+ */
+file_parts: Array<string>, };
+export type PrintFact = { label: string, value: string, };
 export type Medicine = { id: string, created_at: string, updated_at: string, created_by: string, name: string, strength: string, unit: string, low_threshold: number, };
 export type MedicineInput = { name: string, strength: string, unit: string, low_threshold: number, };
 export type Batch = { id: string, created_at: string, updated_at: string, created_by: string, medicine_id: string, batch_no: string, expires_on: string, received_on: string, source: string, received: number, remaining: number, };
@@ -80,12 +179,33 @@ export type ExpenseCategoryInput = { name: string, classification: string, zakat
 export type Stock = { medicine_id: string, remaining: number, low: boolean, batches: Array<Batch>, expiring_ids: Array<string>, expired_ids: Array<string>, };
 export type Repeat = { month: string, items: Array<IssueInput>, };
 export type PaymentAccount = { id: string, name: string, kind: string, };
-export type Transfusion = { id: string, created_at: string, updated_at: string, created_by: string, patient_id: string, due_on: string | null, performed_on: string | null, facility: string | null, pre_hb: number | null, transfused_group: string | null, quantity: number | null, unit: string | null, actual_donor_id: string | null, reaction: string | null, reaction_notes: string | null, mismatch_reason: string | null, next_due_on: string | null, arrangement_status: string, assigned_donor_id: string | null, donation_mismatch: boolean, media_ids: Array<string>, };
+export type Transfusion = { id: string, created_at: string, updated_at: string, created_by: string, patient_id: string, due_on: string | null, performed_on: string | null, facility: string | null, pre_hb: number | null, transfused_group: string | null, quantity: number | null, unit: string | null, actual_donor_id: string | null, reaction: string | null, reaction_notes: string | null, mismatch_reason: string | null, next_due_on: string | null, arrangement_status: string, assigned_donor_id: string | null, 
+/**
+ * Set when an open booking was cancelled with a reason; a cancelled booking is history, not
+ * the open booking.
+ */
+cancelled_at: string | null, cancelled_by: string | null, cancel_reason: string | null, donation_mismatch: boolean, 
+/**
+ * The recorded actual donor is temporarily or permanently deferred (owner decision D2: warn,
+ * allow). False when the reader may not see donors.
+ */
+actual_donor_deferred: boolean, media_ids: Array<string>, };
 export type TransfusionInput = { patient_id: string, due_on: string | null, performed_on: string | null, facility: string | null, pre_hb: number | null, transfused_group: string | null, quantity: number | null, unit: string | null, actual_donor_id: string | null, reaction: string | null, reaction_notes: string | null, mismatch_reason: string | null, next_due_on: string | null, media_ids: Array<string>, };
+export type CancelBooking = { 
+/**
+ * One of `transfused_elsewhere`, `booked_by_mistake`, `child_stopped`, `other`.
+ */
+reason: string, 
+/**
+ * Required when `reason` is `other`; optional extra words otherwise.
+ */
+note?: string | null, };
+export type CancelReason = { code: string, label: string, note_required: boolean, };
 export type Consultation = { id: string, created_at: string, updated_at: string, created_by: string, patient_id: string, scheduled_on: string, status: string, doctor: string, facility: string, purpose: string, completed_on: string | null, weight_kg: number | null, height_cm: number | null, instructions: string | null, treatment: string | null, follow_up_on: string | null, previous_id: string | null, media_ids: Array<string>, };
 export type ConsultationInput = { patient_id: string, scheduled_on: string, status: string, doctor: string, facility: string, purpose: string, completed_on: string | null, weight_kg: number | null, height_cm: number | null, instructions: string | null, treatment: string | null, follow_up_on: string | null, media_ids: Array<string>, };
 export type LabTestType = { id: string, created_at: string, updated_at: string, created_by: string, name: string, };
 export type LabTestTypeInput = { name: string, };
+export type LabTypeUsage = { test_type_id: string, reports: number, orders: number, };
 export type LabMetric = { deleted_at: string | null, id: string, created_at: string, updated_at: string, created_by: string, test_type_id: string, name: string, unit: string, };
 export type LabMetricInput = { test_type_id: string, name: string, unit: string, };
 export type LabOrder = { id: string, created_at: string, updated_at: string, created_by: string, patient_id: string, test_type_id: string, due_on: string, report_id: string | null, };
@@ -115,15 +235,37 @@ export type PatientHit = { id: string, reg_no: string, full_name: string, father
  */
 area: string, free_medicines: boolean, free_lab_tests: boolean, blood_transfusion_support: boolean, financial_assistance: boolean, 
 /**
- * Next open transfusion due date. Null without transfusions view access.
+ * Next open transfusion due date. Null without transfusions view access, and null for a
+ * child who moved away, completed BMT or died (see `stopped`).
  */
-next_due: string | null, };
+next_due: string | null, 
+/**
+ * True when the child is no longer active, so no next transfusion is shown.
+ */
+stopped: boolean, 
+/**
+ * The child's current photo (GET /media/{id}); null when none was saved or the
+ * caller may not view registration records.
+ */
+photo_id: string | null, };
 export type Lifecycle = { lifecycle_status: string, status_date: string, status_note: string | null, };
 export type Profile = { issues: Array<Issue> | null, assistance: Array<Aid> | null, transfusions: Array<Transfusion> | null, consultations: Array<Consultation> | null, reports: Array<LabReport> | null, orders: Array<LabOrder> | null, categories: Array<LabTestType>, metrics: Array<LabMetric>, last_hb: number | null, next_due: string | null, next_checkup: string | null, editable: Array<string>, donor_access: boolean, patient: Patient, documents: Array<Document>, history: Array<Support>, activity: Array<Activity>, area: string, family: Family | null, siblings: Array<PatientHit>, support: Support | null, age_months: number, warnings: Array<string>, };
 export type Document = { original_name: string | null, id: string, purpose: string, mime: string, created_at: string, bytes: number, };
 export type Links = { media_ids: Array<string>, };
 export type Activity = { date: string, event: string, actor: string, };
-export type Output = { father_name: string | null, father_cnic: string | null, branding: string, as_of: string, sections: Profile, };
+export type Output = { father_name: string | null, father_cnic: string | null, 
+/**
+ * Family code printed on the registration slip; null on other templates.
+ */
+family_code: string | null, branding: string, as_of: string, sections: Profile, 
+/**
+ * "full" or "donor_safe".
+ */
+copy: string, 
+/**
+ * Plain names of what a donor-safe copy leaves out; empty on a full copy.
+ */
+hidden: Array<string>, };
 export type Envelope<T> = { data: T, meta: Meta, };
 export type Login = { username: string, password: string, };
 export type NewUser = { username: string, password: string, role: string, };
@@ -133,7 +275,34 @@ export type User = { id: string, username: string, role: string, active: boolean
 export type Account = { user: User, permissions: { [key in string]?: string }, };
 export type CurrentAccount = { user: User, permissions: { [key in string]?: string }, license: License, };
 export type Session = { token: string, user: User, permissions: { [key in string]?: string }, expires_at: string, mode: string, };
-export type AuditLog = { actor_label: string, record_label: string, id: string, created_at: string, created_by: string, module: string, action: string, record_id: string, reason: string | null, trace_id: string, };
+export type AuditLog = { actor_label: string, record_label: string, 
+/**
+ * Plain sentence of what happened, for example "Backup to this computer, verified".
+ */
+description: string, 
+/**
+ * Area the entry belongs to: patients, blood_bank, medicines, accounting, donations, staff,
+ * administration or sign_in.
+ */
+area: string, id: string, created_at: string, created_by: string, module: string, action: string, record_id: string, reason: string | null, trace_id: string, };
+export type ClinicSettings = { 
+/**
+ * D5: weekly off day, "monday" to "sunday" or "none". Default "sunday".
+ */
+weekly_off: string | null, 
+/**
+ * D8: reminder line printed on the registration slip; not printed while empty.
+ */
+slip_reminder: string | null, 
+/**
+ * D12: Hb reference line on the chart, g/dL; no line while empty.
+ */
+hb_reference_g_dl: string | null, 
+/**
+ * D12: range check for a typed Hb reading, g/dL; no check while either end is empty.
+ */
+hb_check_low_g_dl: string | null, hb_check_high_g_dl: string | null, };
+export type ClinicSettingsInput = { settings: ClinicSettings, reason: string, };
 export type Location = { id: string, name: string, district_id: string | null, tehsil_id: string | null, 
 /**
  * Union Council / Post Office / Mohalla qualifier. Villages only.

@@ -24,17 +24,26 @@ pub async fn donors(
 ) -> Result<Json<Envelope<Vec<FinancialDonor>>>> {
     let (mut tx, _) = auth::access(s, h, MODULE, false).await?;
     let mut rows = repo::directory(&mut tx, None).await?;
-    f.validate("q limit cursor sort ")?;
+    f.validate("q limit cursor sort district_id tehsil_id village_id")?;
     let q = f.q.as_deref().unwrap_or_default().to_lowercase();
     rows.retain(|x| {
-        format!(
-            "{} {} {}",
-            x.name,
-            x.phone.as_deref().unwrap_or_default(),
-            x.email.as_deref().unwrap_or_default()
-        )
-        .to_lowercase()
-        .contains(&q)
+        f.district_id
+            .as_ref()
+            .is_none_or(|v| Some(v) == x.district_id.as_ref())
+            && f.tehsil_id
+                .as_ref()
+                .is_none_or(|v| Some(v) == x.tehsil_id.as_ref())
+            && f.village_id
+                .as_ref()
+                .is_none_or(|v| Some(v) == x.village_id.as_ref())
+            && format!(
+                "{} {} {}",
+                x.name,
+                x.phone.as_deref().unwrap_or_default(),
+                x.email.as_deref().unwrap_or_default()
+            )
+            .to_lowercase()
+            .contains(&q)
     });
 
     f.order(&mut rows, Some("name"), |x| (&x.id, &x.created_at, &x.name))?;
@@ -137,17 +146,12 @@ pub async fn donations(
     h: &HeaderMap,
     f: Filters,
 ) -> Result<Json<Envelope<Vec<Donation>>>> {
-    let (mut tx, _) = auth::access(s, h, MODULE, false).await?;
-    let mut rows = repo::gifts(&mut tx, None).await?;
+    let (mut tx, a) = auth::access(s, h, MODULE, false).await?;
     f.validate("donor_id from to sort limit cursor")?;
-    rows.retain(|x| {
-        f.dated(&x.received_on) && f.donor_id.as_ref().is_none_or(|k| k == &x.donor_id)
-    });
-
-    f.order(&mut rows, Some("date"), |x| {
-        (&x.id, &x.created_at, &x.received_on)
-    })?;
-    f.page("donation", rows, |x| &x.id)
+    // One page per request, read in SQL: the list no longer rebuilds every donation per page.
+    let page = http::SeekPage::new(s, &a, "donation", &f)?;
+    let rows = repo::gift_page(&mut tx, &f, &page).await?;
+    page.finish(rows, |x| (&x.id, &x.created_at, &x.received_on))
 }
 pub async fn add_donation(s: &App, h: &HeaderMap, v: DonationInput) -> Result<Donation> {
     let (mut tx, a) = auth::access(s, h, MODULE, true).await?;
@@ -182,8 +186,8 @@ pub async fn statement(s: &App, h: &HeaderMap, key: &str, f: Filters) -> Result<
         .filter(|y| (1900..=9999).contains(y))
         .ok_or(INVALID)?;
     let donor = get_donor(&mut tx, key).await?.name;
-    let mut donations = repo::gifts(&mut tx, None).await?;
-    donations.retain(|x| x.donor_id == key && x.received_on.starts_with(&year.to_string()));
+    let (from, to) = (format!("{year:04}-01-01"), format!("{year:04}-12-31"));
+    let donations = repo::gifts_of(&mut tx, key, Some(&from), Some(&to)).await?;
     let mut totals_by_fund = std::collections::BTreeMap::new();
     let mut in_kind_paisa = 0;
     for x in donations.iter().filter(|x| !x.voided) {
@@ -204,16 +208,19 @@ pub async fn statement(s: &App, h: &HeaderMap, key: &str, f: Filters) -> Result<
 pub async fn overdue(s: &App, h: &HeaderMap, f: Filters) -> Result<Vec<Pledge>> {
     use chrono::Datelike;
     let (mut tx, _) = auth::access(s, h, MODULE, false).await?;
-    f.validate("month")?;
+    f.validate("month donor_id")?;
     let cutoff = format!("{}-01", f.period()?)
         .parse::<chrono::NaiveDate>()
         .map_err(|_| INVALID)?;
     if cutoff > reg::today() {
         return Err(INVALID);
     }
-    let gifts = repo::gifts(&mut tx, None).await?;
+    let gifts = repo::money_given(&mut tx).await?;
     let mut rows = vec![];
     for d in repo::directory(&mut tx, None).await? {
+        if f.donor_id.as_ref().is_some_and(|k| k != &d.id) {
+            continue;
+        }
         let Some(start) = d.pledge_start else {
             continue;
         };
@@ -234,14 +241,8 @@ pub async fn overdue(s: &App, h: &HeaderMap, f: Filters) -> Result<Vec<Pledge>> 
         let end = last.to_string();
         let paid_paisa = gifts
             .iter()
-            .filter(|x| {
-                x.donor_id == d.id
-                    && !x.voided
-                    && x.method != "in_kind"
-                    && x.received_on >= start
-                    && x.received_on <= end
-            })
-            .map(|x| x.amount_paisa)
+            .filter(|(donor, on, _)| donor == &d.id && on >= &start && on <= &end)
+            .map(|(_, _, paisa)| paisa)
             .sum();
         if paid_paisa < due_paisa {
             rows.push(Pledge {

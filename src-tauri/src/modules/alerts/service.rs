@@ -27,6 +27,10 @@ fn queue(k: &str) -> &str {
 pub async fn rows(tx: &mut Tx<'_>, a: &auth::Actor, f: &Filters) -> Result<Vec<AlertRow>> {
     collect(tx, a, f, true).await
 }
+/// The same rows without parent contacts, for counts (the dashboard's overdue figure).
+pub async fn bare_rows(tx: &mut Tx<'_>, a: &auth::Actor, f: &Filters) -> Result<Vec<AlertRow>> {
+    collect(tx, a, f, false).await
+}
 async fn collect(
     tx: &mut Tx<'_>,
     a: &auth::Actor,
@@ -34,7 +38,16 @@ async fn collect(
     history: bool,
 ) -> Result<Vec<AlertRow>> {
     let today = reg::today();
+    // The child's photo and the parent's phone belong to registration (identity data).
+    let identity = rbac::check(&a.grants, "registration", false).is_ok();
     let mut rows = vec![];
+    // Worklists show a week ahead; parent contacts are read once for every row.
+    let until = (today + chrono::Duration::days(7)).to_string();
+    let contacts = if history {
+        Some(repo::all_contacts(tx).await?)
+    } else {
+        None
+    };
     for q in ["transfusion", "consultation", "lab", "stock"] {
         if f.queue.as_deref().is_some_and(|v| v != q) {
             continue;
@@ -86,6 +99,10 @@ async fn collect(
                             ),
                             updated_at: b.updated_at.clone(),
                             contacts: vec![],
+                            name: Some(name.clone()),
+                            batch_no: Some(b.batch_no.clone()),
+                            remaining: Some(i64::from(b.remaining)),
+                            ..AlertRow::blank()
                         })
                     }
                 }
@@ -99,18 +116,19 @@ async fn collect(
                         patient_id: None,
                         due_on: None,
                         bucket: "low".into(),
-                        summary: format!(
-                            "{name}: {count} available / {} threshold",
-                            m.low_threshold
-                        ),
+                        summary: format!("{name}: {count} left, low at {}", m.low_threshold),
                         updated_at: m.updated_at,
                         contacts: vec![],
+                        name: Some(name.clone()),
+                        remaining: Some(count),
+                        threshold: Some(i64::from(m.low_threshold)),
+                        ..AlertRow::blank()
                     })
                 }
             }
             continue;
         }
-        for x in repo::due(tx, q, &today.to_string()).await? {
+        for x in repo::due(tx, q, &today.to_string(), Some(&until), None).await? {
             if !f.area(&x.district_id, &x.tehsil_id, &x.village_id)
                 || !match f.support.as_deref() {
                     None => true,
@@ -128,11 +146,10 @@ async fn collect(
             if days > 7 {
                 continue;
             }
-            let contacts = if history {
-                repo::contacts(tx, &x.id).await?
-            } else {
-                vec![]
-            };
+            let contacts = contacts
+                .as_ref()
+                .map(|(all, earlier)| contacts_of(&x.id, all, earlier))
+                .unwrap_or_default();
             rows.push(AlertRow {
                 medicine_id: None,
                 source: AlertSource {
@@ -152,11 +169,44 @@ async fn collect(
                 summary: x.summary,
                 updated_at: x.updated_at,
                 contacts,
+                name: Some(x.name),
+                reg_no: Some(x.reg_no),
+                label: Some(x.label),
+                blood_group: Some(x.blood_group),
+                place: Some(x.place),
+                photo_id: x.photo_id.filter(|_| identity),
+                phone: identity.then_some(x.phone),
+                ..AlertRow::blank()
             })
         }
     }
     rows.retain(|x| f.bucket.as_ref().is_none_or(|b| b == &x.bucket));
     Ok(rows)
+}
+/// Contacts recorded for an item and, for a rescheduled checkup, for each visit it replaced
+/// (newest first).
+fn contacts_of(
+    key: &str,
+    all: &[Reminder],
+    earlier: &std::collections::HashMap<String, String>,
+) -> Vec<Reminder> {
+    let mut chain = vec![key];
+    while let Some(prev) = earlier.get(*chain.last().unwrap_or(&key)) {
+        if chain.contains(&prev.as_str()) {
+            break;
+        }
+        chain.push(prev);
+    }
+    all.iter()
+        .filter(|r| {
+            r.transfusion_id
+                .as_deref()
+                .or(r.consultation_id.as_deref())
+                .or(r.lab_order_id.as_deref())
+                .is_some_and(|k| chain.contains(&k))
+        })
+        .cloned()
+        .collect()
 }
 pub async fn list(s: &App, h: &HeaderMap, f: Filters) -> Result<Vec<AlertRow>> {
     let (mut tx, a) = auth::access(s, h, MODULE, false).await?;
@@ -176,11 +226,17 @@ async fn check(
         return Err(INVALID);
     }
     rbac::check(&a.grants, module(&src.kind)?, edit)?;
-    let r = repo::due(tx, queue(&src.kind), &reg::today().to_string())
-        .await?
-        .into_iter()
-        .find(|x| x.id == src.id)
-        .ok_or(MISSING)?;
+    let r = repo::due(
+        tx,
+        queue(&src.kind),
+        &reg::today().to_string(),
+        None,
+        Some(&src.id),
+    )
+    .await?
+    .into_iter()
+    .find(|x| x.id == src.id)
+    .ok_or(MISSING)?;
     http::revision(h, &r.updated_at)?;
     Ok(r)
 }
@@ -238,9 +294,73 @@ pub async fn reschedule(s: &App, h: &HeaderMap, v: Reschedule) -> Result<serde_j
     Ok(result)
 }
 
+/// One readable line for the bell: "Ayesha Bibi (REG-2026-0001), transfusion",
+/// "Iron syrup, batch B-12 expires 3 Jan 2027", "Iron syrup: 4 left".
+fn preview_title(r: &AlertRow) -> String {
+    let name = r.name.clone().unwrap_or_else(|| r.summary.clone());
+    match (&r.reg_no, &r.label, &r.batch_no) {
+        (Some(reg), Some(label), _) => {
+            let mut l = label.clone();
+            if label == "Transfusion" {
+                l = l.to_lowercase();
+            }
+            format!("{name} ({reg}), {l}")
+        }
+        (_, _, Some(batch)) => {
+            let when = r.due_on.as_deref().map(text::date).unwrap_or_default();
+            if r.bucket == "expired" {
+                format!("{name}, batch {batch} expired {when}")
+            } else {
+                format!("{name}, batch {batch} expires {when}")
+            }
+        }
+        _ => match r.remaining {
+            Some(n) => format!("{name}: {n} left"),
+            None => name,
+        },
+    }
+}
+/// The bell's second line: what is due and when, so staff need not open the list to know.
+fn preview_detail(r: &AlertRow, today: chrono::NaiveDate) -> String {
+    let due = r.due_on.as_deref().unwrap_or_default();
+    let days = due
+        .parse::<chrono::NaiveDate>()
+        .map(|d| (d - today).num_days())
+        .unwrap_or(0);
+    if r.patient_id.is_some() {
+        let what = r.label.clone().unwrap_or_else(|| "Visit".into());
+        return match r.bucket.as_str() {
+            "overdue" if days < 0 => {
+                format!("{what} overdue {}", text::plural(-days, "day", "days"))
+            }
+            "overdue" => format!("{what} missed, not booked again"),
+            "today" => format!("{what} due today"),
+            _ => format!("{what} due {}", text::date(due)),
+        };
+    }
+    match r.bucket.as_str() {
+        "expired" => format!("Expired {}", text::date(due)),
+        "expiring" if days == 0 => "Expires today".into(),
+        "expiring" => match r.remaining {
+            Some(n) => format!(
+                "Expires in {}, {} left",
+                text::plural(days, "day", "days"),
+                text::plural(n, "unit", "units")
+            ),
+            None => format!("Expires {}", text::date(due)),
+        },
+        "low" => match (r.remaining, r.threshold) {
+            (Some(0), _) | (None, _) => "Out of stock".into(),
+            (Some(_), Some(t)) => format!("Low stock, low at {t}"),
+            (Some(_), None) => "Low stock".into(),
+        },
+        _ => String::new(),
+    }
+}
 pub async fn summary(s: &App, h: &HeaderMap) -> Result<AlertSummary> {
     let (mut tx, a) = auth::access(s, h, MODULE, false).await?;
     let mut rows = collect(&mut tx, &a, &Filters::default(), false).await?;
+    let today = reg::today();
     let mut result = AlertSummary::default();
     let rank = |r: &AlertRow| match r.bucket.as_str() {
         "overdue" | "expired" => 0,
@@ -284,7 +404,8 @@ pub async fn summary(s: &App, h: &HeaderMap) -> Result<AlertSummary> {
         result.total_count += 1;
         if result.preview.len() < 5 {
             result.preview.push(AlertPreview {
-                title: r.summary,
+                title: preview_title(&r),
+                detail: preview_detail(&r, today),
                 queue: queue.into(),
                 severity: severity.into(),
                 target: format!("alerts/{queue}/{}", r.source.id),

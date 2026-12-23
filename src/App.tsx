@@ -12,10 +12,15 @@ import {
   Admin,
   DeletedRecords,
   logout,
-  changePassword,
   type Session,
 } from "./features/administration";
-import { CsvDesk } from "./shared/ui/CsvDesk";
+import { CsvDesk, CsvDeskOff } from "./shared/ui/CsvDesk";
+import { ClinicSettings } from "./features/administration/pages/ClinicSettings";
+import { ChangePassword } from "./features/administration/components/ChangePassword";
+import { LabCatalogue } from "./features/labs/pages/LabCatalogue";
+import { Strip } from "./shared/layout/Strip";
+import { BootScreen, NoScreens } from "./shared/layout/BootScreens";
+import { Dialog as DialogPrimitive } from "radix-ui";
 import { Shell, type Crumb } from "./shared/layout/Shell";
 import {
   allowedGroups,
@@ -24,10 +29,12 @@ import {
   type Screen,
 } from "./shared/layout/navigation";
 import { Button } from "./shared/ui/button";
+import { Input } from "./shared/ui/input";
+import { Label } from "./shared/ui/label";
 import { authorize, bearer } from "./shared/api/client";
 import { can, edit as canEdit } from "./shared/ui/Operations";
 import { Dashboard } from "./features/dashboard";
-import { Queues } from "./features/alerts";
+import { Queues, Today } from "./features/alerts";
 import { Board } from "./features/demand";
 import { Donors } from "./features/blood_donors";
 import { lazy, Suspense } from "react";
@@ -37,12 +44,29 @@ const AreaMap = lazy(async () => ({
 import { Ledger, PaymentSetup } from "./features/accounting";
 import { Giving } from "./features/donations";
 import { Team, AttendanceGrid, Payroll } from "./features/hr";
+/** Money and staff screens on the new layout (not the 0.1.6 legacy styles). */
+const MONEY_SCREENS = new Set([
+  "cash_book",
+  "payment_setup",
+  "financial_donors",
+  "staff",
+  "attendance",
+  "payroll",
+]);
 
 type Place = {
   screen?: Screen;
   /** Open patient profile on the Patients screen. */
   patient?: string;
+  /** Open the profile straight on Record visit (transfusion form). */
+  visit?: boolean;
   medicine?: string;
+  /** Stock: open the receive form for `medicine` (else just show it). */
+  receive?: boolean;
+  /** Stock: the batch to show, from Today or Alerts (View batch). */
+  batch?: string;
+  /** A village picked on the area map: filters Patients, Blood donors and Donors. */
+  village?: Region & { name: string };
   alert?: string;
   /** Family to link when registering a sibling. */
   family?: string;
@@ -51,7 +75,18 @@ type Place = {
 };
 
 import { privateSession } from "./shared/api/privateSession";
+import type { Region } from "./shared/ui/Operations";
 import { ScreenBoundary } from "./shared/ui/ScreenBoundary";
+import { leaveThen } from "./shared/ui/leave";
+/** Settings screens drawn with the new components (outside the 0.1.6 layout styles). */
+const SHADCN_SETTINGS: Screen[] = [
+  "users",
+  "backups",
+  "audit",
+  "deleted",
+  "clinic",
+  "lab_tests",
+];
 const workspace =
   "thalas:" +
   (window.__CLINIC__?.review ? "review:" : "clinic:") +
@@ -80,20 +115,36 @@ function retire(token: string) {
       "Idempotency-Key": crypto.randomUUID(),
     },
     cache: "no-store",
-  }).catch(() => {});
+  })
+    // Read the short reply so the request finishes instead of staying open.
+    .then((r) => r.arrayBuffer())
+    .catch(() => {});
 }
+/** Screens drawn on the shared tokens only, outside the 0.1.6 layout styles. */
+const MODERN: Screen[] = [
+  "today",
+  "dashboard",
+  "data",
+  "alerts",
+  "blood_donors",
+  "demand",
+  "medicines",
+];
 export default function App() {
   const [checking, checkBoot] = useState(!!privateSession.getItem(workspace)),
     // A lock survives a reload: the password is needed again before any
     // protected screen is shown.
     [locked, lock] = useState(() => !!resume()?.locked),
     [retry, tryAgain] = useState(0),
-    [unlockError, deny] = useState("");
+    [unlockError, deny] = useState(""),
+    // A lock the user chose from the account menu, rather than idle time or expiry.
+    [manual, lockByHand] = useState(false);
   function accept(s: Session) {
     authorize(s.token);
     privateSession.setItem(workspace, JSON.stringify(s));
     set(s);
     lock(false);
+    lockByHand(false);
     deny("");
     checkBoot(false);
   }
@@ -104,6 +155,13 @@ export default function App() {
     [password, edit] = useState(false),
     opener = useRef<Element | null>(null),
     [error, fail] = useState("");
+  // The profile names itself once loaded and is not reloaded when the same child is opened
+  // again, so its title is kept in that case.
+  const shown = useRef<string | undefined>(undefined);
+  shown.current = place.screen === "patients" ? place.patient : undefined;
+  const titleFor = (patient?: string) => {
+    if (!patient || patient !== shown.current) setTitle("");
+  };
   // Return focus to the Password button when its dialog closes.
   useEffect(() => {
     const back = opener.current;
@@ -114,27 +172,31 @@ export default function App() {
   }, [password]);
   useEffect(() => {
     function open(e: Event) {
-      if (!window.dispatchEvent(new Event("leave-form", { cancelable: true })))
-        return;
-      setTitle("");
-      go({ screen: "patients", patient: (e as CustomEvent<string>).detail });
+      const patient = (e as CustomEvent<string>).detail;
+      leaveThen(() => {
+        titleFor(patient);
+        go({ screen: "patients", patient });
+      });
     }
     window.addEventListener("open-patient", open);
     return () => window.removeEventListener("open-patient", open);
   }, []);
   useEffect(() => {
     const stock = (e: Event) => {
-      if (!window.dispatchEvent(new Event("leave-form", { cancelable: true })))
-        return;
-      go({ screen: "medicines", medicine: (e as CustomEvent).detail });
+      const medicine = (e as CustomEvent).detail;
+      leaveThen(() =>
+        go({ screen: "medicines", medicine, receive: !!medicine }),
+      );
     };
     window.addEventListener("open-stock", stock);
     return () => window.removeEventListener("open-stock", stock);
   }, []);
   useEffect(() => {
+    // The landing screen has no `screen` set (a reload, a fresh sign-in), so Today drawn as the
+    // landing takes the bell's target too; another landing screen does not read `alert`.
     const focus = (e: Event) =>
       go((prev) =>
-        prev.screen === "alerts"
+        !prev.screen || prev.screen === "alerts" || prev.screen === "today"
           ? { ...prev, alert: (e as CustomEvent).detail }
           : prev,
       );
@@ -258,21 +320,26 @@ export default function App() {
   }, [session, checking, locked, retry]);
   if (session && checking && !locked)
     return (
-      <main className="panel p-8">
-        Verifying session…{" "}
-        {error && <Button onClick={() => tryAgain(retry + 1)}>Retry</Button>}{" "}
-        <Button onClick={clear}>Sign out</Button>
-      </main>
+      <BootScreen
+        failed={!!error}
+        retry={() => {
+          fail("");
+          tryAgain(retry + 1);
+        }}
+        signOut={clear}
+      />
     );
   if (!session)
     return (
-      <Login
-        onLogin={(s, created) => {
-          showNotice(created);
-          accept(s);
-          go({});
-        }}
-      />
+      <div className="legacy">
+        <Login
+          onLogin={(s, created) => {
+            showNotice(created);
+            accept(s);
+            go({});
+          }}
+        />
+      </div>
     );
   const p = session.permissions,
     access = { permissions: p, role: session.user.role },
@@ -285,25 +352,26 @@ export default function App() {
     found = screen ? locate(screen) : undefined,
     superAdmin = session.user.role === "super_admin",
     emergency = session.mode === "emergency";
-  const navigate = (s: Screen) => {
-    if (!window.dispatchEvent(new Event("leave-form", { cancelable: true })))
-      return;
-    setTitle("");
-    go({ screen: s });
-  };
+  const navigate = (s: Screen) =>
+    leaveThen(() => {
+      setTitle("");
+      go({ screen: s });
+    });
   const trail: Crumb[] = found
-    ? [
-        { label: found.group.name },
-        {
-          label: found.item.label,
-          go: () => navigate(found.item.id),
-        },
-      ]
+    ? found.item.label === found.group.name
+      ? [{ label: found.item.label, go: () => navigate(found.item.id) }]
+      : [
+          { label: found.group.name },
+          {
+            label: found.item.label,
+            go: () => navigate(found.item.id),
+          },
+        ]
     : [];
   let back: Crumb | undefined;
   if (screen === "patients" && place.patient) {
+    // The profile carries its own "Patients" link above its header (prototype 12, 62).
     trail.push({ label: title || "Patient profile" });
-    back = { label: "Patients", go: () => navigate("patients") };
   } else if (
     screen === "register" &&
     place.family !== undefined &&
@@ -312,18 +380,25 @@ export default function App() {
     trail.push({ label: "Add sibling" });
     back = {
       label: "Back to profile",
-      go: () => {
-        if (window.dispatchEvent(new Event("leave-form", { cancelable: true })))
-          go({ screen: "patients", patient: place.from });
-      },
+      go: () =>
+        leaveThen(() => go({ screen: "patients", patient: place.from })),
     };
   }
-  const openPatient = (id: string) => {
-    setTitle("");
-    go(id ? { screen: "patients", patient: id } : { screen: "patients" });
+  const openPatient = (id: string, visit?: boolean) => {
+    titleFor(id);
+    go(
+      id ? { screen: "patients", patient: id, visit } : { screen: "patients" },
+    );
   };
   const register = (family?: string, from?: string) =>
     go({ screen: "register", family: family ?? "", from });
+  const stock = (medicine?: string, batch?: string, receive?: boolean) =>
+    leaveThen(() => go({ screen: "medicines", medicine, batch, receive }));
+  const byVillage = (screen: Screen, village: Region & { name: string }) =>
+    leaveThen(() => {
+      setTitle("");
+      go({ screen, village });
+    });
   function page() {
     switch (screen) {
       case "patients":
@@ -333,9 +408,12 @@ export default function App() {
             id={place.patient ?? ""}
             select={openPatient}
             edit={canEdit(p, "registration")}
+            record={canEdit(p, "transfusions")}
+            visit={!!place.visit}
             remove={superAdmin || p.registration === "full_void"}
             start={(family) => register(family, place.patient)}
             title={setTitle}
+            village={place.patient ? undefined : place.village}
           />
         );
       case "register":
@@ -357,20 +435,56 @@ export default function App() {
         );
       case "medicines":
         return (
-          <Inventory receive={place.medicine} edit={canEdit(p, "medicines")} />
+          <Inventory
+            receive={place.receive ? place.medicine : undefined}
+            show={place.receive ? undefined : place.medicine}
+            batch={place.batch}
+            edit={canEdit(p, "medicines")}
+          />
         );
       case "dashboard":
-        return <Dashboard p={p} />;
+        return (
+          <Dashboard
+            p={p}
+            allowed={allowed}
+            go={(s, alert) =>
+              leaveThen(() => {
+                setTitle("");
+                go({ screen: s, alert });
+              })
+            }
+            open={(id) => leaveThen(() => openPatient(id))}
+          />
+        );
+      case "today":
+        return (
+          <Today
+            key={place.alert}
+            target={place.alert}
+            p={p}
+            open={openPatient}
+            stock={stock}
+            register={canEdit(p, "registration") ? () => register() : undefined}
+          />
+        );
       case "alerts":
-        return <Queues key={place.alert} target={place.alert} p={p} />;
+        return (
+          <Queues
+            key={place.alert}
+            target={place.alert}
+            p={p}
+            open={openPatient}
+            stock={stock}
+          />
+        );
       case "demand":
         return <Board p={p} />;
       case "blood_donors":
-        return <Donors p={p} superAdmin={superAdmin} />;
+        return <Donors p={p} superAdmin={superAdmin} village={place.village} />;
       case "area_map":
         return (
           <Suspense fallback={<p role="status">Loading map…</p>}>
-            <AreaMap p={p} superAdmin={superAdmin} />
+            <AreaMap p={p} superAdmin={superAdmin} open={byVillage} />
           </Suspense>
         );
       case "cash_book":
@@ -382,14 +496,21 @@ export default function App() {
             remove={superAdmin || p.donations === "full_void"}
             locations={can(p, "locations")}
             addVillages={canEdit(p, "locations")}
+            village={place.village}
           />
         );
       case "staff":
         return <Team write={canEdit(p, "hr")} />;
       case "attendance":
-        return <AttendanceGrid write={canEdit(p, "hr")} />;
+        return (
+          <AttendanceGrid
+            write={canEdit(p, "hr")}
+            superAdmin={superAdmin}
+            salaries={() => navigate("payroll")}
+          />
+        );
       case "payroll":
-        return <Payroll write={canEdit(p, "hr")} />;
+        return <Payroll write={canEdit(p, "hr")} superAdmin={superAdmin} />;
       case "payment_setup":
         return <PaymentSetup edit={canEdit(p, "accounting")} />;
       case "users":
@@ -405,71 +526,193 @@ export default function App() {
         );
       case "deleted":
         return <DeletedRecords superAdmin={superAdmin} />;
+      case "clinic":
+        return <ClinicSettings superAdmin={superAdmin} />;
+      case "lab_tests":
+        return <LabCatalogue edit={canEdit(p, "labs")} />;
+      case "data":
+        return emergency ? (
+          <CsvDeskOff />
+        ) : (
+          <CsvDesk key={session!.user.id} permissions={p} />
+        );
       default:
         return (
-          <section className="panel p-8">
-            <h1>No workspaces available</h1>
-            <p>
-              This account has no permissions yet. Ask your administrator for
-              access.
-            </p>
-          </section>
+          <NoScreens
+            username={session!.user.username}
+            signOut={() => leaveThen(() => void logout().finally(clear))}
+          />
         );
     }
   }
+  const unlock = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const form = e.currentTarget;
+    const password = String(new FormData(form).get("password"));
+    form.reset();
+    try {
+      const next = (
+        await request<Session>("/auth/login", "POST", {
+          username: session.user.username,
+          password,
+        })
+      ).data;
+      if (next.user.id !== session.user.id) throw Error("Account mismatch");
+      if (bearer() === session.token) {
+        accept(next);
+        retire(session.token);
+      }
+    } catch {
+      deny(
+        "Could not unlock. Check your password and Caps Lock, then try again.",
+      );
+    }
+  };
+  const strips = (
+    <>
+      {window.__CLINIC__?.review && (
+        <Strip tone="info">
+          <strong>Thalas Review.</strong> Synthetic data only. Records stay in
+          this separate test workspace.
+        </Strip>
+      )}
+      {session.mode !== "active" && (
+        <Strip
+          tone={emergency ? "danger" : "warn"}
+          action={
+            superAdmin &&
+            window.__CLINIC__?.licenseConfigured !== false &&
+            allowed.includes("backups") && (
+              <Button
+                size="sm"
+                variant={emergency ? "default" : "outline"}
+                onClick={() => navigate("backups")}
+              >
+                Activate licence
+              </Button>
+            )
+          }
+        >
+          <strong>
+            {emergency ? "Read-only emergency mode." : "Licence renewal due."}
+          </strong>{" "}
+          {emergency
+            ? window.__CLINIC__?.licenseConfigured === false
+              ? "This build has no activation key. Open Thalas Review to enter synthetic test data. For live use, contact your provider."
+              : superAdmin
+                ? "Data entry is locked until the licence is activated. Records stay readable."
+                : "Data entry is locked. Ask your administrator to activate the licence."
+            : "Renew soon to keep data entry available."}
+        </Strip>
+      )}
+      {setupNotice &&
+        !window.__CLINIC__?.review &&
+        session.mode === "active" &&
+        superAdmin && (
+          <Strip
+            tone="info"
+            action={
+              <div className="flex gap-2">
+                {allowed.includes("backups") && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => navigate("backups")}
+                  >
+                    Open backups
+                  </Button>
+                )}
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => showNotice(false)}
+                >
+                  Dismiss
+                </Button>
+              </div>
+            }
+          >
+            Print the recovery key and keep it somewhere safe. You need it to
+            restore a backup on a new computer.
+          </Strip>
+        )}
+    </>
+  );
   return (
     <Mode.Provider value={session.mode}>
-      {locked && (
-        <dialog
-          ref={(d) => {
-            if (d && !d.open) d.showModal();
-          }}
-          onCancel={(e) => e.preventDefault()}
-          className="panel lock m-auto p-6"
-          aria-label="Unlock session"
-        >
-          <form
-            className="grid gap-4"
-            onSubmit={async (e) => {
-              e.preventDefault();
-              const form = e.currentTarget;
-              const password = String(new FormData(form).get("password"));
-              form.reset();
-              try {
-                const next = (
-                  await request<Session>("/auth/login", "POST", {
-                    username: session.user.username,
-                    password,
-                  })
-                ).data;
-                if (next.user.id !== session.user.id)
-                  throw Error("Account mismatch");
-                if (bearer() === session.token) {
-                  accept(next);
-                  retire(session.token);
-                }
-              } catch {
-                deny("Could not unlock. Check your password and try again.");
-              }
-            }}
+      <DialogPrimitive.Root open={locked}>
+        <DialogPrimitive.Portal>
+          <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-background/80 backdrop-blur-md" />
+          <DialogPrimitive.Content
+            onEscapeKeyDown={(e) => e.preventDefault()}
+            onPointerDownOutside={(e) => e.preventDefault()}
+            onInteractOutside={(e) => e.preventDefault()}
+            aria-describedby="lock-description"
+            className="fixed top-1/2 left-1/2 z-50 w-[calc(100%-2rem)] max-w-sm -translate-x-1/2 -translate-y-1/2 rounded-lg border bg-card p-6 text-card-foreground shadow-lg outline-none"
           >
-            <h2>Session expired — Re-enter password</h2>
-            <label>
-              {session.user.username}
-              <input name="password" type="password" required autoFocus />
-            </label>
-            {unlockError}
-            <Button>Continue</Button>
-            <Button type="button" onClick={clear}>
-              Sign out
-            </Button>
-          </form>
-        </dialog>
-      )}
+            <div className="flex items-center gap-3">
+              <Brand />
+            </div>
+            <DialogPrimitive.Title className="mt-5 text-title font-semibold">
+              Screen locked
+            </DialogPrimitive.Title>
+            <p
+              id="lock-description"
+              className="mt-2 text-body text-muted-foreground"
+            >
+              {manual
+                ? "You locked the screen."
+                : "Thalas locked after 15 minutes without use, or because the session ended."}{" "}
+              Your work is kept. Enter your password to carry on.
+            </p>
+            <form className="mt-4 grid gap-3" onSubmit={unlock}>
+              <div className="grid gap-1.5">
+                <Label htmlFor="lock-password">
+                  Password for {session.user.username}
+                </Label>
+                <Input
+                  id="lock-password"
+                  name="password"
+                  type="password"
+                  required
+                  autoFocus
+                  autoComplete="current-password"
+                  aria-invalid={!!unlockError || undefined}
+                  aria-describedby={unlockError ? "lock-error" : undefined}
+                  className="h-10"
+                />
+                {unlockError && (
+                  <p
+                    id="lock-error"
+                    role="alert"
+                    className="text-sm text-danger"
+                  >
+                    {unlockError}
+                  </p>
+                )}
+              </div>
+              <Button type="submit" className="h-10">
+                Continue
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                className="text-muted-foreground"
+                onClick={clear}
+              >
+                Sign out
+              </Button>
+              <p className="text-center text-caption text-muted-foreground">
+                Signing out drops anything not saved yet.
+              </p>
+            </form>
+          </DialogPrimitive.Content>
+        </DialogPrimitive.Portal>
+      </DialogPrimitive.Root>
       {/* Kept mounted so unsaved work survives the lock, but not displayed. */}
       {!checking && (
         <div
-          className={locked ? "locked-work" : "contents"}
+          className={locked ? "hidden" : "contents"}
           aria-hidden={locked || undefined}
           inert={locked}
         >
@@ -484,136 +727,37 @@ export default function App() {
             trail={trail}
             back={back}
             search={can(p, "profile")}
-            signOut={() => {
-              if (
-                window.dispatchEvent(
-                  new Event("leave-form", { cancelable: true }),
-                )
-              )
-                void logout().finally(clear);
+            strips={strips}
+            legacy={
+              !!screen &&
+              screen !== "patients" &&
+              screen !== "register" &&
+              !(screen && MODERN.includes(screen)) &&
+              !MONEY_SCREENS.has(screen ?? "") &&
+              !(screen && SHADCN_SETTINGS.includes(screen))
+            }
+            lock={() => {
+              lockByHand(true);
+              lock(true);
             }}
+            signOut={() => leaveThen(() => void logout().finally(clear))}
             password={() => {
-              opener.current = document.activeElement;
+              opener.current = document.getElementById("user-menu");
               edit(true);
             }}
           >
             {session.user.role === "super_admin" && <UpdateNotice />}
-            {window.__CLINIC__?.review && (
-              <p className="notice" role="status">
-                <strong>Thalas Review:</strong> synthetic data only. Records
-                stay in this separate test workspace.
-              </p>
-            )}
-            {setupNotice &&
-              !window.__CLINIC__?.review &&
-              session.mode === "active" &&
-              superAdmin && (
-                <p className="notice">
-                  Print and secure your recovery key under Administration →
-                  Backups & License.{" "}
-                  <Button variant="ghost" onClick={() => showNotice(false)}>
-                    Dismiss
-                  </Button>
-                </p>
-              )}
-            {session.mode !== "active" && (
-              <div
-                className={
-                  "license-banner " + (emergency ? "emergency" : "renewal")
-                }
-                role="status"
-              >
-                <div>
-                  <strong>
-                    {emergency
-                      ? "Read-only emergency mode"
-                      : "License renewal due"}
-                  </strong>
-                  <span>
-                    {emergency
-                      ? window.__CLINIC__?.licenseConfigured === false
-                        ? "This build has no activation key. Open Thalas Review to enter synthetic test data. For live use, contact your provider."
-                        : superAdmin
-                          ? "Data entry is locked until the license is activated. Records stay readable."
-                          : "Data entry is locked. Contact your administrator for license recovery."
-                      : "Renew soon to keep data entry available."}
-                  </span>
-                </div>
-                {superAdmin &&
-                  window.__CLINIC__?.licenseConfigured !== false &&
-                  allowed.includes("backups") && (
-                    <Button
-                      variant={emergency ? "danger" : "outline"}
-                      onClick={() => navigate("backups")}
-                    >
-                      Activate license
-                    </Button>
-                  )}
-              </div>
-            )}
-            {!emergency && <CsvDesk key={session.user.id} permissions={p} />}
             <ScreenBoundary
               key={screen + ":" + (place.patient ?? "") + ":" + place.family}
             >
               {page()}
             </ScreenBoundary>
             {password && (
-              <dialog
-                className="panel dialog"
-                aria-label="Change password"
-                ref={(d) => {
-                  if (d && !d.open) d.showModal();
-                }}
-                onCancel={() => edit(false)}
-              >
-                <form
-                  onSubmit={async (e) => {
-                    e.preventDefault();
-                    const f = new FormData(e.currentTarget);
-                    try {
-                      await changePassword(
-                        String(f.get("old")),
-                        String(f.get("new")),
-                      );
-                      clear();
-                    } catch {
-                      fail("Password change failed.");
-                    }
-                  }}
-                >
-                  <h2>Change password</h2>
-                  <label>
-                    Current password
-                    <input
-                      type="password"
-                      required
-                      name="old"
-                      autoComplete="current-password"
-                    />
-                  </label>
-                  <label>
-                    New password
-                    <input
-                      type="password"
-                      required
-                      minLength={12}
-                      name="new"
-                      autoComplete="new-password"
-                    />
-                  </label>
-                  {error && <p role="alert">{error}</p>}
-                  <footer>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={() => edit(false)}
-                    >
-                      Cancel
-                    </Button>
-                    <Button>Save and sign out</Button>
-                  </footer>
-                </form>
-              </dialog>
+              <ChangePassword
+                close={() => edit(false)}
+                done={clear}
+                returnFocus={() => document.getElementById("user-menu")}
+              />
             )}
           </Shell>
         </div>

@@ -114,9 +114,12 @@ export const supportPackages: Choice[] = [
   ["financial_assistance", "Financial Assistance"],
 ];
 
-/** Label for a stored value, falling back to a readable version of the value itself. */
+/**
+ * Label for a stored value, falling back to a readable version of the value itself.
+ * An empty value stays blank.
+ */
 export function labelOf(list: Choice[], value: string | null | undefined) {
-  if (value == null || value === "") return "—";
+  if (value == null || value === "") return "";
   return (
     list.find(([v]) => v === value)?.[1] ??
     value.charAt(0).toUpperCase() + value.slice(1).replaceAll("_", " ")

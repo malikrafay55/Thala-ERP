@@ -28,5 +28,34 @@ pub struct PrintData {
     pub as_of: String,
     pub sections: Vec<Report>,
     pub text: Option<String>,
+    /// Footnote sentences printed under the tables.
+    #[serde(default)]
+    pub notes: Vec<String>,
+    /// Heading of the printed document ("Donation receipt"); empty for a plain report.
+    #[serde(default)]
+    pub title: String,
+    /// Label and value pairs printed as a two-column list above the tables.
+    #[serde(default)]
+    pub facts: Vec<PrintFact>,
+    /// Labels of the signature lines at the foot of a signed document.
+    #[serde(default)]
+    pub signatures: Vec<String>,
+    /// Parts of the saved PDF file name, joined by `core::export_name::stem`.
+    #[serde(default)]
+    pub file_parts: Vec<String>,
+}
+#[derive(serde::Serialize, serde::Deserialize, ts_rs::TS, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PrintFact {
+    pub label: String,
+    pub value: String,
+}
+impl PrintFact {
+    pub fn new(label: &str, value: impl Into<String>) -> Self {
+        Self {
+            label: label.into(),
+            value: value.into(),
+        }
+    }
 }
 use crate::modules::demand::models::DemandRow;

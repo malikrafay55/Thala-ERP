@@ -1,14 +1,5 @@
-import { FileUploadInput } from "./FileUploadInput";
-import {
-  useState,
-  useRef,
-  useEffect,
-  useLayoutEffect,
-  type ReactNode,
-} from "react";
-import type { Profile, Document as Doc } from "../api/generated";
-import { request } from "../api/client";
-import { Button } from "./button";
+import type { Profile } from "../api/generated";
+import { DateField } from "./DateField";
 export type Props = {
   p: Profile;
   add: boolean;
@@ -27,6 +18,18 @@ export function field(
   optional = false,
   value?: string | number | null,
 ) {
+  if (type === "date")
+    return (
+      <label>
+        {label}
+        <DateField
+          name={name}
+          required={!optional}
+          defaultValue={value == null ? "" : String(value)}
+          className="mt-1.5"
+        />
+      </label>
+    );
   return (
     <label>
       {label}
@@ -40,180 +43,6 @@ export function field(
         defaultValue={value ?? ""}
       />
     </label>
-  );
-}
-export function Drawer({
-  submitLabel = "Save record",
-  title,
-  children,
-  close,
-  save,
-  purpose,
-}: {
-  submitLabel?: string;
-  title: string;
-  children: ReactNode;
-  close: () => void;
-  save: (data: FormData, media: string[]) => Promise<void>;
-  purpose?:
-    | "staff_photo"
-    | "bill"
-    | "aid_receipt"
-    | "slip"
-    | "prescription"
-    | "lab_report";
-}) {
-  const dirty = useRef(false);
-  function cancel() {
-    if (!busy && (!dirty.current || confirm("Discard unsaved changes?")))
-      close();
-  }
-  const [submissionId] = useState(() => crypto.randomUUID());
-  const ref = useRef<HTMLDialogElement>(null),
-    [busy, set] = useState(false),
-    [error, fail] = useState(""),
-    [docs, list] = useState<(Doc & { filename?: string })[]>([]);
-  useEffect(() => {
-    const modal = ref.current;
-    const previous = document.activeElement;
-    modal?.showModal();
-    return () => {
-      modal?.close();
-      if (previous instanceof HTMLElement && previous.isConnected)
-        previous.focus({ preventScroll: true });
-    };
-  }, []);
-  const refocusUpload = useRef(false);
-  useLayoutEffect(() => {
-    if (!refocusUpload.current) return;
-    refocusUpload.current = false;
-    ref.current?.querySelector<HTMLInputElement>("input[type=file]")?.focus();
-  }, [docs]);
-  async function run(work: () => Promise<void>) {
-    set(true);
-    fail("");
-    try {
-      await work();
-    } catch (e) {
-      fail((e as Error).message);
-    } finally {
-      set(false);
-    }
-  }
-  return (
-    <dialog
-      ref={ref}
-      className="careDrawer"
-      aria-label={title}
-      onCancel={(e) => {
-        e.preventDefault();
-        cancel();
-      }}
-    >
-      <form
-        onChange={() => {
-          dirty.current = true;
-        }}
-        onSubmit={(e) => {
-          e.preventDefault();
-          const f = new FormData(e.currentTarget);
-          f.set("submission_id", submissionId);
-          void run(() => save(f, purpose ? docs.map((d) => d.id) : []));
-        }}
-      >
-        <h2>{title}</h2>
-        <fieldset disabled={busy} className="grid gap-4 my-4">
-          {children}
-          {purpose && (
-            <>
-              <label>
-                {purpose === "lab_report"
-                  ? "Report files (required)"
-                  : purpose === "slip"
-                    ? "Slip or receipt"
-                    : purpose === "aid_receipt"
-                      ? "Signed receipt (optional)"
-                      : purpose === "staff_photo"
-                        ? "Staff photo"
-                        : purpose === "bill"
-                          ? "Bill or receipt"
-                          : "Prescription"}
-                <FileUploadInput
-                  multiple={purpose !== "staff_photo"}
-                  disabled={purpose === "staff_photo" && !!docs.length}
-                  accept={
-                    purpose === "staff_photo"
-                      ? "image/jpeg,image/png"
-                      : "image/jpeg,image/png,application/pdf"
-                  }
-                  required={purpose === "lab_report" && !docs.length}
-                  onChange={(e) => {
-                    const files = Array.from(e.target.files ?? []);
-                    e.target.value = "";
-                    void run(async () => {
-                      if (files.length + docs.length > 10)
-                        throw Error("Choose up to ten files.");
-                      for (const file of files) {
-                        if (file.size > 16 * 1024 * 1024)
-                          throw Error("Maximum size is 16 MB per file.");
-                        const data = new FormData();
-                        data.set(
-                          "owner_kind",
-                          {
-                            aid_receipt: "aid",
-                            bill: "voucher",
-                            staff_photo: "staff",
-                            slip: "transfusion",
-                            lab_report: "report",
-                            prescription: "consultation",
-                          }[purpose],
-                        );
-                        data.set("purpose", purpose);
-                        data.set("file", file, file.name);
-                        const r = await request<Doc>("/media", "POST", data);
-                        list((prev) => [
-                          ...prev,
-                          { ...r.data, filename: file.name },
-                        ]);
-                      }
-                    });
-                  }}
-                />
-              </label>
-              {docs.map((d, i) => (
-                <div key={d.id}>
-                  {d.filename ?? "File " + (i + 1)}: {d.mime},{" "}
-                  {Math.ceil(d.bytes / 1024)} KB{" "}
-                  <Button
-                    type="button"
-                    aria-label={"Remove " + (d.filename ?? "File " + (i + 1))}
-                    variant="subtleDanger"
-                    onClick={() => {
-                      refocusUpload.current = true;
-                      list(docs.filter((x) => x.id !== d.id));
-                    }}
-                  >
-                    Remove
-                  </Button>
-                </div>
-              ))}
-            </>
-          )}
-        </fieldset>
-        {error && <p role="alert">{error}</p>}
-        <div className="flex gap-2">
-          <Button disabled={busy}>{busy ? "Workingâ€¦" : submitLabel}</Button>
-          <Button
-            disabled={busy}
-            variant="outline"
-            type="button"
-            onClick={cancel}
-          >
-            Cancel
-          </Button>
-        </div>
-      </form>
-    </dialog>
   );
 }
 export function Trend({

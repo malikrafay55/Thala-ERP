@@ -49,9 +49,10 @@ Seek lists resume strictly after the last returned row's full sort tuple, ID las
 | GET /lab-orders | due_on, created_at | seek |
 | GET /aid | created_at, or paid_on with sort=date | seek |
 | GET /vouchers | created_at, or posted_on with sort=date | seek |
+| GET /donations | created_at, or received_on with sort=date | seek (v0.1.7; read one page at a time in SQL) |
 | GET /patients | reg_no | seek |
 | GET /lab-test-types, GET /lab-metrics | name ascending; display_order then name ascending | resumes after the cursor row |
-| medicines, stock-batches, issues, accounts, expense-categories, blood-donors, blood-donations, financial-donors, donations, staff, payroll-runs | created_at, or the documented name or date sort | resumes after the cursor row |
+| medicines, stock-batches, issues, accounts, expense-categories, blood-donors, blood-donations, financial-donors, staff, payroll-runs | created_at, or the documented name or date sort | resumes after the cursor row |
 | users, audit-logs, families, districts, tehsils, villages | as documented above | numeric offset (unchanged) |
 
 Cursor errors: 400 INVALID_CURSOR for a malformed or altered cursor, one issued for another endpoint, other filters or another user, and a numeric offset sent to a seek list; 410 STALE_CURSOR for a cursor issued before the application restarted, in an older format, more than 12 hours old, or naming a catalog row that has since been removed. On STALE_CURSOR clients start the list again from the first page.
@@ -72,7 +73,7 @@ POST /auth/password A {current_password,new_password} → {revoked:true}
 R(/users, S, User)   all methods S, password changes via reset only
 POST /users/{id}/reset-password S {new_password} → User
 PUT /users/{id}/permissions S Record<Module,Level> → effective matrix
-GET /audit-logs administration.V ?module,record_id,created_by,action → AuditLog[]
+GET /audit-logs administration.V ?module,record_id,created_by,action,area,q → AuditLog[]
 GET /admin/deleted-records administration.V → DeletedRecord[]
 POST /media owner.E multipart(file,purpose,owner_kind) → {id,mime,bytes}
 GET /media/{id} owner.V → inline image or PDF bytes
@@ -158,6 +159,7 @@ GET /demand/{group}/children demand.V → {patient,due_on,last_hb,bags,estimated
 GET /demand/{group}/donors demand.V + blood_donors.V ?patient_id → BloodDonor[]
 POST /demand/{id}/arrangement demand.E {arrangement_status,assigned_donor_id?,reason?} → Transfusion
 GET /alerts alerts.V ?queue,bucket,support → {source,due_on,bucket,summary,patient_id?}[]
+AlertRow (v0.1.7) also carries readable fields so Today and the alerts list never parse `summary`: name (child, or medicine with strength), reg_no, label ("Transfusion", "Checkup with Dr X", "Lab test: CBC"), blood_group, place (village, tehsil), photo_id and phone (both only with registration.V, else null), batch_no and remaining for batch rows, remaining and threshold for low-stock rows. `summary` uses ", " between village and tehsil, and a low-stock summary reads "Iron syrup: 4 left, low at 5". AlertSummary.preview titles read "Name (REG), transfusion", "Item, batch B1 expires 3 Jan 2027" or "Item: 4 left"; each preview also has `detail`, what is due and when in words: "Transfusion overdue 3 days", "Checkup with Dr X due today", "Expires in 20 days, 2 units left", "Low stock, low at 5" or "Out of stock".
 POST /alerts/contact alerts.E {source,notes} → Reminder
 POST /alerts/reschedule alerts.E + source.E {source,due_on,reason} → updated source
 GET /dashboard dashboard.V ?month → {active,by_support,overdue,transfusions,demand,finance_paisa?}
@@ -202,7 +204,7 @@ Manual vouchers are expenses only. Source totals include void status without mut
 
 ## Output actions
 
-POST /outputs/{template} {id?,from?,to?,filters?,format:a4|text} → {branding,as_of,sections:Report[],text?}. Bind filters to same validated read contracts. ID required except weekly and report. Every template requires V on its named module and included sources. registration-slip (registration), patient-file (profile, optional date range), transfusion-log (transfusions), weekly (demand), receipt (donations), statement (donations), salary-slip and payroll-sheet (hr), report (dashboard plus report grants). Text only for weekly, donor-request (demand plus blood_donors), reminder (alerts plus source), receipt. Use minimized copy-only WhatsApp text, no automatic transmission. Render A4 via shared print CSS and locked branding. Emergency disables output routes and CSV. OS screenshots and printing outside the app cannot be guaranteed blocked.
+POST /outputs/{template} {id?,from?,to?,filters?,format:a4|text} → {branding,as_of,sections:Report[],text?,notes,title,facts:{label,value}[],signatures,file_parts}. title is the document heading, facts the labelled values printed above the tables (empty values left out), signatures the signature lines, file_parts the parts of the saved PDF name (core::export_name::print_parts, mirrored by printParts in TypeScript and checked against tests/fixtures/print-titles.json). The patient templates return the print read model; registration-slip adds family_code. Bind filters to same validated read contracts. ID required except weekly and report. Every template requires V on its named module and included sources. registration-slip (registration), patient-file (profile, optional date range), transfusion-log (transfusions), weekly (demand), receipt (donations), statement (donations), voucher (accounting; one cash book entry, A4 only), salary-slip and payroll-sheet (hr), report (dashboard plus report grants). Text only for weekly, donor-request (demand plus blood_donors), reminder (alerts plus source), receipt. Use minimized copy-only WhatsApp text, no automatic transmission. Render A4 via shared print CSS and locked branding. Emergency disables output routes and CSV. OS screenshots and printing outside the app cannot be guaranteed blocked.
 
 ## Desktop CSV and QA additions
 
@@ -218,3 +220,49 @@ POST /outputs/{template} {id?,from?,to?,filters?,format:a4|text} → {branding,a
 - Transfusion.donation_mismatch signals a linked donation on a different donor. It is false without blood_donors.V. Donor corrections retain the original donation history and audit discrepancies separately.
 - Deserving families require an active child. Transfer or death does not remove historical monthly activity or payments.
 - PayrollItem.absence_days counts absent and half-day entries as flagged dates. possible_partial_month flags joining after month start or possible departure based on current resigned status. There is no resignation date. These advisory fields never change amounts. Approval posts on the approval date and locks the whole month's attendance, including CSV writes (409 ATTENDANCE_LOCKED). Reprints label current staff details and retain recorded pay.
+
+### v0.1.7 additions
+
+New routes
+
+| Method and path | Grant | Input | Result |
+| --- | --- | --- | --- |
+| POST /transfusions/{id}/cancel | transfusions.E, If-Match revision | CancelBooking {reason: code from the reason list, note?: string (required when the reason says so)} | Transfusion with cancelled_at, cancelled_by, cancel_reason; a committed donor is released |
+| GET /transfusion-cancel-reasons | transfusions.V | none | CancelReason[] {code, label, note_required} |
+| GET /patients/{id}/open-booking | transfusions.V | none | Transfusion or null: the one open booking Record visit may link to. Linking stays explicit through POST /transfusions/{id}/complete |
+| POST /blood-donations/{id}/replace | blood_donors.F | DonationReplace {donor_id, reason} | BloodDonation: the new row. The old row is soft-deleted with replaced_by; both donors' last_donation_date are recomputed; demand is released where needed |
+| POST /payroll-runs/{id}/undo | Super Admin | PayrollUndo {reason} | PayrollRun (soft-deleted). The payroll voucher is voided by an appended void voucher; the original stays. A second undo is refused |
+| GET /attendance/summary?month=YYYY-MM | hr.V | none | AttendanceSummary {month, locked, lock_message?, weekly_off_day, rows: StaffAttendanceSummary[] {staff_id, name, staff_code, from, to, present, absent, paid_leave, half_days, public_holidays, weekly_off, unmarked_working_days}} |
+| GET /patients/{id}/print?copy=donor_safe\|full&from&to | patients.V | none | Print read model {copy, hidden: string[], ...}. donor_safe removes the hidden fields on the server and retains hepatitis B, hepatitis C and HIV results (D6). The copy identifies the child. |
+| POST /media/{id}/save | source module V | none | Saved file name (backend save dialog) |
+| GET /clinic-settings | A | none | ClinicSettings {weekly_off?, slip_reminder?, hb_reference_g_dl?, hb_check_low_g_dl?, hb_check_high_g_dl?} |
+| PUT /clinic-settings | Super Admin | ClinicSettingsInput {settings, reason} | ClinicSettings (audited) |
+| GET /lab-test-types/usage | labs.V | none | LabTypeUsage[] {test_type_id, reports, orders} for every live category; a category with reports or orders cannot be retired |
+
+Changed fields and filters
+
+- BloodDonor gains eligibility_note: "Permanently deferred", "Temporarily deferred" or null.
+- Transfusion gains cancelled_at, cancelled_by, cancel_reason and actual_donor_deferred (true when the recorded actual donor is deferred; saving is allowed and audited).
+- PayrollItem: absence_days is replaced by absent_days and half_days.
+- Attendance status vocabulary adds public_holiday and weekly_off (CSV codes PH and OFF); neither counts as an absence.
+- Directory rows: next_due is null and stopped is true for children who are not active. photo_id is the child's current photo (GET /media/{id}); null when none is linked or the caller lacks registration.V. Directory accepts lifecycle and village_id; overdue pledges accept donor_id; blood donors and financial donors accept village_id.
+- AuditLog gains description (plain sentence), readable record_label, area, backup_target and backup_operation. GET /audit-logs accepts area.
+- DemandChild gains assigned_donor_name (the assigned donor's name, null without blood_donors.V), so the board no longer reads every donor.
+- GET /donations pages in SQL with a seek cursor (see List paging); a cursor from another filter or sort is 400 INVALID_CURSOR. The donor list reads only its newest page for Recent donations.
+- CSV file names are built from the report title and date, for example Children_by_Area_2026-12-22.csv, or the month for monthly reports (Monthly_transfusions_2026-12.csv). Reserved Windows names, illegal characters and trailing dots are removed; Urdu is kept. Data columns keep ISO dates.
+
+New error codes
+
+| Code | Status | When |
+| --- | --- | --- |
+| DONOR_DEFERRED | 409 | Logging a donation, or an edit that would log one, for a permanently or temporarily deferred donor |
+| LAST_SUPER_ADMIN | 409 | Changing the role of, or deactivating, the last active Super Admin, including the last one changing their own account (checked before the self-change refusal, which stays 403 while another Super Admin exists) |
+| FILE_WRITE | 500 | A file could not be written to the chosen folder |
+
+503 BUSY is also returned when another save holds the database past the busy timeout (SQLite busy or locked). Nothing was written and the request can be sent again; the client says "The clinic database is busy. Nothing was saved. Wait a moment and try again."
+
+GET /audit-logs reads one page (numeric offset, newest first) before it builds the readable labels, so a page costs the same however long the log is.
+
+Schema: migrations 010 to 016 ship in 0.1.7 and are locked with 001 to 009 in `released_sql_is_immutable` (SHA-384 of the exact CRLF bytes). Any further schema change goes in 017 and up. A clinic upgrading from 0.1.6 gets one checked pre-migration copy of its database before 010 runs.
+
+ATTENDANCE_LOCKED now carries a worded message naming the month, for example "Salary for December 2026 is approved. Undo it to change attendance." When error.message differs from error.code, the client shows the message as given.

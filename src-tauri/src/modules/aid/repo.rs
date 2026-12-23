@@ -1,7 +1,7 @@
 use super::models::*;
 use crate::core::{error::*, *};
 pub async fn aid(tx: &mut Tx<'_>, key: Option<&str>, patient: Option<&str>) -> Result<Vec<Aid>> {
-    Ok(sqlx::query_as("SELECT m.* FROM patient_financial_assistance m WHERE m.deleted_at IS NULL AND (?1 IS NULL OR m.id=?1) AND (?2 IS NULL OR m.patient_id=?2) ORDER BY m.paid_on DESC,m.created_at DESC,m.id").bind(key).bind(patient).fetch_all(&mut **tx).await?)
+    Ok(sqlx::query_as(&format!("SELECT m.* FROM patient_financial_assistance m WHERE m.deleted_at IS NULL AND {} AND {} ORDER BY m.paid_on DESC,m.created_at DESC,m.id", only("m.id", 1, key), only("m.patient_id", 2, patient))).bind(key).bind(patient).fetch_all(&mut **tx).await?)
 }
 pub async fn page(tx: &mut Tx<'_>, f: &http::Filters, page: &http::SeekPage) -> Result<Vec<Aid>> {
     let stamp = if page.date_order {
@@ -9,9 +9,12 @@ pub async fn page(tx: &mut Tx<'_>, f: &http::Filters, page: &http::SeekPage) -> 
     } else {
         "created_at"
     };
-    let sql=format!("SELECT * FROM patient_financial_assistance WHERE deleted_at IS NULL
-        AND (?1 IS NULL OR patient_id=?1) AND (?2 IS NULL OR paid_on>=?2) AND (?3 IS NULL OR paid_on<=?3)
-        AND (?4 IS NULL OR {stamp}<?4 OR ({stamp}=?4 AND id>?5)) ORDER BY {stamp} DESC,id LIMIT ?6");
+    let patient = only("patient_id", 1, f.patient_id.as_deref());
+    let sql = format!(
+        "SELECT * FROM patient_financial_assistance WHERE deleted_at IS NULL
+        AND {patient} AND (?2 IS NULL OR paid_on>=?2) AND (?3 IS NULL OR paid_on<=?3)
+        AND (?4 IS NULL OR {stamp}<?4 OR ({stamp}=?4 AND id>?5)) ORDER BY {stamp} DESC,id LIMIT ?6"
+    );
     Ok(sqlx::query_as(&sql)
         .bind(&f.patient_id)
         .bind(&f.from)

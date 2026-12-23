@@ -7,8 +7,12 @@ async fn main() {
         backup::{Config, Runtime},
         licensing::Policy,
     };
-    let root = dir.path().to_owned();
-    let db_key = hex::encode(rand::random::<[u8; 32]>());
+    let (root, db_key) = fixed_folder().unwrap_or_else(|| {
+        (
+            dir.path().to_owned(),
+            hex::encode(rand::random::<[u8; 32]>()),
+        )
+    });
     let mut s = thalas::App::new(
         thalas::core::db::open(&root.join("clinic.db"), &db_key)
             .await
@@ -45,7 +49,27 @@ async fn main() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let host = listener.local_addr().unwrap().to_string();
     println!("{host} {}", s.setup);
-    axum::serve(listener, thalas::router(s, host, "http://localhost:5173"))
+    // Matches the Vite port the e2e modes use (E2E_PORT, default 5173).
+    let origin: &'static str = format!(
+        "http://localhost:{}",
+        std::env::var("E2E_PORT").unwrap_or_else(|_| "5173".into())
+    )
+    .leak();
+    axum::serve(listener, thalas::router(s, host, origin))
         .await
         .unwrap()
+}
+/// Debug builds only: QA_ROOT and QA_DB_KEY (64 hex characters) reopen one
+/// data folder across runs and builds, for the large-data upgrade test.
+/// Without them every run gets a fresh temporary folder and key.
+fn fixed_folder() -> Option<(std::path::PathBuf, String)> {
+    if !cfg!(debug_assertions) {
+        return None;
+    }
+    let root = std::path::PathBuf::from(std::env::var_os("QA_ROOT")?);
+    std::fs::create_dir_all(&root).unwrap();
+    Some((
+        root,
+        std::env::var("QA_DB_KEY").expect("QA_ROOT needs QA_DB_KEY"),
+    ))
 }

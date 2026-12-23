@@ -6,8 +6,16 @@ import {
   fundTypes,
   paymentMethods,
 } from "../../../shared/ui/vocab";
-import { Drawer, field, today, val, type Props } from "../../../shared/ui/Care";
+import { FormSheet } from "../../../shared/ui/FormSheet";
+import { field, today, val, type Props } from "../../../shared/ui/Care";
 import { request } from "../../../shared/api/client";
+import { decimalPkr } from "../../../shared/api/money";
+import { formatDate } from "../../../shared/format";
+import {
+  SectionTitle,
+  SimpleTable,
+  ThumbButton,
+} from "../../profile/components/parts";
 import type {
   Profile,
   AidInput,
@@ -60,7 +68,13 @@ export function AidLog({
     </>
   );
 }
-export function Assistance({ p, add, close, saved }: Props) {
+export function Assistance({
+  p,
+  add,
+  close,
+  saved,
+  view,
+}: Props & { view?: (mediaId: string) => void }) {
   const [fund, selectFund] = useState("general");
   const [autoPost, setAutoPost] = useState(true);
   const [accounts, set] = useState<PaymentAccount[]>(),
@@ -101,12 +115,77 @@ export function Assistance({ p, add, close, saved }: Props) {
     await request("/aid", "POST", input, undefined, val(f, "submission_id"));
     await saved();
   }
+  const paid = [...(p.assistance ?? [])].sort((a, b) =>
+    b.paid_on.localeCompare(a.paid_on),
+  );
   return (
-    <>
-      <h2>Financial assistance</h2>
-      <AidLog p={p} interactive />
+    <section aria-labelledby="aid-paid">
+      <SectionTitle id="aid-paid">Money paid to the family</SectionTitle>
+      <SimpleTable
+        label="Money paid to the family"
+        empty="No payments yet."
+        head={[
+          "Date",
+          "What for",
+          "Paid from",
+          "Paid to",
+          "Cash book",
+          "Receipt",
+          "Amount",
+        ]}
+        right={[6]}
+        rowKeys={paid.map((x) => x.id)}
+        rowClass={(i) => (paid[i].voided ? "text-muted-foreground" : undefined)}
+        rows={paid.map((x) => [
+          <span className="whitespace-nowrap">{formatDate(x.paid_on)}</span>,
+          <span>
+            {types[x.kind] ?? x.kind}
+            {x.notes && (
+              <span className="block text-sm text-muted-foreground">
+                {x.notes}
+              </span>
+            )}
+          </span>,
+          <span>
+            {x.fund === "zakat" ? "Zakat" : "General"} fund
+            <span className="block text-sm text-muted-foreground">
+              {methods[x.method] ?? x.method}
+            </span>
+          </span>,
+          x.recipient,
+          x.auto_post ? (
+            x.voided ? (
+              <span className="text-danger">Posting cancelled</span>
+            ) : (
+              "Posted " + (x.voucher_no ?? "")
+            )
+          ) : (
+            <span className="text-warn">Auto-post off</span>
+          ),
+          x.media_ids.length ? (
+            <span className="flex gap-1.5">
+              {p.documents
+                .filter((d) => x.media_ids.includes(d.id))
+                .map((d) => (
+                  <ThumbButton
+                    key={d.id}
+                    mediaId={d.id}
+                    mime={d.mime}
+                    label={"Open signed receipt of " + formatDate(x.paid_on)}
+                    onClick={() => view?.(d.id)}
+                  />
+                ))}
+            </span>
+          ) : (
+            <span className="text-muted-foreground">None</span>
+          ),
+          <span className="tabular-nums whitespace-nowrap">
+            Rs {decimalPkr(x.amount_paisa, true)}
+          </span>,
+        ])}
+      />
       {add && (
-        <Drawer
+        <FormSheet
           title="Record financial aid"
           save={save}
           close={close}
@@ -114,7 +193,7 @@ export function Assistance({ p, add, close, saved }: Props) {
         >
           {field("paid_on", "Paid on", "date", false, today())}
           <label>
-            Assistance Type
+            Type of help
             <select name="kind">
               {Object.entries(types).map(([k, t]) => (
                 <option key={k} value={k}>
@@ -133,7 +212,7 @@ export function Assistance({ p, add, close, saved }: Props) {
             />
           </label>
           <label>
-            Fund Type
+            Paid from fund
             <select
               name="fund"
               value={fund}
@@ -150,7 +229,7 @@ export function Assistance({ p, add, close, saved }: Props) {
           </label>
           <FundWarning profile={p} fund={fund} />
           <label>
-            Payment Method
+            Paid by
             <select
               name="method"
               value={method}
@@ -199,16 +278,16 @@ export function Assistance({ p, add, close, saved }: Props) {
               checked={autoPost}
               onChange={(e) => setAutoPost(e.target.checked)}
             />
-            Auto-Post to Accounting
+            Post to the cash book
           </label>
           {!autoPost && (
-            <p role="status" className="badge warning">
+            <p role="status" className="text-sm font-medium text-warn">
               No accounting voucher will be created. Reconcile this payment
               separately.
             </p>
           )}
-        </Drawer>
+        </FormSheet>
       )}
-    </>
+    </section>
   );
 }

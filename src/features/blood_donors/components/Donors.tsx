@@ -1,28 +1,50 @@
-import { useState } from "react";
-import { Trash2 } from "lucide-react";
+import { useMemo, useState } from "react";
+import type { ColumnDef } from "@tanstack/react-table";
+import { HeartHandshake, MoreHorizontal, Search, UserPlus } from "lucide-react";
+import { toast } from "sonner";
 import { ArchiveDialog } from "../../../shared/components/ArchiveDialog";
 import { LocationCascader } from "../../../shared/components/LocationCascader";
 import { ChoiceField, Field } from "../../../shared/ui/Fields";
 import { useEmergency } from "../../../shared/ui/License";
-import {
-  bloodGroups,
-  donorStatus,
-  genders,
-  labelOf,
-} from "../../../shared/ui/vocab";
+import { bloodGroups, genders, type Choice } from "../../../shared/ui/vocab";
 import { Button } from "../../../shared/ui/button";
-import { Drawer, field, today, val } from "../../../shared/ui/Care";
+import { Input } from "../../../shared/ui/input";
+import { FormSheet } from "../../../shared/ui/FormSheet";
+import { DataTable } from "../../../shared/ui/DataTable";
+import { EmptyState } from "../../../shared/ui/states";
+import { PersonAvatar } from "../../../shared/ui/PersonAvatar";
+import { Tabs, TabsList, TabsTrigger } from "../../../shared/ui/tabs";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "../../../shared/ui/dropdown-menu";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from "../../../shared/ui/sheet";
+import {
+  AreaFilter,
+  FilterSelect,
+  PageHeader,
+} from "../../../shared/ui/Filters";
+import { field, today, val } from "../../../shared/ui/Care";
 import { request } from "../../../shared/api/client";
+import { formatDate } from "../../../shared/format";
 import {
   type Access,
+  type Region,
   can,
   edit,
   useRows,
   usePages,
-  Area,
   groups,
   query,
-  Select,
 } from "../../../shared/ui/Operations";
 import { empty } from "../../../shared/ui/Operations";
 import type {
@@ -31,45 +53,161 @@ import type {
   BloodDonorInput,
   BloodDonationInput,
 } from "../../../shared/api/generated";
-function History({ id }: { id: string }) {
+
+const STATUS: Choice[] = [
+  ["eligible", "Can give blood"],
+  ["temporarily_deferred", "Deferred for now"],
+  ["permanently_deferred", "Deferred permanently"],
+];
+const deferred = (d: BloodDonor) => d.status !== "eligible";
+/** Why Log donation is off for this donor, in plain words. */
+const refusal = (d: BloodDonor) =>
+  d.status === "permanently_deferred"
+    ? "Deferred permanently. This donor cannot give blood."
+    : "Deferred. Change the status when the donor can give again.";
+const age = (dob: string) =>
+  Number(today().slice(0, 4)) -
+  Number(dob.slice(0, 4)) -
+  Number(today().slice(5) < dob.slice(5));
+
+/**
+ * Whether the donor can give, in words and colour (owner decision D1: a deferral has
+ * no end date, so a deferred donor never shows "Now").
+ */
+function CanGive({ d }: { d: BloodDonor }) {
+  if (d.status === "permanently_deferred")
+    return (
+      <span className="font-semibold text-danger">Deferred permanently</span>
+    );
+  if (d.status !== "eligible")
+    return <span className="font-semibold text-warn">Deferred</span>;
+  if (d.reserved)
+    return <span className="font-semibold">Assigned to a transfusion</span>;
+  if (d.ready) return <span className="font-semibold text-ok">Ready now</span>;
+  return <span>From {formatDate(d.next_eligible_date)}</span>;
+}
+
+/** A donor's recorded donations, newest first, with Change donor for those allowed (D11). */
+function History({
+  donor,
+  donors,
+  change,
+}: {
+  donor: BloodDonor;
+  donors: BloodDonor[];
+  change?: (r: BloodDonation) => void;
+}) {
   const { rows, error } = useRows<BloodDonation>(
-    "/blood-donations?donor_id=" + id,
+    "/blood-donations?donor_id=" + donor.id,
     true,
   );
+  const sorted = [...rows].sort((a, b) =>
+    b.donated_on.localeCompare(a.donated_on),
+  );
   return (
-    <>
-      {error}
-      {rows.map((r) => (
-        <p key={r.id}>
-          {r.donated_on} at {r.facility}
-          {r.notes ? ". " + r.notes : ""}
+    <div className="grid gap-4 px-4 pb-6">
+      {deferred(donor) && (
+        <p className="text-sm">
+          <span
+            className={
+              "font-semibold " +
+              (donor.status === "permanently_deferred"
+                ? "text-danger"
+                : "text-warn")
+            }
+          >
+            {donor.eligibility_note ?? "Deferred"}.
+          </span>{" "}
+          {donor.reason ? "Reason: " + donor.reason + "." : ""} New donations
+          cannot be logged for this donor.
         </p>
-      ))}
-    </>
+      )}
+      {error}
+      {!error && !sorted.length && (
+        <p className="text-sm text-muted-foreground">
+          No donations recorded yet.
+        </p>
+      )}
+      {sorted.length > 0 && (
+        <ul className="border-t">
+          {sorted.map((r) => (
+            <li
+              key={r.id}
+              className="flex flex-wrap items-center justify-between gap-3 border-b py-3"
+            >
+              <div className="min-w-0 text-sm">
+                <div className="font-semibold">{formatDate(r.donated_on)}</div>
+                <div className="text-muted-foreground">
+                  {[
+                    r.facility || "At the centre",
+                    r.transfusion_id ? "linked to a transfusion" : "",
+                    r.notes ?? "",
+                  ]
+                    .filter(Boolean)
+                    .join(", ")}
+                </div>
+              </div>
+              {change && donors.length > 1 && (
+                <Button variant="outline" size="sm" onClick={() => change(r)}>
+                  Change donor
+                </Button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }
-export function Donors({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
+
+export function Donors({
+  p,
+  superAdmin,
+  village,
+}: {
+  p: Access;
+  superAdmin: boolean;
+  /** A village picked on the area map: the list opens filtered to it. */
+  village?: Region & { name: string };
+}) {
   const emergency = useEmergency(),
+    write = edit(p, "blood_donors") && !emergency,
     remove = (superAdmin || p.blood_donors === "full_void") && !emergency,
+    // Owner decision D11: default until confirmed (Change donor needs full void).
+    replace = remove,
     [target, setTarget] = useState<BloodDonor>(),
-    [notice, tell] = useState("");
-  const [group, g] = useState(""),
+    [group, setGroup] = useState(""),
     [q, setQ] = useState(""),
-    [ready, toggle] = useState(false),
-    [area, setArea] = useState(empty),
+    [ready, setReady] = useState(""),
+    [area, setArea] = useState<Region>(
+      village
+        ? {
+            district_id: village.district_id,
+            tehsil_id: village.tehsil_id,
+            village_id: village.village_id,
+          }
+        : empty,
+    ),
     [place, loc] = useState(empty),
     [mode, open] = useState(""),
-    [row, set] = useState<BloodDonor>();
-  const { rows, error, refresh, more } = usePages<BloodDonor>(
-      "/blood-donors" +
-        query({
-          ...area,
-          blood_group: group,
-          q,
-          eligible_today: String(ready),
-        }),
-    ),
-    write = edit(p, "blood_donors");
+    [row, set] = useState<BloodDonor>(),
+    [history, showHistory] = useState<BloodDonor>(),
+    [donation, setDonation] = useState<BloodDonation>(),
+    [pick, setPick] = useState("");
+  const { rows, error, refresh, more, loading } = usePages<BloodDonor>(
+    "/blood-donors" +
+      query({
+        ...area,
+        blood_group: group,
+        q,
+        eligible_today: String(!!ready),
+      }),
+  );
+  // Every donor, for Change donor's list.
+  const everyone = useRows<BloodDonor>(
+    replace && history ? "/blood-donors" : "",
+    true,
+  );
   function start(m: string, d?: BloodDonor) {
     set(d);
     loc(
@@ -148,140 +286,308 @@ export function Donors({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
     open("");
     refresh();
   }
-  return (
-    <>
-      <div className="page-head">
-        <div>
-          <h1>Blood Donors</h1>
-          <p>
-            Find a ready donor fast. Eligibility follows the 90-day rule from
-            the last recorded donation.
-          </p>
-        </div>
-        {write && !emergency && (
-          <Button onClick={() => start("Add blood donor")}>
-            Add blood donor
-          </Button>
-        )}
-      </div>
-      <div className="toolbar">
-        <label className="grow">
-          Search donors
-          <input
-            type="search"
-            value={q}
-            placeholder="Name or phone"
-            onChange={(e) => setQ(e.target.value)}
-          />
-        </label>
-        <Select
-          label="Blood group"
-          name="group"
-          items={groups}
-          blank="All groups"
-          value={group}
-          change={g}
-        />
-        {can(p, "locations") && <Area value={area} change={setArea} />}
-        <label className="check inline-check">
-          <input
-            type="checkbox"
-            checked={ready}
-            onChange={(e) => toggle(e.target.checked)}
-          />
-          Eligible today only
-        </label>
-      </div>
-      {error}
-      {notice && (
-        <p className="notice" role="status">
-          {notice}
-        </p>
-      )}
-      {!error && rows.length === 0 && (
-        <div className="panel empty-state">
-          <h3>No donors match</h3>
-          <p>
-            {q || group || ready || area.district_id
-              ? 'Try another blood group or area, or clear "Eligible today only".'
-              : "Add your first blood donor to start building the emergency list."}
-          </p>
-        </div>
-      )}
-      {rows.map((d) => (
-        <article className="panel donor-card" key={d.id}>
-          <header>
-            <div>
-              <h3>{d.name}</h3>
-              <p>
-                {d.phone}, {labelOf(genders, d.gender)}, age{" "}
-                {Number(today().slice(0, 4)) -
-                  Number(d.dob.slice(0, 4)) -
-                  Number(today().slice(5) < d.dob.slice(5))}
-                <br />
-                {d.area}
-              </p>
+  async function moveDonation(f: FormData) {
+    if (!donation) return;
+    await request(
+      "/blood-donations/" + donation.id + "/replace",
+      "POST",
+      { donor_id: val(f, "donor_id"), reason: val(f, "reason") },
+      donation.updated_at,
+      val(f, "submission_id"),
+    );
+    const to = everyone.rows.find((d) => d.id === val(f, "donor_id"));
+    toast.success(
+      "Donation of " +
+        formatDate(donation.donated_on) +
+        " moved to " +
+        (to?.name ?? "the other donor") +
+        ".",
+    );
+    setDonation(undefined);
+    showHistory(undefined);
+    refresh();
+  }
+
+  const columns = useMemo<ColumnDef<BloodDonor, unknown>[]>(
+    () => [
+      {
+        id: "name",
+        accessorFn: (d) => d.name,
+        header: "Donor",
+        cell: ({ row: { original: d } }) => (
+          <div className="flex min-w-0 items-center gap-3">
+            <PersonAvatar name={d.name} size="md" className="max-sm:hidden" />
+            <div className="min-w-0">
+              <div className="font-semibold text-foreground">{d.name}</div>
+              <div className="text-sm text-muted-foreground tabular-nums">
+                {d.phone}
+              </div>
+              <div className="text-sm text-muted-foreground">
+                {genders.find(([v]) => v === d.gender.toLowerCase())?.[1] ??
+                  d.gender}
+                , age {age(d.dob)}
+              </div>
             </div>
-            <span
-              className="group-badge"
-              aria-label={"Blood group " + d.blood_group}
-            >
-              {d.blood_group}
-            </span>
-            <span
-              className={
-                "status " +
-                (d.status !== "eligible"
-                  ? "status-deferred"
-                  : d.reserved
-                    ? "status-reserved"
-                    : d.ready
-                      ? "status-active"
-                      : "status-cooldown")
-              }
-            >
-              {d.status !== "eligible"
-                ? labelOf(donorStatus, d.status)
-                : d.reserved
-                  ? "Reserved"
-                  : d.ready
-                    ? "Eligible today"
-                    : "Cooldown"}
-            </span>
-          </header>
-          {d.reason && d.status !== "eligible" && <p>Reason: {d.reason}</p>}
-          <dl className="facts">
-            <div>
-              <dt>Last donation</dt>
-              <dd>{d.last_donation_date ?? "—"}</dd>
+          </div>
+        ),
+      },
+      {
+        id: "blood_group",
+        accessorFn: (d) => d.blood_group,
+        header: "Blood group",
+        meta: { className: "whitespace-nowrap" },
+      },
+      {
+        id: "area",
+        header: "Village",
+        enableSorting: false,
+        meta: { className: "max-md:hidden" },
+        cell: ({ row: { original: d } }) => {
+          const [first, ...rest] = d.area.split(", ");
+          return (
+            <div className="min-w-0">
+              <div>{first}</div>
+              {rest.length > 0 && (
+                <div className="text-sm text-muted-foreground">
+                  {rest.join(", ")}
+                </div>
+              )}
             </div>
-            <div>
-              <dt>Next eligible</dt>
-              <dd>{d.next_eligible_date ?? "Now"}</dd>
-            </div>
-          </dl>
-          <div className="actions">
-            {write &&
-              !emergency &&
-              ["Log donation", "Change status", "Edit donor"].map((x) => (
-                <Button key={x} variant="outline" onClick={() => start(x, d)}>
-                  {x}
-                </Button>
-              ))}
-            {remove && (
-              <Button variant="subtleDanger" onClick={() => setTarget(d)}>
-                <Trash2 size={15} aria-hidden />
-                Delete
-              </Button>
+          );
+        },
+      },
+      {
+        id: "last",
+        accessorFn: (d) => d.last_donation_date ?? undefined,
+        sortUndefined: "last",
+        header: "Last donation",
+        meta: { className: "whitespace-nowrap max-lg:hidden" },
+        cell: ({ row: { original: d } }) =>
+          d.last_donation_date ? (
+            formatDate(d.last_donation_date)
+          ) : (
+            <span className="text-muted-foreground">Not recorded</span>
+          ),
+      },
+      {
+        id: "status",
+        header: "Can give",
+        enableSorting: false,
+        cell: ({ row: { original: d } }) => (
+          <div className="min-w-0 leading-tight">
+            <CanGive d={d} />
+            {deferred(d) && d.reason && (
+              <div className="text-sm text-muted-foreground">{d.reason}</div>
             )}
           </div>
-          <details>
-            <summary>Donation history</summary>
-            <History key={d.updated_at} id={d.id} />
-          </details>
-        </article>
-      ))}
+        ),
+      },
+      {
+        id: "actions",
+        enableSorting: false,
+        header: () => <span className="block text-right">Actions</span>,
+        meta: { className: "w-px whitespace-nowrap text-right" },
+        cell: ({ row: { original: d } }) => (
+          <div
+            className="flex items-center justify-end gap-1"
+            onClick={(e) => e.stopPropagation()}
+            onKeyDown={(e) => e.stopPropagation()}
+          >
+            {write && (
+              <span
+                className="inline-flex"
+                title={deferred(d) ? refusal(d) : undefined}
+              >
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={deferred(d)}
+                  aria-describedby={deferred(d) ? "refusal-" + d.id : undefined}
+                  onClick={() => start("Log donation", d)}
+                >
+                  Log donation
+                </Button>
+                {deferred(d) && (
+                  <span id={"refusal-" + d.id} className="sr-only">
+                    {refusal(d)}
+                  </span>
+                )}
+              </span>
+            )}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={"More for " + d.name}
+                >
+                  <MoreHorizontal className="size-4" aria-hidden />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-48">
+                <DropdownMenuItem onSelect={() => showHistory(d)}>
+                  Donation history
+                </DropdownMenuItem>
+                {write && (
+                  <>
+                    <DropdownMenuItem
+                      onSelect={() => start("Change status", d)}
+                    >
+                      Change status
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => start("Edit donor", d)}>
+                      Edit donor
+                    </DropdownMenuItem>
+                  </>
+                )}
+                {remove && <DropdownMenuSeparator />}
+                {remove && (
+                  <DropdownMenuItem
+                    variant="destructive"
+                    onSelect={() => setTarget(d)}
+                  >
+                    Delete
+                  </DropdownMenuItem>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        ),
+      },
+    ],
+    [write, remove],
+  );
+
+  const filtered = !!(q || group || ready || area.district_id);
+  const moving = donation
+    ? everyone.rows.filter((d) => d.id !== donation.donor_id)
+    : [];
+  const chosen = moving.find((d) => d.id === pick);
+  return (
+    <div className="mx-auto grid max-w-6xl gap-4">
+      <PageHeader
+        title="Blood donors"
+        description="Find a ready donor fast. A donor can give again 90 days after the last donation."
+        actions={
+          write && (
+            <Button onClick={() => start("Add blood donor")}>
+              <UserPlus className="size-4" aria-hidden />
+              Add blood donor
+            </Button>
+          )
+        }
+      />
+      <div className="flex flex-wrap items-end gap-3">
+        <div className="grid w-full min-w-0 gap-1.5 sm:w-80">
+          <label
+            htmlFor="donor-search"
+            className="text-sm text-muted-foreground"
+          >
+            Search donors
+          </label>
+          <div className="relative">
+            <Search
+              className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
+              aria-hidden
+            />
+            <Input
+              id="donor-search"
+              type="search"
+              value={q}
+              placeholder="Name or phone"
+              onChange={(e) => setQ(e.target.value)}
+              className="h-9 pl-9"
+            />
+          </div>
+        </div>
+        <FilterSelect
+          label="Blood group"
+          name="blood-group"
+          value={group}
+          onChange={setGroup}
+          all="All groups"
+          items={groups.map((g) => [g, g])}
+        />
+        {can(p, "locations") && <AreaFilter value={area} change={setArea} />}
+        <Tabs
+          value={ready}
+          onValueChange={setReady}
+          className="max-w-full min-w-0"
+        >
+          <TabsList aria-label="Show" className="h-auto flex-wrap">
+            <TabsTrigger value="" className="px-3">
+              All donors
+            </TabsTrigger>
+            <TabsTrigger value="ready" className="px-3">
+              Ready today
+            </TabsTrigger>
+          </TabsList>
+        </Tabs>
+      </div>
+      {village && area.village_id === village.village_id && (
+        <p className="text-sm text-muted-foreground">
+          Donors from {village.name}.{" "}
+          <Button
+            variant="link"
+            size="sm"
+            className="h-auto p-0"
+            onClick={() => setArea(empty)}
+          >
+            Show all villages
+          </Button>
+        </p>
+      )}
+      <DataTable
+        label="Blood donors"
+        columns={columns}
+        data={rows}
+        loading={loading}
+        getRowId={(d) => d.id}
+        error={error ? "Blood donors could not be loaded." : undefined}
+        onRetry={refresh}
+        filtered={filtered}
+        onRowClick={(d) => showHistory(d)}
+        rowLabel={(d) => "Donation history of " + d.name}
+        empty={
+          <EmptyState icon={HeartHandshake} title="No blood donors yet">
+            Add your first blood donor to start building the emergency list.
+          </EmptyState>
+        }
+        noResults='No donors match. Try another blood group or area, or choose "All donors".'
+      />
       {more}
+      <Sheet
+        open={!!history && !donation}
+        onOpenChange={(o) => !o && showHistory(undefined)}
+      >
+        <SheetContent className="w-full overflow-y-auto sm:max-w-md">
+          <SheetHeader>
+            <SheetTitle>Donation history</SheetTitle>
+            <SheetDescription>
+              {history &&
+                history.name +
+                  ", blood group " +
+                  history.blood_group +
+                  ". Each donation keeps its date and centre."}
+            </SheetDescription>
+          </SheetHeader>
+          {history && (
+            <History
+              key={history.updated_at}
+              donor={history}
+              donors={replace ? everyone.rows : []}
+              change={
+                replace
+                  ? (r) => {
+                      setPick("");
+                      setDonation(r);
+                    }
+                  : undefined
+              }
+            />
+          )}
+        </SheetContent>
+      </Sheet>
       {target && (
         <ArchiveDialog
           title="Delete blood donor"
@@ -299,20 +605,68 @@ export function Donors({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
               { reason },
               target.updated_at,
             );
-            tell(
-              `${target.name} was deleted. A Super Admin can restore the donor from Deleted Records.`,
+            toast.success(
+              `${target.name} was deleted. A Super Admin can restore the donor from Deleted records.`,
             );
             setTarget(undefined);
             refresh();
           }}
         />
       )}
+      {donation && history && (
+        <FormSheet
+          title="Change donor"
+          description={
+            "The donation of " +
+            formatDate(donation.donated_on) +
+            " is recorded for " +
+            history.name +
+            ". Move it to the person who actually gave. Both donors' last donation dates are worked out again."
+          }
+          submitLabel="Move donation"
+          close={() => setDonation(undefined)}
+          save={moveDonation}
+        >
+          <label>
+            Donor who actually gave
+            <select
+              name="donor_id"
+              required
+              value={pick}
+              onChange={(e) => setPick(e.target.value)}
+            >
+              <option value="">Choose a donor</option>
+              {moving.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.name} ({d.blood_group}, {d.phone})
+                </option>
+              ))}
+            </select>
+          </label>
+          {chosen && deferred(chosen) && (
+            <p role="note">
+              {chosen.name} is {chosen.eligibility_note?.toLowerCase()}. The
+              donation can still be moved; the note is kept in the audit log.
+            </p>
+          )}
+          {field("reason", "Reason for the change")}
+        </FormSheet>
+      )}
       {mode && (
-        <Drawer title={mode} close={() => open("")} save={save}>
+        <FormSheet
+          title={mode}
+          description={
+            mode === "Log donation" && row
+              ? row.name + ", blood group " + row.blood_group
+              : undefined
+          }
+          close={() => open("")}
+          save={save}
+        >
           {mode === "Log donation" ? (
             <>
               {field("donated_on", "Donated on", "date", false, today())}
-              {field("facility", "External centre", "text", true)}
+              {field("facility", "Other centre (if not here)", "text", true)}
               {field("notes", "Notes", "text", true)}
             </>
           ) : (
@@ -321,21 +675,21 @@ export function Donors({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
                 <>
                   <Field
                     name="name"
-                    label="Full Name"
+                    label="Full name"
                     required
                     value={row?.name}
                     maxLength={120}
                   />
                   <Field
                     name="phone"
-                    label="Phone / WhatsApp"
+                    label="Phone or WhatsApp"
                     type="tel"
                     required
                     value={row?.phone}
                   />
                   <Field
                     name="dob"
-                    label="Date of Birth"
+                    label="Date of birth"
                     type="date"
                     required
                     value={row?.dob}
@@ -350,7 +704,7 @@ export function Donors({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
                   />
                   <ChoiceField
                     name="blood_group"
-                    label="Blood Group"
+                    label="Blood group"
                     items={bloodGroups}
                     value={row?.blood_group}
                     placeholder="Select blood group"
@@ -369,19 +723,19 @@ export function Donors({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
                   )}
                   <Field
                     name="last_donation_date"
-                    label="Last Donation Date (optional)"
+                    label="Last donation date (optional)"
                     type="date"
                     value={row?.last_donation_date}
                     max={today()}
-                    hint="Next eligible date is set 90 days after this date."
+                    hint="The donor can give again 90 days after this date."
                   />
                 </>
               )}
               {mode !== "Edit donor" && (
                 <ChoiceField
                   name="status"
-                  label="Donor Status"
-                  items={donorStatus}
+                  label="Donor status"
+                  items={STATUS}
                   value={row?.status ?? "eligible"}
                 />
               )}
@@ -389,14 +743,14 @@ export function Donors({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
                 "reason",
                 row
                   ? "Reason for change"
-                  : "Deferral reason (required unless Eligible)",
+                  : "Reason for deferral (needed unless the donor can give)",
                 "text",
                 !row,
               )}
             </>
           )}
-        </Drawer>
+        </FormSheet>
       )}
-    </>
+    </div>
   );
 }

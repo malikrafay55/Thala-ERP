@@ -15,11 +15,17 @@ pub async fn access<'a>(s: &'a App, h: &HeaderMap) -> Result<(Tx<'a>, auth::Acto
     rbac::check(&a.grants, "profile", false)?;
     Ok((tx, a))
 }
-/// Clears directory fields the caller may not view: transfusion dates need transfusions.V.
+/// Clears directory fields the caller may not view: transfusion dates need transfusions.V,
+/// the photo needs registration.V (the owner module of identity media).
 pub fn redact(a: &auth::Actor, rows: &mut [crate::modules::registration::models::PatientHit]) {
-    if rbac::check(&a.grants, "transfusions", false).is_err() {
-        for r in rows {
+    let dates = rbac::check(&a.grants, "transfusions", false).is_ok();
+    let photos = rbac::check(&a.grants, "registration", false).is_ok();
+    for r in rows {
+        if !dates {
             r.next_due = None;
+        }
+        if !photos {
+            r.photo_id = None;
         }
     }
 }
@@ -36,7 +42,15 @@ pub async fn profile(s: &App, h: &HeaderMap, uid: &str) -> Result<Profile> {
     } else {
         None
     };
-    let mut siblings = hits(&mut tx, "", Some(&p.family_id), i64::MAX, None).await?;
+    let mut siblings = hits(
+        &mut tx,
+        "",
+        Some(&p.family_id),
+        i64::MAX,
+        None,
+        (None, None),
+    )
+    .await?;
     redact(&a, &mut siblings);
     siblings.retain(|x| x.id != uid);
     let on = today();
@@ -94,6 +108,22 @@ pub async fn profile(s: &App, h: &HeaderMap, uid: &str) -> Result<Profile> {
                     day,
                     format!("Transfusion: {}", x.facility.as_deref().unwrap_or_default()),
                     &x.created_by,
+                )
+            } else if let (Some(day), Some(reason)) = (&x.due_on, &x.cancel_reason) {
+                // Listed on the day it was cancelled, not under the booking's future date.
+                let when = x
+                    .cancelled_at
+                    .as_deref()
+                    .map(crate::core::text::local_day)
+                    .unwrap_or_else(|| day.clone());
+                event(
+                    &when,
+                    format!(
+                        "Booking for {} cancelled: {}",
+                        crate::core::text::date(day),
+                        reason.trim()
+                    ),
+                    x.cancelled_by.as_deref().unwrap_or(&x.created_by),
                 )
             } else if let Some(day) = &x.due_on {
                 next_due = Some(day.clone());
@@ -221,10 +251,48 @@ pub async fn profile(s: &App, h: &HeaderMap, uid: &str) -> Result<Profile> {
     })
 }
 
+/// Fields left out of the donor-safe copy of the complete patient file, in plain words. Photo,
+/// name, village, diagnosis, transfusions and lab results stay. CNIC, B-Form, phone, street
+/// address, father CNIC, secondary phone, household income, verification notes, identity
+/// documents are hidden. D6 keeps hepatitis B, hepatitis C and HIV results on donor copies.
+pub const DONOR_SAFE_HIDDEN: [&str; 9] = [
+    "CNIC",
+    "B-Form",
+    "Phone",
+    "Street address",
+    "Father CNIC",
+    "Secondary phone",
+    "Household income",
+    "Verification notes",
+    "Identity and B-Form documents",
+];
+/// Removes the D6 fields server-side so no screen or print can show them on a donor-safe copy.
+pub fn donor_safe(o: &mut Output) {
+    let p = &mut o.sections;
+    p.patient.b_form = None;
+    p.patient.phone = String::new();
+    p.patient.secondary_phone = None;
+    p.patient.address = String::new();
+    if let Some(f) = &mut p.family {
+        f.father_cnic = None;
+        f.income_paisa = 0;
+        f.verification_notes = None;
+    }
+    p.documents
+        .retain(|d| !matches!(d.purpose.as_str(), "identity" | "b_form"));
+    o.father_cnic = None;
+    o.copy = "donor_safe".into();
+    o.hidden = DONOR_SAFE_HIDDEN.iter().map(|x| x.to_string()).collect();
+}
 pub async fn output(s: &App, h: &HeaderMap, template: &str, req: PrintRequest) -> Result<Output> {
     if req.format != "a4" || req.from.zip(req.to).is_some_and(|(a, b)| a > b) {
         return Err(INVALID);
     }
+    let safe = match req.copy.as_deref() {
+        None | Some("full") => false,
+        Some("donor_safe") if template == "patient-file" => true,
+        _ => return Err(INVALID),
+    };
     let mut p = profile(s, h, &req.id).await?;
     let slip = p
         .family
@@ -232,6 +300,7 @@ pub async fn output(s: &App, h: &HeaderMap, template: &str, req: PrintRequest) -
         .filter(|_| template == "registration-slip");
     let father_name = slip.map(|f| f.father_name.clone());
     let father_cnic = slip.and_then(|f| f.father_cnic.clone());
+    let family_code = slip.map(|f| f.family_code.clone());
     match template {
         "registration-slip" => {
             if p.family.is_none() {
@@ -327,11 +396,18 @@ pub async fn output(s: &App, h: &HeaderMap, template: &str, req: PrintRequest) -
         }
         _ => return Err(MISSING),
     }
-    Ok(Output {
+    let mut out = Output {
         father_name,
         father_cnic,
+        family_code,
         branding: s.policy.summary().organization,
         as_of: today().to_string(),
         sections: p,
-    })
+        copy: "full".into(),
+        hidden: vec![],
+    };
+    if safe {
+        donor_safe(&mut out);
+    }
+    Ok(out)
 }

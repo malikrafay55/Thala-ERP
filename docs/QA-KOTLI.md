@@ -17,13 +17,14 @@ Before starting, back up the existing Review database (Administration > Backups 
 
 ## 2. Navigation
 
-- [ ] The sidebar shows four groups with direct links: Patient Care (Patients, Register Child, Medicine Stock); Blood Bank & Alerts (Dashboard, Alerts & Reminders, Blood Demand, Blood Donors, AJK Area Map); NGO Finance & HR (Cash Book, Financial Donors, Staff Directory, Attendance, Payroll, Payment Setup); Administration (Users & Permissions, Backups & License, Audit Log, Deleted Records).
+- [ ] The sidebar shows six destinations: Today (Alerts and reminders, Dashboard); Patients (Patient list, Register child); Blood bank (Blood demand, Blood donors, Area map); Stock; Money and staff (Cash book, Attendance, Salaries, Donors, Staff, Payment setup); Settings (Users and permissions, Backups and licence, Audit log, Deleted records, Data import and export). The open destination lists its screens under it. The collapse button turns the sidebar into an icon rail.
 - [ ] After sign-in the app opens on Patients.
 - [ ] Each link opens its screen in one click. No top tab strip remains except inside a patient profile and the Alerts queues.
 - [ ] Clicking a sidebar item with the mouse leaves no heavy focus ring; pressing Tab shows a clear ring.
-- [ ] Detail and form screens show breadcrumbs (for example Patient Care / Patients / child name and reg number) and a Back button that returns to the list.
-- [ ] Global search and the backup status indicator stay visible on every screen.
-- [ ] Sign in as a Manager with no Administration access: the Administration group is hidden. Remove a module grant and confirm its link disappears.
+- [ ] The header shows where you are (for example Patients / Patient list / child name) and detail screens have a Back to patients button.
+- [ ] The search button (Ctrl+K), the alerts bell and the backup status stay visible on every screen. Ctrl+K finds a child by name, father, reg no, village or phone and also opens screens by name.
+- [ ] The account menu at the foot of the sidebar switches the theme between Light, Dark and Same as Windows; the choice is kept after a restart.
+- [ ] Sign in as a Manager with no Administration access: Users and permissions, Audit log and Deleted records are not listed under Settings. Remove a module grant and confirm its link disappears.
 - [ ] In read-only emergency mode, Users & Permissions is still listed for the Super Admin.
 
 ## 3. Locations inside forms

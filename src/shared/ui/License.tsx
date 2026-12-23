@@ -13,7 +13,8 @@ export function useBrand() {
   }, []);
   return brand;
 }
-export function Seal() {
+/** Object URL of the clinic logo from branding, or undefined while loading or when none is set. */
+export function useLogo() {
   const brand = useBrand();
   const [image, show] = useState<string>();
   useEffect(() => {
@@ -38,9 +39,13 @@ export function Seal() {
       if (url) URL.revokeObjectURL(url);
     };
   }, [brand?.logo_url]);
-  return image && brand?.logo_url ? (
+  return image && brand?.logo_url ? image : undefined;
+}
+export function Seal({ className = "w-12 h-12" }: { className?: string }) {
+  const image = useLogo();
+  return image ? (
     <img
-      className="w-12 h-12 inline-block object-contain"
+      className={className + " inline-block shrink-0 object-contain"}
       alt="Organization logo"
       src={image}
     />

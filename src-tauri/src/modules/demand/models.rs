@@ -33,6 +33,8 @@ pub struct DemandChild {
     pub arrangement_status: String,
     pub transfusion_id: Option<String>,
     pub assigned_donor_id: Option<String>,
+    /// The assigned donor's name, so the board need not read every donor to show it.
+    pub assigned_donor_name: Option<String>,
     pub updated_at: Option<String>,
 }
 #[derive(serde::Serialize, serde::Deserialize, ts_rs::TS, Clone)]

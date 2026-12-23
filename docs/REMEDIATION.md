@@ -85,6 +85,10 @@ A repeat of the restore test hit Windows sharing violation 32 on a journal renam
 - Headless browser checks passed for baseline, intake, CSV, all 25 datasets, sessions and UI. The UI suite covered 18 screens at both 390 and 1280 pixels, keyboard use and five synthetic A4 outputs. These checks use a browser and disposable QA backend. Packaged Windows testing remains separate.
 - Preserve the existing payment and Review rules. The dashboard and report DTOs now use integer paisa. Deploy matching frontend and backend builds together. Restart any in-progress paginated reads after updating.
 
+### Booking change for v0.1.7
+
+The owner approved linking Record visit to the open booking by default, including early visits. Choose Change, then Not a booked visit to save a separate event and preserve the booking. Standalone API submissions without a due date still leave bookings open.
+
 ### Decisions for v0.1.6
 
 The [API contract](API_CONTRACT.md#v016-synthetic-release-rules) records the booking, donor, reporting and payroll rules. Each open booking requires an explicit match. Donor history is preserved and discrepancies are flagged. Historical activity remains available while current assistance lists require an active child. Payroll posts on approval, locks attendance and leaves pay adjustments manual. Reprints use current staff details.
@@ -251,3 +255,43 @@ Cumulative source inventory against c057cc3, including formatting and new files.
 - tests/release.mjs
 - tools/license-gen/Cargo.toml
 - tools/license-gen/src/main.rs
+
+## v0.1.7 owner decisions (defaults built until confirmed)
+
+Recorded 22 Dec 2026. Each default lives in one named constant or clinic setting with the code comment "Owner decision Dn: default until confirmed".
+
+| # | Question | Default built |
+| --- | --- | --- |
+| D1 | End date for temporary deferrals | No date stored. The donor shows "Temporarily deferred" with the reason; staff clear the deferral by hand |
+| D2 | Deferred donor recorded as the actual donor of a transfusion | Warn, allow the save, write an audit note |
+| D3 | Cancel booking reasons | "Transfused at another centre, no record here", "Booked by mistake", "Child moved, stopped or died", "Other (write the reason)"; a note is required for Other |
+| D4 | Who may undo an approved salary month | Super Admin only, reason required, no time limit |
+| D5 | Weekly off day and holiday codes | Sunday is the weekly off day; PH and OFF are not absences; salary amounts stay manual |
+| D6 | What the donor copy hides | CNIC, B-Form, phone, street address, father CNIC, secondary phone, household income, verification notes, and identity documents. Owner confirmed that hepatitis B, hepatitis C and HIV results stay visible |
+| D7 | Amount in words on receipts | Pakistani usage: "Rupees one lakh twenty thousand only" |
+| D8 | Registration slip reminder line | Empty clinic setting; nothing printed until set |
+| D9 | Separate Download PDF button | One "Print or save as PDF" button through the Windows print dialog with the suggested file name |
+| D10 | Payroll print label for current staff details | Footnote: "Names and staff codes are as they are in staff records today." |
+| D11 | Who may use Change donor | blood_donors full_void, which Super Admin holds |
+| D12 | Hb reference line and typing range check | Empty clinic settings: no chart line and no range check until a clinician sets them |
+
+## v0.1.7 navigation change approved by the owner
+
+On 22 Dec 2026 the owner approved the redesigned shell from the reviewed prototype. The sidebar now has six destinations instead of the four workspaces: Today (Alerts and reminders, Dashboard), Patients (Patient list, Register child), Blood bank (Blood demand, Blood donors, Area map), Stock, Money and staff (Cash book, Attendance, Salaries, Donors, Staff, Payment setup) and Settings (Users and permissions, Backups and licence, Audit log, Deleted records, Data import and export). Every 0.1.6 screen keeps its permission rule and stays reachable. The CSV desk moved from the top of every screen to Settings, Data import and export. AGENTS.md and the UI end-to-end checks were updated in the same change.
+
+## v0.1.7 release checkpoint
+
+Recorded 23 Dec 2026 on branch upgrade/0.1.7 (base 90e2d31, tag v0.1.6). Release notes: [v0.1.7](releases/v0.1.7.md).
+
+- Version 0.1.7 in package.json, package-lock.json (top level and root package), src-tauri/Cargo.toml, the thalas entry in Cargo.lock and src-tauri/tauri.conf.json. The Review configuration carries no version and is unchanged.
+- Migrations 010 to 016 are released and their SHA-384 checksums are locked in `released_sql_is_immutable` with 001 to 009. Later schema changes go in 017 and up.
+- 010 lab reading order and the empty LFT/RFT retirement, 011 booking cancellation, 012 attendance codes (table rebuild), 013 payroll undo (table rebuild of a referenced table), 014 change donor, 015 clinic settings, 016 audit log indexes. Each has a file-backed upgrade test on an encrypted database with rows in every touched table, ending with empty integrity and foreign key checks.
+- Large synthetic clinic upgrade (3,000 children, 216,239 audit entries, 8,524 vouchers, 31,612 attendance days and more, entered through the 0.1.6 API): every table kept every row, ids and 0.1.6 column contents identical apart from the intended changes, balances identical to the paisa, one verified pre-migration copy that opens in 0.1.6 with the same data, restart applies nothing, every list shows its first page in under 2 seconds. First 0.1.7 start about 11 seconds on that clinic, later starts under 1 second (debug builds on Linux).
+- Local gate on Linux: format, text guard, money, date and file name helpers, paging, CSV, release candidate and release checks, worker, Rust tests, Clippy with no warnings, type check with no binding drift, production build and the six browser end-to-end modes. CI runs the file name helper check (tests/filenames.mjs) next to the date helper check.
+- Owner decisions D1 to D12 stay as recorded above. D5, D8 and D12 are clinic settings a Super Admin changes in Settings; the rest change in code once confirmed.
+
+### Still open after v0.1.7
+
+- Not tested on Windows: the real Tauri build and installer, `cfg(windows)` code (including opening archived objects without following reparse points), native save and open dialogs, WebView2 printing and Save as PDF, release build timings and the in-app update from 0.1.6.
+- Medicines, stock batches, issues, accounts, spending kinds, blood donors, blood donations, financial donors, staff and payroll runs still page in memory after reading the full list. The alerts list is not paged on the server. The dashboard reads every area for its summary.
+- The vite 8 configuration change was not included; vite stays on 7.

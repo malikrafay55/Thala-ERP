@@ -44,12 +44,29 @@ pub struct PrintRequest {
     pub from: Option<chrono::NaiveDate>,
     pub to: Option<chrono::NaiveDate>,
     pub format: String,
+    /// "full" (default) or "donor_safe" (complete patient file only).
+    #[serde(default)]
+    pub copy: Option<String>,
+}
+/// Query of `GET /patients/{id}/print`.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PrintQuery {
+    pub copy: Option<String>,
+    pub from: Option<chrono::NaiveDate>,
+    pub to: Option<chrono::NaiveDate>,
 }
 #[derive(Serialize, TS)]
 pub struct Output {
     pub father_name: Option<String>,
     pub father_cnic: Option<String>,
+    /// Family code printed on the registration slip; null on other templates.
+    pub family_code: Option<String>,
     pub branding: String,
     pub as_of: String,
     pub sections: Profile,
+    /// "full" or "donor_safe".
+    pub copy: String,
+    /// Plain names of what a donor-safe copy leaves out; empty on a full copy.
+    pub hidden: Vec<String>,
 }

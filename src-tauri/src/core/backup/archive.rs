@@ -111,12 +111,35 @@ fn object_key(key: &[u8], hash: &str) -> String {
 fn read_object(key: &[u8], dir: &Path, name: &str) -> Fallible<Vec<u8>> {
     decode_object(key, name, encoded_object(&dir.join("objects").join(name))?)
 }
-fn encoded_object(path: &Path) -> Fallible<Vec<u8>> {
-    if !fs::symlink_metadata(path)?.is_file() {
+/// Opens an archived object without following a link, then checks the open handle, so a link
+/// or special file swapped in between a check and the open is never read.
+fn open_object(path: &Path) -> Fallible<File> {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    // A link fails to open (ELOOP); a FIFO opens without waiting for a writer.
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(
+        &mut options,
+        libc::O_NOFOLLOW | libc::O_NONBLOCK,
+    );
+    // FILE_FLAG_OPEN_REPARSE_POINT: a link or junction is opened as itself, so the handle
+    // check below sees a link rather than its target.
+    #[cfg(windows)]
+    std::os::windows::fs::OpenOptionsExt::custom_flags(&mut options, 0x0020_0000);
+    let file = match options.open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(e.into()),
+        Err(_) => return Err("invalid object".into()),
+    };
+    let meta = file.metadata()?;
+    if !meta.is_file() || meta.file_type().is_symlink() {
         return Err("invalid object".into());
     }
+    Ok(file)
+}
+fn encoded_object(path: &Path) -> Fallible<Vec<u8>> {
     let mut buf = Vec::new();
-    File::open(path)?
+    open_object(path)?
         .take((18 * CHUNK + 1) as u64)
         .read_to_end(&mut buf)?;
     if buf.len() > 18 * CHUNK {
@@ -511,7 +534,7 @@ mod tests {
     #[tokio::test]
     async fn every_supported_schema_prefix_restores_with_a_verified_snapshot() {
         let total = sqlx::migrate!().iter().count();
-        assert_eq!(total, 9);
+        assert_eq!(total, 16);
         for prefix in 1..=total {
             let dir = tempfile::tempdir().unwrap();
             let old_key = hex::encode(rand::random::<[u8; 32]>());
@@ -716,6 +739,39 @@ mod tests {
                 .unwrap()
                 .len(),
             1
+        );
+    }
+    #[cfg(unix)]
+    #[test]
+    fn archived_objects_open_without_following_links_or_waiting_on_fifos() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real");
+        fs::write(&real, b"sealed bytes").unwrap();
+        assert_eq!(encoded_object(&real).unwrap(), b"sealed bytes");
+        // A link to a readable file is refused at open, not followed.
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        assert_eq!(
+            encoded_object(&link).unwrap_err().to_string(),
+            "invalid object"
+        );
+        // A directory and a FIFO are refused from the open handle; the FIFO does not block.
+        assert_eq!(
+            encoded_object(dir.path()).unwrap_err().to_string(),
+            "invalid object"
+        );
+        let fifo = dir.path().join("fifo");
+        let name = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        assert_eq!(
+            encoded_object(&fifo).unwrap_err().to_string(),
+            "invalid object"
+        );
+        // A missing object still reports not found.
+        let missing = encoded_object(&dir.path().join("missing")).unwrap_err();
+        assert_eq!(
+            missing.downcast_ref::<std::io::Error>().map(|e| e.kind()),
+            Some(std::io::ErrorKind::NotFound)
         );
     }
     fn frame_bytes(out: &mut Vec<u8>, bytes: Vec<u8>) {

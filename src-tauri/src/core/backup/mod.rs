@@ -4,7 +4,7 @@ use crate::{
     core::{
         audit, db,
         error::*,
-        id, now,
+        id, now, only,
         storage::{r2, verify_manifest},
     },
     App,
@@ -164,7 +164,7 @@ pub async fn status(s: &App) -> Result<BackupStatus> {
     })
 }
 pub async fn list(s: &App, key: Option<&str>) -> Result<Vec<Job>> {
-    Ok(sqlx::query_as("SELECT * FROM backup_logs WHERE deleted_at IS NULL AND (?1 IS NULL OR id=?1) ORDER BY created_at DESC LIMIT 100").bind(key).fetch_all(&s.db).await?)
+    Ok(sqlx::query_as(&format!("SELECT * FROM backup_logs WHERE deleted_at IS NULL AND {} ORDER BY created_at DESC LIMIT 100", only("id", 1, key))).bind(key).fetch_all(&s.db).await?)
 }
 async fn enqueue(s: &App, actor: &str, target: &str, op: &str, name: Option<&str>) -> Result<Job> {
     let mut tx = s.db.begin_with("BEGIN IMMEDIATE").await?;

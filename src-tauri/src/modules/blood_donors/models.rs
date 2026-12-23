@@ -20,6 +20,10 @@ pub struct BloodDonor {
     pub area: String,
     pub reserved: Option<String>,
     pub ready: bool,
+    /// "Permanently deferred" or "Temporarily deferred" while the donor may not give blood; null
+    /// when eligible. Owner decision D1: no end date is stored; staff clear a deferral by hand.
+    #[serde(default)]
+    pub eligibility_note: Option<String>,
 }
 #[derive(serde::Serialize, serde::Deserialize, ts_rs::TS, Clone)]
 #[serde(deny_unknown_fields)]
@@ -64,5 +68,13 @@ pub struct BloodDonationInput {
 #[serde(deny_unknown_fields)]
 pub struct Deferral {
     pub status: String,
+    pub reason: String,
+}
+/// Change donor on a recorded donation: the donation moves to `donor_id` and the old row is kept,
+/// soft deleted, with the reason.
+#[derive(serde::Serialize, serde::Deserialize, ts_rs::TS, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct DonationReplace {
+    pub donor_id: String,
     pub reason: String,
 }

@@ -224,6 +224,15 @@ pub async fn change(
             if !matches!(role.as_str(), "manager" | "super_admin") {
                 return Err(INVALID);
             }
+            // The clinic always keeps at least one active Super Admin. Checked first so the
+            // last one trying to demote or turn off their own sign-in hears why.
+            if u.role == "super_admin" && u.active && (!active || role != "super_admin") {
+                let others: i64 = sqlx::query_scalar("SELECT count(*) FROM users WHERE role='super_admin' AND active=1 AND deleted_at IS NULL AND id<>?")
+                    .bind(&uid).fetch_one(&mut *tx).await?;
+                if others == 0 {
+                    return Err(LAST_SUPER_ADMIN);
+                }
+            }
             if uid == a.id && (!active || role != "super_admin") {
                 return Err(DENIED);
             }
@@ -285,6 +294,8 @@ use crate::core::{
     backup::{self, BackupStatus, Job},
     licensing::License,
 };
+/// Refused change that would leave the clinic without an active Super Admin.
+pub const LAST_SUPER_ADMIN: Error = Error(409, "LAST_SUPER_ADMIN");
 async fn operator(s: &App, h: &HeaderMap, admin: bool) -> Result<auth::Actor> {
     let mut tx = s.db.begin().await?;
     let a = auth::actor(&mut tx, h, s).await?;
@@ -536,4 +547,126 @@ pub async fn current(s: &App, h: &HeaderMap) -> Result<CurrentAccount> {
         permissions: a.grants,
         license: s.policy.summary(),
     })
+}
+
+const SETTING_KEYS: [&str; 5] = [
+    "weekly_off",
+    "slip_reminder",
+    "hb_reference_g_dl",
+    "hb_check_low_g_dl",
+    "hb_check_high_g_dl",
+];
+/// One clinic setting; None when it was never set or was cleared.
+pub async fn setting(tx: &mut Tx<'_>, key: &str) -> Result<Option<String>> {
+    Ok(
+        sqlx::query_scalar::<_, String>("SELECT value FROM clinic_settings WHERE key=?")
+            .bind(key)
+            .fetch_optional(&mut **tx)
+            .await?
+            .filter(|v| !v.trim().is_empty()),
+    )
+}
+async fn read_settings(tx: &mut Tx<'_>) -> Result<ClinicSettings> {
+    Ok(ClinicSettings {
+        weekly_off: setting(tx, "weekly_off").await?,
+        slip_reminder: setting(tx, "slip_reminder").await?,
+        hb_reference_g_dl: setting(tx, "hb_reference_g_dl").await?,
+        hb_check_low_g_dl: setting(tx, "hb_check_low_g_dl").await?,
+        hb_check_high_g_dl: setting(tx, "hb_check_high_g_dl").await?,
+    })
+}
+/// Any signed-in user may read the settings (screens need them); only a Super Admin changes them.
+pub async fn clinic_settings(s: &App, h: &HeaderMap) -> Result<ClinicSettings> {
+    let mut tx = s.db.begin().await?;
+    auth::actor(&mut tx, h, s).await?;
+    read_settings(&mut tx).await
+}
+fn grams(v: &Option<String>) -> Result<Option<f64>> {
+    match v.as_deref().map(str::trim).filter(|x| !x.is_empty()) {
+        None => Ok(None),
+        Some(x) => x
+            .parse::<f64>()
+            .ok()
+            .filter(|n| n.is_finite() && (1.0..=25.0).contains(n))
+            .map(Some)
+            .ok_or(INVALID),
+    }
+}
+pub async fn put_clinic_settings(
+    s: &App,
+    h: &HeaderMap,
+    v: ClinicSettingsInput,
+) -> Result<ClinicSettings> {
+    let mut tx = s.db.begin_with("BEGIN IMMEDIATE").await?;
+    let a = auth::actor(&mut tx, h, s).await?;
+    a.require_admin()?;
+    if v.reason.trim().is_empty() {
+        return Err(INVALID);
+    }
+    let old = read_settings(&mut tx).await?;
+    let mut next = old.clone();
+    let n = &v.settings;
+    for (slot, value) in [
+        (&mut next.weekly_off, &n.weekly_off),
+        (&mut next.slip_reminder, &n.slip_reminder),
+        (&mut next.hb_reference_g_dl, &n.hb_reference_g_dl),
+        (&mut next.hb_check_low_g_dl, &n.hb_check_low_g_dl),
+        (&mut next.hb_check_high_g_dl, &n.hb_check_high_g_dl),
+    ] {
+        if let Some(x) = value {
+            *slot = Some(x.trim().to_string()).filter(|x| !x.is_empty());
+        }
+    }
+    if next.weekly_off.as_deref().is_some_and(|d| {
+        !matches!(
+            d,
+            "monday"
+                | "tuesday"
+                | "wednesday"
+                | "thursday"
+                | "friday"
+                | "saturday"
+                | "sunday"
+                | "none"
+        )
+    }) || next
+        .slip_reminder
+        .as_ref()
+        .is_some_and(|t| t.chars().count() > 200)
+    {
+        return Err(INVALID);
+    }
+    grams(&next.hb_reference_g_dl)?;
+    if let (Some(lo), Some(hi)) = (
+        grams(&next.hb_check_low_g_dl)?,
+        grams(&next.hb_check_high_g_dl)?,
+    ) {
+        if lo >= hi {
+            return Err(INVALID);
+        }
+    }
+    let values = [
+        &next.weekly_off,
+        &next.slip_reminder,
+        &next.hb_reference_g_dl,
+        &next.hb_check_low_g_dl,
+        &next.hb_check_high_g_dl,
+    ];
+    for (key, value) in SETTING_KEYS.iter().zip(values) {
+        sqlx::query("INSERT INTO clinic_settings(key,value,updated_at,updated_by) VALUES(?1,?2,?3,?4) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at,updated_by=excluded.updated_by WHERE clinic_settings.value<>excluded.value")
+            .bind(key).bind(value.clone().unwrap_or_default()).bind(now()).bind(&a.id)
+            .execute(&mut *tx).await?;
+    }
+    audit::change(
+        &mut tx,
+        &a.id,
+        "administration",
+        "clinic-settings",
+        v.reason.trim(),
+        &old,
+    )
+    .await?;
+    let row = read_settings(&mut tx).await?;
+    tx.commit().await?;
+    Ok(row)
 }

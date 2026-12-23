@@ -1,64 +1,75 @@
+import { useEffect, useState, type ReactNode } from "react";
+import {
+  Bell,
+  ChevronLeft,
+  ChevronsUpDown,
+  KeyRound,
+  Lock,
+  LogOut,
+  Monitor,
+  Moon,
+  Search as SearchIcon,
+  Sun,
+} from "lucide-react";
+import {
+  Sidebar,
+  SidebarContent,
+  SidebarFooter,
+  SidebarGroup,
+  SidebarHeader,
+  SidebarMenu,
+  SidebarMenuBadge,
+  SidebarMenuButton,
+  SidebarMenuItem,
+  SidebarMenuSub,
+  SidebarMenuSubButton,
+  SidebarMenuSubItem,
+  SidebarProvider,
+  SidebarRail,
+  SidebarTrigger,
+  useSidebar,
+} from "@/shared/ui/sidebar";
+import { Button } from "@/shared/ui/button";
+import { Separator } from "@/shared/ui/separator";
+import { Popover, PopoverContent, PopoverTrigger } from "@/shared/ui/popover";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/shared/ui/dropdown-menu";
+import {
+  Breadcrumb,
+  BreadcrumbItem,
+  BreadcrumbLink,
+  BreadcrumbList,
+  BreadcrumbPage,
+  BreadcrumbSeparator,
+} from "@/shared/ui/breadcrumb";
 import { useEmergency } from "../ui/License";
-import { Menu, LogOut, KeyRound, ChevronLeft } from "lucide-react";
-import { Bell } from "lucide-react";
 import { request } from "../api/client";
 import type { AlertSummary } from "../api/generated";
-import { useEffect, useState } from "react";
-import { Search } from "./Search";
-import { BackupIndicator } from "./BackupIndicator";
-import { Button } from "../ui/button";
-import type { Group, Screen } from "./navigation";
+import { useTheme, type ThemePref } from "../theme";
+import { plural } from "../format/text";
+import { CommandSearch } from "./Search";
+import { BackupStatus } from "./BackupIndicator";
+import { hasScreens, type Group, type Screen } from "./navigation";
 
 export type Crumb = { label: string; go?: () => void };
 
-export function Shell({
-  brand,
-  username,
-  role,
-  groups,
-  current,
-  navigate,
-  trail,
-  back,
-  search,
-  signOut,
-  password,
-  children,
-}: {
-  brand: React.ReactNode;
-  username: string;
-  role: string;
-  groups: Group[];
-  current?: Screen;
-  navigate: (s: Screen) => void;
-  /** Breadcrumb trail, workspace first. */
-  trail: Crumb[];
-  /** Contextual back action on detail and form screens. */
-  back?: Crumb;
-  search: boolean;
-  signOut: () => void;
-  password: () => void;
-  children: React.ReactNode;
-}) {
-  const [open, setOpen] = useState(false);
-  // The narrow-screen menu takes focus when it opens and gives it back to the
-  // menu button when Escape or the shade closes it.
-  useEffect(() => {
-    if (!open) return;
-    const menu = document.querySelector<HTMLElement>(".shell > aside");
-    menu?.querySelector<HTMLElement>("nav button")?.focus();
-    function key(e: KeyboardEvent) {
-      if (e.key !== "Escape") return;
-      setOpen(false);
-      document.querySelector<HTMLElement>(".bar .menu")?.focus();
-    }
-    document.addEventListener("keydown", key);
-    return () => document.removeEventListener("keydown", key);
-  }, [open]);
-  const enabled = groups.some((g) => g.items.some((i) => i.id === "alerts"));
-  const [summary, setSummary] = useState<AlertSummary>(),
-    [visible, show] = useState(false),
-    [dismissed, dismiss] = useState(false);
+const roleLabel = (role: string) =>
+  role === "super_admin"
+    ? "Super Admin"
+    : role.charAt(0).toUpperCase() + role.slice(1).replaceAll("_", " ");
+
+/** Alert counts for the bell and the Today item, refreshed every minute and after a save. */
+function useAlerts(enabled: boolean, current?: Screen) {
+  const [summary, setSummary] = useState<AlertSummary>();
   useEffect(() => {
     if (!enabled) return;
     let sequence = 0;
@@ -87,169 +98,491 @@ export function Shell({
       window.removeEventListener("records-changed", changed);
     };
   }, [enabled, current]);
-  const badge = summary?.total_count ? (
-    <span
-      className={"alert-count " + (summary.critical_count ? "critical" : "")}
-    >
-      {summary.total_count}
-    </span>
-  ) : null;
-  const review = () => {
-    show(false);
-    navigate("alerts");
+  return summary;
+}
+
+function AlertsBell({
+  summary,
+  review,
+}: {
+  summary?: AlertSummary;
+  review: (target?: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const count = summary?.total_count ?? 0;
+  const name = !summary
+    ? "Alerts, unavailable"
+    : count
+      ? "Alerts, " + count + (count === 1 ? " needs" : " need") + " attention"
+      : "Alerts, nothing needs attention";
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="relative size-9"
+          aria-label={name}
+        >
+          <Bell className="size-[18px]" aria-hidden />
+          {count > 0 && (
+            <span
+              aria-hidden
+              className="absolute top-2 right-2 size-2 rounded-full bg-danger ring-2 ring-background"
+            />
+          )}
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-80 p-0">
+        <div className="border-b px-4 py-3 font-semibold">
+          {!summary
+            ? "Alerts are unavailable right now"
+            : count
+              ? plural(count, "thing needs", "things need") + " attention"
+              : "Nothing needs attention"}
+        </div>
+        {summary && summary.preview.length > 0 && (
+          <ul className="max-h-80 overflow-auto">
+            {summary.preview.map((x) => (
+              <li key={x.target}>
+                <button
+                  type="button"
+                  className="block w-full px-4 py-2.5 text-left hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
+                  onClick={() => {
+                    setOpen(false);
+                    review(x.target);
+                  }}
+                >
+                  <span className="block text-sm font-semibold">{x.title}</span>
+                  <span
+                    className={
+                      "block text-sm " +
+                      (x.severity === "critical"
+                        ? "text-danger"
+                        : x.severity === "warning"
+                          ? "text-warn"
+                          : "text-muted-foreground")
+                    }
+                  >
+                    {x.detail ||
+                      (x.severity === "critical"
+                        ? "Needs action now"
+                        : x.severity === "warning"
+                          ? "Due today or running low"
+                          : "Coming up")}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <div className="border-t px-4 py-2.5">
+          <Button
+            variant="link"
+            className="h-auto p-0"
+            onClick={() => {
+              setOpen(false);
+              review();
+            }}
+          >
+            Open today's list
+          </Button>
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+const themeItems: { value: ThemePref; label: string; icon: typeof Sun }[] = [
+  { value: "light", label: "Light", icon: Sun },
+  { value: "dark", label: "Dark", icon: Moon },
+  { value: "system", label: "Same as Windows", icon: Monitor },
+];
+
+function UserMenu({
+  username,
+  role,
+  password,
+  lock,
+  signOut,
+}: {
+  username: string;
+  role: string;
+  password: () => void;
+  lock: () => void;
+  signOut: () => void;
+}) {
+  const { pref, setPref } = useTheme();
+  const { setOpenMobile } = useSidebar();
+  const emergency = useEmergency();
+  const initials = username.slice(0, 2).toUpperCase();
+  const label = roleLabel(role);
+  const then = (run: () => void) => () => {
+    setOpenMobile(false);
+    run();
   };
   return (
-    <div className="shell">
-      <aside className={open ? "open" : ""}>
-        {brand}
-        <nav aria-label="Workspaces">
-          {groups.map(({ name, icon: Icon, items }) => (
-            <section key={name} className="nav-group">
-              <h2>
-                <Icon size={17} aria-hidden />
-                {name}
-              </h2>
-              <ul>
-                {items.map((i) => (
-                  <li key={i.id}>
-                    <button
-                      aria-label={i.label}
-                      aria-current={current === i.id ? "page" : undefined}
-                      className={current === i.id ? "active" : ""}
-                      onClick={() => {
-                        navigate(i.id);
-                        setOpen(false);
-                      }}
-                    >
-                      {i.label}
-                      {i.id === "alerts" && badge}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          ))}
-        </nav>
-        <section className="identity">
-          <strong>{username}</strong>
-          <small>{role.replace("_", " ")}</small>
-          {!useEmergency() && (
-            <button onClick={password}>
-              <KeyRound size={15} />
-              Password
-            </button>
-          )}
-          <button onClick={signOut}>
-            <LogOut size={15} />
-            Sign out
-          </button>
-        </section>
-      </aside>
-      {open && (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
         <button
-          className="shade"
-          aria-label="Close navigation"
-          onClick={() => setOpen(false)}
-        />
-      )}
-      <section className="workspace">
-        <header className="bar">
-          <Button
-            variant="ghost"
-            aria-label="Open navigation"
-            className="menu"
-            onClick={() => setOpen(true)}
+          type="button"
+          id="user-menu"
+          className="flex w-full items-center gap-2 rounded-md p-1.5 text-left outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:p-0"
+          aria-label={"Account menu, " + username + ", " + label}
+        >
+          <span
+            aria-hidden
+            className="flex size-8 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-semibold text-muted-foreground ring-1 ring-image-border ring-inset"
           >
-            <Menu size={19} />
-          </Button>
-          <Search allowed={search} />
-          {enabled && (
-            <div className="relative">
-              <Button
-                variant="outline"
-                aria-label="Alert preview"
-                aria-expanded={visible}
-                onClick={() => show(!visible)}
-              >
-                <Bell size={17} />
-                {badge}
-              </Button>
-              {visible && (
-                <div className="panel alert-menu absolute right-0 top-full z-40 w-80 p-4 grid gap-3">
-                  <strong>
-                    {summary
-                      ? summary.total_count + " active alerts"
-                      : "Alerts unavailable"}
-                  </strong>
-                  {summary?.preview.map((x) => (
-                    <button
-                      key={x.target}
-                      className="text-left"
+            {initials}
+          </span>
+          <span className="min-w-0 flex-1 group-data-[collapsible=icon]:hidden">
+            <span className="block truncate text-sm font-medium">
+              {username}
+            </span>
+            <span className="block truncate text-caption text-muted-foreground">
+              {label}
+            </span>
+          </span>
+          <ChevronsUpDown
+            className="size-4 text-muted-foreground group-data-[collapsible=icon]:hidden"
+            aria-hidden
+          />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent side="top" align="start" className="w-60">
+        <DropdownMenuLabel className="font-normal">
+          <div className="text-sm font-semibold">{username}</div>
+          <div className="text-caption text-muted-foreground">{label}</div>
+        </DropdownMenuLabel>
+        <DropdownMenuSeparator />
+        <DropdownMenuLabel className="pb-1 text-caption font-medium text-muted-foreground">
+          Theme
+        </DropdownMenuLabel>
+        <DropdownMenuRadioGroup
+          value={pref}
+          onValueChange={(v) => setPref(v as ThemePref)}
+        >
+          {themeItems.map((t) => (
+            <DropdownMenuRadioItem
+              key={t.value}
+              value={t.value}
+              onSelect={(e) => e.preventDefault()}
+            >
+              <t.icon className="size-4 text-muted-foreground" aria-hidden />
+              {t.label}
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuGroup>
+          {!emergency && (
+            <DropdownMenuItem onSelect={then(password)}>
+              <KeyRound className="size-4" aria-hidden />
+              Change password
+            </DropdownMenuItem>
+          )}
+          <DropdownMenuItem onSelect={then(lock)}>
+            <Lock className="size-4" aria-hidden />
+            Lock screen
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={then(signOut)}>
+            <LogOut className="size-4" aria-hidden />
+            Sign out
+          </DropdownMenuItem>
+        </DropdownMenuGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+function AppSidebar({
+  brand,
+  groups,
+  current,
+  navigate,
+  attention,
+  user,
+}: {
+  brand: ReactNode;
+  groups: Group[];
+  current?: Screen;
+  navigate: (s: Screen) => void;
+  attention: number;
+  user: ReactNode;
+}) {
+  const { isMobile, setOpenMobile, state } = useSidebar();
+  // Names appear as tooltips only on the icon rail. A hidden tooltip would
+  // otherwise take the first Escape meant for the narrow-screen menu.
+  const rail = state === "collapsed" && !isMobile;
+  return (
+    <Sidebar collapsible="icon">
+      <SidebarHeader className="px-3 pt-4 pb-2">{brand}</SidebarHeader>
+      <SidebarContent>
+        <nav aria-label="Main navigation">
+          <SidebarGroup>
+            <SidebarMenu className="gap-0.5">
+              {groups.map((g) => {
+                const active = g.items.some((i) => i.id === current);
+                const listed = hasScreens(g.name);
+                return (
+                  <SidebarMenuItem key={g.name}>
+                    <SidebarMenuButton
+                      isActive={active}
+                      tooltip={rail ? g.name : undefined}
+                      data-nav-group={g.name}
+                      aria-current={
+                        active && !listed ? "page" : active ? "true" : undefined
+                      }
+                      className="h-9 text-body data-[active=true]:font-semibold"
                       onClick={() => {
-                        review();
-                        window.dispatchEvent(
-                          new CustomEvent("alert-target", { detail: x.target }),
-                        );
+                        if (current !== g.items[0].id) navigate(g.items[0].id);
+                        if (isMobile) setOpenMobile(false);
                       }}
                     >
-                      <span className={x.severity}>{x.severity}:</span>{" "}
-                      {x.title}
-                    </button>
-                  ))}
-                  <Button onClick={review}>Open Alerts Dashboard →</Button>
-                </div>
-              )}
-            </div>
-          )}
-          <BackupIndicator />
-        </header>
-        <main>
-          {(trail.length > 0 || back) && (
-            <div className="wayfinding">
-              {back && (
-                <Button variant="outline" className="back" onClick={back.go}>
-                  <ChevronLeft size={16} aria-hidden />
-                  {back.label}
-                </Button>
-              )}
-              <nav aria-label="Breadcrumb" className="crumbs">
-                <ol>
-                  {trail.map((c, i) => (
-                    <li key={i}>
-                      {c.go && i < trail.length - 1 ? (
-                        <button onClick={c.go}>{c.label}</button>
-                      ) : (
-                        <span
-                          aria-current={
-                            i === trail.length - 1 ? "page" : undefined
-                          }
-                        >
+                      <g.icon aria-hidden />
+                      <span>{g.name}</span>
+                    </SidebarMenuButton>
+                    {g.name === "Today" && attention > 0 && (
+                      <SidebarMenuBadge
+                        className="font-semibold text-danger peer-data-[active=true]/menu-button:text-danger"
+                        aria-hidden
+                      >
+                        {attention}
+                      </SidebarMenuBadge>
+                    )}
+                    {listed && active && (
+                      <SidebarMenuSub>
+                        {g.items.map((i) => (
+                          <SidebarMenuSubItem key={i.id}>
+                            <SidebarMenuSubButton
+                              asChild
+                              isActive={current === i.id}
+                              className="h-8 text-sm"
+                            >
+                              <button
+                                type="button"
+                                data-nav-screen={i.id}
+                                aria-current={
+                                  current === i.id ? "page" : undefined
+                                }
+                                className="w-full"
+                                onClick={() => {
+                                  navigate(i.id);
+                                  setOpenMobile(false);
+                                }}
+                              >
+                                {i.label}
+                              </button>
+                            </SidebarMenuSubButton>
+                          </SidebarMenuSubItem>
+                        ))}
+                      </SidebarMenuSub>
+                    )}
+                  </SidebarMenuItem>
+                );
+              })}
+            </SidebarMenu>
+          </SidebarGroup>
+        </nav>
+      </SidebarContent>
+      <SidebarFooter className="p-2">
+        <Separator className="mb-1 group-data-[collapsible=icon]:hidden" />
+        {user}
+      </SidebarFooter>
+      <SidebarRail />
+    </Sidebar>
+  );
+}
+
+/** The narrow-screen menu closes when Ctrl+K opens, so search results are never behind it. */
+function ClosesMenu({ when }: { when: boolean }) {
+  const { setOpenMobile } = useSidebar();
+  useEffect(() => {
+    if (when) setOpenMobile(false);
+  }, [when, setOpenMobile]);
+  return null;
+}
+
+function NavTrigger() {
+  const { isMobile, open } = useSidebar();
+  return (
+    <SidebarTrigger
+      className="size-9"
+      aria-label={
+        isMobile
+          ? "Open navigation"
+          : open
+            ? "Collapse navigation"
+            : "Expand navigation"
+      }
+    />
+  );
+}
+
+export function Shell({
+  brand,
+  username,
+  role,
+  groups,
+  current,
+  navigate,
+  trail,
+  back,
+  search,
+  signOut,
+  password,
+  lock,
+  strips,
+  legacy = true,
+  children,
+}: {
+  brand: ReactNode;
+  username: string;
+  role: string;
+  groups: Group[];
+  current?: Screen;
+  navigate: (s: Screen) => void;
+  /** Where the user is: destination, screen, then the open record. */
+  trail: Crumb[];
+  /** Contextual back action on detail and form screens. */
+  back?: Crumb;
+  /** Whether this account may search patients. */
+  search: boolean;
+  signOut: () => void;
+  password: () => void;
+  lock: () => void;
+  /** App-wide notices under the header (Review, licence, updates). */
+  strips?: ReactNode;
+  /** The screen still uses the 0.1.6 layout styles (legacy.css). */
+  legacy?: boolean;
+  children: ReactNode;
+}) {
+  const [palette, setPalette] = useState(false);
+  const enabled = groups.some((g) => g.items.some((i) => i.id === "alerts"));
+  const summary = useAlerts(enabled, current);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setPalette((o) => !o);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  // The bell opens Today's list (the alerts list when this account has no Today).
+  const review = (target?: string) => {
+    navigate(
+      groups.some((g) => g.items.some((i) => i.id === "today"))
+        ? "today"
+        : "alerts",
+    );
+    if (target)
+      window.dispatchEvent(new CustomEvent("alert-target", { detail: target }));
+  };
+  return (
+    <SidebarProvider>
+      <AppSidebar
+        brand={brand}
+        groups={groups}
+        current={current}
+        navigate={navigate}
+        attention={enabled ? (summary?.total_count ?? 0) : 0}
+        user={
+          <UserMenu
+            username={username}
+            role={role}
+            password={password}
+            lock={lock}
+            signOut={signOut}
+          />
+        }
+      />
+      <div
+        data-slot="sidebar-inset"
+        className="relative flex min-w-0 w-full flex-1 flex-col bg-background"
+      >
+        <header className="app-header sticky top-0 z-20 flex h-14 shrink-0 items-center gap-3 border-b bg-background px-4">
+          <NavTrigger />
+          <Separator orientation="vertical" className="h-5!" />
+          {trail.length > 0 && (
+            <Breadcrumb className="min-w-0 flex-1 max-lg:hidden">
+              <BreadcrumbList className="flex-nowrap">
+                {trail.map((c, i) => (
+                  <BreadcrumbItem
+                    key={i}
+                    className={
+                      i === trail.length - 1
+                        ? "min-w-0"
+                        : "shrink-0 whitespace-nowrap"
+                    }
+                  >
+                    {i > 0 && <BreadcrumbSeparator />}
+                    {i === trail.length - 1 ? (
+                      <BreadcrumbPage className="truncate">
+                        {c.label}
+                      </BreadcrumbPage>
+                    ) : c.go ? (
+                      <BreadcrumbLink asChild>
+                        <button type="button" onClick={c.go}>
                           {c.label}
-                        </span>
-                      )}
-                    </li>
-                  ))}
-                </ol>
-              </nav>
-            </div>
+                        </button>
+                      </BreadcrumbLink>
+                    ) : (
+                      <span className="truncate">{c.label}</span>
+                    )}
+                  </BreadcrumbItem>
+                ))}
+              </BreadcrumbList>
+            </Breadcrumb>
           )}
-          {!dismissed &&
-            summary &&
-            summary.total_count > 0 &&
-            (current === "patients" || current === "dashboard") && (
-              <div className="notice flex gap-3 items-center flex-wrap">
-                <strong>{summary.total_count} active alerts</strong>
-                {summary.critical_count} critical, {summary.warning_count} due
-                today or low stock, {summary.upcoming_count} upcoming
-                <Button onClick={review}>Review Alerts</Button>
-                <Button variant="ghost" onClick={() => dismiss(true)}>
-                  Dismiss
-                </Button>
-              </div>
+          <button
+            type="button"
+            onClick={() => setPalette(true)}
+            aria-keyshortcuts="Control+K"
+            className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-md border bg-muted/50 px-3 text-left text-sm text-muted-foreground transition-colors hover:bg-muted sm:max-w-sm lg:ml-auto lg:w-72 lg:flex-none lg:shrink-0"
+          >
+            <SearchIcon className="size-4 shrink-0" aria-hidden />
+            <span className="flex-1 truncate">
+              {search ? "Search patients" : "Go to a screen"}
+            </span>
+            <kbd className="hidden rounded border bg-background px-1.5 py-0.5 font-sans text-xs text-muted-foreground sm:inline-block">
+              Ctrl K
+            </kbd>
+          </button>
+          <div className="ml-auto flex items-center gap-1 lg:ml-0">
+            {enabled && <AlertsBell summary={summary} review={review} />}
+            <BackupStatus
+              settings={
+                groups.some((g) => g.items.some((i) => i.id === "backups"))
+                  ? () => navigate("backups")
+                  : undefined
+              }
+            />
+          </div>
+        </header>
+        <div className="app-strips">{strips}</div>
+        <div className={legacy ? "legacy contents" : "contents"}>
+          <main className="workspace-main mx-auto w-full max-w-[1540px] min-w-0 flex-1 px-[4%] py-[clamp(24px,4vw,60px)] max-md:px-4 max-md:py-[26px]">
+            {back && (
+              <Button variant="outline" className="mb-4" onClick={back.go}>
+                <ChevronLeft aria-hidden />
+                {back.label}
+              </Button>
             )}
-          {children}
-        </main>
-      </section>
-    </div>
+            {children}
+          </main>
+        </div>
+      </div>
+      <ClosesMenu when={palette} />
+      <CommandSearch
+        open={palette}
+        onOpenChange={setPalette}
+        patients={search}
+        groups={groups}
+        navigate={navigate}
+      />
+    </SidebarProvider>
   );
 }

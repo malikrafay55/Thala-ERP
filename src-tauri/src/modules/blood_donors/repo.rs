@@ -1,6 +1,6 @@
 use super::models::*;
-use crate::core::now;
 use crate::core::{error::*, Tx};
+use crate::core::{now, only};
 pub async fn linked_donations(tx: &mut Tx<'_>, ids: &[&str]) -> Result<Vec<(String, String)>> {
     Ok(sqlx::query_as("SELECT transfusion_id, donor_id FROM blood_donations WHERE deleted_at IS NULL AND transfusion_id IN (SELECT value FROM json_each(?))")
         .bind(serde_json::to_string(ids).map_err(|_| INTERNAL)?).fetch_all(&mut **tx).await?)
@@ -19,7 +19,7 @@ pub async fn rows(tx: &mut Tx<'_>, key: Option<&str>, on: &str) -> Result<Vec<Bl
         FROM blood_donors b LEFT JOIN provisional ON provisional.actual_donor_id=b.id
     )
     SELECT b.id,b.created_at,b.updated_at,b.created_by,b.name,b.blood_group,b.phone,b.village_id,
-    b.dob,b.gender,b.last_donation_date,b.available_on next_eligible_date,b.status,b.reason,t.district_id,v.tehsil_id,{AREA_LABEL} area,r.id reserved,(b.status='eligible' AND (b.available_on IS NULL OR b.available_on<=?1)) ready FROM availability b JOIN villages v ON b.village_id=v.id JOIN tehsils t ON v.tehsil_id=t.id JOIN districts d ON t.district_id=d.id LEFT JOIN transfusions r ON r.assigned_donor_id=b.id AND r.performed_on IS NULL AND r.deleted_at IS NULL WHERE b.deleted_at IS NULL AND (?2 IS NULL OR b.id=?2) ORDER BY b.created_at DESC,b.id")).bind(on).bind(key).fetch_all(&mut **tx).await?)
+    b.dob,b.gender,b.last_donation_date,b.available_on next_eligible_date,b.status,b.reason,t.district_id,v.tehsil_id,{AREA_LABEL} area,r.id reserved,(b.status='eligible' AND (b.available_on IS NULL OR b.available_on<=?1)) ready,CASE b.status WHEN 'permanently_deferred' THEN 'Permanently deferred' WHEN 'temporarily_deferred' THEN 'Temporarily deferred' END eligibility_note FROM availability b JOIN villages v ON b.village_id=v.id JOIN tehsils t ON v.tehsil_id=t.id JOIN districts d ON t.district_id=d.id LEFT JOIN transfusions r ON r.assigned_donor_id=b.id AND r.performed_on IS NULL AND r.deleted_at IS NULL AND r.cancelled_at IS NULL WHERE b.deleted_at IS NULL AND {} ORDER BY b.created_at DESC,b.id", only("b.id", 2, key))).bind(on).bind(key).fetch_all(&mut **tx).await?)
 }
 pub async fn save(tx: &mut Tx<'_>, actor: &str, key: &str, v: &BloodDonorInput) -> Result<()> {
     if !sqlx::query_scalar::<_, bool>(
@@ -35,7 +35,13 @@ pub async fn save(tx: &mut Tx<'_>, actor: &str, key: &str, v: &BloodDonorInput) 
     Ok(())
 }
 pub async fn events(tx: &mut Tx<'_>, key: Option<&str>) -> Result<Vec<BloodDonation>> {
-    Ok(sqlx::query_as("SELECT * FROM blood_donations WHERE deleted_at IS NULL AND (?1 IS NULL OR id=?1) ORDER BY donated_on DESC,id").bind(key).fetch_all(&mut **tx).await?)
+    Ok(sqlx::query_as(&format!(
+        "SELECT * FROM blood_donations WHERE deleted_at IS NULL AND {} ORDER BY donated_on DESC,id",
+        only("id", 1, key)
+    ))
+    .bind(key)
+    .fetch_all(&mut **tx)
+    .await?)
 }
 pub async fn log(tx: &mut Tx<'_>, actor: &str, key: &str, v: &BloodDonationInput) -> Result<()> {
     if let Some(k) = &v.transfusion_id {
@@ -83,4 +89,28 @@ pub async fn deleted(tx: &mut Tx<'_>) -> Result<Vec<crate::core::audit::DeletedR
     use crate::modules::locations::models::AREA_LABEL;
     Ok(sqlx::query_as(&format!("SELECT b.id,'blood_donor' kind,b.name,'Group '||b.blood_group||', '||b.phone detail,{AREA_LABEL} area,b.deleted_at,u.username deleted_by,b.delete_reason reason,b.updated_at FROM blood_donors b LEFT JOIN users u ON u.id=b.deleted_by LEFT JOIN villages v ON v.id=b.village_id LEFT JOIN tehsils t ON t.id=v.tehsil_id LEFT JOIN districts d ON d.id=t.district_id WHERE b.deleted_at IS NOT NULL ORDER BY b.deleted_at DESC,b.id"))
         .fetch_all(&mut **tx).await?)
+}
+/// Soft deletes `old` as replaced by `new` and recomputes both donors' last donation date.
+pub async fn replace(
+    tx: &mut Tx<'_>,
+    actor: &str,
+    old: &BloodDonation,
+    new: &str,
+    v: &DonationReplace,
+) -> Result<()> {
+    let stamp = now();
+    sqlx::query("INSERT INTO blood_donations(id,created_by,created_at,updated_at,donor_id,donated_on,facility,transfusion_id,notes) VALUES(?1,?2,?3,?3,?4,?5,?6,?7,?8)")
+        .bind(new).bind(actor).bind(&stamp).bind(&v.donor_id).bind(&old.donated_on).bind(&old.facility).bind(&old.transfusion_id).bind(&old.notes)
+        .execute(&mut **tx).await?;
+    let r = sqlx::query("UPDATE blood_donations SET deleted_at=?1,updated_at=?1,replaced_by=?2,replace_reason=?3 WHERE id=?4 AND deleted_at IS NULL AND updated_at=?5")
+        .bind(&stamp).bind(new).bind(v.reason.trim()).bind(&old.id).bind(&old.updated_at)
+        .execute(&mut **tx).await?;
+    if r.rows_affected() != 1 {
+        return Err(Error(412, "STALE_VERSION"));
+    }
+    for donor in [&old.donor_id, &v.donor_id] {
+        sqlx::query("UPDATE blood_donors SET updated_at=?1,last_donation_date=(SELECT max(donated_on) FROM blood_donations WHERE donor_id=?2 AND deleted_at IS NULL) WHERE id=?2")
+            .bind(&stamp).bind(donor).execute(&mut **tx).await?;
+    }
+    Ok(())
 }

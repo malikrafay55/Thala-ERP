@@ -6,12 +6,12 @@ pub async fn clinical_page(
     seek: &http::Seek,
 ) -> Result<Vec<Transfusion>> {
     let (from, to, status) = q.criteria();
-    Ok(sqlx::query_as("SELECT * FROM transfusions WHERE deleted_at IS NULL
-        AND (?1 IS NULL OR patient_id=?1) AND (?2 IS NULL OR coalesce(performed_on,due_on)>=?2)
+    Ok(sqlx::query_as(&format!("SELECT * FROM transfusions WHERE deleted_at IS NULL
+        AND {} AND (?2 IS NULL OR coalesce(performed_on,due_on)>=?2)
         AND (?3 IS NULL OR coalesce(performed_on,due_on)<=?3) AND (?4 IS NULL OR arrangement_status=?4)
         AND (?5 IS NULL OR coalesce(performed_on,due_on)<?5 OR (coalesce(performed_on,due_on)=?5
             AND (created_at<?6 OR (created_at=?6 AND id>?7))))
-        ORDER BY coalesce(performed_on,due_on) DESC,created_at DESC,id LIMIT ?8")
+        ORDER BY coalesce(performed_on,due_on) DESC,created_at DESC,id LIMIT ?8", only("patient_id", 1, q.patient_id.as_deref())))
         .bind(q.patient_id.as_deref()).bind(from).bind(to).bind(status)
         .bind(seek.after(0)).bind(seek.after(1)).bind(seek.after(2))
         .bind(seek.fetch()).fetch_all(&mut **tx).await?)
@@ -21,7 +21,7 @@ pub async fn transfusions(
     key: Option<&str>,
     patient: Option<&str>,
 ) -> Result<Vec<Transfusion>> {
-    Ok(sqlx::query_as("SELECT * FROM transfusions WHERE deleted_at IS NULL AND (?1 IS NULL OR id=?1) AND (?2 IS NULL OR patient_id=?2) ORDER BY coalesce(performed_on,due_on) DESC,created_at DESC,id").bind(key).bind(patient).fetch_all(&mut **tx).await?)
+    Ok(sqlx::query_as(&format!("SELECT * FROM transfusions WHERE deleted_at IS NULL AND {} AND {} ORDER BY coalesce(performed_on,due_on) DESC,created_at DESC,id", only("id", 1, key), only("patient_id", 2, patient))).bind(key).bind(patient).fetch_all(&mut **tx).await?)
 }
 pub async fn save_transfusion(
     tx: &mut Tx<'_>,
@@ -48,6 +48,25 @@ pub async fn supersede(
     patient: &str,
     scheduled: Option<&str>,
 ) -> Result<Vec<String>> {
-    Ok(sqlx::query_scalar("UPDATE transfusions SET deleted_at=?1,updated_at=?1 WHERE patient_id=?2 AND deleted_at IS NULL AND performed_on IS NULL AND due_on=?3 RETURNING id")
+    Ok(sqlx::query_scalar("UPDATE transfusions SET deleted_at=?1,updated_at=?1 WHERE patient_id=?2 AND deleted_at IS NULL AND performed_on IS NULL AND cancelled_at IS NULL AND due_on=?3 RETURNING id")
         .bind(now()).bind(patient).bind(scheduled).fetch_all(&mut **tx).await?)
+}
+pub async fn cancel(
+    tx: &mut Tx<'_>,
+    key: &str,
+    actor: &str,
+    revision: &str,
+    reason: &str,
+) -> Result<()> {
+    let r = sqlx::query("UPDATE transfusions SET cancelled_at=?1,cancelled_by=?2,cancel_reason=?3,updated_at=?1 WHERE id=?4 AND updated_at=?5 AND performed_on IS NULL AND cancelled_at IS NULL AND deleted_at IS NULL")
+        .bind(now()).bind(actor).bind(reason).bind(key).bind(revision)
+        .execute(&mut **tx).await?;
+    if r.rows_affected() != 1 {
+        return Err(CONFLICT);
+    }
+    Ok(())
+}
+pub async fn deferred_donors(tx: &mut Tx<'_>, ids: &[&str]) -> Result<Vec<String>> {
+    Ok(sqlx::query_scalar("SELECT id FROM blood_donors WHERE status<>'eligible' AND id IN (SELECT value FROM json_each(?))")
+        .bind(serde_json::to_string(ids).map_err(|_| INTERNAL)?).fetch_all(&mut **tx).await?)
 }

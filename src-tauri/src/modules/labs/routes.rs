@@ -20,6 +20,7 @@ pub fn router() -> Router<App> {
             "/lab-metrics/{id}/retire",
             axum::routing::post(retire_lab_metric),
         )
+        .route("/lab-test-types/usage", get(lab_type_usage))
         .route("/patients/{id}/lab-comparison", get(comparison))
         .route("/lab-reports/{id}/values", put(values))
         .route(
@@ -54,6 +55,14 @@ async fn lab_test_types(
         false,
         |r| vec![r.id.clone()],
     )
+}
+/// Reports and orders per live category, so Settings can say why Retire is unavailable.
+async fn lab_type_usage(
+    State(s): State<App>,
+    h: HeaderMap,
+) -> Result<Json<Envelope<Vec<LabTypeUsage>>>> {
+    let (mut tx, a) = auth::access(&s, &h, "labs", false).await?;
+    Ok(ok(service::lab_type_usage(&mut tx, &a).await?))
 }
 async fn lab_test_type(
     State(s): State<App>,

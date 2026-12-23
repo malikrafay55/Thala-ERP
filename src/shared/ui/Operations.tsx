@@ -1,5 +1,5 @@
-import { Seal, useEmergency } from "./License";
-import { createPortal } from "react-dom";
+import { useEmergency } from "./License";
+import { ReportPreview } from "../print/ReportDocument";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Session, PrintData, Location, Report } from "../api/generated";
 import { Button } from "./button";
@@ -44,6 +44,35 @@ export function useRows<T>(path: string, paged = false) {
   }, [path, tick]);
   return {
     rows: state?.path === path ? (state.data ?? []) : [],
+    error:
+      state?.path === path && state.error ? (
+        <p role="alert">{state.error}</p>
+      ) : null,
+    refresh: () => bump((n) => n + 1),
+  };
+}
+/** One object read from the API (not a list); `data` stays undefined until it arrives. */
+export function useOne<T>(path: string) {
+  const [state, set] = useState<{ path: string; data?: T; error?: string }>(),
+    [tick, bump] = useState(0);
+  useEffect(() => {
+    if (!path) return;
+    let live = true;
+    const lookup = new AbortController();
+    request<T>(path, "GET", undefined, undefined, undefined, lookup.signal)
+      .then((r) => {
+        if (live) set({ path, data: r.data });
+      })
+      .catch((e) => {
+        if (live) set({ path, error: e.message });
+      });
+    return () => {
+      live = false;
+      lookup.abort();
+    };
+  }, [path, tick]);
+  return {
+    data: state?.path === path ? state.data : undefined,
     error:
       state?.path === path && state.error ? (
         <p role="alert">{state.error}</p>
@@ -123,6 +152,8 @@ export function usePages<T>(path: string) {
   const next = current?.next;
   return {
     rows: current?.rows ?? [],
+    /** True until the first page of the current filter has arrived or failed. */
+    loading: !current,
     refresh: () => refresh((v) => v + 1),
     error: current?.error ? <p role="alert">{current.error}</p> : null,
     more: next && (
@@ -229,6 +260,10 @@ export function Area({
   );
 }
 export function Table({ r }: { r: Report }) {
+  // A report whose last row is its Total (the weekly blood sheet) shows it as the footer.
+  const last = r.rows[r.rows.length - 1];
+  const total = last?.[0] === "Total" ? last : undefined;
+  const body = total ? r.rows.slice(0, -1) : r.rows;
   return (
     <div className="my-4 overflow-auto print:overflow-visible">
       <h2>{r.title}</h2>
@@ -243,7 +278,7 @@ export function Table({ r }: { r: Report }) {
           </tr>
         </thead>
         <tbody>
-          {r.rows.map((line, i) => (
+          {body.map((line, i) => (
             <tr key={i}>
               {line.map((v, j) => (
                 <td
@@ -262,11 +297,14 @@ export function Table({ r }: { r: Report }) {
             </tr>
           ))}
         </tbody>
-        {r.title === "Children by Area" && (
+        {total && (
           <tfoot>
-            <tr>
-              <th colSpan={3}>Total</th>
-              <th>{r.rows.reduce((sum, x) => sum + Number(x[3]), 0)}</th>
+            <tr className="report-total">
+              {total.map((v, j) => (
+                <th key={j} className="p-2 border-t text-left">
+                  {v}
+                </th>
+              ))}
             </tr>
           </tfoot>
         )}
@@ -403,25 +441,13 @@ export function Output({
           {message}
         </span>
       )}
-      {result &&
-        createPortal(
-          <Preview label={label + " preview"} close={() => set(undefined)}>
-            <div className="flex gap-2 justify-center print:hidden">
-              <Button onClick={() => set(undefined)}>Close preview</Button>
-              <Button onClick={() => window.print()}>Print A4</Button>
-            </div>
-            <article className="paper">
-              <header>
-                <Seal />
-                {result.branding}, {result.as_of}
-              </header>
-              {result.sections.map((r, i) => (
-                <Table key={i} r={r} />
-              ))}
-            </article>
-          </Preview>,
-          document.querySelector("main")!,
-        )}
+      {result && (
+        <ReportPreview
+          data={result}
+          label={label}
+          close={() => set(undefined)}
+        />
+      )}
     </>
   );
 }

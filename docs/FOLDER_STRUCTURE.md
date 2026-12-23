@@ -25,12 +25,13 @@ Paths are planned. Create each slice only in its milestone. Braces enumerate sep
         <feature>/{mod.rs,routes.rs,service.rs,repo.rs,models.rs,tests.rs}
     tests/{common/mod.rs,contracts.rs,migrations.rs,recovery.rs,<feature>.rs}
   src/
-    {main.tsx,App.tsx,index.css}
+    {main.tsx,App.tsx,index.css,legacy.css}
     shared/
       api/{client.ts,generated/index.ts}
-      layout/{Shell.tsx,Search.tsx,BackupIndicator.tsx}
-      ui/                         shadcn primitives
-      formatting/{date,money}.ts
+      layout/{Shell.tsx,Search.tsx,BackupIndicator.tsx,Strip.tsx,navigation.ts}
+      ui/                         shadcn primitives (components.json) and shared states
+      format/{date,text,exportName}.ts
+      theme.tsx
       print/{A4.tsx,print.css}
     features/
       <feature>/

@@ -14,6 +14,9 @@ pub fn router() -> Router<App> {
     Router::new()
         .route("/patients/{id}/transfusion-suggestion", get(suggest))
         .route("/transfusions/{id}/complete", post(complete))
+        .route("/transfusions/{id}/cancel", post(cancel))
+        .route("/transfusion-cancel-reasons", get(reasons))
+        .route("/patients/{id}/open-booking", get(open_booking))
         .route("/transfusions", get(transfusions).post(create_transfusion))
         .route(
             "/transfusions/{id}",
@@ -74,4 +77,24 @@ async fn patch_transfusion(
 ) -> Result<Response> {
     let row = service::patch_transfusion(&s, &h, &key, v).await?;
     record(&row, &row.updated_at, None)
+}
+async fn cancel(
+    State(s): State<App>,
+    h: HeaderMap,
+    Path(key): Path<String>,
+    Json(v): Json<CancelBooking>,
+) -> Result<Response> {
+    let r = service::cancel(&s, &h, &key, v).await?;
+    record(&r, &r.updated_at, None)
+}
+async fn reasons(State(s): State<App>, h: HeaderMap) -> Result<Json<Envelope<Vec<CancelReason>>>> {
+    drop(auth::access(&s, &h, "transfusions", false).await?);
+    Ok(ok(service::cancel_reasons()))
+}
+async fn open_booking(
+    State(s): State<App>,
+    h: HeaderMap,
+    Path(key): Path<String>,
+) -> Result<Json<Envelope<Option<Transfusion>>>> {
+    Ok(ok(service::open_booking(&s, &h, &key).await?))
 }

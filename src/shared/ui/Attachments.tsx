@@ -28,7 +28,8 @@ export function useMedia(id?: string) {
   }, [id]);
   return state?.id === id ? state : undefined;
 }
-async function resize(image: ImageBitmap | HTMLVideoElement) {
+/** A photo or camera frame as a JPEG of at most 1080 px on its long side. */
+export async function resize(image: ImageBitmap | HTMLVideoElement) {
   const w = image instanceof HTMLVideoElement ? image.videoWidth : image.width,
     h = image instanceof HTMLVideoElement ? image.videoHeight : image.height;
   if (!w || !h) throw Error("Wait for the camera image.");
@@ -236,7 +237,7 @@ export function Attachments({
         return (
           <div className="line" key={doc.id}>
             {kind}
-            {" â€” "}
+            {", "}
             <bdi>{name}</bdi> ({Math.ceil(doc.bytes / 1024)} KB)
             <Button
               type="button"
@@ -252,7 +253,7 @@ export function Attachments({
           </div>
         );
       })}
-      {busy && <p>Uploadingâ€¦</p>}
+      {busy && <p>Uploading…</p>}
       {error && <p role="alert">{error}</p>}
     </fieldset>
   );

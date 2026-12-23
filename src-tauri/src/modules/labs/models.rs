@@ -13,6 +13,15 @@ pub struct LabTestType {
     pub created_by: String,
     pub name: String,
 }
+/// How much history uses one lab category. A category with reports or orders cannot be retired.
+#[derive(Serialize, TS, sqlx::FromRow)]
+pub struct LabTypeUsage {
+    pub test_type_id: String,
+    #[ts(type = "number")]
+    pub reports: i64,
+    #[ts(type = "number")]
+    pub orders: i64,
+}
 #[derive(Serialize, Deserialize, TS, Default)]
 #[serde(deny_unknown_fields)]
 pub struct LabMetricInput {

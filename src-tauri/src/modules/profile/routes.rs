@@ -18,6 +18,7 @@ pub fn router() -> Router<App> {
         .route("/outputs/{template}", axum::routing::post(output))
         .route("/patients/{id}", get(one))
         .route("/patients/{id}/support", get(history))
+        .route("/patients/{id}/print", get(print))
 }
 async fn search(
     State(s): State<App>,
@@ -27,7 +28,15 @@ async fn search(
     let (mut tx, a) = service::access(&s, &h).await?;
     let seek = f.seek(&s, &a)?;
     let after = seek.after(0).zip(seek.after(1));
-    let mut rows = repo::hits(&mut tx, &f.query()?, None, seek.fetch(), after).await?;
+    let mut rows = repo::hits(
+        &mut tx,
+        &f.query()?,
+        None,
+        seek.fetch(),
+        after,
+        (f.lifecycle.as_deref(), f.village_id.as_deref()),
+    )
+    .await?;
     service::redact(&a, &mut rows);
     seek.finish(rows, |r| vec![r.reg_no.clone(), r.id.clone()])
 }
@@ -97,4 +106,24 @@ async fn output(
     .await?;
     result.branding = s.policy.summary().organization;
     Ok(ok(result).into_response())
+}
+async fn print(
+    State(s): State<App>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+    Query(q): Query<super::models::PrintQuery>,
+) -> Result<Json<Envelope<super::models::Output>>> {
+    Ok(ok(service::output(
+        &s,
+        &h,
+        "patient-file",
+        super::models::PrintRequest {
+            id,
+            from: q.from,
+            to: q.to,
+            format: "a4".into(),
+            copy: q.copy,
+        },
+    )
+    .await?))
 }

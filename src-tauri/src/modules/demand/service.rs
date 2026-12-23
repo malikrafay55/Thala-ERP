@@ -129,7 +129,8 @@ pub async fn children(s: &App, h: &HeaderMap, g: &str, f: Filters) -> Result<Vec
                 || f.bucket.as_deref() == Some("unscheduled") && x.due_on.is_none())
         {
             if rbac::check(&a.grants, "blood_donors", false).is_err() {
-                x.assigned_donor_id = None
+                x.assigned_donor_id = None;
+                x.assigned_donor_name = None
             }
             out.push(x)
         }

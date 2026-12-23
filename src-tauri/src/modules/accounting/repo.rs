@@ -1,7 +1,13 @@
 use super::models::*;
 use crate::core::{error::*, *};
 pub async fn accounts(tx: &mut Tx<'_>, key: Option<&str>) -> Result<Vec<LedgerAccount>> {
-    Ok(sqlx::query_as("SELECT m.* FROM accounts m WHERE m.deleted_at IS NULL AND (?1 IS NULL OR m.id=?1)  ORDER BY m.name,m.id").bind(key).fetch_all(&mut **tx).await?)
+    Ok(sqlx::query_as(&format!(
+        "SELECT m.* FROM accounts m WHERE m.deleted_at IS NULL AND {}  ORDER BY m.name,m.id",
+        only("m.id", 1, key)
+    ))
+    .bind(key)
+    .fetch_all(&mut **tx)
+    .await?)
 }
 pub async fn insert_accounts(
     tx: &mut Tx<'_>,
@@ -35,7 +41,7 @@ pub async fn expense_categories(
     tx: &mut Tx<'_>,
     key: Option<&str>,
 ) -> Result<Vec<ExpenseCategory>> {
-    Ok(sqlx::query_as("SELECT m.* FROM expense_categories m WHERE m.deleted_at IS NULL AND (?1 IS NULL OR m.id=?1)  ORDER BY m.name,m.id").bind(key).fetch_all(&mut **tx).await?)
+    Ok(sqlx::query_as(&format!("SELECT m.* FROM expense_categories m WHERE m.deleted_at IS NULL AND {}  ORDER BY m.name,m.id", only("m.id", 1, key))).bind(key).fetch_all(&mut **tx).await?)
 }
 pub async fn insert_expense_categories(
     tx: &mut Tx<'_>,
@@ -104,10 +110,17 @@ pub async fn post(
     sqlx::query("INSERT INTO accounting_vouchers(id,created_at,updated_at,created_by,voucher_no,posted_on,kind,account_id,fund,amount_paisa,category_id,payee,aid_id) VALUES(?1,?2,?2,?3,?4,?5,'expense',?6,?7,?8,?9,?10,?11)").bind(&key).bind(now()).bind(actor).bind(number).bind(&v.paid_on).bind(&v.account_id).bind(&v.fund).bind(v.amount_paisa).bind(category).bind(&v.recipient).bind(aid).execute(&mut **tx).await?;
     Ok(key)
 }
-const LEDGER:&str="SELECT v.id,v.created_at,v.updated_at,v.created_by,v.voucher_no,v.posted_on,v.kind,v.account_id,v.fund,v.amount_paisa,v.category_id,coalesce(v.payee,(SELECT d.name FROM donations n JOIN financial_donors d ON d.id=n.donor_id WHERE n.id=v.donation_id)) payee,v.notes,v.donation_id,v.aid_id,v.payroll_id,a.name account,c.name category,z.reason void_reason,z.created_at voided_at FROM accounting_vouchers v LEFT JOIN accounts a ON v.account_id=a.id LEFT JOIN expense_categories c ON c.id=v.category_id LEFT JOIN voucher_voids z ON z.voucher_id=v.id WHERE ?1 IS NULL OR v.id=?1 UNION ALL SELECT e.id,t.created_at,t.updated_at,t.created_by,t.voucher_no,t.posted_on,e.kind,e.account_id,t.fund,t.amount_paisa,NULL,CASE WHEN e.kind='transfer_out' THEN 'To ' ELSE 'From ' END||b.name,t.notes,NULL,NULL,NULL,a.name,NULL,z.reason,z.created_at FROM transfer_entries e JOIN transfers t ON t.id=e.transfer_id JOIN accounts a ON a.id=e.account_id JOIN accounts b ON b.id=e.other_id LEFT JOIN transfer_voids z ON z.voucher_id=t.id WHERE ?1 IS NULL OR e.id=?1";
+/// Cash book rows: vouchers and both sides of each transfer. `{voucher}` and `{entry}` are the
+/// conditions from `only` on bound parameter ?1 (one entry by id, or every entry).
+const LEDGER:&str="SELECT v.id,v.created_at,v.updated_at,v.created_by,v.voucher_no,v.posted_on,v.kind,v.account_id,v.fund,v.amount_paisa,v.category_id,coalesce(v.payee,(SELECT d.name FROM donations n JOIN financial_donors d ON d.id=n.donor_id WHERE n.id=v.donation_id)) payee,v.notes,v.donation_id,v.aid_id,v.payroll_id,a.name account,c.name category,z.reason void_reason,z.created_at voided_at FROM accounting_vouchers v LEFT JOIN accounts a ON v.account_id=a.id LEFT JOIN expense_categories c ON c.id=v.category_id LEFT JOIN voucher_voids z ON z.voucher_id=v.id WHERE {voucher} UNION ALL SELECT e.id,t.created_at,t.updated_at,t.created_by,t.voucher_no,t.posted_on,e.kind,e.account_id,t.fund,t.amount_paisa,NULL,CASE WHEN e.kind='transfer_out' THEN 'To ' ELSE 'From ' END||b.name,t.notes,NULL,NULL,NULL,a.name,NULL,z.reason,z.created_at FROM transfer_entries e JOIN transfers t ON t.id=e.transfer_id JOIN accounts a ON a.id=e.account_id JOIN accounts b ON b.id=e.other_id LEFT JOIN transfer_voids z ON z.voucher_id=t.id WHERE {entry}";
+fn ledger_sql(key: Option<&str>) -> String {
+    LEDGER
+        .replace("{voucher}", &only("v.id", 1, key))
+        .replace("{entry}", &only("e.id", 1, key))
+}
 pub async fn ledger(tx: &mut Tx<'_>, key: Option<&str>) -> Result<Vec<Voucher>> {
     Ok(
-        sqlx::query_as(&format!("{LEDGER} ORDER BY 6 DESC,2 DESC,1"))
+        sqlx::query_as(&format!("{} ORDER BY 6 DESC,2 DESC,1", ledger_sql(key)))
             .bind(key)
             .fetch_all(&mut **tx)
             .await?,
@@ -124,11 +137,12 @@ pub async fn ledger_page(
         "created_at"
     };
     let sql = format!(
-        "SELECT * FROM ({LEDGER}) WHERE (?2 IS NULL OR account_id=?2)
+        "SELECT * FROM ({}) WHERE (?2 IS NULL OR account_id=?2)
         AND (?3 IS NULL OR category_id=?3) AND (?4 IS NULL OR fund=?4)
         AND (?5 IS NULL OR posted_on>=?5) AND (?6 IS NULL OR posted_on<=?6)
         AND (?7 IS NULL OR {stamp}<?7 OR ({stamp}=?7 AND id>?8))
-        ORDER BY {stamp} DESC,id LIMIT ?9"
+        ORDER BY {stamp} DESC,id LIMIT ?9",
+        ledger_sql(None)
     );
     Ok(sqlx::query_as(&sql)
         .bind(Option::<&str>::None)

@@ -1,5 +1,16 @@
+import { ORIGIN } from "./origin.mjs";
 import { QA_PUBLIC, controls } from "./controls.mjs";
 import { finance } from "./finance.mjs";
+import { addUser, setPermissions } from "./m6.mjs";
+import { csvName } from "./csv.mjs";
+import {
+  canOpen,
+  isNav,
+  navTo,
+  openPatient,
+  userMenu,
+  DIALOG,
+} from "./nav.mjs";
 import { chromium } from "playwright";
 import { createServer } from "vite";
 import { spawn } from "node:child_process";
@@ -53,19 +64,42 @@ try {
       crypto.randomUUID().replaceAll("-", ""),
   });
   const button = (name) => page.getByRole("button", { name, exact: true });
-  const click = (name) => button(name).click();
-  const fill = (name, v) => page.locator('[name="' + name + '"]').fill(v);
+  // Sidebar screens open through their destination; account actions through
+  // the account menu at the foot of the sidebar.
+  const click = async (name) => {
+    if (isNav(name)) return navTo(page, name);
+    if (
+      ["Sign out", "Change password", "Lock screen"].includes(name) &&
+      !(await button(name).count())
+    )
+      return userMenu(page, name);
+    return button(name).click();
+  };
+  // A typed date box (DateField) carries its name on data-date-for; the ISO value
+  // rides in a hidden input under the real name.
+  const fill = (name, v) =>
+    page
+      .locator(
+        '[name="' +
+          name +
+          '"]:not([type=hidden]), [data-date-for="' +
+          name +
+          '"]',
+      )
+      .fill(v);
   const credentials = async (name) => {
     await fill("username", name);
     await fill("password", "example-only-222");
   };
-  await page.goto("http://localhost:5173");
-  await button("Create account").waitFor();
+  // The first load waits for Vite to prepare the dependencies of a fresh install.
+  await page.goto(ORIGIN, { timeout: 120000 });
+  // Vite may reload the page once while it optimizes dependencies on a fresh install.
+  await button("Create account").waitFor({ timeout: 120000 });
   await page.screenshot({ path: ".tools/setup.png" });
   await credentials("demo-admin");
   await click("Create account");
-  // Lands on Patients. Districts and tehsils are pre-seeded; add a village from the area map.
-  await page.getByRole("heading", { name: "Patients" }).waitFor();
+  // Lands on Today. Districts and tehsils are pre-seeded; add a village from the area map.
+  await page.getByRole("heading", { name: /^(Today|Patients)$/ }).waitFor();
   workflows: {
     if (process.env.TEST_NATIVE_CSV) {
       await click("Dashboard");
@@ -113,6 +147,12 @@ try {
     if (process.env.TEST_UI) {
       const { exerciseUi } = await import("./ui.mjs");
       await exerciseUi({ page, browser, button, credentials });
+      const { exerciseM5 } = await import("./m5.mjs");
+      await exerciseM5({ page, browser });
+      const { exerciseM8 } = await import("./m8.mjs");
+      await exerciseM8({ page, browser });
+      const { exerciseM7 } = await import("./m7.mjs");
+      await exerciseM7({ page, browser });
       break workflows;
     }
     if (process.env.TEST_ALL_CSV) {
@@ -121,7 +161,7 @@ try {
       break workflows;
     }
     if (process.env.TEST_CSV) {
-      await page.locator(".csv-desk summary").click();
+      await click("Data import and export");
       const csv = page.locator(".csv-desk");
       const upload = (text) =>
         csv.locator("input[type=file]").setInputFiles({
@@ -139,7 +179,13 @@ try {
       await csv.getByText(/Unsaved rows exported/).waitFor();
       assert(
         (
-          await readFile(join(QA_CSV_DIR, "medicines-unsaved.csv"), "utf8")
+          await readFile(
+            join(
+              QA_CSV_DIR,
+              await csvName(csv.locator("select"), "unsaved rows"),
+            ),
+            "utf8",
+          )
         ).includes("bad"),
       );
       await upload(line + "\r\nEX2,Sample B,200mg,tablets,10");
@@ -186,14 +232,16 @@ try {
       for (const path of paths) {
         await csv.locator("select").selectOption(path);
         for (const action of ["Download template", "Download records"]) {
-          const name =
-            path + (action === "Download template" ? "-template" : "") + ".csv";
+          const name = await csvName(
+            csv.locator("select"),
+            action === "Download template" ? "template" : "",
+          );
           await click(action);
           await csv.getByText("Saved " + name, { exact: true }).waitFor();
           const bytes = await readFile(join(QA_CSV_DIR, name));
           assert.equal(bytes.subarray(0, 3).toString("hex"), "efbbbf");
           assert(bytes.toString().startsWith('\uFEFF"source_ref"'), path);
-          if (name === "medicines.csv") {
+          if (path === "medicines" && action === "Download records") {
             assert(bytes.toString().includes('"Sample, A"'));
             await upload(bytes.toString());
             await csv
@@ -210,11 +258,9 @@ try {
       );
       const { exerciseCsvEdges } = await import("./csv.mjs");
       await exerciseCsvEdges(page, QA_CSV_DIR);
-
-      await page.locator(".csv-desk summary").click();
     }
     const openArea = async (...names) => {
-      await click("AJK Area Map");
+      await click("Area map");
       for (const n of names)
         await page
           .locator(".bars button")
@@ -226,13 +272,13 @@ try {
           .click();
     };
     await openArea("Kotli", "Kotli");
-    await click("← Back to Kotli District");
-    await click("← Back to All AJK Districts");
+    await click("Back to Kotli");
+    await click("Back to all districts");
     await openArea("Kotli", "Kotli");
     await click("Add village");
     await page.getByLabel("Village name").fill("Demo Village");
     await page
-      .locator("dialog")
+      .locator(DIALOG)
       .getByRole("button", { name: "Add village" })
       .click();
     await page
@@ -252,14 +298,34 @@ try {
           .first()
           .click();
       };
-      // Opens a child's profile through the pinned global search.
-      const openChild = async (name) => {
-        await page.getByLabel("Search patients").fill(name);
-        await page.locator(".search button").first().click();
-        await page.getByRole("heading", { name: new RegExp(name) }).waitFor();
+      // Opens a child's profile through Ctrl+K search.
+      const openChild = (name) => openPatient(page, name);
+      // Registration runs in three steps; a step's fields are only visible on it.
+      const step = (n) =>
+        page
+          .getByRole("navigation", { name: "Registration steps" })
+          .getByRole("button", { name: new RegExp("^" + n + "\\. ") })
+          .click();
+      // Profile tabs, the Add menu and the More menu (Print or save PDF and the edits).
+      const tab = (name) =>
+        page.getByRole("tab", { name: new RegExp("^" + name) }).click();
+      const addMenu = async (item) => {
+        await page
+          .locator("main")
+          .getByRole("button", { name: "Add", exact: true })
+          .click();
+        await page.getByRole("menuitem", { name: item, exact: true }).click();
       };
-      await click("Register Child");
+      const moreMenu = async (item) => {
+        await page
+          .locator("main")
+          .getByRole("button", { name: "More", exact: true })
+          .click();
+        await page.getByRole("menuitem", { name: item, exact: true }).click();
+      };
+      await click("Register child");
       await fill("full_name", "Draft example");
+      await step(3);
       await page.locator("[name=diagnosis_preset]").selectOption("Other");
       await fill("diagnosis_other", "Synthetic draft diagnosis");
       page.once("dialog", (d) => d.accept());
@@ -275,10 +341,7 @@ try {
         false,
       );
       await page.reload();
-      await page
-        .locator("aside")
-        .getByRole("button", { name: "Register Child" })
-        .click();
+      await navTo(page, "Register child");
       await page.getByText(/Unsaved registration draft restored/).waitFor();
       assert.equal(
         await page.locator("[name=full_name]").inputValue(),
@@ -295,11 +358,13 @@ try {
       );
       await page.evaluate(() => window.dispatchEvent(new Event("policy")));
       await page
-        .locator('dialog input[name="password"]')
+        .getByRole("dialog", { name: "Screen locked" })
+        .locator('input[name="password"]')
         .fill("example-only-222");
       await click("Continue");
       await page
-        .locator('dialog input[name="password"]')
+        .getByRole("dialog", { name: "Screen locked" })
+        .locator('input[name="password"]')
         .waitFor({ state: "hidden" });
       assert.equal(
         await page.locator("[name=full_name]").inputValue(),
@@ -330,19 +395,16 @@ try {
             () => document.querySelector("video")?.videoWidth > 0,
           );
           await click("Capture photo");
-          await page.locator('.thumb img[src^="blob:"]').waitFor();
+          await page
+            .locator('img[alt="Child photo preview"][src^="blob:"]')
+            .waitFor();
           await page
             .getByRole("button", { name: /^Remove Child photo/ })
             .waitFor();
-          await page
-            .locator("input[type=file]")
-            .nth(1)
-            .setInputFiles({
-              name: "synthetic.pdf",
-              mimeType: "application/pdf",
-              buffer: Buffer.from("%PDF-1.4 synthetic"),
-            });
-          await page.getByRole("button", { name: /^Remove B-Form/ }).waitFor();
+        }
+        await click("Next: Family");
+        await page.getByRole("group", { name: "Family" }).waitFor();
+        if (!sibling) {
           await fill("father_name", "Example Father");
           await fill("father_cnic", "00000-0000000-0");
           for (const [k, n] of Object.entries({
@@ -355,24 +417,47 @@ try {
           await page.locator('[name="housing"]').selectOption("rented");
           await page.locator('[name="tier"]').selectOption("zakat_eligible");
         }
+        await click("Next: Medical");
+        await page.getByRole("group", { name: "Medical" }).waitFor();
+        if (!sibling) {
+          await page
+            .getByRole("group", { name: "Medical" })
+            .locator("input[type=file]")
+            .setInputFiles({
+              name: "synthetic.pdf",
+              mimeType: "application/pdf",
+              buffer: Buffer.from("%PDF-1.4 synthetic"),
+            });
+          await page
+            .getByRole("button", { name: /^Remove synthetic\.pdf/ })
+            .waitFor();
+        }
         await page.locator('[name="diagnosis_preset"]').selectOption("Other");
         await fill("diagnosis_other", "Demo diagnosis");
-        await click("Save Registration");
+        await page
+          .locator("main")
+          .getByRole("button", {
+            name: sibling ? "Register sibling" : "Register child",
+            exact: true,
+          })
+          .click();
         await page.getByRole("heading", { name: new RegExp(name) }).waitFor();
       }
       await register("Synthetic One", false);
       await page.waitForFunction(
-        () => document.querySelector(".summary img")?.naturalWidth > 0,
+        () =>
+          document.querySelector('[aria-label="Child summary"] img')
+            ?.naturalWidth > 0,
       );
-      await click("Transfusions");
+      await tab("Visits");
       await click("Schedule transfusion");
       await click("Save record");
       await button("Edit due date").waitFor();
-      await click("Blood Donors");
+      await click("Blood donors");
       await click("Add blood donor");
       await fill("name", "Demo blood donor");
       await fill("dob", "1990-01-01");
-      const dialog = page.locator("dialog");
+      const dialog = page.locator(DIALOG);
       await dialog.locator("[name=gender]").selectOption("male");
       await fill("phone", "00000000000");
       await dialog.locator("[name=blood_group]").selectOption("B+");
@@ -382,28 +467,39 @@ try {
       await click("Log donation");
       await fill("donated_on", "2024-01-01");
       await click("Save record");
-      await page
-        .locator(".facts div")
-        .filter({ hasText: "Last donation" })
-        .getByText("2024-01-01", { exact: true })
-        .waitFor();
-      await click("Change status");
+      const donorRow = page
+        .locator("main tbody tr")
+        .filter({ hasText: "Demo blood donor" });
+      await donorRow.getByText("1 Jan 2024", { exact: true }).waitFor();
+      const donorMenu = async (item) => {
+        await page
+          .getByRole("button", { name: "More for Demo blood donor" })
+          .click();
+        await page.getByRole("menuitem", { name: item, exact: true }).click();
+      };
+      await donorMenu("Change status");
       await dialog
         .locator("[name=status]")
         .selectOption("temporarily_deferred");
       await fill("reason", "Demo deferral");
       await click("Save record");
-      await page.getByText("Temporarily Deferred", { exact: true }).waitFor();
-      await click("Change status");
+      await donorRow.getByText("Deferred", { exact: true }).waitFor();
+      // A deferred donor shows no "Now" and cannot have a donation logged.
+      assert(await button("Log donation").isDisabled());
+      await donorMenu("Change status");
       await dialog.locator("[name=status]").selectOption("eligible");
       await fill("reason", "Manual clearance");
       await click("Save record");
-      await page.getByText("Eligible today", { exact: true }).waitFor();
-      await click("Blood Demand");
+      await donorRow.getByText("Ready now", { exact: true }).waitFor();
+      await click("Blood demand");
       await click("B+");
       await click("Assign to child");
       await click("Blood arranged");
-      await page.getByText("Blood Arranged", { exact: true }).last().waitFor();
+      await page
+        .locator("main li")
+        .getByText(/^Blood arranged/)
+        .last()
+        .waitFor();
       await page.screenshot({ path: ".tools/m5-board.png", fullPage: true });
       await click("Weekly sheet");
       await page.locator(".paper").waitFor();
@@ -417,19 +513,22 @@ try {
         "1",
       );
       await page.pdf({ path: ".tools/m5-weekly.pdf", preferCSSPageSize: true });
-      await click("Close preview");
-      await click("Alert preview");
-      await click("Open Alerts Dashboard →");
-      await page
-        .getByRole("tab", { name: /All Alerts/, selected: true })
-        .waitFor();
-      await click("Alerts & Reminders");
-      await page.getByRole("tab", { name: /Transfusions/ }).click();
+      await click("Back");
+      await page.getByRole("button", { name: /^Alerts, / }).click();
+      await click("Open today's list");
+      await page.getByRole("heading", { name: "Today", exact: true }).waitFor();
+      await click("Alerts and reminders");
+      await page.getByRole("tab", { name: "Transfusions" }).click();
       await click("Parent contacted");
       await fill("notes", "Demo call");
       await click("Save record");
       await page.getByText(/Demo call/).waitFor();
-      await click("Reschedule");
+      await page
+        .locator("main li")
+        .filter({ hasText: "Demo call" })
+        .getByRole("button", { name: /^More for / })
+        .click();
+      await page.getByRole("menuitem", { name: "Reschedule" }).click();
       await fill(
         "due_on",
         new Date(Date.now() + 3 * 86400000 + 18000000)
@@ -438,16 +537,17 @@ try {
       );
       await fill("reason", "Demo change");
       await click("Save record");
+      // Moved three days ahead: the row now reads as a weekday, not overdue.
       await page
-        .locator(".bucket h3")
-        .filter({ hasText: "Upcoming" })
-        .getByText("(1)")
+        .locator("main li")
+        .filter({ hasText: "Demo call" })
+        .getByText(/^(Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day, /)
         .waitFor();
       await click("Dashboard");
-      await page.getByText("30-Day Blood Demand").waitFor();
+      await page.getByText("Blood needed in the next 30 days").waitFor();
       await click("A4 report");
       await page.locator(".paper").waitFor();
-      await click("Close preview");
+      await click("Back");
       const reports = page.locator("select[name=report]");
       await reports.waitFor();
       const keys = await reports
@@ -465,7 +565,12 @@ try {
         const saved = await response;
         assert(saved.ok(), key);
         const name = (await saved.json()).data;
-        assert.match(name, /^[a-z-]+-\d{4}-\d{2}\.csv$/);
+        // Report name and date, or month in words for monthly reports, e.g. Children_by_Area_2026-12-22.csv
+        // or Income_and_Expense_December_2026.csv.
+        assert.match(
+          name,
+          /^[A-Z][A-Za-z_]+_(\d{4}-\d{2}-\d{2}|[A-Z][a-z]+_\d{4})\.csv$/,
+        );
         const bytes = await readFile(join(QA_CSV_DIR, name));
         assert.equal(bytes.subarray(0, 3).toString("hex"), "efbbbf");
       }
@@ -473,101 +578,125 @@ try {
         "PASS M5 donor, deferral and manual clearance, demand assignment, arranged status, weekly A4, reminder history, rescheduling, dashboard and CSV",
       );
       await openChild("Synthetic One");
-      await click("Documents");
-      await page.getByText("B-Form", { exact: true }).waitFor();
-      await click("Overview");
+      await tab("Documents");
+      await page.getByText("B-Form or CRC scan").first().waitFor();
+      await tab("Overview");
       await click("Add sibling");
       await register("Synthetic Two", true);
       await click("Synthetic One");
       await page.getByRole("heading", { name: /Synthetic One/ }).waitFor();
       await openChild("Synthetic Two");
-      await click("Family & financials");
-      await click("Edit shared household");
+      await moreMenu("Edit shared household");
       await fill("father_name", "Edited Father");
       await fill("reason", "Synthetic correction");
-      await click("Save Changes");
-      await page.getByText("Edited Father", { exact: true }).waitFor();
-      await click("Overview");
-      await click("Update support status");
+      await click("Save changes");
+      await page
+        .getByRole("region", { name: "Child summary" })
+        .getByText(/father Edited Father/)
+        .waitFor();
+      await moreMenu("Update support");
       await fill("reason", "Synthetic review");
       await page.locator("[name=free_medicines]").check();
-      await click("Save Changes");
-      await page.locator(".badge").first().waitFor();
-      await click("Change lifecycle");
+      await click("Save changes");
+      await page
+        .locator("[data-support]")
+        .getByText(/free medicines/i)
+        .waitFor();
+      await moreMenu("Change status");
       await page.locator("[name=lifecycle_status]").selectOption("transferred");
       await fill("status_note", "Synthetic transfer");
-      await click("Save Changes");
+      await click("Save changes");
       await page
-        .locator(".summary")
+        .getByRole("region", { name: "Child summary" })
         .getByText(/transferred/i)
+        .first()
         .waitFor();
       // A skipped allergy field reads as not recorded, never as "None".
       await page
-        .getByText("Allergies: Not recorded", { exact: true })
+        .getByRole("note", { name: "Allergies" })
+        .getByText("Allergies: Not recorded.", { exact: true })
         .waitFor();
       await click("Edit child details");
       await fill("allergies", "Synthetic warning");
       await fill("reason", "Baseline correction");
-      await click("Save Changes");
+      await click("Save changes");
       await page
-        .locator(".warning")
-        .getByText("Allergies: Synthetic warning", { exact: true })
+        .getByRole("note", { name: "Allergies and warnings" })
+        .getByText("Allergy: Synthetic warning", { exact: true })
         .waitFor();
       assert.equal(await page.getByText("Allergies: Not recorded").count(), 0);
       await page.screenshot({ path: ".tools/m4-profile.png" });
-      const vital = (label, value) =>
+      // The next booked visit reads in the booking line of Visits (a past date
+      // shows as overdue in the header facts).
+      const nextBooked = (day) =>
         page
-          .locator(".vitals div")
-          .filter({ hasText: label })
-          .getByText(value, { exact: true })
+          .getByText(new RegExp("Next visit booked for " + day))
+          .first()
           .waitFor();
       const saveRecord = async () => {
         await click("Save record");
-        await page.locator("dialog").waitFor({ state: "hidden" });
+        await page.locator(DIALOG).waitFor({ state: "hidden" });
       };
       const uploadClinical = async () => {
-        await page.locator("dialog input[type=file]").setInputFiles({
+        await page.locator(DIALOG + " input[type=file]").setInputFiles({
           name: "demo.png",
           mimeType: "image/png",
           buffer: await page.locator("h1").first().screenshot(),
         });
         await button("Remove demo.png").waitFor();
       };
+      // Record visit links to the open booking by default (C1): the first visit
+      // has none and books the next, which the second visit links to.
       for (const [day, due] of [
         ["2024-02-10", "2024-02-28"],
         ["2024-02-29", "2024-03-20"],
       ]) {
-        await click("+ Transfusion");
-        if (day.endsWith("29")) {
-          const match = page.getByRole("checkbox", {
-            name: /visit booked for 2024-02-28/,
-          });
-          assert.equal(await match.isChecked(), false);
-          await match.check();
-        }
+        await click("Record visit");
+        const sheet = page.locator("[data-form-sheet]");
+        await sheet
+          .getByText(
+            day.endsWith("29")
+              ? "Linked to booking on 28 Feb 2024"
+              : "No booked visit. This is recorded as a new visit.",
+          )
+          .waitFor();
         await fill("facility", "Demo Centre");
         await fill("performed_on", day);
         await fill("pre_hb", "8");
         await fill("quantity", "1");
         await page.locator("[name=group]").selectOption("A+");
         await fill("mismatch_reason", "External record checked");
-        if (day.endsWith("29"))
-          await page.getByText(/Suggested 2024-03-19/).waitFor();
+        if (day.endsWith("29")) {
+          await sheet.getByText(/Suggested by repeating the 19 days/).waitFor();
+          assert.equal(
+            await sheet.locator('[name="next_due_on"]').inputValue(),
+            "2024-03-19",
+          );
+        }
         await fill("next_due_on", due);
-        await saveRecord();
+        await click("Save visit");
+        await sheet.waitFor({ state: "hidden" });
       }
-      await vital("Next transfusion", "2024-03-20");
+      await tab("Visits");
+      await nextBooked("20 Mar 2024");
       assert.equal(
-        await page.locator(".event").filter({ hasText: "Completed" }).count(),
+        await page
+          .getByRole("table", { name: "Transfusions" })
+          .locator("tbody tr")
+          .filter({ hasText: "Demo Centre" })
+          .count(),
         2,
       );
       await click("Edit due date");
       await fill("due_on", "2024-03-22");
       await fill("reason", "Changed by provider");
       await saveRecord();
-      await vital("Next transfusion", "2024-03-22");
-      await click("Lab reports");
-      await click("Add metric");
+      await nextBooked("22 Mar 2024");
+      await page
+        .locator("main")
+        .getByRole("button", { name: "Lab tests" })
+        .click();
+      await page.getByRole("menuitem", { name: "Add metric" }).click();
       await fill("name", "Demo reading");
       await fill("unit", "demo");
       await saveRecord();
@@ -578,12 +707,12 @@ try {
       const pdf = await source.pdf({ format: "A4" });
       await source.close();
       for (const d of ["01", "02"]) {
-        await click("+ Lab report");
+        await addMenu("Lab report");
         await fill("test_date", "2024-02-" + d);
         await fill("lab_name", "Demo Lab");
         await uploadClinical();
         if (d === "02") {
-          await page.locator("dialog input[type=file]").setInputFiles({
+          await page.locator(DIALOG + " input[type=file]").setInputFiles({
             name: "demo.pdf",
             mimeType: "application/pdf",
             buffer: pdf,
@@ -591,34 +720,54 @@ try {
           await button("Remove demo.pdf").waitFor();
         }
         await saveRecord();
-        await button("Edit readings").first().click();
+        // The new report's own row, once the list shows it.
+        await page
+          .getByRole("table", { name: "Lab reports" })
+          .locator("tbody tr")
+          .filter({ hasText: Number(d) + " Feb 2024" })
+          .getByRole("button", { name: "Edit readings" })
+          .click();
         await fill("reason", "Deferred entry");
         await page
           .getByLabel("Demo reading (demo)")
           .fill(d === "01" ? "3" : "4");
         await saveRecord();
       }
-      await button("View").first().click();
-      await page.locator("dialog img").waitFor();
+      const files = page
+        .getByRole("table", { name: "Lab reports" })
+        .getByRole("button", { name: "Open lab report file" });
+      await files.first().click();
+      await page
+        .locator(DIALOG + " img")
+        .first()
+        .waitFor();
       await click("Zoom in");
       await click("Close");
-      await button("View").nth(1).click();
-      await page.locator('dialog iframe[src^="blob:"]').waitFor();
+      await files.nth(1).click();
+      await page.locator(DIALOG + ' iframe[src^="blob:"]').waitFor();
       assert.equal(await button("Zoom in").count(), 0);
       assert.equal(
-        await page.locator("dialog iframe").evaluate((e) => e.style.width),
+        await page.locator(DIALOG + " iframe").evaluate((e) => e.style.width),
         "100%",
       );
       await click("Close");
       console.log(
         "PASS multi-file image and valid PDF upload, retrieval, PDF viewer and zoom control",
       );
-      for (const d of ["01", "02"])
-        await page.getByLabel("Compare 2024-02-" + d).check();
-      await click("Compare 2–5 dates");
-      await page.locator("figure").first().waitFor();
+      for (const d of ["1", "2"])
+        await page.getByLabel("Compare " + d + " Feb 2024").check();
+      await click("Compare 2–5 dates (2 selected)");
+      const side = page.getByRole("table", { name: "Readings side by side" });
+      await side.waitFor();
+      assert.match(
+        await side
+          .locator("tbody tr")
+          .filter({ hasText: "Demo reading" })
+          .innerText(),
+        /Demo reading.*\b3\b.*\b4\b|Demo reading.*\b4\b.*\b3\b/s,
+      );
       await page.screenshot({ path: ".tools/m4-lab.png", fullPage: true });
-      await click("+ Checkup");
+      await addMenu("Checkup");
       await fill("doctor", "Demo Doctor");
       await fill("facility", "Demo Clinic");
       await fill("purpose", "Demo visit");
@@ -632,17 +781,26 @@ try {
       await fill("follow_up_on", "2024-04-01");
       await uploadClinical();
       await saveRecord();
-      await page.getByText("Height (cm)", { exact: true }).waitFor();
-      await vital("Next visit", "2024-04-01");
-      await button("View prescription").first().click();
+      // Growth: the completed checkup shows weight and height, and the follow-up date.
+      const checkup = page
+        .getByRole("table", { name: "Checkups" })
+        .locator("tbody tr")
+        .filter({ hasText: "Demo Doctor" })
+        .filter({ hasText: "2 Mar 2024" });
+      await checkup.getByText("20 kg, 110 cm", { exact: true }).waitFor();
+      await checkup.getByText("1 Apr 2024", { exact: true }).waitFor();
+      await checkup
+        .getByRole("button", { name: "Open prescription from Demo Doctor" })
+        .first()
+        .click();
       await click("Close");
-      await click("Documents");
-      await page.getByText("Prescription", { exact: true }).waitFor();
-      await click("Transfusions");
+      await tab("Documents");
+      await page.getByText("Prescription", { exact: true }).first().waitFor();
+      await tab("Visits");
       console.log(
         "PASS mismatch, suggestion, manual due, upload-only, deferred readings, comparison, zoom, consultation, growth, prescription and follow-up",
       );
-      await click("Medicine Stock");
+      await click("Stock");
       await click("Add item");
       await fill("name", "Demo supply");
       await fill("strength", "Small");
@@ -672,47 +830,57 @@ try {
         await page
           .getByText(new RegExp("Batch " + batch))
           .waitFor({ state: "attached" });
-        const batches = page.locator(".scroll-table details").first();
+        const batches = page
+          .locator("main tbody tr")
+          .filter({ hasText: "Demo supply" })
+          .locator("details");
         if (!(await batches.evaluate((d) => d.open)))
           await batches.locator("summary").click();
         await page.getByText(new RegExp("Batch " + batch)).waitFor();
       }
       assert.equal(
         await page
-          .locator(".scroll-table .badge")
-          .filter({ hasText: "Expires within 60 days" })
+          .locator("main details li")
+          .getByText("Expires within 60 days")
           .count(),
         1,
       );
       await page.screenshot({ path: ".tools/m4-stock.png", fullPage: true });
+      const given = page.getByRole("table", { name: "Medicines given" });
       await openChild("Synthetic Two");
-      await click("+ Medicine");
+      await addMenu("Medicine");
       await fill("issued_on", previous);
       await fill("dosage0", "Synthetic directions");
       await fill("quantity0", "1");
       await fill("duration0", "5");
       await saveRecord();
-      await page
-        .getByText(/from batch DEMO-60/)
+      await given
+        .getByText(/Batch DEMO-60, given by/)
         .first()
         .waitFor();
-      await click("Repeat Last Month's Medicines");
+      await click("Repeat last month's medicines");
       await page.locator("[name=quantity0]").waitFor();
       assert.equal(await page.locator("[name=quantity0]").inputValue(), "1");
       await saveRecord();
-      await page
-        .getByText(/from batch DEMO-60/)
+      await given
+        .getByText(/Batch DEMO-60, given by/)
         .nth(1)
         .waitFor();
-      await click("Medicine Stock");
+      await click("Stock");
       await page
-        .locator(".scroll-table .badge")
-        .filter({ hasText: "Low Stock" })
+        .locator("main tbody tr")
+        .filter({ hasText: "Demo supply" })
+        .getByText("Low stock", { exact: true })
         .waitFor();
-      await page.locator(".scroll-table details summary").first().click();
+      const supply = page
+        .locator("main tbody tr")
+        .filter({ hasText: "Demo supply" })
+        .locator("details");
+      if (!(await supply.evaluate((d) => d.open)))
+        await supply.locator("summary").click();
       await page.getByText(/Batch DEMO-60.*0 of 2 left/).waitFor();
       await openChild("Synthetic Two");
-      await click("+ Medicine");
+      await addMenu("Medicine");
       await fill("dosage0", "Demo");
       await fill("quantity0", "1");
       await fill("duration0", "1");
@@ -721,14 +889,14 @@ try {
         "in_kind",
       );
       await saveRecord();
-      await page.getByText(/from batch DEMO-61/).waitFor();
-      await click("Payment Setup");
+      await given.getByText(/Batch DEMO-61, given by/).waitFor();
+      await click("Payment setup");
       await click("Add account");
       await fill("account_name", "Demo wallet");
       await saveRecord();
       await page.getByText(/Demo wallet/).waitFor();
       await openChild("Synthetic Two");
-      await click("+ Financial Aid");
+      await addMenu("Financial aid");
       await fill("amount", "1200.05");
       await fill("recipient", "Demo recipient");
       await page.locator("[name=fund]").selectOption("zakat");
@@ -736,7 +904,7 @@ try {
       await uploadClinical();
       await saveRecord();
       await page.getByText(/Posted EXP-/).waitFor();
-      await click("+ Financial Aid");
+      await addMenu("Financial aid");
       await fill("amount", "100");
       await fill("recipient", "Demo recipient");
       await page.locator("[name=method]").selectOption("jazzcash");
@@ -754,7 +922,7 @@ try {
         { times: 1 },
       );
       await click("Save record");
-      await page.locator("dialog [role=alert]").waitFor();
+      await page.locator(DIALOG + " [role=alert]").waitFor();
 
       await page.route(
         "**/api/v1/aid",
@@ -771,20 +939,24 @@ try {
       console.log(
         "PASS aid response lost after commit, retry with original key created no duplicate",
       );
-      await click("Documents");
-      await page.getByText("Aid Receipt", { exact: true }).waitFor();
-      await click("Financial aid");
+      await tab("Documents");
+      await page.getByText("Aid receipt", { exact: true }).first().waitFor();
+      await tab("Support and money");
       await page.screenshot({ path: ".tools/m4-aid.png", fullPage: true });
       console.log(
         "PASS M4 catalog, purchased/in-kind intake, 60/61 warnings, issuance, repeat, final unit, wallet, aid posting on/off and receipt gallery",
       );
-      await page.getByText("Print / Save PDF", { exact: true }).click();
       for (const name of [
         "Registration slip",
         "Complete file",
         "Transfusion log",
       ]) {
-        await click(name);
+        await page
+          .locator("main")
+          .getByRole("button", { name: "More", exact: true })
+          .click();
+        await page.getByRole("menuitem", { name: "Print or save PDF" }).click();
+        await page.getByRole("menuitem", { name, exact: true }).click();
         await page.locator(".paper").waitFor();
         const printed = await page.locator(".paper").innerText();
         if (name === "Complete file") {
@@ -803,21 +975,35 @@ try {
       }
       await page.setViewportSize({ width: 390, height: 844 });
       await page.evaluate(() => window.scrollTo(0, 0));
-      for (const action of ["+ Medicine", "+ Financial Aid"]) {
-        await button(action).focus();
+      // Keyboard only: Add opens its menu, the arrow keys reach the item, Enter
+      // opens the drawer, Escape closes it and focus returns to Add.
+      const addButton = page
+        .locator("main")
+        .getByRole("button", { name: "Add", exact: true });
+      for (const action of ["Medicine", "Financial aid"]) {
+        await addButton.focus();
+        await page.keyboard.press("Enter");
+        await page.getByRole("menu").waitFor();
+        for (let i = 0; i < 8; i++) {
+          const focused = await page.evaluate(
+            () => document.activeElement?.textContent?.trim() ?? "",
+          );
+          if (focused === action) break;
+          await page.keyboard.press("ArrowDown");
+        }
         await page.keyboard.press("Enter");
         await page.getByRole("dialog", { name: /.+/ }).waitFor();
         assert.equal(
           await page
-            .locator("dialog")
+            .locator(DIALOG)
             .evaluate((el) => el.scrollWidth <= el.clientWidth),
           true,
         );
         await page.keyboard.press("Escape");
-        await page.locator("dialog").waitFor({ state: "hidden" });
+        await page.locator(DIALOG).waitFor({ state: "hidden" });
         await page.waitForFunction(
           (el) => document.activeElement === el,
-          await button(action).elementHandle(),
+          await addButton.elementHandle(),
         );
       }
       await page.evaluate(() => window.scrollTo(0, 0));
@@ -836,7 +1022,7 @@ try {
       // Safe delete with a required reason, then restore from Deleted Records.
       const archive = async (reason) => {
         const d = page
-          .locator("dialog")
+          .locator(DIALOG)
           .filter({ hasText: "Reason for deleting" });
         const confirm = d.getByRole("button", { name: "Delete record" });
         assert.equal(await confirm.isDisabled(), true);
@@ -845,33 +1031,41 @@ try {
         await d.waitFor({ state: "hidden" });
       };
       await click("Patients");
-      await click("Delete Synthetic One");
+      await page
+        .getByRole("button", { name: "More for Synthetic One" })
+        .click();
+      await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
       await archive("Duplicate test registration");
       await page
         .locator("main tbody tr")
         .filter({ hasText: "Synthetic One" })
         .waitFor({ state: "detached" });
-      await click("Blood Donors");
+      await click("Blood donors");
       await page
-        .locator("main")
-        .getByRole("button", { name: "Delete", exact: true })
-        .first()
+        .getByRole("button", { name: "More for Demo blood donor" })
         .click();
+      await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
       await archive("Test donor entered twice");
       await page.getByText(/Demo blood donor was deleted/).waitFor();
-      await click("Financial Donors");
-      await click("Delete Synthetic donor");
+      await click("Donors");
       await page
-        .locator("dialog")
+        .locator("main tbody tr")
+        .filter({ hasText: "Synthetic donor" })
+        .first()
+        .getByRole("button", { name: "More for Synthetic donor" })
+        .click();
+      await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
+      await page
+        .locator(DIALOG)
         .getByText(/recorded donation/)
         .waitFor();
       await archive("Test donor entered twice");
-      await click("Cash Book");
+      await click("Cash book");
       await page
-        .locator("td.income")
-        .filter({ hasText: /PKR 7,700\.55/ })
+        .locator("[data-money=in]")
+        .filter({ hasText: /^7,700\.55$/ })
         .waitFor();
-      await click("Deleted Records");
+      await click("Deleted records");
       const deleted = page.locator("main tbody tr");
       await deleted
         .filter({ hasText: "Duplicate test registration" })
@@ -904,49 +1098,35 @@ try {
         "PASS intake, sibling linkage, direct sibling navigation and global search",
       );
     }
-    await click("Backups & License");
+    await click("Backups and licence");
     await page.getByRole("heading", { name: "Software updates" }).waitFor();
-    await click("Users & Permissions");
-    await credentials("demo-manager");
-    await click("Add user");
-    await click("Permissions");
+    await click("Users and permissions");
+    await addUser(page, "demo-manager");
+    await setPermissions(page, "demo-manager", [
+      ["Areas and villages", "view"],
+      ["Medicine stock", "none"],
+      ["Financial aid to families", "none"],
+      ["Staff, attendance and salaries", "none"],
+      ["NGO donors and donations", "none"],
+    ]);
+    await addUser(page, "backup-manager");
+    await setPermissions(page, "backup-manager", [
+      ["Backups, audit log and deleted records", "edit"],
+    ]);
+    await click("Audit log");
     await page
-      .locator(".matrix label")
-      .filter({ hasText: "locations" })
-      .locator("select")
-      .selectOption("view");
-    for (const m of ["medicines", "aid", "hr", "donations"])
-      await page
-        .locator(".matrix label")
-        .filter({ hasText: new RegExp("^" + m, "i") })
-        .locator("select")
-        .selectOption("none");
-    await click("Save permissions");
-    await button("Save permissions").waitFor({ state: "hidden" });
-    await credentials("backup-manager");
-    await click("Add user");
-    await page
-      .locator(".line")
-      .filter({ hasText: "backup-manager" })
-      .getByRole("button", { name: "Permissions", exact: true })
-      .click();
-    await page
-      .locator(".matrix label")
-      .filter({ hasText: /^administration/i })
-      .locator("select")
-      .selectOption("edit");
-    await click("Save permissions");
-    await button("Save permissions").waitFor({ state: "hidden" });
-    await click("Audit Log");
-    await page.locator(".line").first().waitFor();
-    await click("Deleted Records");
-    await page.getByRole("heading", { name: "Deleted Records" }).waitFor();
+      .getByRole("table", { name: "Audit log" })
+      .locator("tbody tr")
+      .first()
+      .waitFor();
+    await click("Deleted records");
+    await page.getByRole("heading", { name: "Deleted records" }).waitFor();
     await click("Sign out");
     await credentials("backup-manager");
     await click("Sign in");
-    await page.getByRole("heading", { name: "Patients" }).waitFor();
-    await click("Backups & License");
-    await page.getByRole("heading", { name: "Backups & License" }).waitFor();
+    await page.getByRole("heading", { name: /^(Today|Patients)$/ }).waitFor();
+    await click("Backups and licence");
+    await page.getByRole("heading", { name: "Backups and licence" }).waitFor();
     assert.equal(
       await page.getByRole("heading", { name: "Software updates" }).count(),
       0,
@@ -958,16 +1138,16 @@ try {
     await click("Sign out");
     await credentials("demo-manager");
     await click("Sign in");
-    await page.getByRole("heading", { name: "Patients" }).waitFor();
+    await page.getByRole("heading", { name: /^(Today|Patients)$/ }).waitFor();
     for (const hidden of [
-      "Users & Permissions",
-      "Audit Log",
-      "Deleted Records",
-      "Medicine Stock",
-      "Staff Directory",
-      "Financial Donors",
+      "Users and permissions",
+      "Audit log",
+      "Deleted records",
+      "Stock",
+      "Staff",
+      "Donors",
     ])
-      assert.equal(await button(hidden).count(), 0, hidden);
+      assert.equal(await canOpen(page, hidden), false, hidden);
     await openArea("Kotli", "Kotli");
     await page
       .locator(".villages")
@@ -986,34 +1166,58 @@ try {
         .locator("main tbody tr")
         .filter({ hasText: /Synthetic/ })
         .first()
-        .getByRole("button", { name: "View" })
         .click();
-      await button("Overview").waitFor();
-      for (const label of [
-        "Medicines",
-        "Financial aid",
-        "+ Medicine",
-        "+ Financial Aid",
-      ])
-        assert.equal(await button(label).count(), 0);
-      await click("Documents");
+      const tabNamed = (name) =>
+        page.getByRole("tab", { name: new RegExp("^" + name) });
+      await tabNamed("Overview").waitFor();
+      // No medicines tab, no aid table and no Add entries for either.
+      assert.equal(await tabNamed("Medicines").count(), 0);
+      const add = page
+        .locator("main")
+        .getByRole("button", { name: "Add", exact: true });
+      if (await add.count()) {
+        await add.click();
+        await page.getByRole("menu").waitFor();
+        for (const label of ["Medicine", "Financial aid"])
+          assert.equal(
+            await page.getByRole("menuitem", { name: label }).count(),
+            0,
+          );
+        await page.keyboard.press("Escape");
+      }
+      await tabNamed("Support and money").click();
+      await page.getByRole("tabpanel").getByRole("heading").first().waitFor();
       assert.equal(
-        await page.getByText("Aid Receipt", { exact: true }).count(),
+        await page
+          .getByRole("heading", { name: "Money paid to the family" })
+          .count(),
         0,
       );
-      await click("Cash Book");
+      if (await tabNamed("Documents").count()) {
+        await tabNamed("Documents").click();
+        assert.equal(
+          await page.getByText("Aid receipt", { exact: true }).count(),
+          0,
+        );
+      }
+      await click("Cash book");
       await page
-        .locator("td.income")
-        .filter({ hasText: /PKR 7,700\.55/ })
+        .locator("[data-money=in]")
+        .filter({ hasText: /^7,700\.55$/ })
         .waitFor();
-      for (const label of [
-        "Void",
-        "Payroll",
-        "Staff Directory",
-        "Financial Donors",
-        "Attendance",
-      ])
-        assert.equal(await button(label).count(), 0);
+      // Edit grant without void: no Cancel entry in the row menu.
+      await page
+        .getByRole("button", { name: /^More for receipt / })
+        .first()
+        .click();
+      await page.getByRole("menuitem", { name: "Print receipt" }).waitFor();
+      assert.equal(
+        await page.getByRole("menuitem", { name: "Cancel entry" }).count(),
+        0,
+      );
+      await page.keyboard.press("Escape");
+      for (const label of ["Salaries", "Staff", "Donors", "Attendance"])
+        assert.equal(await canOpen(page, label), false, label);
       console.log(
         "PASS manager accounting edit grants exclude voids, HR and donations",
       );
@@ -1029,7 +1233,6 @@ try {
       ),
       true,
     );
-    await click("Open navigation");
     await click("Sign out");
     await button("Sign in").waitFor();
     console.log(

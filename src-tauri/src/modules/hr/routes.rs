@@ -82,8 +82,28 @@ async fn mark(
     h: HeaderMap,
     Json(v): Json<AttendanceBatch>,
 ) -> Result<axum::response::Response> {
-    let row: Vec<Attendance> = service::mark(&s, &h, v).await?;
-    Ok(ok(row).into_response())
+    let month = v.month.clone();
+    match service::mark(&s, &h, v).await {
+        Ok(row) => Ok(ok(row).into_response()),
+        Err(e) if e.1 == "ATTENDANCE_LOCKED" => Ok(worded(e, service::lock_message(&month))),
+        Err(e) => Err(e),
+    }
+}
+async fn summary(
+    State(s): State<App>,
+    h: HeaderMap,
+    axum::extract::Query(v): axum::extract::Query<Filters>,
+) -> Result<axum::response::Response> {
+    Ok(ok(service::summary(&s, &h, v).await?).into_response())
+}
+async fn undo(
+    State(s): State<App>,
+    h: HeaderMap,
+    axum::extract::Path(key): axum::extract::Path<String>,
+    Json(v): Json<PayrollUndo>,
+) -> Result<axum::response::Response> {
+    let row: PayrollRun = service::undo(&s, &h, &key, v).await?;
+    record(&row, &row.updated_at, None)
 }
 async fn items(
     State(s): State<App>,
@@ -125,4 +145,6 @@ pub fn router() -> Router<App> {
         .route("/payroll-runs/{id}/items", axum::routing::get(items))
         .route("/payroll-items/{id}", axum::routing::patch(adjust))
         .route("/payroll-runs/{id}/approve", axum::routing::post(approve))
+        .route("/payroll-runs/{id}/undo", axum::routing::post(undo))
+        .route("/attendance/summary", axum::routing::get(summary))
 }

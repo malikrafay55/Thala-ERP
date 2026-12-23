@@ -16,10 +16,14 @@ export const directory = (
   q: string,
   cursor?: string | null,
   signal?: AbortSignal,
+  lifecycle?: string,
+  village?: string,
 ) =>
   request<PatientHit[]>(
     "/patients?limit=100&q=" +
       encodeURIComponent(q.slice(0, DIRECTORY_QUERY_MAX)) +
+      (lifecycle ? "&lifecycle=" + encodeURIComponent(lifecycle) : "") +
+      (village ? "&village_id=" + encodeURIComponent(village) : "") +
       (cursor ? "&cursor=" + encodeURIComponent(cursor) : ""),
     "GET",
     undefined,

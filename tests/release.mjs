@@ -312,6 +312,43 @@ console.log(
   "PASS other edition's key, identity, feed and update policy refused",
 );
 
+// The standard edition's own update policy: an updater that does not require a signed
+// version, switched off or left out, is refused. A Review release, built on the standard
+// configuration, is refused with it, and a Review overlay that turns the setting back on
+// does not make the standard build acceptable.
+{
+  const off = (base) => (base.plugins.updater.requireSignedVersion = false);
+  refused(
+    fixture({ config: off }),
+    "standard",
+    /Signed version not required for standard/,
+  );
+  // A Review release is checked against the standard configuration it is built on.
+  refused(
+    fixture({ config: off }),
+    "review",
+    /Signed version not required for standard/,
+  );
+  const missing = (base) => delete base.plugins.updater.requireSignedVersion;
+  refused(
+    fixture({ config: missing }),
+    "standard",
+    /Signed version not required for standard/,
+  );
+  const rescued = (base, overlay) => {
+    base.plugins.updater.requireSignedVersion = false;
+    overlay.plugins.updater.requireSignedVersion = true;
+  };
+  refused(
+    fixture({ config: rescued }),
+    "standard",
+    /Signed version not required for standard/,
+  );
+}
+console.log(
+  "PASS standard edition without a required signed version refused, switched off or left out",
+);
+
 // Wrong version: tag, manifests, signed trusted comment or installer file name.
 {
   refused(fixture(), "standard", /Tag does not match/, {
