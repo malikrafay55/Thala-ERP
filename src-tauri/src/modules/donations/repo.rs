@@ -48,10 +48,12 @@ pub async fn gifts_of(
         .fetch_all(&mut **tx)
         .await?)
 }
-/// Money given (not in kind, receipt not cancelled) per donor, each row one donation:
-/// what the overdue pledge check needs, without names or notes.
-pub async fn money_given(tx: &mut Tx<'_>) -> Result<Vec<(String, String, i64)>> {
-    Ok(sqlx::query_as("SELECT d.donor_id,d.received_on,d.amount_paisa FROM donations d JOIN accounting_vouchers v ON v.donation_id=d.id LEFT JOIN voucher_voids z ON z.voucher_id=v.id WHERE d.deleted_at IS NULL AND d.method<>'in_kind' AND z.id IS NULL").fetch_all(&mut **tx).await?)
+/// Money given (not in kind, receipt not cancelled) by each pledging donor from the first day of
+/// the month their pledge starts through `through`, summed in SQL: what the overdue pledge check
+/// needs, without names or notes.
+pub async fn pledge_paid(tx: &mut Tx<'_>, through: &str) -> Result<Vec<(String, i64)>> {
+    Ok(sqlx::query_as("SELECT f.id,coalesce(sum(d.amount_paisa),0) FROM financial_donors f JOIN donations d ON d.donor_id=f.id AND d.deleted_at IS NULL AND d.method<>'in_kind' AND d.received_on>=substr(f.pledge_start,1,7)||'-01' AND d.received_on<=?1 JOIN accounting_vouchers v ON v.donation_id=d.id LEFT JOIN voucher_voids z ON z.voucher_id=v.id WHERE f.pledge_start IS NOT NULL AND z.id IS NULL GROUP BY f.id")
+        .bind(through).fetch_all(&mut **tx).await?)
 }
 /// One page of the donation list, read in SQL: received date (or entry time) newest first,
 /// id ascending on ties, resuming strictly after the cursor's (stamp, id).

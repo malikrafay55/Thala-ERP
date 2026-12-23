@@ -1300,7 +1300,8 @@ async fn m4_repeat_boundary_and_atomicity() {
     c.get(&format!("{url}-preview?month=2024-13"), 400).await;
 }
 fn payment(p: &str, account: &str) -> Value {
-    json!({"patient_id":p,"paid_on":"2024-02-29","kind":"stipend","fund":"zakat","amount_paisa":12345,"method":"cash","account_id":account,"recipient":"Demo recipient"})
+    // The fixture household is partly supported, so Zakat needs a reason (0.1.8).
+    json!({"patient_id":p,"paid_on":"2024-02-29","kind":"stipend","fund":"zakat","amount_paisa":12345,"method":"cash","account_id":account,"recipient":"Demo recipient","zakat_reason":"Synthetic committee approval"})
 }
 #[tokio::test]
 async fn m4_aid_posting_rollback_and_methods() {
@@ -1930,10 +1931,8 @@ async fn m6_donation_retries_pledges_and_statements() {
     let r = c.get(&stmt, 200).await;
     assert_eq!(r["totals_by_fund"]["zakat"], 12000);
     assert_eq!(r["in_kind_paisa"], 12000);
-    assert_eq!(
-        c.get("pledges/overdue?month=2024-02", 200).await[0]["due_paisa"],
-        10000
-    );
+    // January is due by February; the 29 February payment is counted in the checked month.
+    assert_eq!(c.get("pledges/overdue?month=2024-02", 200).await, json!([]));
     let due = c.get("pledges/overdue?month=2024-04", 200).await;
     assert_eq!(due[0]["due_paisa"], 20000);
     assert_eq!(due[0]["paid_paisa"], 12000);
@@ -3958,8 +3957,16 @@ async fn zakat_eligibility_unposted_aid_overdraft_and_reversal_stay_visible() {
         v
     };
     // Known eligible, unconfirmed (partial) and known self-sustaining households: Zakat aid is
-    // recorded for each; eligibility is flagged for review, not enforced.
-    for child in [key(&eligible), p.as_str(), key(&sustaining)] {
+    // recorded for each; outside an eligible household only with a reason (0.1.8, audited).
+    for child in [p.as_str(), key(&sustaining)] {
+        let mut bare = aid(child);
+        bare["zakat_reason"] = Value::Null;
+        c.post("aid", bare, 409).await;
+    }
+    let mut bare = aid(key(&eligible));
+    bare["zakat_reason"] = Value::Null;
+    c.post("aid", bare, 201).await;
+    for child in [p.as_str(), key(&sustaining)] {
         c.post("aid", aid(child), 201).await;
     }
     // Unknown eligibility: a user without household access sees no household and can still record.
@@ -6665,5 +6672,348 @@ async fn demand_counts_bags_from_ml_and_takes_a_compatible_donor_with_a_note() {
 
 fn s(v: &Value) -> &str {
     v.as_str().unwrap()
+}
+
+#[tokio::test]
+async fn zakat_needs_an_eligible_family_or_a_reason() {
+    let (c, _dir, p, db) = Client::fixture().await;
+    let cash = &c.get("payment-accounts", 200).await[0];
+    let mut pay = payment(&p, key(cash));
+    pay["auto_post"] = json!(false);
+    pay["zakat_reason"] = Value::Null;
+    assert_eq!(
+        c.refused("POST", "aid", pay.clone(), "", 409).await,
+        "ZAKAT_NOT_ELIGIBLE"
+    );
+    pay["zakat_reason"] = json!("Committee approved for this family");
+    let aid = c.post("aid", pay.clone(), 201).await;
+    assert_eq!(
+        audit_reason(&db, key(&aid), "Zakat given to a family that is not Zakat eligible (partly supported): Committee approved%").await,
+        1
+    );
+    // General fund needs nothing.
+    pay["fund"] = json!("general");
+    pay["zakat_reason"] = Value::Null;
+    c.post("aid", pay, 201).await;
+    // Zakat medicine follows the same rule.
+    let m = c.item("Zakat demo", 1).await;
+    let b = c.receive(&m, 200, 20, "purchased").await;
+    let mut give = issue(&p, &b, 2);
+    give["funding"] = json!("zakat");
+    assert_eq!(
+        c.refused("POST", "issues", give.clone(), "", 409).await,
+        "ZAKAT_NOT_ELIGIBLE"
+    );
+    assert_eq!(
+        c.get(&format!("stock-batches/{}", key(&b)), 200).await["remaining"],
+        20
+    );
+    give["zakat_reason"] = json!("Emergency, committee informed");
+    let issued = c.post("issues", give, 201).await;
+    assert_eq!(
+        audit_reason(&db, key(&issued), "Zakat given%Emergency%").await,
+        1
+    );
+    // An eligible family needs no reason.
+    sqlx::query("UPDATE families SET tier='zakat_eligible'")
+        .execute(&db)
+        .await
+        .unwrap();
+    let mut eligible = issue(&p, &b, 1);
+    eligible["funding"] = json!("zakat");
+    c.post("issues", eligible, 201).await;
+}
+
+#[tokio::test]
+async fn deceased_or_transferred_child_keeps_no_open_plans_and_prints_no_next_dates() {
+    let (c, _dir, p, db) = Client::fixture().await;
+    let booking = c
+        .post("transfusions", json!({"patient_id":p,"due_on":day(5)}), 201)
+        .await;
+    let d = c.donor(&p, "A+").await;
+    assert_eq!(c.reserve(key(&booking), rev(&booking), key(&d)).await, 200);
+    let checkup = c.post("consultations", json!({"patient_id":p,"scheduled_on":day(10),"status":"scheduled","doctor":"Demo","facility":"Centre","purpose":"Review"}), 201).await;
+    let profile = c.get(&format!("patients/{p}"), 200).await;
+    assert_eq!(profile["next_due"], day(5));
+    assert_eq!(profile["next_checkup"], day(10));
+    let child = &profile["patient"];
+    c.send(
+        "POST",
+        &format!("patients/{p}/lifecycle"),
+        json!({"lifecycle_status":"deceased","status_date":day(0),"status_note":"Synthetic note"}),
+        rev(child),
+        200,
+    )
+    .await;
+    let t = c.get(&format!("transfusions/{}", key(&booking)), 200).await;
+    assert!(!t["cancelled_at"].is_null());
+    assert_eq!(
+        t["cancel_reason"],
+        "Child moved, stopped or died: Child died"
+    );
+    assert!(t["assigned_donor_id"].is_null());
+    assert_eq!(
+        c.get(&format!("blood-donors/{}", key(&d)), 200).await["reserved"],
+        Value::Null
+    );
+    assert_eq!(
+        audit_reason(&db, key(&booking), "Booking cancelled: Child died").await,
+        1
+    );
+    assert_eq!(
+        audit_reason(
+            &db,
+            key(&checkup),
+            "Scheduled checkup cancelled: Child died"
+        )
+        .await,
+        1
+    );
+    let after = c.get(&format!("patients/{p}"), 200).await;
+    assert!(after["next_due"].is_null() && after["next_checkup"].is_null());
+    let print = c.get(&format!("patients/{p}/print"), 200).await;
+    assert!(print["sections"]["next_due"].is_null() && print["sections"]["next_checkup"].is_null());
+    // A child who completed BMT keeps the records but shows no next dates either.
+    let village = after["patient"]["village_id"].clone();
+    let family = after["patient"]["family_id"].clone();
+    let other = c.post("patients", json!({"patient":{"full_name":"Synthetic BMT","dob":"2016-05-01","gender":"male","blood_group":"A+","address":"Synthetic","village_id":village,"phone":"0300-0000000","lifecycle_status":"active","status_date":"2025-01-01","diagnosis":"Synthetic"},"family":{"id":family},"support":{"effective_on":"2025-01-01","reason":"Initial","free_medicines":true,"free_lab_tests":false,"blood_transfusion_support":true,"financial_assistance":false},"media_ids":[]}), 201).await;
+    let o = key(&other).to_string();
+    c.post("transfusions", json!({"patient_id":o,"due_on":day(7)}), 201)
+        .await;
+    let fresh = c.get(&format!("patients/{o}"), 200).await;
+    c.send(
+        "POST",
+        &format!("patients/{o}/lifecycle"),
+        json!({"lifecycle_status":"completed_bmt","status_date":day(0),"status_note":"Synthetic"}),
+        rev(&fresh["patient"]),
+        200,
+    )
+    .await;
+    let bmt = c.get(&format!("patients/{o}"), 200).await;
+    assert!(bmt["next_due"].is_null());
+    assert_eq!(
+        count(
+            &db,
+            &format!(
+                "SELECT count(*) FROM transfusions WHERE patient_id='{o}' AND cancelled_at IS NULL"
+            )
+        )
+        .await,
+        1
+    );
+}
+
+#[tokio::test]
+async fn overdue_pledges_count_catch_up_payments_in_the_checked_month() {
+    let (c, _dir, _, _) = Client::fixture().await;
+    let d = c.post("financial-donors", json!({"name":"Catch-up giver","kind":"monthly","pledge_paisa":5000,"pledge_start":"2024-01-15"}), 201).await;
+    let cash = &c.get("payment-accounts", 200).await[0];
+    let path = format!("pledges/overdue?month=2024-03&donor_id={}", key(&d));
+    // January and February are due by March; nothing paid yet.
+    let due = c.get(&path, 200).await;
+    assert_eq!(
+        (due[0]["due_paisa"].clone(), due[0]["paid_paisa"].clone()),
+        (json!(10000), json!(0))
+    );
+    // A payment on 10 January (before the 15th start day) counts for January.
+    c.post("donations", json!({"donor_id":key(&d),"amount_paisa":5000,"fund":"general","method":"cash","received_on":"2024-01-10","account_id":key(cash)}), 201).await;
+    assert_eq!(c.get(&path, 200).await[0]["paid_paisa"], 5000);
+    // A catch-up on 3 March clears February for the March check.
+    c.post("donations", json!({"donor_id":key(&d),"amount_paisa":5000,"fund":"general","method":"cash","received_on":"2024-03-03","account_id":key(cash)}), 201).await;
+    assert_eq!(c.get(&path, 200).await, json!([]));
+    // The February check still sees February's position at the end of February.
+    let feb = c
+        .get(
+            &format!("pledges/overdue?month=2024-02&donor_id={}", key(&d)),
+            200,
+        )
+        .await;
+    assert_eq!(feb, json!([]));
+    let apr = c
+        .get(
+            &format!("pledges/overdue?month=2024-05&donor_id={}", key(&d)),
+            200,
+        )
+        .await;
+    assert_eq!(
+        (apr[0]["due_paisa"].clone(), apr[0]["paid_paisa"].clone()),
+        (json!(20000), json!(10000))
+    );
+}
+
+#[tokio::test]
+async fn resigned_staff_with_marks_are_paid_codes_never_repeat_and_marks_come_back() {
+    let (c, _dir, _, db) = Client::fixture().await;
+    let staff = |name: &str, cnic: &str, status: &str| json!({"name":name,"phone":"000","cnic":cnic,"designation":"Demo","address":"Test","joined_on":"2024-01-01","base_paisa":100000,"status":status});
+    let a = c
+        .post(
+            "staff",
+            staff("Synthetic one", "0000000000010", "active"),
+            201,
+        )
+        .await;
+    let b = c
+        .post(
+            "staff",
+            staff("Synthetic two", "0000000000011", "active"),
+            201,
+        )
+        .await;
+    assert_eq!(
+        (a["staff_code"].clone(), b["staff_code"].clone()),
+        (json!("STF-0001"), json!("STF-0002"))
+    );
+    // A code given out of order (an import or an earlier version) is never repeated.
+    sqlx::query("UPDATE staff SET staff_code='STF-0007' WHERE id=?")
+        .bind(key(&b))
+        .execute(&db)
+        .await
+        .unwrap();
+    let n = c
+        .post(
+            "staff",
+            staff("Synthetic three", "0000000000012", "active"),
+            201,
+        )
+        .await;
+    assert_eq!(n["staff_code"], "STF-0008");
+    let gone = c
+        .post(
+            "staff",
+            staff("Synthetic resigned", "0000000000013", "resigned"),
+            201,
+        )
+        .await;
+    // The resigned member worked part of May; the one who left earlier did not.
+    let mark = |id: &str, day: &str| json!({"staff_id":id,"work_date":day,"status":"present"});
+    c.send(
+        "PUT",
+        "attendance",
+        json!({"month":"2024-05","entries":[mark(key(&gone),"2024-05-20"),mark(key(&a),"2024-05-20")]}),
+        "",
+        200,
+    )
+    .await;
+    // A mark removed earlier comes back live when marked again.
+    sqlx::query("UPDATE staff_attendance SET deleted_at='t' WHERE staff_id=?")
+        .bind(key(&a))
+        .execute(&db)
+        .await
+        .unwrap();
+    assert_eq!(
+        c.get(
+            &format!("attendance?month=2024-05&staff_id={}", key(&a)),
+            200
+        )
+        .await,
+        json!([])
+    );
+    c.send(
+        "PUT",
+        "attendance",
+        json!({"month":"2024-05","entries":[mark(key(&a),"2024-05-20")]}),
+        "",
+        200,
+    )
+    .await;
+    let back = c
+        .get(
+            &format!("attendance?month=2024-05&staff_id={}", key(&a)),
+            200,
+        )
+        .await;
+    assert_eq!(back.as_array().unwrap().len(), 1);
+    let cash = &c.get("payment-accounts", 200).await[0];
+    let run = c
+        .post(
+            "payroll-runs",
+            json!({"month":"2024-05","account_id":key(cash)}),
+            201,
+        )
+        .await;
+    let items = c
+        .get(&format!("payroll-runs/{}/items", key(&run)), 200)
+        .await;
+    let names: Vec<_> = items
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["name"].as_str().unwrap().to_string())
+        .collect();
+    assert!(
+        names.contains(&"Synthetic resigned".to_string()),
+        "{names:?}"
+    );
+    assert_eq!(names.len(), 4);
+    // A month without their marks leaves them out.
+    let june = c
+        .post(
+            "payroll-runs",
+            json!({"month":"2024-06","account_id":key(cash)}),
+            201,
+        )
+        .await;
+    let items = c
+        .get(&format!("payroll-runs/{}/items", key(&june)), 200)
+        .await;
+    assert_eq!(items.as_array().unwrap().len(), 3);
+}
+
+#[tokio::test]
+async fn retired_catalog_names_come_back_on_add_with_their_history() {
+    let (c, _dir, _, db) = Client::fixture().await;
+    let retire = |path: String, rev: String| {
+        let c = c.clone_ref();
+        async move {
+            c.send(
+                "POST",
+                &format!("{path}/retire"),
+                json!({"reason":"Not used"}),
+                &rev,
+                200,
+            )
+            .await
+        }
+    };
+    for (path, body) in [
+        ("accounts", json!({"name":"Synthetic bank","kind":"bank"})),
+        (
+            "expense-categories",
+            json!({"name":"Synthetic supplies","classification":"patient","zakat_allowed":true}),
+        ),
+        (
+            "medicines",
+            json!({"name":"Synthetic syrup","strength":"5 mg","unit":"ml","low_threshold":3}),
+        ),
+        ("lab-test-types", json!({"name":"Synthetic panel"})),
+    ] {
+        let first = c.post(path, body.clone(), 201).await;
+        retire(format!("{path}/{}", key(&first)), rev(&first).to_string()).await;
+        c.get(&format!("{path}/{}", key(&first)), 404).await;
+        let again = c.post(path, body.clone(), 201).await;
+        assert_eq!(again["id"], first["id"], "{path}");
+        assert_eq!(
+            count(&db, &format!("SELECT count(*) FROM audit_logs WHERE record_id='{}' AND action='RESTORE' AND reason LIKE 'Added again under the same name%'", key(&first))).await,
+            1,
+            "{path}"
+        );
+        // A second add of a live name is still a conflict.
+        c.post(path, body, 409).await;
+    }
+    // Different settings under a retired name: refused rather than changing the old record.
+    let first = c
+        .post(
+            "accounts",
+            json!({"name":"Synthetic till","kind":"cash_in_hand"}),
+            201,
+        )
+        .await;
+    retire(format!("accounts/{}", key(&first)), rev(&first).to_string()).await;
+    c.post(
+        "accounts",
+        json!({"name":"Synthetic till","kind":"bank"}),
+        409,
+    )
+    .await;
 }
 

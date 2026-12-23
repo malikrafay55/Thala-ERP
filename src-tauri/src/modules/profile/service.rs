@@ -210,6 +210,11 @@ pub async fn profile(s: &App, h: &HeaderMap, uid: &str) -> Result<Profile> {
     } else {
         None
     };
+    if p.lifecycle_status != "active" {
+        // A child who moved away, completed BMT or died has no next transfusion or checkup.
+        next_due = None;
+        next_checkup = None;
+    }
     for key in ids {
         documents.push(reg::clinical_doc(&mut tx, &key).await?)
     }

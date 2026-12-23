@@ -222,3 +222,9 @@ pub async fn seed_defaults(tx: &mut Tx<'_>, actor: &str) -> Result<()> {
     }
     Ok(())
 }
+/// A retired category with this exact name is brought back (AG 1.4); its retired metrics come
+/// back one by one when they are added again. Returns its id.
+pub async fn revive_lab_test_type(tx: &mut Tx<'_>, name: &str) -> Result<Option<String>> {
+    Ok(sqlx::query_scalar("UPDATE lab_test_types SET deleted_at=NULL,updated_at=? WHERE name=? AND deleted_at IS NOT NULL RETURNING id")
+        .bind(now()).bind(name).fetch_optional(&mut **tx).await?)
+}

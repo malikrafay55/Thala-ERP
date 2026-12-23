@@ -53,6 +53,11 @@ pub struct IssueInput {
     pub quantity: i32,
     pub duration_days: i32,
     pub funding: String,
+    /// Why Zakat-funded medicine is issued to a family that is not marked Zakat eligible.
+    /// Required in that case (409 ZAKAT_NOT_ELIGIBLE without it) and kept in the audit log.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "string | null")]
+    pub zakat_reason: Option<String>,
 }
 #[derive(Serialize, Deserialize, TS, sqlx::FromRow)]
 pub struct Issue {

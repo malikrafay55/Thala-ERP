@@ -350,11 +350,12 @@ pub async fn add_run(s: &App, h: &HeaderMap, v: PayrollRunInput) -> Result<Payro
     ledger::active_account(&mut tx, &v.account_id).await?;
     repo::draft(&mut tx, &a.id, &key, &v).await?;
     let mut any = false;
-    for m in repo::directory(&mut tx, None)
-        .await?
-        .iter()
-        .filter(|x| x.status != "resigned" && x.joined_on[..7] <= v.month[..])
-    {
+    // A member who resigned is still paid for a month in which they have attendance marks
+    // (AG 4.4), as the month's attendance summary already counts them.
+    let marked = repo::marked_in(&mut tx, &v.month).await?;
+    for m in repo::directory(&mut tx, None).await?.iter().filter(|x| {
+        (x.status != "resigned" || marked.contains(&x.id)) && x.joined_on[..7] <= v.month[..]
+    }) {
         let item = repo::snapshot(&mut tx, &a.id, &key, m).await?;
         audit::log(
             &mut tx,

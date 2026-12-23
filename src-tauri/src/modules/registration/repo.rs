@@ -239,3 +239,19 @@ pub async fn deleted(tx: &mut Tx<'_>) -> Result<Vec<crate::core::audit::DeletedR
     Ok(sqlx::query_as(&format!("SELECT p.id,'patient' kind,p.full_name name,p.reg_no||', group '||p.blood_group detail,{AREA_LABEL} area,p.deleted_at,u.username deleted_by,p.delete_reason reason,p.updated_at FROM patients p LEFT JOIN users u ON u.id=p.deleted_by LEFT JOIN villages v ON v.id=p.village_id LEFT JOIN tehsils t ON t.id=v.tehsil_id LEFT JOIN districts d ON d.id=t.district_id WHERE p.deleted_at IS NOT NULL ORDER BY p.deleted_at DESC,p.id"))
         .fetch_all(&mut **tx).await?)
 }
+/// Cancels the child's open (not performed, not cancelled) transfusion bookings with `reason`;
+/// returns their ids for the audit log. Committed donors must be released first.
+pub async fn cancel_bookings(
+    tx: &mut Tx<'_>,
+    uid: &str,
+    actor: &str,
+    reason: &str,
+) -> Result<Vec<String>> {
+    Ok(sqlx::query_scalar("UPDATE transfusions SET cancelled_at=?1,cancelled_by=?2,cancel_reason=?3,updated_at=?1 WHERE patient_id=?4 AND deleted_at IS NULL AND performed_on IS NULL AND cancelled_at IS NULL RETURNING id")
+        .bind(now()).bind(actor).bind(reason).bind(uid).fetch_all(&mut **tx).await?)
+}
+/// Soft deletes the child's scheduled checkups; returns their ids for the audit log.
+pub async fn close_checkups(tx: &mut Tx<'_>, uid: &str) -> Result<Vec<String>> {
+    Ok(sqlx::query_scalar("UPDATE doctor_consultations SET deleted_at=?1,updated_at=?1 WHERE patient_id=?2 AND deleted_at IS NULL AND status='scheduled' RETURNING id")
+        .bind(now()).bind(uid).fetch_all(&mut **tx).await?)
+}

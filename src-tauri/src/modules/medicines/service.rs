@@ -24,8 +24,25 @@ pub async fn create_medicines(s: &App, h: &HeaderMap, v: MedicineInput) -> Resul
         return Ok(original);
     }
     validate_medicines(&mut tx, &v).await?;
-    repo::insert_medicines(&mut tx, &key, &a.id, &v).await?;
-    let row = one_medicines(&mut tx, &a, &key).await?;
+    let id = match repo::revive_medicines(&mut tx, &v).await? {
+        Some(old) => {
+            audit::log(
+                &mut tx,
+                &a.id,
+                MODULE,
+                &old,
+                "RESTORE",
+                Some(crate::modules::accounting::service::REVIVED),
+            )
+            .await?;
+            old
+        }
+        None => {
+            repo::insert_medicines(&mut tx, &key, &a.id, &v).await?;
+            key.clone()
+        }
+    };
+    let row = one_medicines(&mut tx, &a, &id).await?;
     audit::created_record(&mut tx, &a.id, MODULE, &key, "medicines", &v, &row).await?;
     tx.commit().await?;
     Ok(row)
@@ -214,11 +231,20 @@ async fn dispense(tx: &mut Tx<'_>, a: &auth::Actor, key: &str, v: &IssueInput) -
     if (b.source == "in_kind") != (v.funding == "in_kind") || b.received_on > v.issued_on {
         return Err(Error(422, "RULE_VIOLATION"));
     }
+    let zakat = if v.funding == "zakat" {
+        reg::zakat_check(tx, &v.patient_id, v.zakat_reason.as_deref()).await?
+    } else {
+        None
+    };
     if !repo::deduct(tx, v, &reg::today().to_string()).await? {
         return Err(Error(409, "INSUFFICIENT_STOCK"));
     }
     audit::change(tx, &a.id, MODULE, &b.id, "medicine issued", &b).await?;
-    repo::insert_issues(tx, key, &a.id, v).await
+    repo::insert_issues(tx, key, &a.id, v).await?;
+    if let Some(note) = zakat {
+        audit::log(tx, &a.id, MODULE, key, "UPDATE", Some(&note)).await?;
+    }
+    Ok(())
 }
 fn period(month: &str) -> Result<(String, String)> {
     let start: NaiveDate = format!("{month}-01").parse().map_err(|_| INVALID)?;
@@ -266,6 +292,7 @@ pub async fn preview(
             quantity: x.quantity,
             duration_days: x.duration_days,
             funding: x.funding,
+            zakat_reason: None,
         })
         .collect())
 }

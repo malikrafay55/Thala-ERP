@@ -231,3 +231,17 @@ pub async fn reverse_transfer(
 ) -> Result<VoucherVoid> {
     Ok(sqlx::query_as("INSERT INTO transfer_voids(id,created_at,updated_at,created_by,voucher_id,reason) SELECT ?1,?2,?2,?3,transfer_id,?4 FROM transfer_entries WHERE id=?5 RETURNING *").bind(id()).bind(now()).bind(actor).bind(reason).bind(key).fetch_one(&mut **tx).await?)
 }
+/// A retired account with this exact name and kind is brought back instead of a second account
+/// (AG 1.4): its history stays on it. Returns its id.
+pub async fn revive_accounts(tx: &mut Tx<'_>, v: &LedgerAccountInput) -> Result<Option<String>> {
+    Ok(sqlx::query_scalar("UPDATE accounts SET deleted_at=NULL,updated_at=? WHERE name=? AND kind=? AND deleted_at IS NOT NULL RETURNING id")
+        .bind(now()).bind(&v.name).bind(&v.kind).fetch_optional(&mut **tx).await?)
+}
+/// A retired category with this exact name and the same settings is brought back (AG 1.4).
+pub async fn revive_expense_categories(
+    tx: &mut Tx<'_>,
+    v: &ExpenseCategoryInput,
+) -> Result<Option<String>> {
+    Ok(sqlx::query_scalar("UPDATE expense_categories SET deleted_at=NULL,updated_at=? WHERE name=? AND classification=? AND zakat_allowed=? AND deleted_at IS NOT NULL RETURNING id")
+        .bind(now()).bind(&v.name).bind(&v.classification).bind(v.zakat_allowed).fetch_optional(&mut **tx).await?)
+}

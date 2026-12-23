@@ -30,13 +30,35 @@ pub async fn create_lab_test_type(
 ) -> Result<LabTestType> {
     let (mut tx, a) = auth::access(s, h, MODULE, true).await?;
     let key = http::key(h)?;
-    if !audit::replay(&mut tx, &a.id, MODULE, &key, "lab_test_types", &v).await? {
-        if !repo::lab_test_types(&mut tx, Some(&key)).await?.is_empty() {
-            return Err(CONFLICT);
-        }
-        insert_lab_test_type(&mut tx, &a, &key, &v).await?;
+    if let Some(original) = audit::original(&mut tx, &a.id, &key, "lab_test_types", &v).await? {
+        return Ok(original);
     }
-    let row = get_lab_test_type(&mut tx, &a, &key).await?;
+    if !repo::lab_test_types(&mut tx, Some(&key)).await?.is_empty() {
+        return Err(CONFLICT);
+    }
+    if v.name.trim().is_empty() {
+        return Err(INVALID);
+    }
+    let id = match repo::revive_lab_test_type(&mut tx, &v.name).await? {
+        Some(old) => {
+            audit::log(
+                &mut tx,
+                &a.id,
+                MODULE,
+                &old,
+                "RESTORE",
+                Some(crate::modules::accounting::service::REVIVED),
+            )
+            .await?;
+            old
+        }
+        None => {
+            insert_lab_test_type(&mut tx, &a, &key, &v).await?;
+            key.clone()
+        }
+    };
+    let row = get_lab_test_type(&mut tx, &a, &id).await?;
+    audit::created_record(&mut tx, &a.id, MODULE, &key, "lab_test_types", &v, &row).await?;
     tx.commit().await?;
     Ok(row)
 }

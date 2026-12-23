@@ -81,7 +81,15 @@ async fn pay(tx: &mut Tx<'_>, a: &auth::Actor, key: &str, v: &AidInput) -> Resul
         return Err(INVALID);
     }
     ledger::check_payment(tx, &v.account_id, &v.method).await?;
+    let zakat = if v.fund == "zakat" {
+        reg::zakat_check(tx, &v.patient_id, v.zakat_reason.as_deref()).await?
+    } else {
+        None
+    };
     repo::insert_aid(tx, key, &a.id, v).await?;
+    if let Some(note) = zakat {
+        audit::log(tx, &a.id, MODULE, key, "UPDATE", Some(&note)).await?;
+    }
     reg::clinical_link(tx, MODULE, key, a, &v.media_ids).await?;
     if v.auto_post {
         ledger::post_aid(tx, a, key).await?

@@ -5,6 +5,8 @@ use crate::{
 };
 use axum::http::HeaderMap;
 const MODULE: &str = "accounting";
+/// Audit reason when adding a name that a retired record holds brings that record back.
+pub const REVIVED: &str = "Added again under the same name: the retired record was brought back";
 pub async fn accounts(
     tx: &mut Tx<'_>,
     a: &auth::Actor,
@@ -28,8 +30,17 @@ pub async fn create_accounts(
         return Ok(original);
     }
     validate_accounts(&mut tx, &v).await?;
-    repo::insert_accounts(&mut tx, &key, &a.id, &v).await?;
-    let row = one_accounts(&mut tx, &a, &key).await?;
+    let id = match repo::revive_accounts(&mut tx, &v).await? {
+        Some(old) => {
+            audit::log(&mut tx, &a.id, MODULE, &old, "RESTORE", Some(REVIVED)).await?;
+            old
+        }
+        None => {
+            repo::insert_accounts(&mut tx, &key, &a.id, &v).await?;
+            key.clone()
+        }
+    };
+    let row = one_accounts(&mut tx, &a, &id).await?;
     audit::created_record(&mut tx, &a.id, MODULE, &key, "accounts", &v, &row).await?;
     tx.commit().await?;
     Ok(row)
@@ -93,8 +104,17 @@ pub async fn create_expense_categories(
         return Ok(original);
     }
     validate_expense_categories(&mut tx, &v).await?;
-    repo::insert_expense_categories(&mut tx, &key, &a.id, &v).await?;
-    let row = one_expense_categories(&mut tx, &a, &key).await?;
+    let id = match repo::revive_expense_categories(&mut tx, &v).await? {
+        Some(old) => {
+            audit::log(&mut tx, &a.id, MODULE, &old, "RESTORE", Some(REVIVED)).await?;
+            old
+        }
+        None => {
+            repo::insert_expense_categories(&mut tx, &key, &a.id, &v).await?;
+            key.clone()
+        }
+    };
+    let row = one_expense_categories(&mut tx, &a, &id).await?;
     audit::created_record(&mut tx, &a.id, MODULE, &key, "expense_categories", &v, &row).await?;
     tx.commit().await?;
     Ok(row)

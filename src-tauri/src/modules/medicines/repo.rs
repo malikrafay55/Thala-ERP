@@ -67,3 +67,9 @@ pub async fn deduct(tx: &mut Tx<'_>, v: &IssueInput, today: &str) -> Result<bool
 pub async fn repeat_keys(tx: &mut Tx<'_>, key: &str) -> Result<Vec<String>> {
     Ok(sqlx::query_scalar("SELECT record_id FROM audit_logs WHERE module='medicines' AND action='CREATE' AND (record_id=? OR reason=?) ORDER BY rowid").bind(key).bind(format!("repeat:{key}")).fetch_all(&mut **tx).await?)
 }
+/// A retired medicine with the same name, strength and unit is brought back with the new low
+/// stock threshold (AG 1.4): its batches and issues stay on it. Returns its id.
+pub async fn revive_medicines(tx: &mut Tx<'_>, v: &MedicineInput) -> Result<Option<String>> {
+    Ok(sqlx::query_scalar("UPDATE medicines SET deleted_at=NULL,updated_at=?,low_threshold=? WHERE name=? AND strength=? AND unit=? AND deleted_at IS NOT NULL RETURNING id")
+        .bind(now()).bind(v.low_threshold).bind(&v.name).bind(&v.strength).bind(&v.unit).fetch_optional(&mut **tx).await?)
+}
