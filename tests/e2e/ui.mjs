@@ -421,8 +421,20 @@ async function run({ page, browser, button, credentials, out }) {
     await page.keyboard.press("Enter");
     await page.getByRole("menu").waitFor();
     const arrowTo = async (re) => {
-      for (let i = 0; i < 12 && !re.test(await focused()); i++)
+      // Radix schedules roving focus. Wait for the current menu to receive
+      // focus and for each move to finish before sending another arrow.
+      const target = page.getByRole("menuitem", { name: re });
+      const menu = page.getByRole("menu").filter({ has: target }).last();
+      await menu.locator('[role^="menuitem"]:focus').waitFor();
+      for (let i = 0; i < 12 && !re.test(await focused()); i++) {
+        const before = await page.evaluateHandle(() => document.activeElement);
         await page.keyboard.press("ArrowDown");
+        await page.waitForFunction(
+          (old) => document.activeElement !== old,
+          before,
+        );
+        await before.dispose();
+      }
       assert.match(await focused(), re);
     };
     await arrowTo(/^Print or save PDF$/);
