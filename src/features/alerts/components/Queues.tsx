@@ -32,9 +32,13 @@ import { supportPackages } from "../../../shared/ui/vocab";
 import {
   byUrgency,
   callParent,
+  FIRST_ROWS,
   queueOf,
+  ShowAll,
+  targetOf,
   urgency,
   useAlertRows,
+  useCapped,
   WorkRow,
   type Queue,
 } from "./worklist";
@@ -115,6 +119,13 @@ export function Queues({
         )
         .sort(byUrgency),
     [rows, queue, when],
+  );
+  // The first FIRST_ROWS rows, then "Show all N"; a new filter starts capped again.
+  const capped = useCapped(
+    list,
+    targetOf,
+    target,
+    JSON.stringify([queue, when, area, support]),
   );
   useEffect(() => {
     if (!target || !rows?.length) return;
@@ -251,7 +262,7 @@ export function Queues({
       )}
       {list.length > 0 && (
         <ul aria-label="Alerts" className="border-t">
-          {list.map((x) => {
+          {capped.shown.map((x) => {
             const key = x.source.kind + x.source.id;
             if (x.patient_id) {
               const { main, menu } = childActions(x);
@@ -294,6 +305,13 @@ export function Queues({
           })}
         </ul>
       )}
+      <ShowAll
+        total={list.length}
+        hidden={capped.hidden}
+        showAll={capped.showAll}
+        firstAdded={list[FIRST_ROWS] ? targetOf(list[FIRST_ROWS]) : undefined}
+        label="Alerts"
+      />
       {row && (
         <FormSheet
           title={

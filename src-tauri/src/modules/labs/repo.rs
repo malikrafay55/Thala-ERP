@@ -12,7 +12,13 @@ pub const CBC_ORDER: [&str; 8] = [
 ];
 use crate::core::{error::*, *};
 pub async fn lab_test_types(tx: &mut Tx<'_>, key: Option<&str>) -> Result<Vec<LabTestType>> {
-    Ok(sqlx::query_as("SELECT * FROM lab_test_types WHERE deleted_at IS NULL AND (?1 IS NULL OR id=?1) ORDER BY name,id").bind(key).fetch_all(&mut **tx).await?)
+    Ok(sqlx::query_as(&format!(
+        "SELECT * FROM lab_test_types WHERE deleted_at IS NULL AND {} ORDER BY name,id",
+        only("id", 1, key)
+    ))
+    .bind(key)
+    .fetch_all(&mut **tx)
+    .await?)
 }
 pub async fn save_lab_test_type(
     tx: &mut Tx<'_>,
@@ -31,7 +37,13 @@ pub async fn historical_metrics(tx: &mut Tx<'_>) -> Result<Vec<LabMetric>> {
     )
 }
 pub async fn lab_metrics(tx: &mut Tx<'_>, key: Option<&str>) -> Result<Vec<LabMetric>> {
-    Ok(sqlx::query_as("SELECT * FROM lab_metrics WHERE deleted_at IS NULL AND (?1 IS NULL OR id=?1) ORDER BY display_order,name,id").bind(key).fetch_all(&mut **tx).await?)
+    Ok(sqlx::query_as(&format!(
+        "SELECT * FROM lab_metrics WHERE deleted_at IS NULL AND {} ORDER BY display_order,name,id",
+        only("id", 1, key)
+    ))
+    .bind(key)
+    .fetch_all(&mut **tx)
+    .await?)
 }
 pub async fn restore_matching_metric(
     tx: &mut Tx<'_>,
@@ -55,7 +67,7 @@ pub async fn lab_orders(
     key: Option<&str>,
     patient: Option<&str>,
 ) -> Result<Vec<LabOrder>> {
-    Ok(sqlx::query_as("SELECT * FROM lab_orders WHERE deleted_at IS NULL AND (?1 IS NULL OR id=?1) AND (?2 IS NULL OR patient_id=?2) ORDER BY due_on DESC,created_at DESC,id").bind(key).bind(patient).fetch_all(&mut **tx).await?)
+    Ok(sqlx::query_as(&format!("SELECT * FROM lab_orders WHERE deleted_at IS NULL AND {} AND {} ORDER BY due_on DESC,created_at DESC,id", only("id", 1, key), only("patient_id", 2, patient))).bind(key).bind(patient).fetch_all(&mut **tx).await?)
 }
 pub async fn save_lab_order(
     tx: &mut Tx<'_>,
@@ -73,14 +85,15 @@ pub async fn clinical_page(
     seek: &http::Seek,
 ) -> Result<Vec<LabReport>> {
     let (from, to, status) = q.criteria();
-    Ok(sqlx::query_as(
+    Ok(sqlx::query_as(&format!(
         "SELECT * FROM lab_reports WHERE deleted_at IS NULL
-        AND (?1 IS NULL OR patient_id=?1) AND (?2 IS NULL OR test_date>=?2)
+        AND {} AND (?2 IS NULL OR test_date>=?2)
         AND (?3 IS NULL OR test_date<=?3) AND (?4 IS NULL OR ''=?4)
         AND (?5 IS NULL OR test_date<?5 OR (test_date=?5
             AND (created_at<?6 OR (created_at=?6 AND id>?7))))
         ORDER BY test_date DESC,created_at DESC,id LIMIT ?8",
-    )
+        only("patient_id", 1, q.patient_id.as_deref())
+    ))
     .bind(q.patient_id.as_deref())
     .bind(from)
     .bind(to)
@@ -97,7 +110,7 @@ pub async fn lab_reports(
     key: Option<&str>,
     patient: Option<&str>,
 ) -> Result<Vec<LabReport>> {
-    Ok(sqlx::query_as("SELECT * FROM lab_reports WHERE deleted_at IS NULL AND (?1 IS NULL OR id=?1) AND (?2 IS NULL OR patient_id=?2) ORDER BY test_date DESC,created_at DESC,id").bind(key).bind(patient).fetch_all(&mut **tx).await?)
+    Ok(sqlx::query_as(&format!("SELECT * FROM lab_reports WHERE deleted_at IS NULL AND {} AND {} ORDER BY test_date DESC,created_at DESC,id", only("id", 1, key), only("patient_id", 2, patient))).bind(key).bind(patient).fetch_all(&mut **tx).await?)
 }
 pub async fn save_lab_report(
     tx: &mut Tx<'_>,

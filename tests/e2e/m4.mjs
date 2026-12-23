@@ -49,16 +49,16 @@ export async function exerciseM4({ page, base, bearer }) {
     name: "M4 Village",
     tehsil_id: tehsil.id,
   });
-  const child = await api("POST", "/patients", {
+  const childBody = (full_name, phone, father_name) => ({
     patient: {
-      full_name: "Zainab M4 Synthetic",
+      full_name,
       dob: "2017-05-02",
       gender: "female",
       blood_group: "O+",
       b_form: null,
       village_id: village.id,
       address: "Synthetic street",
-      phone: "03004440001",
+      phone,
       secondary_phone: null,
       lifecycle_status: "active",
       status_date: "2024-01-01",
@@ -76,7 +76,7 @@ export async function exerciseM4({ page, base, bearer }) {
       extra_data: null,
     },
     family: {
-      father_name: "Synthetic M4 Father",
+      father_name,
       father_cnic: null,
       father_alive: true,
       occupation: null,
@@ -104,6 +104,11 @@ export async function exerciseM4({ page, base, bearer }) {
     confirm_duplicate: false,
     media_ids: [],
   });
+  const child = await api(
+    "POST",
+    "/patients",
+    childBody("Zainab M4 Synthetic", "03004440001", "Synthetic M4 Father"),
+  );
   await api("POST", "/transfusions", { patient_id: child.id, due_on: day(-3) });
   const donor = (name, phone) =>
     api("POST", "/blood-donors", {
@@ -243,6 +248,80 @@ export async function exerciseM4({ page, base, bearer }) {
   if (shots) await capture("alerts");
   console.log(
     "PASS M4 alerts: one list sorted by urgency, Tabs and Select filters without counts, one action and a menu per row, View batch for stock",
+  );
+
+  // Long worklists (large clinic): a section draws its first 50 rows and "Show all N" for the
+  // rest; the press moves focus to the first added row; the bell's target row is drawn even
+  // when it is further down. The child is deleted afterwards so later checks see the usual list.
+  const busy = await api(
+    "POST",
+    "/patients",
+    childBody("Hamza M4 Many", "03004440009", "Synthetic M4 Many Father"),
+  );
+  const labTypes = await api("GET", "/lab-test-types?limit=100");
+  for (let i = 0; i < 55; i++)
+    await api("POST", "/lab-orders", {
+      patient_id: busy.id,
+      test_type_id: labTypes[i % labTypes.length].id,
+      due_on: day(1 + (i % 6)),
+    });
+  const labSection = () => main.getByRole("region", { name: "Lab tests" });
+  const openToday = async () => {
+    await page.reload();
+    await page.getByRole("heading", { name: "Today", exact: true }).waitFor();
+    await labSection().locator("li").first().waitFor();
+  };
+  await openToday();
+  const more = labSection().getByRole("button", {
+    name: /^Show all \d+ in Lab tests$/,
+  });
+  const total = Number((await more.innerText()).match(/\d+/)[0]);
+  assert(total >= 55, "lab rows " + total);
+  assert.equal(await labSection().locator("li").count(), 50);
+  await more.click();
+  await page.waitForFunction(
+    (n) =>
+      document.querySelectorAll('[aria-label="Lab tests"] li').length === n,
+    total,
+  );
+  const focused = await page.evaluate(() => {
+    const items = [...document.querySelectorAll('[aria-label="Lab tests"] li')];
+    return items.indexOf(document.activeElement);
+  });
+  assert.equal(focused, 50, "focus moves to the first added row");
+  assert.equal(await more.count(), 0);
+  // The bell points at the last lab row as drawn (other children's lab tests can sort after
+  // this child's): after a reload Today, the landing screen, draws the whole section and
+  // focuses it.
+  const lastTarget = await labSection().locator("li").last().getAttribute("id");
+  assert.match(lastTarget, /^alerts\/lab\//);
+  await openToday();
+  assert.equal(await labSection().locator("li").count(), 50);
+  assert.equal(await page.locator(`[id="${lastTarget}"]`).count(), 0);
+  await page.evaluate(
+    (t) => window.dispatchEvent(new CustomEvent("alert-target", { detail: t })),
+    lastTarget,
+  );
+  await page.waitForFunction(
+    (id) => document.activeElement?.id === id,
+    lastTarget,
+  );
+  assert.equal(await labSection().locator("li").count(), total);
+  // Alerts and reminders: the same cap on its one list.
+  await go("Alerts and reminders");
+  const alertItems = main.getByRole("list", { name: "Alerts" }).locator("> li");
+  await alertItems.first().waitFor();
+  assert.equal(await alertItems.count(), 50);
+  await main.getByRole("button", { name: /^Show all \d+ in Alerts$/ }).click();
+  assert((await alertItems.count()) > 50);
+  await api(
+    "DELETE",
+    "/patients/" + busy.id,
+    { reason: "Synthetic long list check" },
+    busy.updated_at,
+  );
+  console.log(
+    "PASS M4 long worklists: first 50 rows per section, Show all N moves focus to the next row, the bell's target row further down is drawn and focused, alerts list capped the same way",
   );
 
   // Blood donors: deferral words, disabled Log donation with its reason, the server's

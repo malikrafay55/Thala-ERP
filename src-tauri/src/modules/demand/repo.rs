@@ -7,7 +7,7 @@ pub async fn active(tx: &mut Tx<'_>, today: &str) -> Result<Vec<DemandChild>> {
 {AREA_LABEL} area,
 coalesce((SELECT blood_transfusion_support FROM patient_support_history s WHERE s.patient_id=p.id AND s.effective_on<=? ORDER BY effective_on DESC,sequence_no DESC LIMIT 1),0) supported,
 r.due_on,last.pre_hb last_hb,CASE WHEN last.unit='units' THEN cast(last.quantity AS INTEGER)+(last.quantity>cast(last.quantity AS INTEGER)) ELSE 1 END bags,
-last.unit IS NOT 'units' estimated,coalesce(r.arrangement_status,'pending') arrangement_status,r.id transfusion_id,r.assigned_donor_id,r.updated_at
+last.unit IS NOT 'units' estimated,coalesce(r.arrangement_status,'pending') arrangement_status,r.id transfusion_id,r.assigned_donor_id,(SELECT b.name FROM blood_donors b WHERE b.id=r.assigned_donor_id) assigned_donor_name,r.updated_at
 FROM patients p JOIN villages v ON v.id=p.village_id JOIN tehsils t ON t.id=v.tehsil_id JOIN districts d ON d.id=t.district_id
 LEFT JOIN transfusions r ON r.patient_id=p.id AND r.performed_on IS NULL AND r.deleted_at IS NULL AND r.cancelled_at IS NULL
 LEFT JOIN transfusions last ON last.id=(SELECT id FROM transfusions WHERE patient_id=p.id AND performed_on IS NOT NULL AND deleted_at IS NULL ORDER BY performed_on DESC,created_at DESC,id LIMIT 1)

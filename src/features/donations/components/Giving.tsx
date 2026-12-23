@@ -76,6 +76,8 @@ const METHODS: [string, string][] = [
   ["cheque", "Cheque"],
   ["in_kind", "In kind (goods, not money)"],
 ];
+/** How many of the newest donations the donor list shows under "Recent donations". */
+const RECENT = 50;
 const word = (list: [string, string][], v: string) =>
   list.find(([k]) => k === v)?.[1] ?? v.replaceAll("_", " ");
 
@@ -171,8 +173,13 @@ export function Giving({
       "/financial-donors?sort=name" +
         (from ? "&village_id=" + encodeURIComponent(from.village_id) : ""),
     ),
+    // One donor: all of their donations. No donor: only the newest page for "Recent
+    // donations"; reading every donation here took over 20 s on a large clinic.
     gifts = useList<Donation[]>(
-      "/donations?sort=date" + (id ? "&donor_id=" + id : ""),
+      id
+        ? "/donations?sort=date&donor_id=" + id
+        : "/donations?sort=date&limit=" + RECENT,
+      !!id,
     ),
     // On a donor, only that donor's overdue pledge (M1 donor_id filter).
     due = useList<Pledge[]>(
@@ -664,9 +671,15 @@ export function Giving({
             />
           </section>
           <section className="grid gap-3" aria-labelledby="recent-title">
-            <h2 id="recent-title" className="text-title font-semibold">
-              Recent donations
-            </h2>
+            <div>
+              <h2 id="recent-title" className="text-title font-semibold">
+                Recent donations
+              </h2>
+              <p className="text-sm text-muted-foreground">
+                The latest {RECENT} received. Open a donor to see all of their
+                donations.
+              </p>
+            </div>
             <DataTable
               label="Recent donations"
               columns={giftColumns}

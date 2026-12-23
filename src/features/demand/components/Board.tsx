@@ -194,10 +194,6 @@ export function Board({ p }: { p: Access }) {
       grid.rows.length ? base + "/children" + query(f) : "",
     ),
     child = kids.rows.find((x) => x.patient_id === id) ?? kids.rows[0];
-  const directory = useRows<BloodDonor>(
-    can(p, "blood_donors") ? "/blood-donors" : "",
-    true,
-  );
   const pool = useRows<BloodDonor>(
     can(p, "blood_donors")
       ? base + "/donors" + query({ patient_id: child?.patient_id ?? "" })
@@ -351,8 +347,7 @@ export function Board({ p }: { p: Access }) {
             <ul className="border-t">
               {kids.rows.map((x) => {
                 const donor = x.assigned_donor_id
-                  ? (directory.rows.find((d) => d.id === x.assigned_donor_id)
-                      ?.name ?? "a donor")
+                  ? (x.assigned_donor_name ?? "a donor")
                   : "";
                 return (
                   <li

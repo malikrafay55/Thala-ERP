@@ -1,6 +1,6 @@
 use super::models::*;
-use crate::core::now;
 use crate::core::{error::*, Tx};
+use crate::core::{now, only};
 pub async fn linked_donations(tx: &mut Tx<'_>, ids: &[&str]) -> Result<Vec<(String, String)>> {
     Ok(sqlx::query_as("SELECT transfusion_id, donor_id FROM blood_donations WHERE deleted_at IS NULL AND transfusion_id IN (SELECT value FROM json_each(?))")
         .bind(serde_json::to_string(ids).map_err(|_| INTERNAL)?).fetch_all(&mut **tx).await?)
@@ -19,7 +19,7 @@ pub async fn rows(tx: &mut Tx<'_>, key: Option<&str>, on: &str) -> Result<Vec<Bl
         FROM blood_donors b LEFT JOIN provisional ON provisional.actual_donor_id=b.id
     )
     SELECT b.id,b.created_at,b.updated_at,b.created_by,b.name,b.blood_group,b.phone,b.village_id,
-    b.dob,b.gender,b.last_donation_date,b.available_on next_eligible_date,b.status,b.reason,t.district_id,v.tehsil_id,{AREA_LABEL} area,r.id reserved,(b.status='eligible' AND (b.available_on IS NULL OR b.available_on<=?1)) ready,CASE b.status WHEN 'permanently_deferred' THEN 'Permanently deferred' WHEN 'temporarily_deferred' THEN 'Temporarily deferred' END eligibility_note FROM availability b JOIN villages v ON b.village_id=v.id JOIN tehsils t ON v.tehsil_id=t.id JOIN districts d ON t.district_id=d.id LEFT JOIN transfusions r ON r.assigned_donor_id=b.id AND r.performed_on IS NULL AND r.deleted_at IS NULL AND r.cancelled_at IS NULL WHERE b.deleted_at IS NULL AND (?2 IS NULL OR b.id=?2) ORDER BY b.created_at DESC,b.id")).bind(on).bind(key).fetch_all(&mut **tx).await?)
+    b.dob,b.gender,b.last_donation_date,b.available_on next_eligible_date,b.status,b.reason,t.district_id,v.tehsil_id,{AREA_LABEL} area,r.id reserved,(b.status='eligible' AND (b.available_on IS NULL OR b.available_on<=?1)) ready,CASE b.status WHEN 'permanently_deferred' THEN 'Permanently deferred' WHEN 'temporarily_deferred' THEN 'Temporarily deferred' END eligibility_note FROM availability b JOIN villages v ON b.village_id=v.id JOIN tehsils t ON v.tehsil_id=t.id JOIN districts d ON t.district_id=d.id LEFT JOIN transfusions r ON r.assigned_donor_id=b.id AND r.performed_on IS NULL AND r.deleted_at IS NULL AND r.cancelled_at IS NULL WHERE b.deleted_at IS NULL AND {} ORDER BY b.created_at DESC,b.id", only("b.id", 2, key))).bind(on).bind(key).fetch_all(&mut **tx).await?)
 }
 pub async fn save(tx: &mut Tx<'_>, actor: &str, key: &str, v: &BloodDonorInput) -> Result<()> {
     if !sqlx::query_scalar::<_, bool>(
@@ -35,7 +35,13 @@ pub async fn save(tx: &mut Tx<'_>, actor: &str, key: &str, v: &BloodDonorInput) 
     Ok(())
 }
 pub async fn events(tx: &mut Tx<'_>, key: Option<&str>) -> Result<Vec<BloodDonation>> {
-    Ok(sqlx::query_as("SELECT * FROM blood_donations WHERE deleted_at IS NULL AND (?1 IS NULL OR id=?1) ORDER BY donated_on DESC,id").bind(key).fetch_all(&mut **tx).await?)
+    Ok(sqlx::query_as(&format!(
+        "SELECT * FROM blood_donations WHERE deleted_at IS NULL AND {} ORDER BY donated_on DESC,id",
+        only("id", 1, key)
+    ))
+    .bind(key)
+    .fetch_all(&mut **tx)
+    .await?)
 }
 pub async fn log(tx: &mut Tx<'_>, actor: &str, key: &str, v: &BloodDonationInput) -> Result<()> {
     if let Some(k) = &v.transfusion_id {

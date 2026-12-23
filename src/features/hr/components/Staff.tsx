@@ -67,6 +67,7 @@ export function Team({ write }: { write: boolean }) {
               name={x.name}
               mediaId={x.media_ids.at(-1)}
               size="md"
+              lazy
             />
             <div className="min-w-0 leading-snug">
               <div className="font-semibold text-foreground">{x.name}</div>

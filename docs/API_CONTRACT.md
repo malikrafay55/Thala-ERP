@@ -49,9 +49,10 @@ Seek lists resume strictly after the last returned row's full sort tuple, ID las
 | GET /lab-orders | due_on, created_at | seek |
 | GET /aid | created_at, or paid_on with sort=date | seek |
 | GET /vouchers | created_at, or posted_on with sort=date | seek |
+| GET /donations | created_at, or received_on with sort=date | seek (v0.1.7; read one page at a time in SQL) |
 | GET /patients | reg_no | seek |
 | GET /lab-test-types, GET /lab-metrics | name ascending; display_order then name ascending | resumes after the cursor row |
-| medicines, stock-batches, issues, accounts, expense-categories, blood-donors, blood-donations, financial-donors, donations, staff, payroll-runs | created_at, or the documented name or date sort | resumes after the cursor row |
+| medicines, stock-batches, issues, accounts, expense-categories, blood-donors, blood-donations, financial-donors, staff, payroll-runs | created_at, or the documented name or date sort | resumes after the cursor row |
 | users, audit-logs, families, districts, tehsils, villages | as documented above | numeric offset (unchanged) |
 
 Cursor errors: 400 INVALID_CURSOR for a malformed or altered cursor, one issued for another endpoint, other filters or another user, and a numeric offset sent to a seek list; 410 STALE_CURSOR for a cursor issued before the application restarted, in an older format, more than 12 hours old, or naming a catalog row that has since been removed. On STALE_CURSOR clients start the list again from the first page.
@@ -246,6 +247,8 @@ Changed fields and filters
 - Attendance status vocabulary adds public_holiday and weekly_off (CSV codes PH and OFF); neither counts as an absence.
 - Directory rows: next_due is null and stopped is true for children who are not active. photo_id is the child's current photo (GET /media/{id}); null when none is linked or the caller lacks registration.V. Directory accepts lifecycle and village_id; overdue pledges accept donor_id; blood donors and financial donors accept village_id.
 - AuditLog gains description (plain sentence), readable record_label, area, backup_target and backup_operation. GET /audit-logs accepts area.
+- DemandChild gains assigned_donor_name (the assigned donor's name, null without blood_donors.V), so the board no longer reads every donor.
+- GET /donations pages in SQL with a seek cursor (see List paging); a cursor from another filter or sort is 400 INVALID_CURSOR. The donor list reads only its newest page for Recent donations.
 - CSV file names are built from the report title and date, for example Children_by_Area_2026-12-22.csv, or the month for monthly reports (Monthly_transfusions_2026-12.csv). Reserved Windows names, illegal characters and trailing dots are removed; Urdu is kept. Data columns keep ISO dates.
 
 New error codes

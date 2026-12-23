@@ -150,9 +150,14 @@ export function Today({
         </EmptyState>
       )}
       {shown.map(([title, count, r, row]) => (
-        <Section key={title} title={title} count={count}>
-          {r.map(row)}
-        </Section>
+        <Section
+          key={title}
+          title={title}
+          count={count}
+          rows={r}
+          row={row}
+          target={target}
+        />
       ))}
     </div>
   );

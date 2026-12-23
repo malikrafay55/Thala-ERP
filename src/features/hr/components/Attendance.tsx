@@ -454,6 +454,7 @@ export function AttendanceGrid({
                         name={x.name}
                         mediaId={x.media_ids.at(-1)}
                         size="xs"
+                        lazy
                       />
                       <div className="min-w-0 leading-tight">
                         <div className="max-w-36 truncate font-medium whitespace-nowrap">

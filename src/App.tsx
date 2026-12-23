@@ -192,9 +192,11 @@ export default function App() {
     return () => window.removeEventListener("open-stock", stock);
   }, []);
   useEffect(() => {
+    // The landing screen has no `screen` set (a reload, a fresh sign-in), so Today drawn as the
+    // landing takes the bell's target too; another landing screen does not read `alert`.
     const focus = (e: Event) =>
       go((prev) =>
-        prev.screen === "alerts" || prev.screen === "today"
+        !prev.screen || prev.screen === "alerts" || prev.screen === "today"
           ? { ...prev, alert: (e as CustomEvent).detail }
           : prev,
       );

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMedia } from "./Attachments";
 import { cn } from "./utils";
 
@@ -23,6 +23,8 @@ export function initials(name: string) {
  * A person's photo in a hairline frame, or their initials when there is no photo or it
  * cannot be loaded. The photo comes through the media API (`mediaId`) or an object URL
  * the caller already holds (`src`). Decorative beside a visible name unless `alt` is given.
+ * `lazy` reads the photo only once the avatar comes near the screen, so a long list does not
+ * download every photo at once.
  */
 export function PersonAvatar({
   name,
@@ -30,6 +32,7 @@ export function PersonAvatar({
   src,
   size = "sm",
   alt,
+  lazy = false,
   className,
 }: {
   name: string;
@@ -37,9 +40,11 @@ export function PersonAvatar({
   src?: string;
   size?: keyof typeof sizes;
   alt?: string;
+  lazy?: boolean;
   className?: string;
 }) {
-  const file = useMedia(src ? undefined : (mediaId ?? undefined));
+  const near = useNearScreen(lazy && !src && !!mediaId);
+  const file = useMedia(src || !near.seen ? undefined : (mediaId ?? undefined));
   const url = src ?? file?.url;
   const [broken, setBroken] = useState<string>();
   const rounded = size === "xl" ? "rounded-lg" : "rounded-full";
@@ -51,7 +56,11 @@ export function PersonAvatar({
   );
   if (url && broken !== url)
     return (
-      <span className={cn(frame, "bg-image-backdrop")} data-slot="avatar">
+      <span
+        ref={near.ref}
+        className={cn(frame, "bg-image-backdrop")}
+        data-slot="avatar"
+      >
         <img
           src={url}
           alt={alt ?? ""}
@@ -69,6 +78,7 @@ export function PersonAvatar({
     );
   return (
     <span
+      ref={near.ref}
       data-slot="avatar"
       aria-hidden={alt ? undefined : true}
       role={alt ? "img" : undefined}
@@ -81,4 +91,35 @@ export function PersonAvatar({
       {initials(name)}
     </span>
   );
+}
+
+/**
+ * Whether an element has come within a screen's height of the viewport. Always true when
+ * `watch` is off or the browser has no IntersectionObserver.
+ */
+function useNearScreen(watch: boolean) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const [seen, setSeen] = useState(
+    !watch || typeof IntersectionObserver === "undefined",
+  );
+  useEffect(() => {
+    if (seen || !watch) return;
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === "undefined") {
+      setSeen(true);
+      return;
+    }
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setSeen(true);
+          io.disconnect();
+        }
+      },
+      { rootMargin: "100% 0px" },
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, [seen, watch]);
+  return { ref, seen: seen || !watch };
 }

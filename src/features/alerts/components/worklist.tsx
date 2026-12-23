@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { request } from "../../../shared/api/client";
 import { toast } from "sonner";
 import type { AlertRow } from "../../../shared/api/generated";
@@ -167,6 +167,7 @@ export function WorkRow({
             name={name}
             mediaId={x.photo_id}
             size="md"
+            lazy
             className="max-sm:hidden"
           />
         )}
@@ -213,23 +214,108 @@ export function WorkRow({
   );
 }
 
-/** A worklist section: heading, how many in plain muted text, then the rows. */
+/** Rows a worklist draws before "Show all": enough for a morning, quick on a large clinic. */
+export const FIRST_ROWS = 50;
+
+/**
+ * The first FIRST_ROWS rows, or all of them once asked for. The bell's target row is always
+ * drawn: a target further down shows the whole list. `reset` starts capped again (a new filter).
+ */
+export function useCapped<T>(
+  rows: T[],
+  id: (x: T) => string,
+  target?: string,
+  reset = "",
+) {
+  const [openFor, setOpenFor] = useState<string>();
+  const asked = openFor === reset;
+  const wanted =
+    !!target &&
+    rows.length > FIRST_ROWS &&
+    rows.slice(FIRST_ROWS).some((x) => id(x) === target);
+  const all = asked || wanted || rows.length <= FIRST_ROWS;
+  return {
+    shown: all ? rows : rows.slice(0, FIRST_ROWS),
+    hidden: all ? 0 : rows.length - FIRST_ROWS,
+    showAll: () => setOpenFor(reset),
+  };
+}
+
+/**
+ * "Show all 812": draws the rest of a capped list and moves focus to the first row it
+ * added, so keyboard users carry on where the list used to end.
+ */
+export function ShowAll({
+  total,
+  hidden,
+  showAll,
+  firstAdded,
+  label,
+}: {
+  total: number;
+  hidden: number;
+  showAll: () => void;
+  /** Element id of the first row drawn by the press. */
+  firstAdded?: string;
+  label: string;
+}) {
+  const pressed = useRef(false);
+  useEffect(() => {
+    if (hidden || !pressed.current) return;
+    pressed.current = false;
+    if (firstAdded) document.getElementById(firstAdded)?.focus();
+  }, [hidden, firstAdded]);
+  if (!hidden) return null;
+  return (
+    <div className="pt-2">
+      <Button
+        variant="outline"
+        size="sm"
+        aria-label={`Show all ${total} in ${label}`}
+        onClick={() => {
+          pressed.current = true;
+          showAll();
+        }}
+      >
+        Show all {total}
+      </Button>
+    </div>
+  );
+}
+
+/**
+ * A worklist section: heading, how many in plain muted text, then the first FIRST_ROWS rows
+ * and "Show all N" for the rest. The bell's target row is drawn even when further down.
+ */
 export function Section({
   title,
   count,
-  children,
+  rows,
+  row,
+  target,
 }: {
   title: string;
   count: string;
-  children: ReactNode;
+  rows: AlertRow[];
+  row: (x: AlertRow) => ReactNode;
+  /** Row the bell points at (alerts/<queue>/<id>). */
+  target?: string;
 }) {
+  const { shown, hidden, showAll } = useCapped(rows, targetOf, target);
   return (
     <section className="grid gap-1" aria-label={title}>
       <div className="flex items-baseline gap-3 border-b pb-2">
         <h2 className="text-lead font-semibold text-foreground">{title}</h2>
         <span className="text-sm text-muted-foreground">{count}</span>
       </div>
-      <ul>{children}</ul>
+      <ul>{shown.map(row)}</ul>
+      <ShowAll
+        total={rows.length}
+        hidden={hidden}
+        showAll={showAll}
+        firstAdded={rows[FIRST_ROWS] ? targetOf(rows[FIRST_ROWS]) : undefined}
+        label={title}
+      />
     </section>
   );
 }

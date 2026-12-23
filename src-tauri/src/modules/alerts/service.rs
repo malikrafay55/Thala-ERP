@@ -27,6 +27,10 @@ fn queue(k: &str) -> &str {
 pub async fn rows(tx: &mut Tx<'_>, a: &auth::Actor, f: &Filters) -> Result<Vec<AlertRow>> {
     collect(tx, a, f, true).await
 }
+/// The same rows without parent contacts, for counts (the dashboard's overdue figure).
+pub async fn bare_rows(tx: &mut Tx<'_>, a: &auth::Actor, f: &Filters) -> Result<Vec<AlertRow>> {
+    collect(tx, a, f, false).await
+}
 async fn collect(
     tx: &mut Tx<'_>,
     a: &auth::Actor,
@@ -37,6 +41,13 @@ async fn collect(
     // The child's photo and the parent's phone belong to registration (identity data).
     let identity = rbac::check(&a.grants, "registration", false).is_ok();
     let mut rows = vec![];
+    // Worklists show a week ahead; parent contacts are read once for every row.
+    let until = (today + chrono::Duration::days(7)).to_string();
+    let contacts = if history {
+        Some(repo::all_contacts(tx).await?)
+    } else {
+        None
+    };
     for q in ["transfusion", "consultation", "lab", "stock"] {
         if f.queue.as_deref().is_some_and(|v| v != q) {
             continue;
@@ -117,7 +128,7 @@ async fn collect(
             }
             continue;
         }
-        for x in repo::due(tx, q, &today.to_string()).await? {
+        for x in repo::due(tx, q, &today.to_string(), Some(&until), None).await? {
             if !f.area(&x.district_id, &x.tehsil_id, &x.village_id)
                 || !match f.support.as_deref() {
                     None => true,
@@ -135,11 +146,10 @@ async fn collect(
             if days > 7 {
                 continue;
             }
-            let contacts = if history {
-                repo::contacts(tx, &x.id).await?
-            } else {
-                vec![]
-            };
+            let contacts = contacts
+                .as_ref()
+                .map(|(all, earlier)| contacts_of(&x.id, all, earlier))
+                .unwrap_or_default();
             rows.push(AlertRow {
                 medicine_id: None,
                 source: AlertSource {
@@ -173,6 +183,31 @@ async fn collect(
     rows.retain(|x| f.bucket.as_ref().is_none_or(|b| b == &x.bucket));
     Ok(rows)
 }
+/// Contacts recorded for an item and, for a rescheduled checkup, for each visit it replaced
+/// (newest first).
+fn contacts_of(
+    key: &str,
+    all: &[Reminder],
+    earlier: &std::collections::HashMap<String, String>,
+) -> Vec<Reminder> {
+    let mut chain = vec![key];
+    while let Some(prev) = earlier.get(*chain.last().unwrap_or(&key)) {
+        if chain.contains(&prev.as_str()) {
+            break;
+        }
+        chain.push(prev);
+    }
+    all.iter()
+        .filter(|r| {
+            r.transfusion_id
+                .as_deref()
+                .or(r.consultation_id.as_deref())
+                .or(r.lab_order_id.as_deref())
+                .is_some_and(|k| chain.contains(&k))
+        })
+        .cloned()
+        .collect()
+}
 pub async fn list(s: &App, h: &HeaderMap, f: Filters) -> Result<Vec<AlertRow>> {
     let (mut tx, a) = auth::access(s, h, MODULE, false).await?;
     rows(&mut tx, &a, &f).await
@@ -191,11 +226,17 @@ async fn check(
         return Err(INVALID);
     }
     rbac::check(&a.grants, module(&src.kind)?, edit)?;
-    let r = repo::due(tx, queue(&src.kind), &reg::today().to_string())
-        .await?
-        .into_iter()
-        .find(|x| x.id == src.id)
-        .ok_or(MISSING)?;
+    let r = repo::due(
+        tx,
+        queue(&src.kind),
+        &reg::today().to_string(),
+        None,
+        Some(&src.id),
+    )
+    .await?
+    .into_iter()
+    .find(|x| x.id == src.id)
+    .ok_or(MISSING)?;
     http::revision(h, &r.updated_at)?;
     Ok(r)
 }

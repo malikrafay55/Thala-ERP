@@ -2561,27 +2561,38 @@ async fn transfers_preserve_funds() {
 }
 
 static STATEMENTS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static DONATION_STATEMENTS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static ALERT_STATEMENTS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 unsafe extern "C" fn count_statement(
     _: std::os::raw::c_uint,
-    _: *mut std::os::raw::c_void,
+    counter: *mut std::os::raw::c_void,
     _: *mut std::os::raw::c_void,
     _: *mut std::os::raw::c_void,
 ) -> std::os::raw::c_int {
-    STATEMENTS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    // SAFETY: `counter` is the &'static AtomicUsize handed to count_statements.
+    let counter = unsafe { &*(counter as *const std::sync::atomic::AtomicUsize) };
+    counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     0
 }
-/// Counts every SQL statement the single in-memory connection starts.
+/// Counts every SQL statement the single in-memory connection starts, on `counter` (one
+/// counter per test, since tests run side by side).
 async fn count_statements(db: &sqlx::SqlitePool) {
+    count_statements_on(db, &STATEMENTS).await
+}
+async fn count_statements_on(
+    db: &sqlx::SqlitePool,
+    counter: &'static std::sync::atomic::AtomicUsize,
+) {
     let mut conn = db.acquire().await.unwrap();
     let mut handle = conn.lock_handle().await.unwrap();
     // SAFETY: the handle is locked for the duration of the call; the callback only
-    // touches an atomic counter and never the connection.
+    // touches an atomic counter that lives for the whole program and never the connection.
     unsafe {
         libsqlite3_sys::sqlite3_trace_v2(
             handle.as_raw_handle().as_ptr(),
             libsqlite3_sys::SQLITE_TRACE_STMT as std::os::raw::c_uint,
             Some(count_statement),
-            std::ptr::null_mut(),
+            counter as *const std::sync::atomic::AtomicUsize as *mut std::os::raw::c_void,
         );
     }
 }
@@ -5948,4 +5959,282 @@ async fn m7_cancelled_booking_reads_on_the_day_it_was_cancelled() {
         .unwrap()
         .iter()
         .any(|a| a["event"] == row["event"]));
+}
+
+/// 6,000 donations from two donors (large clinic): each page of the donation list is one
+/// bounded SQL read instead of a rebuild of the whole list, and walking every page still
+/// returns exactly the independent SQL order for both sorts and for a donor and date filter,
+/// with cancelled receipts flagged. The newest page alone is what "Recent donations" reads.
+#[tokio::test]
+async fn donation_list_pages_in_sql_without_rebuilding_the_list_per_page() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let (c, _dir, _, db) = Client::fixture().await;
+    let first = c
+        .post(
+            "financial-donors",
+            json!({"name":"Synthetic donor A","kind":"one_time","pledge_paisa":0}),
+            201,
+        )
+        .await;
+    let second = c
+        .post(
+            "financial-donors",
+            json!({"name":"Synthetic donor B","kind":"one_time","pledge_paisa":0}),
+            201,
+        )
+        .await;
+    let (a, b) = (key(&first).to_owned(), key(&second).to_owned());
+    let cash = key(&c.get("payment-accounts", 200).await[0]).to_owned();
+    c.post("donations", json!({"donor_id":a,"amount_paisa":5000,"fund":"general","method":"cash","received_on":"2024-03-01","account_id":cash}), 201).await;
+    let actor: String = sqlx::query_scalar("SELECT created_by FROM donations LIMIT 1")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    // Received dates repeat every 28 rows and entry stamps tie in pairs, so ties are decided by id.
+    let seed = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<6000)";
+    sqlx::query(&format!("{seed} INSERT INTO donations(id,created_at,updated_at,created_by,receipt_no,donor_id,received_on,amount_paisa,fund,method,account_id)
+        SELECT printf('00000004-0000-4000-8000-%012d',i),printf('2024-02-01T%02d:%02d:00Z',(i/2)/60%24,(i/2)%60),'2024-02-01',?1,printf('SYN-%d',i),CASE i%2 WHEN 1 THEN ?2 ELSE ?3 END,printf('2024-01-%02d',1+i%28),100+i,'general','cash',?4 FROM n"))
+        .bind(&actor).bind(&a).bind(&b).bind(&cash).execute(&db).await.unwrap();
+    sqlx::query(&format!("{seed} INSERT INTO accounting_vouchers(id,created_at,updated_at,created_by,voucher_no,posted_on,kind,account_id,fund,amount_paisa,donation_id)
+        SELECT printf('00000005-0000-4000-8000-%012d',i),'2024-02-01','2024-02-01',?1,printf('SYNV-%d',i),printf('2024-01-%02d',1+i%28),'income',?2,'general',100+i,printf('00000004-0000-4000-8000-%012d',i) FROM n"))
+        .bind(&actor).bind(&cash).execute(&db).await.unwrap();
+    sqlx::query(&format!("{seed} INSERT INTO voucher_voids(id,created_at,updated_at,created_by,voucher_id,reason)
+        SELECT printf('00000006-0000-4000-8000-%012d',i),'2024-02-02','2024-02-02',?1,printf('00000005-0000-4000-8000-%012d',i),'Synthetic cancellation' FROM n WHERE i%500=0"))
+        .bind(&actor).execute(&db).await.unwrap();
+    // "Recent donations" on the donor list: one request, newest received first.
+    let (code, body) = c.envelope("donations?sort=date&limit=50").await;
+    assert_eq!(code, 200);
+    assert_eq!(body["data"].as_array().unwrap().len(), 50);
+    assert_eq!(body["data"][0]["received_on"], "2024-03-01");
+    assert!(body["meta"]["next_cursor"].is_string());
+
+    count_statements_on(&db, &DONATION_STATEMENTS).await;
+    let filter = format!("&donor_id={a}&from=2024-01-05&to=2024-01-20");
+    for (path, order, extra) in [
+        (
+            "donations?sort=date",
+            "d.received_on DESC,d.id",
+            String::new(),
+        ),
+        (
+            "donations?sort=created_at",
+            "d.created_at DESC,d.id",
+            String::new(),
+        ),
+        (
+            "donations?sort=date",
+            "d.received_on DESC,d.id",
+            format!(
+                " AND d.donor_id='{a}' AND d.received_on BETWEEN '2024-01-05' AND '2024-01-20'"
+            ),
+        ),
+    ] {
+        let url = if extra.is_empty() {
+            format!("{path}&limit=100")
+        } else {
+            format!("{path}{filter}&limit=100")
+        };
+        let expected: Vec<(String, bool)> = sqlx::query_as(&format!(
+            "SELECT d.id,z.id IS NOT NULL FROM donations d JOIN accounting_vouchers v ON v.donation_id=d.id
+             LEFT JOIN voucher_voids z ON z.voucher_id=v.id WHERE d.deleted_at IS NULL{extra} ORDER BY {order}"
+        ))
+        .fetch_all(&db)
+        .await
+        .unwrap();
+        let (mut seen, mut cursor, mut pages, mut most) = (Vec::new(), String::new(), 0, 0);
+        let started = std::time::Instant::now();
+        loop {
+            let before = DONATION_STATEMENTS.load(SeqCst);
+            let (code, body) = c.envelope(&format!("{url}{cursor}")).await;
+            assert_eq!(code, 200, "{body}");
+            most = most.max(DONATION_STATEMENTS.load(SeqCst) - before);
+            pages += 1;
+            for r in body["data"].as_array().unwrap() {
+                seen.push((key(r).to_owned(), r["voided"].as_bool().unwrap()));
+            }
+            match body["meta"]["next_cursor"].as_str() {
+                Some(next) => cursor = format!("&cursor={next}"),
+                None => break,
+            }
+        }
+        eprintln!(
+            "donations {url}: {} rows in {pages} pages, {:?}, at most {most} SQL statements per page",
+            seen.len(),
+            started.elapsed()
+        );
+        assert_eq!(seen, expected, "{url}");
+        assert_eq!(pages, expected.len().div_ceil(100).max(1));
+        // A page reads its own rows: sign-in check and one list query, whatever the depth.
+        assert!(most <= 8, "{url}: {most} statements on one page");
+    }
+    assert!(DONATION_STATEMENTS.load(SeqCst) > 0);
+    // Cancelled receipts stay in the list, flagged.
+    let voided = c.get("donations?sort=date&limit=100", 200).await;
+    assert!(voided
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["voided"].is_boolean()));
+    // A cursor belongs to its filter and sort.
+    let (_, body) = c
+        .envelope(&format!("donations?sort=date{filter}&limit=5"))
+        .await;
+    let next = body["meta"]["next_cursor"].as_str().unwrap().to_owned();
+    for other in [
+        format!("donations?sort=date&donor_id={b}&limit=5&cursor={next}"),
+        format!("donations?sort=created_at{filter}&limit=5&cursor={next}"),
+    ] {
+        let (code, body) = c.envelope(&other).await;
+        assert_eq!(
+            (code, body["error"]["code"].as_str()),
+            (400, Some("INVALID_CURSOR"))
+        );
+    }
+    c.get("donations?sort=name", 400).await;
+    // The donor's statement and the overdue pledge check read the same donations.
+    let (code, body) = c
+        .envelope(&format!("financial-donors/{a}/statement?year=2024"))
+        .await;
+    assert_eq!(code, 200);
+    let statement = &body["data"];
+    let given: i64 = sqlx::query_scalar(&format!("SELECT sum(d.amount_paisa) FROM donations d JOIN accounting_vouchers v ON v.donation_id=d.id LEFT JOIN voucher_voids z ON z.voucher_id=v.id WHERE d.donor_id='{a}' AND z.id IS NULL"))
+        .fetch_one(&db).await.unwrap();
+    assert_eq!(statement["totals_by_fund"]["general"], given);
+    assert_eq!(statement["donations"].as_array().unwrap().len(), 3001);
+    assert_eq!(
+        c.get(&format!("financial-donors/{b}/statement?year=2023"), 200)
+            .await["donations"],
+        json!([])
+    );
+}
+
+/// Today and the bell with many open items: parent contacts are read once for the whole list
+/// (not once per row), items more than a week away are left out, a rescheduled checkup still
+/// shows the contacts of the visit it replaced, and an item due later can still be contacted.
+#[tokio::test]
+async fn alert_list_reads_contacts_once_and_only_the_coming_week() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let (c, _dir, patient, db) = Client::fixture().await;
+    let actor: String = sqlx::query_scalar("SELECT created_by FROM patients WHERE id=?")
+        .bind(&patient)
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    let today = (chrono::Utc::now() + chrono::Duration::hours(5)).date_naive();
+    let day = |n: i64| (today + chrono::Duration::days(n)).to_string();
+    // 300 open lab orders for the child: 200 due in the coming week or late, 100 beyond it.
+    let lab: String = sqlx::query_scalar(
+        "SELECT id FROM lab_test_types WHERE deleted_at IS NULL ORDER BY name LIMIT 1",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    for i in 0..300i64 {
+        let due = if i < 200 {
+            day(i % 15 - 7)
+        } else {
+            day(8 + i % 30)
+        };
+        sqlx::query("INSERT INTO lab_orders(id,created_at,updated_at,created_by,patient_id,test_type_id,due_on) VALUES(?1,'2024-01-01','2024-01-01',?2,?3,?4,?5)")
+            .bind(format!("00000007-0000-4000-8000-{i:012}")).bind(&actor).bind(&patient).bind(&lab).bind(due)
+            .execute(&db).await.unwrap();
+    }
+    // A contact on one near order and one on an order beyond the week.
+    let near = "00000007-0000-4000-8000-000000000003";
+    let far = "00000007-0000-4000-8000-000000000250";
+    let rows = c.get("alerts?queue=lab", 200).await;
+    let row = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["source"]["id"] == near)
+        .unwrap()
+        .clone();
+    c.send(
+        "POST",
+        "alerts/contact",
+        json!({"source":{"kind":"lab_order","id":near},"notes":"Synthetic call"}),
+        row["updated_at"].as_str().unwrap(),
+        201,
+    )
+    .await;
+    let far_rev: String = sqlx::query_scalar("SELECT updated_at FROM lab_orders WHERE id=?")
+        .bind(far)
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    c.send(
+        "POST",
+        "alerts/contact",
+        json!({"source":{"kind":"lab_order","id":far},"notes":"Booked ahead"}),
+        &far_rev,
+        201,
+    )
+    .await;
+
+    count_statements_on(&db, &ALERT_STATEMENTS).await;
+    let before = ALERT_STATEMENTS.load(SeqCst);
+    let rows = c.get("alerts?queue=lab", 200).await;
+    let used = ALERT_STATEMENTS.load(SeqCst) - before;
+    let rows = rows.as_array().unwrap();
+    let until = day(7);
+    let expected: i64 = sqlx::query_scalar("SELECT count(*) FROM lab_orders WHERE report_id IS NULL AND deleted_at IS NULL AND due_on<=?")
+        .bind(&until).fetch_one(&db).await.unwrap();
+    assert_eq!(rows.len() as i64, expected);
+    assert!(rows
+        .iter()
+        .all(|r| r["due_on"].as_str().unwrap() <= until.as_str()));
+    assert!(!rows.iter().any(|r| r["source"]["id"] == far));
+    let with = rows.iter().find(|r| r["source"]["id"] == near).unwrap();
+    assert_eq!(with["contacts"][0]["notes"], "Synthetic call");
+    assert_eq!(
+        rows.iter()
+            .filter(|r| !r["contacts"].as_array().unwrap().is_empty())
+            .count(),
+        1
+    );
+    // Sign-in check, the queue, contacts and earlier visits: a handful, not one per row.
+    assert!(used <= 10, "{used} statements for {} rows", rows.len());
+    let before = ALERT_STATEMENTS.load(SeqCst);
+    let summary = c.get("alerts/summary", 200).await;
+    assert!(ALERT_STATEMENTS.load(SeqCst) - before <= 15);
+    assert!(summary["lab_tests"].as_i64().unwrap() >= expected);
+
+    // A rescheduled checkup keeps the contact made on the visit it replaced.
+    let visit = c.post("consultations", json!({"patient_id":patient,"doctor":"Synthetic doctor","facility":"Centre","purpose":"Test","scheduled_on":day(1),"status":"scheduled"}), 201).await;
+    let visit_rows = c.get("alerts?queue=consultation", 200).await;
+    let v = visit_rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["source"]["id"] == key(&visit))
+        .unwrap()
+        .clone();
+    c.send(
+        "POST",
+        "alerts/contact",
+        json!({"source":{"kind":"consultation","id":key(&visit)},"notes":"Asked to come later"}),
+        v["updated_at"].as_str().unwrap(),
+        201,
+    )
+    .await;
+    let v = c
+        .get("alerts?queue=consultation", 200)
+        .await
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["source"]["id"] == key(&visit))
+        .unwrap()
+        .clone();
+    c.send("POST", "alerts/reschedule", json!({"source":{"kind":"consultation","id":key(&visit)},"due_on":day(3),"reason":"Parent asked"}), v["updated_at"].as_str().unwrap(), 200).await;
+    let later = c.get("alerts?queue=consultation", 200).await;
+    let moved = later
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["due_on"] == day(3).as_str())
+        .unwrap();
+    assert_ne!(moved["source"]["id"], key(&visit));
+    assert_eq!(moved["contacts"][0]["notes"], "Asked to come later");
 }

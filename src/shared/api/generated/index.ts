@@ -87,7 +87,11 @@ export type BloodDonationInput = { donor_id: string, donated_on: string, facilit
 export type Deferral = { status: string, reason: string, };
 export type DonationReplace = { donor_id: string, reason: string, };
 export type DemandRow = { group: string, active: number, unscheduled: number, overdue: number, today_to_7: number, day_8_to_14: number, day_15_to_30: number, gross_bags: number, remaining_bags: number, ready: number, unassigned: number, shortage: boolean, };
-export type DemandChild = { patient_id: string, reg_no: string, name: string, blood_group: string, village_id: string, district_id: string, tehsil_id: string, area: string, supported: boolean, due_on: string | null, last_hb: number | null, bags: number, estimated: boolean, arrangement_status: string, transfusion_id: string | null, assigned_donor_id: string | null, updated_at: string | null, };
+export type DemandChild = { patient_id: string, reg_no: string, name: string, blood_group: string, village_id: string, district_id: string, tehsil_id: string, area: string, supported: boolean, due_on: string | null, last_hb: number | null, bags: number, estimated: boolean, arrangement_status: string, transfusion_id: string | null, assigned_donor_id: string | null, 
+/**
+ * The assigned donor's name, so the board need not read every donor to show it.
+ */
+assigned_donor_name: string | null, updated_at: string | null, };
 export type Arrangement = { arrangement_status: string, assigned_donor_id: string | null, reason: string | null, };
 export type AlertSource = { kind: string, id: string, };
 export type AlertRow = { source: AlertSource, medicine_id: string | null, due_on: string | null, bucket: string, summary: string, patient_id: string | null, updated_at: string, contacts: Array<Reminder>, 

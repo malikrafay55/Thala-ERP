@@ -198,6 +198,7 @@ export function PatientCare({
               name={r.full_name}
               mediaId={r.photo_id}
               size="md"
+              lazy
               className="max-sm:hidden"
             />
             <div className="min-w-0">

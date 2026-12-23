@@ -30,7 +30,7 @@ pub async fn overview(s: &App, h: &HeaderMap, f: Filters) -> Result<Overview> {
     }
     if can("alerts") {
         o.overdue = Some(
-            alerts::rows(&mut tx, &a, &Filters::default())
+            alerts::bare_rows(&mut tx, &a, &Filters::default())
                 .await?
                 .iter()
                 .filter(|x| x.bucket == "overdue")
