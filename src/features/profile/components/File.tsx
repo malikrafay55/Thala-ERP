@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronLeft, MoreHorizontal } from "lucide-react";
 import { toast } from "sonner";
 import { Medicines } from "../../medicines";
@@ -13,13 +13,12 @@ import {
   openBookings,
 } from "../../transfusions";
 import { clinicSettings, grams } from "../../transfusions/api";
-import { archive, profile } from "../api";
+import { archive, history, profile, type HistoryKey } from "../api";
 import type { Profile } from "../types";
 import type { Transfusion } from "../../../shared/api/generated";
 import { Print, type PrintRun } from "../print/Print";
 import { reactionLine } from "../../../shared/print/words";
 import { Editor, type Mode } from "./Editor";
-import { HbChart } from "./HbChart";
 import { DocumentsTab, viewerItem } from "./DocumentsTab";
 import { ChangePhoto } from "./ChangePhoto";
 import {
@@ -111,6 +110,11 @@ type Adding = "labs" | "consultations" | "medicines" | "aid" | undefined;
  * One child's profile: header with photo, facts, allergy notice and support line;
  * Record visit, Add and More actions; five tabs.
  */
+// The chart library loads with the first chart, not with the app.
+const HbChart = lazy(async () => ({
+  default: (await import("./HbChart")).HbChart,
+}));
+
 export function File({
   initial,
   edit,
@@ -130,7 +134,58 @@ export function File({
   removed: () => void;
 }) {
   const emergency = useEmergency();
-  const [p, set] = useState(initial);
+  const [base, set] = useState(initial);
+  // The profile holds each history's most recent entries; Show all reads the rest from the
+  // list's own endpoint and keeps it while the profile is open (read again after a save).
+  const [shown, setShown] = useState<HistoryKey[]>([]);
+  const [full, setFull] = useState<Partial<Profile>>({});
+  const [fullError, setFullError] = useState("");
+  const p = useMemo(() => ({ ...base, ...full }) as Profile, [base, full]);
+  useEffect(() => {
+    let live = true;
+    setFull({});
+    for (const key of shown)
+      history(base.patient.id, key)
+        .then((rows) => live && setFull((f) => ({ ...f, [key]: rows })))
+        .catch((e) => live && setFullError((e as Error).message));
+    return () => {
+      live = false;
+    };
+  }, [base, shown]);
+  /** "Show all 240 transfusions" under a list the profile holds only part of. */
+  const more = (keys: HistoryKey[], words: string) => {
+    const counts = base.counts;
+    if (!counts) return null;
+    const missing = keys.filter(
+      (k) => (base[k]?.length ?? 0) < counts[k] && !(k in full),
+    );
+    if (!missing.length) return null;
+    const total = keys.reduce((n, k) => n + counts[k], 0);
+    const loading = missing.some((k) => shown.includes(k));
+    return (
+      <div className="mt-2">
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={loading}
+          onClick={() => {
+            setFullError("");
+            setShown((s) => [...new Set([...s, ...keys])]);
+          }}
+        >
+          {loading ? "Loading…" : `Show all ${total} ${words}`}
+        </Button>
+        <p className="mt-1 text-sm text-muted-foreground">
+          The most recent {counts.recent} of each are shown.
+        </p>
+        {fullError && (
+          <p role="alert" className="text-sm text-danger">
+            {fullError}
+          </p>
+        )}
+      </div>
+    );
+  };
   const canRecord =
     !!initial.transfusions && initial.editable.includes("transfusions");
   const [tab, setTab] = useState<Tab>("overview");
@@ -574,7 +629,11 @@ export function File({
               )}
               {p.consultations && (
                 <Fact label="Next checkup">
-                  <DueText date={p.next_checkup} compact />
+                  <DueText
+                    date={p.next_checkup}
+                    compact
+                    stopped={c.lifecycle_status !== "active"}
+                  />
                 </Fact>
               )}
             </div>
@@ -747,7 +806,15 @@ export function File({
                       : "No Hb readings recorded yet."}
                   </p>
                   {chart.length > 0 && (
-                    <HbChart points={chart} reference={reference} />
+                    <Suspense
+                      fallback={
+                        <p role="status" className="text-muted-foreground">
+                          Loading the chart…
+                        </p>
+                      }
+                    >
+                      <HbChart points={chart} reference={reference} />
+                    </Suspense>
                   )}
                 </div>
               )}
@@ -862,6 +929,7 @@ export function File({
                   ),
                 ])}
               />
+              {more(["transfusions"], "transfusions")}
               {cancelled.length > 0 && (
                 <div className="mt-3 text-body">
                   <h3 className="font-semibold">Cancelled bookings</h3>
@@ -879,24 +947,31 @@ export function File({
             </section>
           )}
           {p.consultations && (
-            <Visits
-              {...tabProps}
-              add={adding === "consultations"}
-              view={(id) => show([id])}
-            />
+            <div className="min-w-0">
+              <Visits
+                {...tabProps}
+                add={adding === "consultations"}
+                view={(id) => show([id])}
+              />
+              {more(["consultations"], "checkups")}
+            </div>
           )}
           {p.reports && (
-            <Labs
-              {...tabProps}
-              add={adding === "labs"}
-              view={(ids) => thumbs(ids, "Open lab report file")}
-            />
+            <div className="min-w-0">
+              <Labs
+                {...tabProps}
+                add={adding === "labs"}
+                view={(ids) => thumbs(ids, "Open lab report file")}
+              />
+              {more(["reports", "orders"], "lab reports and tests ordered")}
+            </div>
           )}
         </TabsContent>
 
         {!!p.issues && (
           <TabsContent value="medicines" className="mt-4">
             <Medicines {...tabProps} add={adding === "medicines"} />
+            {more(["issues"], "medicines given")}
           </TabsContent>
         )}
 
@@ -905,11 +980,14 @@ export function File({
           className="mt-4 grid min-w-0 grid-cols-[minmax(0,1fr)] gap-10"
         >
           {p.assistance && (
-            <Assistance
-              {...tabProps}
-              add={adding === "aid"}
-              view={(id) => show([id])}
-            />
+            <div className="min-w-0">
+              <Assistance
+                {...tabProps}
+                add={adding === "aid"}
+                view={(id) => show([id])}
+              />
+              {more(["assistance"], "payments")}
+            </div>
           )}
           <div className="grid gap-8 lg:grid-cols-2">
             <section aria-labelledby="support-history">
@@ -1019,6 +1097,7 @@ export function File({
         {(p.family || p.documents.length > 0) && (
           <TabsContent value="documents" className="mt-4">
             <DocumentsTab p={p} canAdd={canChild} saved={reload} />
+            {more(["documents"], "documents")}
           </TabsContent>
         )}
       </Tabs>

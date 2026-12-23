@@ -9,7 +9,7 @@ import { request } from "../../../shared/api/client";
 import { FormSheet } from "../../../shared/ui/FormSheet";
 import { DateField } from "../../../shared/ui/DateField";
 import { Button } from "../../../shared/ui/button";
-import { useRows } from "../../../shared/ui/Operations";
+import { RemotePicker } from "../../../shared/components/RemotePicker";
 import { field, num, today, val } from "../../../shared/ui/Care";
 import { reactions } from "../../../shared/ui/vocab";
 import { formatDate, joinParts, plural } from "../../../shared/format";
@@ -53,10 +53,6 @@ export function RecordVisit({
 }) {
   const c = p.patient,
     patient_id = c.id;
-  const donors = useRows<BloodDonor>(
-    p.donor_access ? "/blood-donors" : "",
-    true,
-  );
   const [found, setFound] = useState<Transfusion | null>();
   const [lookupError, setLookupError] = useState("");
   const [link, setLink] = useState<string>();
@@ -64,7 +60,7 @@ export function RecordVisit({
   const [cancelling, setCancelling] = useState<Transfusion>();
   const [day, setDay] = useState(today());
   const [group, setGroup] = useState(c.blood_group);
-  const [donor, setDonor] = useState("");
+  const [chosenDonor, setDonor] = useState<BloodDonor>();
   const [due, setDue] = useState("");
   const [manual, setManual] = useState(false);
   const [hint, setHint] = useState("");
@@ -147,7 +143,6 @@ export function RecordVisit({
     );
   }, [hb, range]);
 
-  const chosenDonor = donors.rows.find((d) => d.id === donor);
   // The centre of the last visit fills in when the booking does not name one.
   const lastFacility = [...(p.transfusions ?? [])]
     .filter((t) => t.performed_on && t.facility)
@@ -350,25 +345,19 @@ export function RecordVisit({
           </label>
         </div>
         {p.donor_access && (
-          <label>
-            Donor (optional)
-            <select
-              name="actual_donor_id"
-              value={donor}
-              onChange={(e) => setDonor(e.target.value)}
-            >
-              <option value="">No linked donor</option>
-              {donors.rows.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.name} ({d.blood_group}), {d.area}
-                  {d.eligibility_note ? ", " + d.eligibility_note : ""}
-                </option>
-              ))}
-            </select>
-            {donors.error && (
-              <span className="field-error">{donors.error}</span>
-            )}
-          </label>
+          <RemotePicker<BloodDonor>
+            label="Donor (optional)"
+            name="actual_donor_id"
+            path="/blood-donors"
+            value={chosenDonor?.id ?? ""}
+            selected={chosenDonor}
+            pick={setDonor}
+            placeholder="No linked donor. Type a name or phone to find one"
+            option={(d) => ({
+              label: d.name + " (" + d.blood_group + ")",
+              hint: joinParts([d.phone, d.area, d.eligibility_note ?? ""]),
+            })}
+          />
         )}
         {chosenDonor?.eligibility_note && (
           <p role="status" className="text-sm font-medium text-warn">

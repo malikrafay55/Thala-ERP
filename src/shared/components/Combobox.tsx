@@ -21,6 +21,8 @@ export function Combobox({
   create,
   createText = (q: string) => `Add "${q}"`,
   empty = "No matches",
+  filter = true,
+  onText,
 }: {
   label: string;
   options: ComboOption[];
@@ -35,6 +37,10 @@ export function Combobox({
   /** Label of the add row; `exists` is true when the typed name matches an option exactly. */
   createText?: (text: string, exists: boolean) => string;
   empty?: string;
+  /** False when the options already come searched from the server. */
+  filter?: boolean;
+  /** Called with the typed text, for options searched on the server. */
+  onText?: (text: string) => void;
 }) {
   const id = useId(),
     list = id + "-list",
@@ -50,13 +56,13 @@ export function Combobox({
   }, [selected?.label, typing]);
 
   const shown = useMemo(() => {
-    const q = typing ? normal(text) : "";
+    const q = typing && filter ? normal(text) : "";
     return q
       ? options.filter((o) =>
           normal(o.label + " " + (o.hint ?? "")).includes(q),
         )
       : options;
-  }, [options, text, typing]);
+  }, [options, text, typing, filter]);
   const query = text.trim(),
     exact = options.some((o) => normal(o.label) === normal(query)),
     canCreate = !!create && typing && !!query,
@@ -117,6 +123,7 @@ export function Combobox({
           onBlur={() => setTimeout(close, 120)}
           onChange={(e) => {
             setText(e.target.value);
+            onText?.(e.target.value);
             setTyping(true);
             setOpen(true);
             setActive(0);

@@ -426,6 +426,52 @@ export async function exerciseM3b({ page, browser, api, raw, village }) {
     "PASS M3b cancel booking asks for a listed reason and keeps it in the history",
   );
 
+  // A long history: the profile holds the latest 100 checkups and Show all reads the rest
+  // from the checkups list, page by page.
+  const long = await intake("Hamza Long Synthetic", {
+    patient: { gender: "male" },
+  });
+  for (let i = 1; i <= 101; i += 10)
+    await Promise.all(
+      Array.from({ length: Math.min(10, 102 - i) }, (_, j) =>
+        api("POST", "/consultations", {
+          patient_id: long.id,
+          scheduled_on: karachiDay(-(i + j)),
+          status: "completed",
+          doctor: "Dr Synthetic",
+          facility: "Synthetic Children's Clinic",
+          purpose: "Review",
+          completed_on: karachiDay(-(i + j)),
+          weight_kg: null,
+          height_cm: null,
+          instructions: null,
+          treatment: null,
+          follow_up_on: null,
+          media_ids: [],
+        }),
+      ),
+    );
+  await open("Hamza Long Synthetic");
+  await tab("Visits");
+  const checkups = page
+    .getByRole("table", { name: "Checkups" })
+    .locator("tbody tr");
+  await checkups.nth(99).waitFor();
+  assert.equal(await checkups.count(), 100);
+  const paged = page.waitForRequest((r) =>
+    /\/consultations\?patient_id=[^&]+&limit=/.test(r.url()),
+  );
+  await page.getByRole("button", { name: "Show all 101 checkups" }).click();
+  await paged;
+  await checkups.nth(100).waitFor();
+  assert.equal(await checkups.count(), 101);
+  await page
+    .getByRole("button", { name: /^Show all \d+ checkups$/ })
+    .waitFor({ state: "detached" });
+  console.log(
+    "PASS M3b profile Show all reads the whole checkup list from its paged endpoint",
+  );
+
   // Registration in three steps: inline errors, duplicate warning, sibling.
   await navTo(page, "Register child");
   await page.getByRole("heading", { name: "Register child" }).waitFor();

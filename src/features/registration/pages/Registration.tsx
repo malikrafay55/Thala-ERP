@@ -14,7 +14,8 @@ import { clearError, showError } from "../../../shared/ui/FormSheet";
 import { DateField } from "../../../shared/ui/DateField";
 import { FileDrop, type Uploaded } from "../../../shared/ui/FileDrop";
 import type { LeaveDetail } from "../../../shared/ui/leave";
-import { families as loadFamilies, submit } from "../api";
+import { family as loadFamily, submit } from "../api";
+import { RemotePicker } from "../../../shared/components/RemotePicker";
 import { search } from "../../profile/api";
 import type { Family, Intake } from "../types";
 import {
@@ -206,7 +207,7 @@ export function Registration({
   });
   const initial = (name: string) =>
     draft?.fields.find(([field]) => field === name)?.[1];
-  const [families, setFamilies] = useState<Family[]>([]),
+  const [linked, setLinked] = useState<Family>(),
     [f, link] = useState(draft?.f ?? family),
     [area, setArea] = useState<Region>(draft?.area ?? noRegion),
     [err, fail] = useState(""),
@@ -226,11 +227,18 @@ export function Registration({
     [twins, setTwins] = useState<PatientHit[]>([]);
   const pending = photoBusy || papersBusy;
 
+  // The linked family (a sibling's, or one restored from a draft) is read by its id; the
+  // picker searches the rest on the server.
   useEffect(() => {
-    loadFamilies()
-      .then(setFamilies)
-      .catch((e) => fail(e.message));
-  }, []);
+    if (!f || linked?.id === f) return;
+    let live = true;
+    loadFamily(f)
+      .then((r) => live && setLinked(r.data))
+      .catch((e) => live && fail(e.message));
+    return () => {
+      live = false;
+    };
+  }, [f, linked?.id]);
 
   const [generation, reset] = useState(0);
   const ref = useRef<HTMLFormElement>(null),
@@ -363,7 +371,7 @@ export function Registration({
     };
   }, [name]);
 
-  const linked = families.find((x) => x.id === f);
+  const shared = linked && linked.id === f ? linked : undefined;
   const sibling = !!family;
   const years = dates.dob
     ? Number(today().slice(0, 4)) -
@@ -628,29 +636,35 @@ export function Registration({
           className="grid gap-8"
         >
           <div className="grid gap-x-6 gap-y-5 sm:grid-cols-2">
-            <F
-              label="Family"
-              wide
-              hint={
-                sibling
-                  ? undefined
-                  : "Choose a family already registered to share its household details."
-              }
-            >
-              <select value={f} onChange={(e) => link(e.target.value)}>
-                <option value="">New family</option>
-                {families.map((x) => (
-                  <option key={x.id} value={x.id}>
-                    {x.family_code}, {x.father_name}
-                  </option>
-                ))}
-              </select>
-            </F>
-            {linked && (
+            <div className="grid min-w-0 gap-1 sm:col-span-2">
+              <RemotePicker<Family>
+                label="Family"
+                name="family_link"
+                path="/families"
+                value={f}
+                selected={shared}
+                pick={(x) => {
+                  setLinked(x);
+                  link(x?.id ?? "");
+                }}
+                placeholder="New family. Type a father's name, family code or CNIC"
+                option={(x) => ({
+                  label: x.family_code + ", " + x.father_name,
+                  hint: x.father_cnic ?? undefined,
+                })}
+              />
+              {!sibling && (
+                <small className="block font-normal text-muted-foreground">
+                  Leave empty for a new family, or find a family already
+                  registered to share its household details.
+                </small>
+              )}
+            </div>
+            {shared && (
               <div className="rounded-md border px-4 py-4 text-body sm:col-span-2">
                 <p className="font-semibold">
-                  Family details are shared with {linked.father_name}'s family (
-                  {linked.family_code}).
+                  Family details are shared with {shared.father_name}'s family (
+                  {shared.family_code}).
                 </p>
                 <p className="mt-1 text-muted-foreground">
                   A change from any linked child's record updates them all.
@@ -660,21 +674,21 @@ export function Registration({
                     [
                       [
                         "Father",
-                        linked.father_name +
-                          (linked.father_alive ? "" : ", deceased"),
+                        shared.father_name +
+                          (shared.father_alive ? "" : ", deceased"),
                       ],
-                      ["Father's CNIC", linked.father_cnic ?? "Not recorded"],
-                      ["Mother", linked.mother_name ?? "Not recorded"],
+                      ["Father's CNIC", shared.father_cnic ?? "Not recorded"],
+                      ["Mother", shared.mother_name ?? "Not recorded"],
                       [
                         "Monthly income",
-                        "Rs " + decimalPkr(linked.income_paisa, true),
+                        "Rs " + decimalPkr(shared.income_paisa, true),
                       ],
                       [
                         "Household",
-                        `${plural(linked.members, "person", "people")}, ${linked.earners} earning`,
+                        `${plural(shared.members, "person", "people")}, ${shared.earners} earning`,
                       ],
-                      ["Housing", labelOf(housing, linked.housing)],
-                      ["Support level", labelOf(tiers, linked.tier)],
+                      ["Housing", labelOf(housing, shared.housing)],
+                      ["Support level", labelOf(tiers, shared.tier)],
                     ] as [string, string][]
                   ).map(([k, v]) => (
                     <div key={k} className="contents">
@@ -956,7 +970,7 @@ export function Registration({
           ) : (
             <Button
               type="submit"
-              disabled={busy || pending || (!!f && !linked)}
+              disabled={busy || pending || (!!f && !shared)}
             >
               {busy
                 ? "Saving…"
