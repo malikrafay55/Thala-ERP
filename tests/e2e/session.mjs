@@ -148,8 +148,21 @@ export async function exerciseSession({
   await page.clock.fastForward("14:00");
   await page.waitForTimeout(200);
   assert.equal(await unlock.count(), 0, "not locked before 15 minutes");
+  // Backup status and alerts are not asked for while locked.
+  const polls = [];
+  const watch = (r) => {
+    if (/\/(backup\/status|alerts\/summary)/.test(r.url())) polls.push(r.url());
+  };
   await page.clock.fastForward("01:30");
   await unlock.waitFor();
+  page.on("request", watch);
+  // Locked on the server too: the same token answers 401 until the password is entered.
+  const lockedToken = current;
+  await expectStatus(status, lockedToken, 401, "locked session still answers");
+  await page.clock.fastForward("02:00");
+  await page.waitForTimeout(300);
+  page.off("request", watch);
+  assert.deepEqual(polls, [], "polling while locked");
   for (const hidden of [
     sidebar(page),
     page.locator("[name=full_name]"),
@@ -170,16 +183,18 @@ export async function exerciseSession({
   await unlock.locator("input[name=password]").fill("wrong-password-1");
   await unlock.getByRole("button", { name: "Continue" }).click();
   await unlock.getByText(/Could not unlock/).waitFor();
-  const replaced = current;
+  const kept = current;
   await unlock.locator("input[name=password]").fill(PASSWORD);
   await unlock.getByRole("button", { name: "Continue" }).click();
   await unlock.waitFor({ state: "hidden" });
   await sidebar(page).waitFor();
   await page.getByRole("heading", { name: /^(Today|Patients)$/ }).waitFor();
-  assert.notEqual(current, replaced);
-  await expectStatus(status, replaced, 401, "replaced session still valid");
+  // Unlocking carries on with the same session, which works again.
+  assert.equal(current, kept);
+  assert.equal(kept, lockedToken);
+  await expectStatus(status, kept, 200, "unlocked session refused");
   console.log(
-    "PASS idle lock at 15 minutes hides protected screens, survives reload and retires the replaced session",
+    "PASS idle lock at 15 minutes locks the session on the server, pauses polling, survives reload and unlocks the same session",
   );
 
   // Update refusal: the restored draft counts as unsaved work.

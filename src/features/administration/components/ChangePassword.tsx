@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Input } from "../../../shared/ui/input";
+import { PasswordInput } from "../../../shared/ui/PasswordInput";
 import { changePassword } from "../api";
 import { FieldRow } from "./bits";
 import { FormDialog } from "./FormDialog";
@@ -45,9 +45,8 @@ export function ChangePassword({
       }}
     >
       <FieldRow id="password-old" label="Current password">
-        <Input
+        <PasswordInput
           id="password-old"
-          type="password"
           required
           name="old"
           autoComplete="current-password"
@@ -59,9 +58,8 @@ export function ChangePassword({
         label="New password"
         hint="At least 12 characters."
       >
-        <Input
+        <PasswordInput
           id="password-new"
-          type="password"
           required
           minLength={12}
           name="new"
@@ -70,9 +68,8 @@ export function ChangePassword({
         />
       </FieldRow>
       <FieldRow id="password-again" label="New password again">
-        <Input
+        <PasswordInput
           id="password-again"
-          type="password"
           required
           minLength={12}
           name="again"

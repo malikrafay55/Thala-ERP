@@ -365,6 +365,37 @@ export async function exerciseM8({ page, browser }) {
   await page.getByRole("heading", { name: /^(Today|Patients)$/ }).waitFor();
   console.log("PASS lock survives a reload and unlocks with the password");
 
+  // Theme review: the main screens in light and dark for the screenshot set.
+  if (shots) {
+    await page.setViewportSize(SIZES[0]);
+    const screens = [
+      ["Today's list", "today"],
+      ["Patient list", "patients"],
+      ["Blood donors", "blood-donors"],
+      ["Blood demand", "blood-demand"],
+      ["Area map", "area-map"],
+      ["Stock", "stock"],
+      ["Cash book", "cash-book"],
+      ["Attendance", "attendance"],
+      ["Backups and licence", "backups"],
+      ["Users and permissions", "users"],
+      ["Clinic settings", "clinic-settings"],
+    ];
+    for (const [screen, name] of screens) {
+      await navTo(page, screen);
+      await page.locator("main h1").first().waitFor();
+      await page.waitForLoadState("networkidle");
+      await shot("theme-" + name);
+    }
+    await navTo(page, "Patient list");
+    await page.locator("main tbody tr").first().click();
+    await page.getByRole("tab", { name: "Overview" }).waitFor();
+    await page.waitForLoadState("networkidle");
+    await shot("theme-profile");
+    await navTo(page, "Stock");
+    await page.locator("main h1").first().waitFor();
+  }
+
   // An account with no access sees one plain screen, not an empty shell.
   const user = await call("POST", "/users", {
     username: "m8-no-access",
@@ -395,6 +426,61 @@ export async function exerciseM8({ page, browser }) {
     await page.evaluate(() => window.__CLINIC__),
   );
   await other.goto(ORIGIN);
+  // Sign-in: the edition is named, the password can be shown, Caps Lock is warned about,
+  // and Forgot password? opens the recovery-key form with plain errors.
+  await other
+    .locator("[data-edition]")
+    .getByText(/^Thalas, live clinic records$/)
+    .waitFor();
+  await other
+    .getByText(/Thalas and Thalas Review each keep their own accounts/)
+    .waitFor();
+  await shot("login", other);
+  const secret = other.locator('[name="password"]');
+  await secret.fill(PASSWORD);
+  assert.equal(await secret.getAttribute("type"), "password");
+  await other.getByRole("button", { name: "Show password" }).click();
+  assert.equal(await secret.getAttribute("type"), "text");
+  await other.getByRole("button", { name: "Hide password" }).click();
+  assert.equal(await secret.getAttribute("type"), "password");
+  await secret.evaluate((x) =>
+    x.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "A",
+        bubbles: true,
+        modifierCapsLock: true,
+      }),
+    ),
+  );
+  await other.getByText("Caps Lock is on.").waitFor();
+  await secret.evaluate((x) =>
+    x.dispatchEvent(new KeyboardEvent("keyup", { key: "a", bubbles: true })),
+  );
+  await other.getByText("Caps Lock is on.").waitFor({ state: "detached" });
+  await other.getByRole("button", { name: "Forgot password?" }).click();
+  await other
+    .getByRole("heading", { name: "Reset a forgotten password" })
+    .waitFor();
+  await shot("login-recover", other);
+  await other.locator('[name="username"]').fill("m8-no-access");
+  await other.locator('[name="recovery_key"]').fill("not a key");
+  await other.locator('[name="new_password"]').fill(PASSWORD + "x");
+  await other.locator('[name="again"]').fill(PASSWORD + "x");
+  await other.getByRole("button", { name: "Set new password" }).click();
+  await other
+    .getByRole("alert")
+    .getByText(/The recovery key is 64 letters/)
+    .waitFor();
+  // Grouped, upper case and dashed is accepted as typed; a manager cannot use the key.
+  await other
+    .locator('[name="recovery_key"]')
+    .fill("ABCD-1234 ".repeat(6) + "ef56 ".repeat(4).trim());
+  await other.getByRole("button", { name: "Set new password" }).click();
+  await other
+    .getByRole("alert")
+    .getByText(/The username or the recovery key is not right/)
+    .waitFor();
+  await other.getByRole("button", { name: "Back to sign in" }).click();
   await other.locator('[name="username"]').fill("m8-no-access");
   await other.locator('[name="password"]').fill(PASSWORD);
   await other.getByRole("button", { name: "Sign in", exact: true }).click();
@@ -412,6 +498,9 @@ export async function exerciseM8({ page, browser }) {
   assert(await other.getByRole("button", { name: "Sign out" }).isVisible());
   await shot("no-access", other);
   await context.close();
+  console.log(
+    "PASS sign-in names the edition, shows and hides the password, warns about Caps Lock and checks the recovery key",
+  );
   console.log("PASS account with no access sees the no-access screen");
   if (shots) console.log("M8 screenshots in " + shots);
 }

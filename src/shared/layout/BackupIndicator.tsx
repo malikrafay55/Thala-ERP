@@ -1,6 +1,6 @@
 import { Cloud, HardDrive } from "lucide-react";
 import { useEffect, useState } from "react";
-import { request } from "../api/client";
+import { isPaused, request } from "../api/client";
 import type { BackupStatus as Status } from "../api/generated";
 import { formatDate, formatDateTime, isoToday } from "../format/date";
 import { plural } from "../format/text";
@@ -35,8 +35,10 @@ export function BackupStatus({ settings }: { settings?: () => void }) {
   const [tick, again] = useState(0);
   useEffect(() => {
     let live = true;
-    const poll = () =>
-      request<Status>("/backup/status")
+    const poll = async () => {
+      // Skipped while the screen is locked; the next turn after unlocking reads it again.
+      if (isPaused()) return;
+      return request<Status>("/backup/status")
         .then((x) => {
           if (!live) return;
           set(x.data);
@@ -45,6 +47,7 @@ export function BackupStatus({ settings }: { settings?: () => void }) {
         .catch(() => {
           if (live) fail(true);
         });
+    };
     void poll();
     const t = setInterval(poll, 10000);
     return () => {

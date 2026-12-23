@@ -80,6 +80,20 @@ let token = "";
 export function authorize(value: string) {
   token = value;
 }
+// While the screen is locked only the sign-in routes (/auth/...) are called: background
+// checks such as backup status and alerts wait, so the locked session is not used for records.
+let paused = false;
+/** Pauses (true) or resumes record requests while the screen is locked. */
+export function pause(value: boolean) {
+  paused = value;
+}
+/** True while the screen is locked. Pollers skip their turn. */
+export const isPaused = () => paused;
+const locked = () =>
+  new ApiError(
+    "The screen is locked. Enter your password to continue.",
+    "LOCKED",
+  );
 /** Current session token, for the desktop update command only. */
 export const bearer = () => token;
 export async function request<T>(
@@ -93,6 +107,7 @@ export async function request<T>(
   const config = window.__CLINIC__;
   if (!config)
     throw Error("Open Thalas from the desktop application to connect.");
+  if (paused && !path.startsWith("/auth/")) throw locked();
   const headers: Record<string, string> = {};
   if (token) headers.Authorization = "Bearer " + token;
   if (method === "POST")
@@ -116,6 +131,9 @@ export async function request<T>(
     token &&
     path !== "/backup/recovery" &&
     path !== "/auth/login" &&
+    path !== "/auth/lock" &&
+    path !== "/auth/unlock" &&
+    path !== "/auth/recover" &&
     headers.Authorization === "Bearer " + token
   ) {
     window.dispatchEvent(new Event("signed-out"));
@@ -193,6 +211,7 @@ export async function all<T>(path: string, signal?: AbortSignal) {
 }
 
 export async function media(id: string) {
+  if (paused) throw locked();
   const res = await fetch(window.__CLINIC__!.url + "/media/" + id, {
     headers: { Authorization: "Bearer " + token },
     cache: "no-store",

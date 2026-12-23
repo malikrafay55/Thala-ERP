@@ -52,7 +52,7 @@ import {
   BreadcrumbSeparator,
 } from "@/shared/ui/breadcrumb";
 import { useEmergency } from "../ui/License";
-import { request } from "../api/client";
+import { isPaused, request } from "../api/client";
 import type { AlertSummary } from "../api/generated";
 import { useTheme, type ThemePref } from "../theme";
 import { plural } from "../format/text";
@@ -74,6 +74,8 @@ function useAlerts(enabled: boolean, current?: Screen) {
     if (!enabled) return;
     let sequence = 0;
     const load = () => {
+      // Skipped while the screen is locked.
+      if (isPaused()) return;
       const n = ++sequence;
       request<AlertSummary>("/alerts/summary")
         .then((r) => {

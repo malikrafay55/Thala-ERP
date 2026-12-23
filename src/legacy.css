@@ -1,5 +1,5 @@
-/* Styles of the screens that still use the 0.1.6 layout. Scoped to .legacy (the content area,
-   the sign-in screen and their portals), so they never reach the shell or shadcn/ui parts.
+/* Styles of the screens that still use the 0.1.6 layout. Scoped to .legacy (the content area
+   and its portals), so they never reach the shell or shadcn/ui parts.
    Colours read the theme tokens in index.css. Each milestone that rebuilds a screen deletes
    its rules here; the file goes when the last screen moves. */
 @page {
@@ -53,66 +53,6 @@
     align-items: center;
     gap: 10px;
   }
-  .welcome {
-    display: grid;
-    min-height: 100dvh;
-  }
-  .welcome {
-    grid-template-columns: 44% 1fr;
-    background: var(--card);
-  }
-  .welcome aside {
-    background: var(--sidebar);
-    color: var(--sidebar-foreground);
-    display: flex;
-    flex-direction: column;
-  }
-  .welcome aside {
-    position: relative;
-    overflow: hidden;
-    padding: clamp(30px, 5vw, 88px);
-    background: var(--sidebar);
-    justify-content: space-between;
-  }
-  .story {
-    z-index: 1;
-    margin: 70px 0 180px;
-  }
-  .story p {
-    max-width: 340px;
-    color: var(--sidebar-foreground);
-    font-size: 1.09rem;
-  }
-  .story h1 {
-    font-size: clamp(2.6rem, 4.2vw, 5.5rem);
-    line-height: 1.08;
-    letter-spacing: -0.05em;
-    margin-bottom: 22px;
-  }
-  .art {
-    position: absolute;
-    bottom: 0;
-    left: 0;
-    width: 100%;
-    pointer-events: none;
-  }
-  .offline {
-    z-index: 1;
-    color: var(--sidebar-foreground);
-    font-size: 0.88rem;
-  }
-  .welcome section {
-    display: grid;
-    place-items: center;
-    padding: 36px 7%;
-  }
-  .welcome form {
-    width: min(100%, 380px);
-  }
-  .welcome h2 {
-    font-size: 2.25rem;
-  }
-  .welcome label,
   .dialog label {
     display: block;
     margin-top: 24px;
@@ -290,20 +230,6 @@
     text-transform: capitalize;
   }
   @media (max-width: 760px) {
-    .welcome {
-      display: block;
-    }
-    .welcome aside {
-      padding: 24px;
-    }
-    .story,
-    .art,
-    .offline {
-      display: none;
-    }
-    .welcome section {
-      padding: 50px 24px;
-    }
     .columns {
       grid-template-columns: 1fr;
     }
