@@ -126,6 +126,25 @@ export async function exerciseM4({ page, base, bearer }) {
   const actual = await donor("Bilal M4 Actual", "03004440003");
   const late = await donor("Kamran M4 Late", "03004440004");
   const deferred = await donor("Tariq M4 Deferred", "03004440005");
+  const recent = await donor("Nadia M4 Recent", "03004440006");
+  await api("POST", "/blood-donations", {
+    donor_id: recent.id,
+    donated_on: day(-20),
+    facility: null,
+    notes: null,
+    transfusion_id: null,
+  });
+  const other = await api("POST", "/blood-donors", {
+    name: "Omar M4 Other",
+    phone: "03004440007",
+    gender: "male",
+    dob: "1990-01-01",
+    blood_group: "O-",
+    village_id: village.id,
+    status: "eligible",
+    reason: null,
+    last_donation_date: null,
+  });
   const donation = await api("POST", "/blood-donations", {
     donor_id: gave.id,
     donated_on: day(-200),
@@ -381,7 +400,22 @@ export async function exerciseM4({ page, base, bearer }) {
   if (shots) await capture("donors-history", false);
   await history.getByRole("button", { name: "Change donor" }).click();
   const change = page.getByRole("dialog", { name: "Change donor" });
-  await change.locator("[name=donor_id]").selectOption(actual.id);
+  // The picker searches donors on the server (q, limit 25) instead of loading them all.
+  const searched = page.waitForRequest((r) =>
+    /\/blood-donors\?q=Bilal&limit=25$/.test(r.url()),
+  );
+  const pick = change.getByRole("combobox", {
+    name: "Donor who actually gave",
+  });
+  await pick.click();
+  await pick.fill("Bilal");
+  await searched;
+  await change
+    .getByRole("option")
+    .filter({ hasText: "Bilal M4 Actual" })
+    .first()
+    .click();
+  assert.equal(await change.locator("[name=donor_id]").inputValue(), actual.id);
   await change.locator("[name=reason]").fill("Synthetic wrong donor picked");
   if (shots) await capture("donors-change-donor", false);
   await change.getByRole("button", { name: "Move donation" }).click();
@@ -400,6 +434,50 @@ export async function exerciseM4({ page, base, bearer }) {
     "PASS M4 blood donors: Deferred permanently or Deferred instead of Now, Log donation disabled with the reason, DONOR_DEFERRED refusal shown in the form, Change donor moves the donation",
   );
 
+  // Within 90 days: Log donation is off with the date it opens again; an old paper record
+  // is entered from the menu, and the server's DONOR_COOLDOWN offers the old-record box.
+  await go("Blood donors");
+  const soon = donorRow("Nadia M4 Recent").getByRole("button", {
+    name: "Log donation",
+  });
+  assert(await soon.isDisabled(), "Log donation off within 90 days");
+  assert.match(
+    await soon
+      .getAttribute("aria-describedby")
+      .then((id) => page.locator("#" + id).innerText()),
+    /less than 90 days ago\. Can give again from/,
+  );
+  await donorRow("Nadia M4 Recent")
+    .getByRole("button", { name: "More for Nadia M4 Recent" })
+    .click();
+  await page
+    .getByRole("menuitem", { name: "Enter an old paper record" })
+    .click();
+  const old = page.getByRole("dialog", { name: "Log donation" });
+  await old.waitFor();
+  const [y, m, d] = day(-40).split("-");
+  await old.locator("[data-date-for=donated_on]").fill(`${d}/${m}/${y}`);
+  await old
+    .getByRole("checkbox", { name: "This is an old paper record" })
+    .uncheck();
+  await old.getByRole("button", { name: "Save record" }).click();
+  await old.getByText(/gave blood less than 90 days ago/).waitFor();
+  await old
+    .getByRole("checkbox", { name: "This is an old paper record" })
+    .check();
+  await old.locator("[name=old_reason]").fill("Synthetic paper register entry");
+  await old.getByRole("button", { name: "Save record" }).click();
+  await old.waitFor({ state: "hidden" });
+  assert.deepEqual(
+    (await api("GET", "/blood-donations?donor_id=" + recent.id)).map(
+      (x) => x.donated_on,
+    ),
+    [day(-20), day(-40)],
+  );
+  console.log(
+    "PASS M4 donor spacing: Log donation off within 90 days with the date, old paper record from the menu, DONOR_COOLDOWN offers the old-record box with a reason",
+  );
+
   // Blood demand: clear headers and a Total row.
   await go("Blood demand");
   await page
@@ -414,6 +492,43 @@ export async function exerciseM4({ page, base, bearer }) {
   );
   await main.locator("tfoot").getByText("Total", { exact: true }).waitFor();
   if (shots) await capture("demand");
+  // A donor of another, compatible group is listed on request and needs a note.
+  await main.getByRole("button", { name: "O+", exact: true }).click();
+  await main.getByRole("button", { name: /^Zainab M4 Synthetic/ }).click();
+  await main
+    .getByRole("checkbox", {
+      name: "Also show donors of other groups this child can receive",
+    })
+    .check();
+  const offer = main.locator("li").filter({ hasText: "Omar M4 Other" });
+  await offer.getByText("Blood group O-, compatible with O+").waitFor();
+  await offer.getByRole("button", { name: "Assign to child" }).click();
+  const note = page.getByRole("dialog", {
+    name: "Assign a donor of another group",
+  });
+  await note.getByRole("button", { name: "Assign to child" }).click();
+  await note.getByText("Enter why this donor is used.").waitFor();
+  await note.locator("[name=reason]").fill("Synthetic: no O+ donor reachable");
+  await note.getByRole("button", { name: "Assign to child" }).click();
+  await note.waitFor({ state: "hidden" });
+  await main
+    .locator("li")
+    .filter({ hasText: "Zainab M4 Synthetic" })
+    .getByText(/Omar M4 Other/)
+    .waitFor();
+  const [booking] = (
+    await api("GET", "/transfusions?patient_id=" + child.id)
+  ).filter((t) => !t.performed_on && !t.cancelled_at);
+  assert.equal(booking.assigned_donor_id, other.id);
+  await api(
+    "POST",
+    "/demand/" + booking.id + "/arrangement",
+    { arrangement_status: "pending", reason: "Synthetic release" },
+    booking.updated_at,
+  );
+  console.log(
+    "PASS M4 demand: compatible groups on request, a donor of another group needs a note",
+  );
 
   // Area map: Back on the left, tooltip inside the map, focus on the shape, village
   // counts open filtered lists.
@@ -488,11 +603,11 @@ export async function exerciseM4({ page, base, bearer }) {
   await bar("Kotli").click();
   await bar("Kotli").click();
   await villageRow
-    .getByRole("button", { name: /^Show 4 blood donors from M4 Village$/ })
+    .getByRole("button", { name: /^Show 6 blood donors from M4 Village$/ })
     .click();
   await main.getByText(/Donors from M4 Village/).waitFor();
   await donorRow("Bilal M4 Actual").waitFor();
-  assert.equal(await main.locator("tbody tr").count(), 4);
+  assert.equal(await main.locator("tbody tr").count(), 6);
   console.log(
     "PASS M4 area map and demand: Back on the left above the map, tooltip kept inside, shape focus without a box outline, village counts open filtered Patients and Blood donors, clear demand headers and a Total row",
   );

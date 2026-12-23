@@ -494,6 +494,10 @@ async function run({ page, browser, out, kept }) {
   assert.doesNotMatch(safe, /Negative/, "donor copy hides screening results");
   assert.doesNotMatch(safe, /Monthly income|33,000/, "household income");
   assert.doesNotMatch(safe, /Verified at a home visit/, "verification notes");
+  // Clinical minimum: no screening rows, family details or document index.
+  assert.doesNotMatch(safe, /Not tested|Hepatitis B\s|Document index/);
+  assert.doesNotMatch(safe, /Mother\s|Father's work|Brothers and sisters/);
+  assert.match(safe, /clinical minimum only/);
   assert(safe.includes(CHILD.name) && safe.includes(child.reg_no));
   await shot("complete-file-donor-safe");
   console.log(

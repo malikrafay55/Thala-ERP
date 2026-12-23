@@ -210,7 +210,8 @@ export function Print({
                 onCheckedChange={(v) => setJob({ ...job, safe: v === true })}
               />
               <label htmlFor="donor-safe-copy">
-                Donor copy (includes hepatitis B, hepatitis C and HIV results)
+                Donor copy (clinical minimum only: leaves out identity details,
+                screening results, family, aid and documents)
               </label>
             </span>
           )}
@@ -407,8 +408,7 @@ function PatientFile({
       </div>
       {safe && (
         <p className="doc-notes doc-lead">
-          Donor copy. Includes hepatitis B, hepatitis C and HIV results. Left
-          out:{" "}
+          Donor copy with the clinical minimum only. Left out:{" "}
           {out.hidden
             .map((h) =>
               /^[A-Z][a-z]/.test(h) ? h[0].toLowerCase() + h.slice(1) : h,
@@ -472,15 +472,15 @@ function PatientFile({
                 wide: true,
               },
               { label: "Splenectomy", value: say(splenectomy, c.splenectomy) },
-              {
+              !safe && {
                 label: "Hepatitis B",
                 value: c.hep_b ? say(screening, c.hep_b) : "Not tested",
               },
-              {
+              !safe && {
                 label: "Hepatitis C",
                 value: c.hep_c ? say(screening, c.hep_c) : "Not tested",
               },
-              {
+              !safe && {
                 label: "HIV",
                 value: c.hiv ? say(screening, c.hiv) : "Not tested",
               },
@@ -505,8 +505,8 @@ function PatientFile({
                   label: "Father CNIC",
                   value: formatCnic(f.father_cnic),
                 },
-                { label: "Mother", value: f.mother_name },
-                {
+                !safe && { label: "Mother", value: f.mother_name },
+                !safe && {
                   label: "Father's work",
                   value: joinParts([f.occupation, f.work_details]),
                 },
@@ -530,7 +530,7 @@ function PatientFile({
                 },
                 { label: "Housing", value: say(housing, f.housing) },
                 { label: "Support level", value: say(tiers, f.tier) },
-                {
+                !safe && {
                   label: "Brothers and sisters",
                   value: p.siblings
                     .map((x) => x.full_name + " " + x.reg_no)
@@ -673,31 +673,33 @@ function PatientFile({
           )}
         </Section>
       )}
-      <Section title="Document index">
-        {p.documents.length ? (
-          <DocTable
-            columns={[
-              { label: "Document", width: "62%" },
-              { label: "Type", width: "12%" },
-              { label: "Added", width: "26%", nowrap: true },
-            ]}
-            rows={p.documents.map((d) => [
-              d.original_name ? (
-                <>
-                  {documentName(p, d)}
-                  <span className="doc-sub">{d.original_name}</span>
-                </>
-              ) : (
-                documentName(p, d)
-              ),
-              <span className="doc-muted">{documentType(d.mime)}</span>,
-              formatDate(d.created_at),
-            ])}
-          />
-        ) : (
-          <p className="doc-empty">No documents in this period.</p>
-        )}
-      </Section>
+      {!safe && (
+        <Section title="Document index">
+          {p.documents.length ? (
+            <DocTable
+              columns={[
+                { label: "Document", width: "62%" },
+                { label: "Type", width: "12%" },
+                { label: "Added", width: "26%", nowrap: true },
+              ]}
+              rows={p.documents.map((d) => [
+                d.original_name ? (
+                  <>
+                    {documentName(p, d)}
+                    <span className="doc-sub">{d.original_name}</span>
+                  </>
+                ) : (
+                  documentName(p, d)
+                ),
+                <span className="doc-muted">{documentType(d.mime)}</span>,
+                formatDate(d.created_at),
+              ])}
+            />
+          ) : (
+            <p className="doc-empty">No documents in this period.</p>
+          )}
+        </Section>
+      )}
       <Notes
         lines={[
           "Dates limit the history in this file. Current details always show.",

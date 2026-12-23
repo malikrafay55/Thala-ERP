@@ -34,8 +34,9 @@ import {
   PageHeader,
 } from "../../../shared/ui/Filters";
 import { field, today, val } from "../../../shared/ui/Care";
-import { request } from "../../../shared/api/client";
-import { formatDate } from "../../../shared/format";
+import { ApiError, request } from "../../../shared/api/client";
+import { RemotePicker } from "../../../shared/components/RemotePicker";
+import { formatDate, joinParts } from "../../../shared/format";
 import {
   type Access,
   type Region,
@@ -65,6 +66,16 @@ const refusal = (d: BloodDonor) =>
   d.status === "permanently_deferred"
     ? "Deferred permanently. This donor cannot give blood."
     : "Deferred. Change the status when the donor can give again.";
+/** Eligible, but the last donation was less than 90 days ago. */
+const waiting = (d: BloodDonor) =>
+  d.status === "eligible" &&
+  !!d.next_eligible_date &&
+  d.next_eligible_date > today();
+/** Why Log donation is off while the donor waits out the 90 days. */
+const notYet = (d: BloodDonor) =>
+  "Gave blood less than 90 days ago. Can give again from " +
+  formatDate(d.next_eligible_date) +
+  ". An old paper record can still be entered from the menu.";
 const age = (dob: string) =>
   Number(today().slice(0, 4)) -
   Number(dob.slice(0, 4)) -
@@ -90,11 +101,9 @@ function CanGive({ d }: { d: BloodDonor }) {
 /** A donor's recorded donations, newest first, with Change donor for those allowed (D11). */
 function History({
   donor,
-  donors,
   change,
 }: {
   donor: BloodDonor;
-  donors: BloodDonor[];
   change?: (r: BloodDonation) => void;
 }) {
   const { rows, error } = useRows<BloodDonation>(
@@ -147,7 +156,7 @@ function History({
                     .join(", ")}
                 </div>
               </div>
-              {change && donors.length > 1 && (
+              {change && (
                 <Button variant="outline" size="sm" onClick={() => change(r)}>
                   Change donor
                 </Button>
@@ -193,7 +202,11 @@ export function Donors({
     [row, set] = useState<BloodDonor>(),
     [history, showHistory] = useState<BloodDonor>(),
     [donation, setDonation] = useState<BloodDonation>(),
-    [pick, setPick] = useState("");
+    [chosen, setChosen] = useState<BloodDonor>(),
+    // Log donation: the server said the donor gave less than 90 days ago, so the form
+    // offers to enter it as an old paper record with a reason.
+    [offerOld, setOfferOld] = useState(false),
+    [historical, setHistorical] = useState(false);
   const { rows, error, refresh, more, loading } = usePages<BloodDonor>(
     "/blood-donors" +
       query({
@@ -203,13 +216,10 @@ export function Donors({
         eligible_today: String(!!ready),
       }),
   );
-  // Every donor, for Change donor's list.
-  const everyone = useRows<BloodDonor>(
-    replace && history ? "/blood-donors" : "",
-    true,
-  );
-  function start(m: string, d?: BloodDonor) {
+  function start(m: string, d?: BloodDonor, old = false) {
     set(d);
+    setOfferOld(old);
+    setHistorical(old);
     loc(
       d
         ? {
@@ -225,19 +235,28 @@ export function Donors({
     const url = "/blood-donors/" + row?.id,
       key = val(f, "submission_id");
     if (mode === "Log donation" && row)
-      await request(
-        "/blood-donations",
-        "POST",
-        {
-          donor_id: row.id,
-          donated_on: val(f, "donated_on"),
-          facility: val(f, "facility") || null,
-          notes: val(f, "notes") || null,
-          transfusion_id: null,
-        } satisfies BloodDonationInput,
-        undefined,
-        key,
-      );
+      try {
+        await request(
+          "/blood-donations",
+          "POST",
+          {
+            donor_id: row.id,
+            donated_on: val(f, "donated_on"),
+            facility: val(f, "facility") || null,
+            notes: val(f, "notes") || null,
+            transfusion_id: null,
+            ...(historical
+              ? { historical: true, reason: val(f, "old_reason") }
+              : {}),
+          } satisfies BloodDonationInput,
+          undefined,
+          key,
+        );
+      } catch (e) {
+        if (e instanceof ApiError && e.code === "DONOR_COOLDOWN")
+          setOfferOld(true);
+        throw e;
+      }
     else if (mode === "Change status")
       await request(
         url + "/status",
@@ -295,7 +314,7 @@ export function Donors({
       donation.updated_at,
       val(f, "submission_id"),
     );
-    const to = everyone.rows.find((d) => d.id === val(f, "donor_id"));
+    const to = chosen;
     toast.success(
       "Donation of " +
         formatDate(donation.donated_on) +
@@ -396,20 +415,24 @@ export function Donors({
             {write && (
               <span
                 className="inline-flex"
-                title={deferred(d) ? refusal(d) : undefined}
+                title={
+                  deferred(d) ? refusal(d) : waiting(d) ? notYet(d) : undefined
+                }
               >
                 <Button
                   variant="outline"
                   size="sm"
-                  disabled={deferred(d)}
-                  aria-describedby={deferred(d) ? "refusal-" + d.id : undefined}
+                  disabled={deferred(d) || waiting(d)}
+                  aria-describedby={
+                    deferred(d) || waiting(d) ? "refusal-" + d.id : undefined
+                  }
                   onClick={() => start("Log donation", d)}
                 >
                   Log donation
                 </Button>
-                {deferred(d) && (
+                {(deferred(d) || waiting(d)) && (
                   <span id={"refusal-" + d.id} className="sr-only">
-                    {refusal(d)}
+                    {deferred(d) ? refusal(d) : notYet(d)}
                   </span>
                 )}
               </span>
@@ -430,6 +453,13 @@ export function Donors({
                 </DropdownMenuItem>
                 {write && (
                   <>
+                    {waiting(d) && (
+                      <DropdownMenuItem
+                        onSelect={() => start("Log donation", d, true)}
+                      >
+                        Enter an old paper record
+                      </DropdownMenuItem>
+                    )}
                     <DropdownMenuItem
                       onSelect={() => start("Change status", d)}
                     >
@@ -459,10 +489,6 @@ export function Donors({
   );
 
   const filtered = !!(q || group || ready || area.district_id);
-  const moving = donation
-    ? everyone.rows.filter((d) => d.id !== donation.donor_id)
-    : [];
-  const chosen = moving.find((d) => d.id === pick);
   return (
     <div className="mx-auto grid max-w-6xl gap-4">
       <PageHeader
@@ -575,11 +601,10 @@ export function Donors({
             <History
               key={history.updated_at}
               donor={history}
-              donors={replace ? everyone.rows : []}
               change={
                 replace
                   ? (r) => {
-                      setPick("");
+                      setChosen(undefined);
                       setDonation(r);
                     }
                   : undefined
@@ -627,22 +652,20 @@ export function Donors({
           close={() => setDonation(undefined)}
           save={moveDonation}
         >
-          <label>
-            Donor who actually gave
-            <select
-              name="donor_id"
-              required
-              value={pick}
-              onChange={(e) => setPick(e.target.value)}
-            >
-              <option value="">Choose a donor</option>
-              {moving.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.name} ({d.blood_group}, {d.phone})
-                </option>
-              ))}
-            </select>
-          </label>
+          <RemotePicker<BloodDonor>
+            label="Donor who actually gave"
+            name="donor_id"
+            path="/blood-donors"
+            required
+            value={chosen?.id ?? ""}
+            selected={chosen}
+            exclude={donation.donor_id}
+            pick={setChosen}
+            option={(d) => ({
+              label: d.name + " (" + d.blood_group + ")",
+              hint: joinParts([d.phone, d.area]),
+            })}
+          />
           {chosen && deferred(chosen) && (
             <p role="note">
               {chosen.name} is {chosen.eligibility_note?.toLowerCase()}. The
@@ -665,9 +688,42 @@ export function Donors({
         >
           {mode === "Log donation" ? (
             <>
-              {field("donated_on", "Donated on", "date", false, today())}
+              {field(
+                "donated_on",
+                "Donated on",
+                "date",
+                false,
+                historical ? "" : today(),
+              )}
               {field("facility", "Other centre (if not here)", "text", true)}
               {field("notes", "Notes", "text", true)}
+              {offerOld && (
+                <label className="flex gap-2">
+                  <input
+                    className="w-auto!"
+                    type="checkbox"
+                    checked={historical}
+                    onChange={(e) => setHistorical(e.target.checked)}
+                  />
+                  This is an old paper record
+                </label>
+              )}
+              {offerOld && historical && (
+                <label>
+                  Why this old donation is entered now
+                  <textarea
+                    name="old_reason"
+                    required
+                    maxLength={500}
+                    rows={3}
+                    dir="auto"
+                  />
+                  <small className="hint">
+                    Only for a donation given before today. The reason is kept
+                    in the audit log.
+                  </small>
+                </label>
+              )}
             </>
           ) : (
             <>
@@ -727,7 +783,7 @@ export function Donors({
                     type="date"
                     value={row?.last_donation_date}
                     max={today()}
-                    hint="The donor can give again 90 days after this date."
+                    hint="The donor can give again 90 days after this date. A date within 90 days of another donation is kept as an old record, with the reason for change below."
                   />
                 </>
               )}

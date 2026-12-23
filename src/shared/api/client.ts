@@ -221,3 +221,19 @@ export async function media(id: string) {
     throw Error("The attachment is unavailable or could not be verified.");
   return res.blob();
 }
+/**
+ * Adds a catalog record (account, spending category, medicine, lab category). A new record
+ * takes this request's key as its id; when the server instead brings back a retired record
+ * of the same name, its old id comes back and `revived` is true.
+ */
+export async function addRecord<T extends { id: string }>(
+  path: string,
+  data: unknown,
+  key: string = crypto.randomUUID(),
+) {
+  const r = await request<T>(path, "POST", data, undefined, key);
+  return { data: r.data, revived: r.data.id !== key };
+}
+/** The note shown when an add brought back a retired record. */
+export const revivedNote = (name: string) =>
+  "Brought back the retired " + name + ".";
