@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     fs::{self, File},
     io::{Read, Write},
     path::{Path, PathBuf},
@@ -63,6 +63,11 @@ struct Manifest {
     /// carry none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     edition: Option<String>,
+    /// Media record ids whose attachment file was missing or damaged when the archive was
+    /// written. They have no entry in `objects`; a restore brings their records back without a
+    /// file, as they were. Archives from before 0.1.8 carry none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    missing: Vec<String>,
 }
 fn frame(file: &mut File, bytes: Vec<u8>) -> Fallible<()> {
     file.write_all(&(bytes.len() as u32).to_be_bytes())?;
@@ -199,14 +204,19 @@ impl Sealed {
     }
 }
 pub async fn create(pool: &SqlitePool, ctx: &super::Config, path: PathBuf) -> Fallible<()> {
-    create_with(pool, ctx, path, std::sync::Arc::default()).await
+    create_with(pool, ctx, path, std::sync::Arc::default())
+        .await
+        .map(|_| ())
 }
+/// Writes and verifies an archive of the database and every linked attachment. An attachment
+/// whose file is missing or damaged is left out and its media id returned, so one lost file never
+/// stops every backup; the archive records it and still holds everything else.
 pub async fn create_with(
     pool: &SqlitePool,
     ctx: &super::Config,
     path: PathBuf,
     sealed: std::sync::Arc<Sealed>,
-) -> Fallible<()> {
+) -> Fallible<Vec<String>> {
     let temp = tempfile::tempdir_in(&ctx.root)?;
     let dbfile = temp.path().join("clinic.db");
     sqlx::query("VACUUM INTO ?")
@@ -217,24 +227,30 @@ pub async fn create_with(
     let key = ctx.recovery;
     let db_key = ctx.db_key.clone();
     let store = LocalFsStorage::new(ctx.root.join("media"), &ctx.db_key)?;
-    tokio::task::spawn_blocking(move || -> Fallible<()> {
+    tokio::task::spawn_blocking(move || -> Fallible<Vec<String>> {
         let _temp = temp;
         let dir = path.parent().ok_or("path")?;
         let objects = dir.join("objects");
         fs::create_dir_all(&objects)?;
-        let mut names = vec![];
-        let mut checked = HashSet::new();
+        // Each distinct content (sha256) is read from the live media folder and verified once
+        // per archive; further records with the same content reuse that object. A missing or
+        // damaged file is the clinic's problem to look into, not a reason to stop backing up
+        // everything else: when no record's file for a content opens, its records are listed
+        // as missing instead.
+        let mut stored: HashMap<String, bool> = HashMap::new();
         let mut opened = vec![];
+        let mut keys = Vec::with_capacity(rows.len());
         for row in &rows {
             let obj = row.object()?;
             let name = object_key(&key, &obj.sha256);
-            // Each distinct content (sha256) is read from the live media folder and verified once
-            // per archive; further records with the same content reuse that object.
-            if !checked.insert(name.clone()) {
-                names.push(name);
+            keys.push(name.clone());
+            if stored.get(&name) == Some(&true) {
                 continue;
             }
-            let raw = store.open(obj.owner, &obj)?;
+            let Ok(raw) = store.open(obj.owner, &obj) else {
+                stored.entry(name).or_insert(false);
+                continue;
+            };
             opened.push(obj.clone());
             let target = objects.join(&name);
             if sealed.verify(&target, &name, &key, obj.bytes).is_err() {
@@ -244,7 +260,16 @@ pub async fn create_with(
                 f.persist(&target)?;
                 sealed.verify(&target, &name, &key, obj.bytes)?;
             }
-            names.push(name)
+            stored.insert(name, true);
+        }
+        let mut names = vec![];
+        let mut missing = vec![];
+        for (row, name) in rows.iter().zip(keys) {
+            if stored.get(&name) == Some(&true) {
+                names.push(name);
+            } else {
+                missing.push(row.id.clone());
+            }
         }
         let hash = digest(&mut File::open(&dbfile)?)?;
         let parts = (fs::metadata(&dbfile)?.len() as usize).div_ceil(CHUNK);
@@ -255,6 +280,7 @@ pub async fn create_with(
             parts,
             objects: names,
             edition: Some(super::EDITION.into()),
+            missing: missing.clone(),
         };
         let mut output = tempfile::NamedTempFile::new_in(dir)?;
         frame(
@@ -276,7 +302,7 @@ pub async fn create_with(
         for obj in opened {
             store.protect_legacy(&obj)?;
         }
-        Ok(())
+        Ok(missing)
     })
     .await?
 }
@@ -342,7 +368,13 @@ pub async fn stage_checked(
         Ok(m)
     })
     .await??;
-    let rows = db::inspect_archive(&dbfile, &m.db_key).await?;
+    let missing: HashSet<String> = m.missing.iter().cloned().collect();
+    // Records whose file was missing when the archive was written come back without it.
+    let rows: Vec<_> = db::inspect_archive(&dbfile, &m.db_key)
+        .await?
+        .into_iter()
+        .filter(|r| !missing.contains(&r.id))
+        .collect();
     if rows.len() != m.objects.len() {
         return Err("manifest".into());
     }
@@ -483,6 +515,7 @@ pub(crate) fn transfer_fixture(path: &Path, key: &[u8; 32], objects: &[&[u8]]) {
         parts: 0,
         objects: names,
         edition: None,
+        missing: vec![],
     };
     let mut file = File::create(path).unwrap();
     frame(
@@ -525,6 +558,7 @@ mod tests {
             parts: bytes.len().div_ceil(CHUNK),
             objects: vec![],
             edition: None,
+            missing: vec![],
         };
         let mut file = File::create_new(&archive).unwrap();
         frame(
@@ -571,6 +605,7 @@ mod tests {
             parts: bytes.len().div_ceil(CHUNK),
             objects: names,
             edition: None,
+            missing: vec![],
         };
         let mut file = File::create(archive).unwrap();
         frame(
@@ -932,6 +967,7 @@ mod tests {
             parts: 0,
             objects: vec![obj.clone()],
             edition: None,
+            missing: vec![],
         };
         let today = NaiveDate::from_ymd_opt(2026, 12, 15).unwrap();
         let header = seal(&key, "thalas-v1", &serde_json::to_vec(&m).unwrap()).unwrap();

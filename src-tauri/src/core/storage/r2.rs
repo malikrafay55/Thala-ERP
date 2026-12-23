@@ -1,6 +1,6 @@
 use super::super::backup::archive::{dependencies, Fallible};
 use rusty_s3::{
-    actions::{DeleteObject, GetObject, PutObject, S3Action},
+    actions::{DeleteObject, GetObject, ListObjectsV2, PutObject, S3Action},
     Bucket, Credentials, UrlStyle,
 };
 use serde::{Deserialize, Serialize};
@@ -165,6 +165,105 @@ impl Remote {
         } else {
             Err("remote delete".into())
         }
+    }
+    /// Every key under `thalas/` with its last change, following the listing pages.
+    async fn list(&self, transport: &dyn Transport) -> Fallible<Vec<(String, String)>> {
+        let bucket = self.bucket()?;
+        let cred = Credentials::new(&self.access, &self.secret);
+        let mut out = vec![];
+        let mut token: Option<String> = None;
+        // 1,000 keys a page; a bucket of 2,000 pages is far beyond one clinic's backups.
+        for _ in 0..2000 {
+            let mut list = ListObjectsV2::new(&bucket, Some(&cred));
+            list.with_prefix("thalas/");
+            if let Some(t) = &token {
+                list.with_continuation_token(t.clone());
+            }
+            let response = transport
+                .send(request(
+                    reqwest::Method::GET,
+                    list.sign(Duration::from_secs(300)),
+                ))
+                .await?;
+            if response.status() != StatusCode::OK {
+                return Err("remote list".into());
+            }
+            let body = response.bytes().await.map_err(|_| "remote list")?;
+            let page = ListObjectsV2::parse_response(&body).map_err(|_| "remote list")?;
+            out.extend(page.contents.into_iter().map(|c| (c.key, c.last_modified)));
+            match page.next_continuation_token {
+                Some(t) if !t.is_empty() => token = Some(t),
+                _ => return Ok(out),
+            }
+        }
+        Err("remote list".into())
+    }
+    /// Removes attachment objects under `thalas/objects/` that no archive in the bucket names,
+    /// like retention does in the backup and sync folders. Each archive in the bucket is read from
+    /// its local copy in `folder`; when one has no readable local copy its references are unknown,
+    /// so nothing is removed. Objects changed within [`OBJECT_GRACE`] are kept, so an upload in
+    /// progress is never taken. Returns the object names removed.
+    ///
+    /// [`OBJECT_GRACE`]: crate::core::backup::archive::OBJECT_GRACE
+    pub async fn prune_objects(
+        &self,
+        folder: &Path,
+        key: &[u8],
+        transport: &dyn Transport,
+        now: chrono::DateTime<chrono::Utc>,
+    ) -> Fallible<Vec<String>> {
+        use crate::core::backup::archive::OBJECT_GRACE;
+        if !self.valid() {
+            return Err("configuration".into());
+        }
+        let listed = self.list(transport).await?;
+        let mut keep = std::collections::HashSet::new();
+        let mut candidates = vec![];
+        for (object, modified) in listed {
+            let Some(rest) = object.strip_prefix("thalas/") else {
+                continue;
+            };
+            if let Some(name) = rest.strip_prefix("objects/") {
+                if name.len() == 64 && name.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    candidates.push((name.to_owned(), modified));
+                }
+            } else if rest.ends_with(".thalas") {
+                if !crate::core::backup::valid_archive_name(rest) {
+                    return Ok(vec![]);
+                }
+                let Ok(deps) = dependencies(&folder.join(rest), key) else {
+                    return Ok(vec![]);
+                };
+                keep.extend(
+                    deps.iter()
+                        .filter_map(|p| p.file_name()?.to_str().map(str::to_owned)),
+                );
+            }
+        }
+        let grace = chrono::Duration::from_std(OBJECT_GRACE).map_err(|_| "grace")?;
+        let bucket = self.bucket()?;
+        let cred = Credentials::new(&self.access, &self.secret);
+        let mut removed = vec![];
+        for (name, modified) in candidates {
+            let old = chrono::DateTime::parse_from_rfc3339(&modified)
+                .is_ok_and(|m| now - m.to_utc() >= grace);
+            if keep.contains(&name) || !old {
+                continue;
+            }
+            let object = format!("thalas/objects/{name}");
+            let url =
+                DeleteObject::new(&bucket, Some(&cred), &object).sign(Duration::from_secs(300));
+            let status = transport
+                .send(request(reqwest::Method::DELETE, url))
+                .await?
+                .status();
+            if status.is_success() || status == StatusCode::NOT_FOUND {
+                removed.push(name);
+            } else {
+                return Err("remote delete".into());
+            }
+        }
+        Ok(removed)
     }
     /// Copies the archive and its objects, then reads each copy back. Errors
     /// name the failing step only, never a URL, key or credential.
@@ -351,6 +450,8 @@ pub(crate) mod fake {
     pub struct Store {
         pub objects: Mutex<HashMap<String, (Vec<u8>, String)>>,
         pub log: Mutex<Vec<Entry>>,
+        /// Last change by object path for the listing; objects not named here list as old.
+        pub modified: Mutex<HashMap<String, String>>,
     }
     pub struct Fake {
         pub store: Arc<Store>,
@@ -407,6 +508,36 @@ pub(crate) mod fake {
                 .and_then(|rule| rule(&r, &self.store));
             let out = custom.unwrap_or_else(|| {
                 let mut objects = self.store.objects.lock().unwrap();
+                if r.method() == reqwest::Method::GET
+                    && r.url().query_pairs().any(|(k, v)| k == "list-type" && v == "2")
+                {
+                    let prefix: String = r
+                        .url()
+                        .query_pairs()
+                        .find(|(k, _)| k == "prefix")
+                        .map(|(_, v)| v.into_owned())
+                        .unwrap_or_default();
+                    let base = key.trim_end_matches('/').to_owned() + "/";
+                    let modified = self.store.modified.lock().unwrap();
+                    let mut names: Vec<_> = objects
+                        .iter()
+                        .filter_map(|(k, (body, tag))| {
+                            let name = k.strip_prefix(&base)?;
+                            name.starts_with(&prefix).then_some((k, name, body.len(), tag))
+                        })
+                        .collect();
+                    names.sort();
+                    let mut xml = String::from("<ListBucketResult>");
+                    for (k, name, size, tag) in names {
+                        let when = modified
+                            .get(k)
+                            .cloned()
+                            .unwrap_or_else(|| "2020-01-01T00:00:00.000Z".into());
+                        xml += &format!("<Contents><Key>{name}</Key><LastModified>{when}</LastModified><ETag>{tag}</ETag><Size>{size}</Size></Contents>");
+                    }
+                    xml += "</ListBucketResult>";
+                    return reply(200, None, xml.as_bytes());
+                }
                 if r.method() == reqwest::Method::DELETE {
                     return match objects.remove(&key) {
                         Some(_) => reply(204, None, b""),
@@ -494,6 +625,55 @@ mod transfer_tests {
     }
     fn objects(fake: &Fake) -> usize {
         fake.store.objects.lock().unwrap().len()
+    }
+    #[tokio::test]
+    async fn unused_cloud_objects_are_pruned_only_when_every_archive_is_known() {
+        let c = case();
+        let (fake, r) = (Fake::new(), remote("bucket-p"));
+        run(&r, &c, &Verified::default(), &fake).await.unwrap();
+        let folder = c.archive.parent().unwrap().to_owned();
+        let put = |name: &str, modified: Option<String>| {
+            let path = format!("/bucket-p/thalas/{name}");
+            fake.store
+                .objects
+                .lock()
+                .unwrap()
+                .insert(path.clone(), (b"x".to_vec(), "\"t\"".into()));
+            if let Some(m) = modified {
+                fake.store.modified.lock().unwrap().insert(path, m);
+            }
+        };
+        let stale = format!("objects/{}", "a".repeat(64));
+        let fresh = format!("objects/{}", "b".repeat(64));
+        put(&stale, None);
+        put(&fresh, Some(chrono::Utc::now().to_rfc3339()));
+        put("objects/not-an-object", None);
+        let now = chrono::Utc::now();
+        // Only the old object that no archive names goes; the fresh one may belong to an upload.
+        let removed = r.prune_objects(&folder, &c.key, &*fake, now).await.unwrap();
+        assert_eq!(removed, vec!["a".repeat(64)]);
+        let left = |fake: &Fake| {
+            let mut v: Vec<String> = fake.store.objects.lock().unwrap().keys().cloned().collect();
+            v.sort();
+            v
+        };
+        assert_eq!(left(&fake).len(), 5, "{:?}", left(&fake));
+        assert!(left(&fake).iter().any(|k| k.ends_with(&fresh)));
+        // An archive in the cloud with no readable local copy: its references are unknown.
+        put(&stale, None);
+        put("daily-20261222T000000-other.thalas", None);
+        assert!(r
+            .prune_objects(&folder, &c.key, &*fake, now)
+            .await
+            .unwrap()
+            .is_empty());
+        assert!(left(&fake).iter().any(|k| k.ends_with(&stale)));
+        // A listing the cloud refuses removes nothing.
+        fake.rule(Box::new(|req, _| {
+            (req.method() == reqwest::Method::GET).then(|| reply(403, None, b"denied"))
+        }));
+        assert!(r.prune_objects(&folder, &c.key, &*fake, now).await.is_err());
+        assert_eq!(fake.count("DELETE"), 1);
     }
     #[tokio::test]
     async fn fresh_copy_then_strong_tag_reuse_then_changed_target() {
