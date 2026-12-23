@@ -253,9 +253,9 @@ pub async fn profile(s: &App, h: &HeaderMap, uid: &str) -> Result<Profile> {
 
 /// Fields left out of the donor-safe copy of the complete patient file, in plain words. Photo,
 /// name, village, diagnosis, transfusions and lab results stay. CNIC, B-Form, phone, street
-/// address and the hepatitis B, hepatitis C and HIV results were confirmed by the owner on
-/// 22 Dec 2026. Owner decision D6: default until confirmed for the rest (father CNIC, secondary
-/// phone, household income, verification notes, identity documents).
+/// address, father CNIC, secondary phone, household income, verification notes, identity
+/// documents and the hepatitis B, hepatitis C and HIV results are hidden. Owner decision D6:
+/// this whole list is a default until the owner confirms it.
 pub const DONOR_SAFE_HIDDEN: [&str; 10] = [
     "CNIC",
     "B-Form",
