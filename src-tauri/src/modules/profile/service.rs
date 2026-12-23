@@ -251,11 +251,13 @@ pub async fn profile(s: &App, h: &HeaderMap, uid: &str) -> Result<Profile> {
     })
 }
 
-/// Fields left out of the donor-safe copy of the complete patient file, in plain words. Photo,
-/// name, village, diagnosis, transfusions and lab results stay. CNIC, B-Form, phone, street
-/// address, father CNIC, secondary phone, household income, verification notes, identity
-/// documents are hidden. D6 keeps hepatitis B, hepatitis C and HIV results on donor copies.
-pub const DONOR_SAFE_HIDDEN: [&str; 9] = [
+/// Fields left out of the donor-safe copy of the complete patient file, in plain words. The copy
+/// is shared with sponsors outside the clinic, so it keeps the clinical minimum only: photo, name,
+/// registration number, village, diagnosis, transfusions, checkups, medicines and lab results.
+/// Owner decision 2026-12-24 (replaces D6): hepatitis B, hepatitis C and HIV results and the
+/// warnings block are hidden too, and so are notes, the mother's name, the father's work, brothers
+/// and sisters, support changes, financial aid, all documents and the activity timeline.
+pub const DONOR_SAFE_HIDDEN: [&str; 19] = [
     "CNIC",
     "B-Form",
     "Phone",
@@ -264,22 +266,56 @@ pub const DONOR_SAFE_HIDDEN: [&str; 9] = [
     "Secondary phone",
     "Household income",
     "Verification notes",
-    "Identity and B-Form documents",
+    "Hepatitis B, hepatitis C and HIV results",
+    "Warnings",
+    "Clinical notes",
+    "Transfusion reaction notes",
+    "Lab report notes",
+    "Mother's name and work",
+    "Father's work",
+    "Brothers and sisters",
+    "Support changes",
+    "Financial aid",
+    "Documents and activity",
 ];
-/// Removes the D6 fields server-side so no screen or print can show them on a donor-safe copy.
+/// Removes the hidden fields server-side so no screen or print can show them on a donor-safe copy.
 pub fn donor_safe(o: &mut Output) {
     let p = &mut o.sections;
     p.patient.b_form = None;
     p.patient.phone = String::new();
     p.patient.secondary_phone = None;
     p.patient.address = String::new();
+    p.patient.hep_b = None;
+    p.patient.hep_c = None;
+    p.patient.hiv = None;
+    p.patient.clinical_notes = None;
+    p.patient.extra_data = None;
+    p.warnings.clear();
     if let Some(f) = &mut p.family {
         f.father_cnic = None;
         f.income_paisa = 0;
         f.verification_notes = None;
+        f.mother_name = None;
+        f.mother_occupation = None;
+        f.occupation = None;
+        f.work_details = None;
     }
-    p.documents
-        .retain(|d| !matches!(d.purpose.as_str(), "identity" | "b_form"));
+    for t in p.transfusions.iter_mut().flatten() {
+        t.reaction_notes = None;
+        t.mismatch_reason = None;
+    }
+    for r in p.reports.iter_mut().flatten() {
+        r.notes = None;
+    }
+    if let Some(s) = &mut p.support {
+        s.notes = None;
+        s.actor = None;
+    }
+    p.siblings.clear();
+    p.history.clear();
+    p.assistance = None;
+    p.documents.clear();
+    p.activity.clear();
     o.father_cnic = None;
     o.copy = "donor_safe".into();
     o.hidden = DONOR_SAFE_HIDDEN.iter().map(|x| x.to_string()).collect();

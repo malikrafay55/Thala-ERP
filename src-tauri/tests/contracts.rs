@@ -5185,13 +5185,18 @@ async fn own_super_admin_role_stays_while_another_admin_exists() {
 }
 
 #[tokio::test]
-async fn donor_copy_hides_identity_and_contact_but_retains_screening() {
+async fn donor_copy_keeps_the_clinical_minimum_only() {
     let (c, _dir, p, db) = Client::fixture().await;
-    sqlx::query("UPDATE patients SET b_form='1234567890123',secondary_phone='0311-1111111',hep_b='positive',hep_c='negative',hiv='negative' WHERE id=?").bind(&p).execute(&db).await.unwrap();
-    sqlx::query("UPDATE families SET verification_notes='Synthetic note'")
+    sqlx::query("UPDATE patients SET b_form='1234567890123',secondary_phone='0311-1111111',hep_b='positive',hep_c='negative',hiv='positive',clinical_notes='Synthetic clinical remark',extra_data='{\"synthetic\":\"extra\"}' WHERE id=?").bind(&p).execute(&db).await.unwrap();
+    sqlx::query("UPDATE families SET verification_notes='Synthetic note',mother_name='Synthetic Mother',mother_occupation='Synthetic tailoring',occupation='Synthetic driver',work_details='Synthetic Transport Company'")
         .execute(&db)
         .await
         .unwrap();
+    // A brother, a performed transfusion with a reaction note and a support change.
+    let village = c.get(&format!("patients/{p}"), 200).await["patient"]["village_id"].clone();
+    let family = c.get(&format!("patients/{p}"), 200).await["patient"]["family_id"].clone();
+    c.post("patients", json!({"patient":{"full_name":"Synthetic Brother","dob":"2016-05-01","gender":"male","blood_group":"A+","address":"Synthetic","village_id":village,"phone":"0300-0000000","lifecycle_status":"active","status_date":"2025-01-01","diagnosis":"Synthetic"},"family":{"id":family},"support":{"effective_on":"2025-01-01","reason":"Initial","free_medicines":true,"free_lab_tests":false,"blood_transfusion_support":true,"financial_assistance":false},"media_ids":[]}), 201).await;
+    c.post("transfusions", json!({"patient_id":p,"performed_on":day(-3),"facility":"Demo","transfused_group":"A+","pre_hb":8,"quantity":1,"unit":"units","reaction":"mild","reaction_notes":"Synthetic rash note"}), 201).await;
     let full = c.get(&format!("patients/{p}/print"), 200).await;
     assert_eq!(full["copy"], "full");
     let phone = full["sections"]["patient"]["phone"]
@@ -5207,27 +5212,54 @@ async fn donor_copy_hides_identity_and_contact_but_retains_screening() {
     assert!(full["sections"]["warnings"]
         .as_array()
         .unwrap()
-        .contains(&json!("Hep B")));
+        .contains(&json!("HIV")));
+    assert_eq!(full["sections"]["siblings"].as_array().unwrap().len(), 1);
+    assert!(!full["sections"]["activity"].as_array().unwrap().is_empty());
+    assert!(full["sections"]["assistance"].is_array());
     let safe = c
         .get(&format!("patients/{p}/print?copy=donor_safe"), 200)
         .await;
     assert_eq!(safe["copy"], "donor_safe");
-    let patient = &safe["sections"]["patient"];
-    for field in ["b_form", "secondary_phone"] {
-        assert!(patient[field].is_null(), "{field}");
+    let sections = &safe["sections"];
+    let patient = &sections["patient"];
+    // Every field the owner removed from the donor copy is empty on the wire.
+    for field in [
+        "b_form",
+        "secondary_phone",
+        "hep_b",
+        "hep_c",
+        "hiv",
+        "clinical_notes",
+        "extra_data",
+    ] {
+        assert!(patient[field].is_null(), "patient.{field}");
     }
     assert_eq!(
         (patient["phone"].as_str(), patient["address"].as_str()),
         (Some(""), Some(""))
     );
-    let family = &safe["sections"]["family"];
-    assert!(family["father_cnic"].is_null() && family["verification_notes"].is_null());
+    let family = &sections["family"];
+    for field in [
+        "father_cnic",
+        "verification_notes",
+        "mother_name",
+        "mother_occupation",
+        "occupation",
+        "work_details",
+    ] {
+        assert!(family[field].is_null(), "family.{field}");
+    }
     assert_eq!(family["income_paisa"], 0);
-    assert!(safe["sections"]["warnings"]
-        .as_array()
-        .unwrap()
+    for list in ["warnings", "siblings", "history", "documents", "activity"] {
+        assert_eq!(sections[list], json!([]), "{list}");
+    }
+    assert!(sections["assistance"].is_null());
+    let visits = sections["transfusions"].as_array().unwrap();
+    assert!(!visits.is_empty());
+    assert!(visits
         .iter()
-        .any(|w| w == "Hep B"));
+        .all(|t| t["reaction_notes"].is_null() && t["mismatch_reason"].is_null()));
+    assert!(sections["support"]["notes"].is_null());
     let text = safe.to_string();
     for secret in [
         "1234567890123",
@@ -5235,16 +5267,32 @@ async fn donor_copy_hides_identity_and_contact_but_retains_screening() {
         "0311-1111111",
         father.as_str(),
         "Synthetic note",
+        "Synthetic Mother",
+        "Synthetic tailoring",
+        "Synthetic driver",
+        "Synthetic Transport Company",
+        "Synthetic Brother",
+        "Synthetic clinical remark",
+        "Synthetic rash note",
+        "synthetic\\\":\\\"extra",
+        "positive",
     ] {
         assert!(!text.contains(secret), "{secret} leaked");
     }
-    assert!(!safe["hidden"]
-        .as_array()
-        .unwrap()
-        .contains(&json!("Hepatitis B, hepatitis C and HIV results")));
-    // Kept: name, diagnosis, village.
+    let hidden = safe["hidden"].as_array().unwrap();
+    for name in [
+        "Hepatitis B, hepatitis C and HIV results",
+        "Brothers and sisters",
+        "Financial aid",
+        "Documents and activity",
+    ] {
+        assert!(hidden.contains(&json!(name)), "{name}");
+    }
+    // Kept: name, registration number, diagnosis, village, transfusions.
     assert_eq!(patient["full_name"], "Demo Child");
+    assert_eq!(patient["reg_no"], full["sections"]["patient"]["reg_no"]);
     assert_eq!(patient["diagnosis"], "Synthetic");
+    assert_eq!(sections["area"], full["sections"]["area"]);
     // The POST print route takes the same option; other templates and values are refused.
     let posted = c
         .post(
@@ -5253,11 +5301,9 @@ async fn donor_copy_hides_identity_and_contact_but_retains_screening() {
             200,
         )
         .await;
-    for field in ["hep_b", "hep_c", "hiv"] {
-        assert_eq!(patient[field], full["sections"]["patient"][field]);
-        assert_eq!(posted["sections"]["patient"][field], patient[field]);
-    }
     assert_eq!(posted["sections"]["patient"]["phone"], "");
+    assert!(posted["sections"]["patient"]["hiv"].is_null());
+    assert_eq!(posted["sections"]["activity"], json!([]));
     c.post(
         "outputs/registration-slip",
         json!({"id":p,"format":"a4","copy":"donor_safe"}),

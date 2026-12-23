@@ -103,6 +103,7 @@ pub fn router(s: App, host: String, origin: &'static str) -> Router {
                         && !matches!(method, "OPTIONS")
                         && (path.starts_with("/api/v1/outputs/")
                             || path.starts_with("/api/v1/reports/")
+                            || path.starts_with("/api/v1/patients/") && path.ends_with("/print")
                             || !matches!(method, "GET" | "HEAD")
                                 && !matches!(
                                     path,
