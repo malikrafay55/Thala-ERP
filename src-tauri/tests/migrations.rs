@@ -235,7 +235,7 @@ async fn failed_verification_blocks_pending_migration() {
 }
 
 #[tokio::test]
-async fn upgrade_preserves_verified_media_and_blocks_missing_bytes() {
+async fn upgrade_continues_past_a_missing_attachment_and_records_it() {
     use sqlx::{migrate::Migrate, sqlite::SqliteConnectOptions, Connection, SqliteConnection};
     use thalas::core::storage::{LocalFsStorage, StorageService};
     let dir = tempfile::tempdir().unwrap();
@@ -259,12 +259,49 @@ async fn upgrade_preserves_verified_media_and_blocks_missing_bytes() {
     let o = fs
         .stage(actor, "application/pdf", b"%PDF-synthetic")
         .unwrap();
-    sqlx::query("INSERT INTO media(id,created_at,updated_at,created_by,relative_key,sha256,mime,bytes,purpose,staff_id) VALUES(?1,'t','t',?2,?3,?4,?5,?6,'identity',?7)").bind(o.id.to_string()).bind(&a).bind(format!("{actor}/{}.media",o.id)).bind(&o.sha256).bind(&o.mime).bind(o.bytes as i64).bind(staff).execute(&mut conn).await.unwrap();
+    sqlx::query("INSERT INTO media(id,created_at,updated_at,created_by,relative_key,sha256,mime,bytes,purpose,staff_id) VALUES(?1,'t','t',?2,?3,?4,?5,?6,'identity',?7)").bind(o.id.to_string()).bind(&a).bind(format!("{actor}/{}.media",o.id)).bind(&o.sha256).bind(&o.mime).bind(o.bytes as i64).bind(&staff).execute(&mut conn).await.unwrap();
+    // A second record whose file is in place.
+    let kept = fs.stage(actor, "application/pdf", b"%PDF-kept").unwrap();
+    fs.commit(actor, &kept).unwrap();
+    sqlx::query("INSERT INTO media(id,created_at,updated_at,created_by,relative_key,sha256,mime,bytes,purpose,staff_id) VALUES(?1,'t','t',?2,?3,?4,?5,?6,'identity',?7)").bind(kept.id.to_string()).bind(&a).bind(format!("{actor}/{}.media",kept.id)).bind(&kept.sha256).bind(&kept.mime).bind(kept.bytes as i64).bind(&staff).execute(&mut conn).await.unwrap();
     conn.close().await.unwrap();
-    assert!(db::open(&path, &key).await.is_err());
-    let mut conn = SqliteConnection::connect_with(&opts).await.unwrap();
-    assert_eq!(conn.list_applied_migrations().await.unwrap().len(), 1);
-    conn.close().await.unwrap();
+    // The first record's file never reached the media folder (it is still staged). The upgrade
+    // still runs: the snapshot passes its database checks and the missing file is recorded.
+    let pool = db::open(&path, &key).await.unwrap();
+    let (reason, problems): (String, i64) = sqlx::query_as(
+        "SELECT reason,json_extract(changes_json,'$.problems') FROM audit_logs WHERE record_id=? AND created_by=?",
+    )
+    .bind(db::MEDIA_CHECK_RECORD)
+    .bind(thalas::core::SYSTEM_ACTOR)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(problems, 1);
+    assert!(
+        reason.contains("1 attachments are missing or damaged"),
+        "{reason}"
+    );
+    assert_eq!(
+        std::fs::read_dir(dir.path())
+            .unwrap()
+            .flatten()
+            .filter(|e| e
+                .file_name()
+                .to_string_lossy()
+                .starts_with("pre-migration-"))
+            .count(),
+        1
+    );
+    pool.close().await;
+    // Starting again finds nothing pending: no second copy and no second check.
+    let pool = db::open(&path, &key).await.unwrap();
+    let checks: i64 = sqlx::query_scalar("SELECT count(*) FROM audit_logs WHERE record_id=?")
+        .bind(db::MEDIA_CHECK_RECORD)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(checks, 1);
+    pool.close().await;
     fs.commit(actor, &o).unwrap();
     let pool = db::open(&path, &key).await.unwrap();
     let digest: String = sqlx::query_scalar("SELECT sha256 FROM media")
@@ -757,7 +794,16 @@ async fn upgrade_v016(legacy_cbc: bool, used_lft_rft: bool) {
             .fetch_one(&pool)
             .await
             .unwrap();
-        assert_eq!(total - audit_before, audited);
+        // Besides 010's rows, the upgrade records one attachment check with nothing missing.
+        let checks: Vec<String> = sqlx::query_scalar(
+            "SELECT changes_json FROM audit_logs WHERE record_id='attachment-check' AND created_by=?",
+        )
+        .bind(thalas::core::SYSTEM_ACTOR)
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(checks, vec![r#"{"problems":0}"#.to_string()]);
+        assert_eq!(total - audit_before, audited + 1);
         // 008 order to the reading order: RBC, HCT / PCV and MCV move; hand-made Hb and HCT also leave 1000.
         let expected_order_changes: i64 = if legacy_cbc { 4 } else { 3 };
         assert_eq!(

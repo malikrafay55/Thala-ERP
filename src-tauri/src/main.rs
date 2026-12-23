@@ -121,7 +121,9 @@ startup::clear_report(&dir);
 app.manage(state.clone());if smoke{reject_forgery(app.handle())?;}
 if !smoke&&!isolated{
 let jobs=state.clone();
+let media=dir.join("media");
 tauri::async_runtime::spawn(async move{
+let _=thalas::core::storage::expire_unlinked(&jobs.db,&media,chrono::Utc::now()).await;
 let _=backup::resume(&jobs).await;let _=backup::daily(&jobs,false).await;
 loop{let _=backup::transfer(&jobs).await;tokio::time::sleep(std::time::Duration::from_secs(30)).await;}
 });

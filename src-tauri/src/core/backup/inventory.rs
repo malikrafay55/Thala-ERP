@@ -1,6 +1,8 @@
-//! Read-only inventory of recovery evidence and leftovers in the data folder.
-//! It reports counts, sizes, age bands and verification state only. It never
-//! deletes, repairs or follows a link outside the folder it was given.
+//! Inventory of recovery evidence and leftovers in the data folder. The
+//! inventory reports counts, sizes, age bands and verification state only and
+//! never deletes, repairs or follows a link outside the folder it was given.
+//! [`leftovers`] lists the copies a Super Admin may remove and [`remove`]
+//! deletes one of them, never following a link.
 use super::super::{db, storage::LocalFsStorage, storage::StorageService};
 use serde::Serialize;
 use std::{
@@ -9,33 +11,47 @@ use std::{
     path::{Component, Path},
     time::{Duration, SystemTime},
 };
+use ts_rs::TS;
 
-#[derive(Serialize, Default, Debug, Clone, PartialEq)]
+#[derive(Serialize, TS, Default, Debug, Clone, PartialEq)]
 pub struct Ages {
+    #[ts(type = "number")]
     pub under_7_days: usize,
+    #[ts(type = "number")]
     pub under_30_days: usize,
+    #[ts(type = "number")]
     pub under_180_days: usize,
+    #[ts(type = "number")]
     pub older: usize,
 }
-#[derive(Serialize, Default, Debug, Clone, PartialEq)]
+#[derive(Serialize, TS, Default, Debug, Clone, PartialEq)]
 pub struct Group {
+    #[ts(type = "number")]
     pub count: usize,
+    #[ts(type = "number")]
     pub bytes: u64,
     pub ages: Ages,
     /// Entries whose database opens with this clinic's key and passes integrity checks.
+    #[ts(type = "number")]
     pub verified: usize,
+    #[ts(type = "number")]
     pub unreadable: usize,
 }
-#[derive(Serialize, Default, Debug, Clone, PartialEq)]
+#[derive(Serialize, TS, Default, Debug, Clone, PartialEq)]
 pub struct LiveMedia {
+    #[ts(type = "number")]
     pub referenced: usize,
+    #[ts(type = "number")]
     pub verified: usize,
+    #[ts(type = "number")]
     pub missing: usize,
+    #[ts(type = "number")]
     pub damaged: usize,
     /// Verified files still stored in the original unencrypted form.
+    #[ts(type = "number")]
     pub legacy_plaintext: usize,
 }
-#[derive(Serialize, Default, Debug, Clone, PartialEq)]
+#[derive(Serialize, TS, Default, Debug, Clone, PartialEq)]
 pub struct Inventory {
     /// before-restore-* and rejected-* folders kept by restore recovery.
     pub restore_evidence: Group,
@@ -52,9 +68,84 @@ pub struct Inventory {
     /// Browser engine profile folders in the data folder.
     pub webview_profiles: Group,
     /// Links and junctions that were counted but not followed.
+    #[ts(type = "number")]
     pub links_skipped: usize,
 }
 
+/// A leftover copy kept by an upgrade or a restore.
+#[derive(Serialize, TS, Debug, Clone, PartialEq)]
+pub struct Leftover {
+    /// Folder or file name inside the data folder.
+    pub name: String,
+    /// pre_migration, before_restore or rejected.
+    pub kind: String,
+    #[ts(type = "number")]
+    pub bytes: u64,
+    /// Last change, RFC 3339 UTC.
+    pub modified_at: Option<String>,
+    /// The newest pre-migration copy, which cleanup always keeps.
+    pub keep: bool,
+}
+/// Leftover copies in `root`, newest first. Links and junctions are never listed.
+pub fn leftovers(root: &Path) -> Vec<Leftover> {
+    let mut out = vec![];
+    let mut links = 0;
+    let Ok(entries) = fs::read_dir(root) else {
+        return out;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Ok(meta) = fs::symlink_metadata(entry.path()) else {
+            continue;
+        };
+        if is_link(&meta) {
+            continue;
+        }
+        let kind = if name.starts_with("pre-migration-") && name.ends_with(".db") && meta.is_file()
+        {
+            "pre_migration"
+        } else if name.starts_with("before-restore-") && meta.is_dir() {
+            "before_restore"
+        } else if name.starts_with("rejected-") && meta.is_dir() {
+            "rejected"
+        } else {
+            continue;
+        };
+        out.push(Leftover {
+            bytes: size(&entry.path(), &mut links),
+            modified_at: meta.modified().ok().map(|m| {
+                chrono::DateTime::<chrono::Utc>::from(m)
+                    .to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+            }),
+            kind: kind.into(),
+            name,
+            keep: false,
+        });
+    }
+    out.sort_by(|a, b| b.modified_at.cmp(&a.modified_at).then(b.name.cmp(&a.name)));
+    // Pre-migration names carry their UTC time, so the greatest name is the newest copy.
+    if let Some(newest) = out
+        .iter_mut()
+        .filter(|l| l.kind == "pre_migration")
+        .max_by(|a, b| a.name.cmp(&b.name))
+    {
+        newest.keep = true;
+    }
+    out
+}
+/// Deletes one leftover copy at `path`: a file, or a folder and everything in it. A link is
+/// refused, and links inside a folder are removed as links, never followed.
+pub fn remove(path: &Path) -> std::io::Result<()> {
+    let meta = fs::symlink_metadata(path)?;
+    if is_link(&meta) {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    if meta.is_dir() {
+        fs::remove_dir_all(path)
+    } else {
+        fs::remove_file(path)
+    }
+}
 fn age(now: SystemTime, modified: Option<SystemTime>, ages: &mut Ages) {
     let days = modified
         .and_then(|m| now.duration_since(m).ok())

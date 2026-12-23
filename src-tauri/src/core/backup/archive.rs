@@ -59,6 +59,10 @@ struct Manifest {
     hash: String,
     parts: usize,
     objects: Vec<String>,
+    /// Edition that wrote the archive ("standard" or "review"). Archives from before 0.1.8
+    /// carry none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    edition: Option<String>,
 }
 fn frame(file: &mut File, bytes: Vec<u8>) -> Fallible<()> {
     file.write_all(&(bytes.len() as u32).to_be_bytes())?;
@@ -132,10 +136,23 @@ fn open_object(path: &Path) -> Fallible<File> {
         Err(_) => return Err("invalid object".into()),
     };
     let meta = file.metadata()?;
-    if !meta.is_file() || meta.file_type().is_symlink() {
+    if !meta.is_file() || meta.file_type().is_symlink() || reparse_point(&meta) {
         return Err("invalid object".into());
     }
     Ok(file)
+}
+/// FILE_ATTRIBUTE_REPARSE_POINT: junctions, mount points and other reparse points that Windows
+/// does not report as symbolic links. Never set on other systems.
+const REPARSE_POINT: u32 = 0x400;
+#[cfg(windows)]
+fn reparse_point(meta: &fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    meta.file_attributes() & REPARSE_POINT != 0
+}
+#[cfg(not(windows))]
+fn reparse_point(_: &fs::Metadata) -> bool {
+    let _ = REPARSE_POINT;
+    false
 }
 fn encoded_object(path: &Path) -> Fallible<Vec<u8>> {
     let mut buf = Vec::new();
@@ -207,22 +224,26 @@ pub async fn create_with(
         fs::create_dir_all(&objects)?;
         let mut names = vec![];
         let mut checked = HashSet::new();
+        let mut opened = vec![];
         for row in &rows {
             let obj = row.object()?;
             let name = object_key(&key, &obj.sha256);
-            // Verify every live reference, but only read each archived object once.
+            // Each distinct content (sha256) is read from the live media folder and verified once
+            // per archive; further records with the same content reuse that object.
+            if !checked.insert(name.clone()) {
+                names.push(name);
+                continue;
+            }
             let raw = store.open(obj.owner, &obj)?;
+            opened.push(obj.clone());
             let target = objects.join(&name);
-            let cached =
-                checked.contains(&name) || sealed.verify(&target, &name, &key, obj.bytes).is_ok();
-            if !cached {
+            if sealed.verify(&target, &name, &key, obj.bytes).is_err() {
                 let mut f = tempfile::NamedTempFile::new_in(&objects)?;
                 f.write_all(&seal(&key, &name, &raw)?)?;
                 f.as_file().sync_all()?;
                 f.persist(&target)?;
                 sealed.verify(&target, &name, &key, obj.bytes)?;
             }
-            checked.insert(name.clone());
             names.push(name)
         }
         let hash = digest(&mut File::open(&dbfile)?)?;
@@ -233,6 +254,7 @@ pub async fn create_with(
             db_key,
             parts,
             objects: names,
+            edition: Some(super::EDITION.into()),
         };
         let mut output = tempfile::NamedTempFile::new_in(dir)?;
         frame(
@@ -251,8 +273,8 @@ pub async fn create_with(
         output.as_file().sync_all()?;
         unpack(output.path(), &key, std::io::sink())?;
         output.persist_noclobber(&path)?;
-        for row in rows {
-            store.protect_legacy(&row.object()?)?;
+        for obj in opened {
+            store.protect_legacy(&obj)?;
         }
         Ok(())
     })
@@ -277,11 +299,37 @@ fn unpack(path: &Path, key: &[u8], mut out: impl Write) -> Fallible<Manifest> {
     }
     Ok(m)
 }
+/// Error text for an archive written by the other edition (Standard against Review).
+pub const OTHER_EDITION: &str = "archive from another edition";
+/// Whether an archive stamped `archive` may be restored by `current`. Another edition is refused;
+/// an archive with no stamp (written before 0.1.8) is allowed and reported with `true`, so the
+/// restore can carry a warning.
+pub fn edition_check(archive: Option<&str>, current: &str) -> Fallible<bool> {
+    match archive {
+        None => Ok(true),
+        Some(e) if e == current => Ok(false),
+        Some(_) => Err(OTHER_EDITION.into()),
+    }
+}
 pub async fn stage(
     path: PathBuf,
     key: [u8; 32],
     ctx: &super::Config,
 ) -> Fallible<tempfile::TempDir> {
+    Ok(stage_checked(path, key, ctx, super::EDITION).await?.0)
+}
+/// Unpacks and verifies an archive into a disposable folder for `edition`. Returns the folder and
+/// whether the archive carried no edition stamp.
+pub async fn stage_checked(
+    path: PathBuf,
+    key: [u8; 32],
+    ctx: &super::Config,
+    edition: &str,
+) -> Fallible<(tempfile::TempDir, bool)> {
+    let unstamped = edition_check(
+        header(&mut File::open(&path)?, &key)?.edition.as_deref(),
+        edition,
+    )?;
     let dir = tempfile::tempdir_in(&ctx.root)?;
     let dbfile = dir.path().join("clinic.db");
     let media = LocalFsStorage::new(dir.path().join("media"), &ctx.db_key)?;
@@ -314,7 +362,7 @@ pub async fn stage(
     // Only migrate the verified disposable copy, after all objects are restored.
     db::close(db::open(&dbfile, &ctx.db_key).await?).await;
     db::inspect(&dbfile, &ctx.db_key).await?;
-    Ok(dir)
+    Ok((dir, unstamped))
 }
 pub fn expired_daily(dir: &Path, key: &[u8]) -> Fallible<Vec<PathBuf>> {
     let mut expired = Vec::new();
@@ -356,6 +404,66 @@ pub fn expired_daily(dir: &Path, key: &[u8]) -> Fallible<Vec<PathBuf>> {
     Ok(expired)
 }
 
+/// Objects named by the archives in `dir`, or None when an archive there cannot be read with
+/// `key` (then nothing may be pruned, because its references are unknown).
+pub fn referenced(dir: &Path, key: &[u8]) -> Fallible<Option<HashSet<String>>> {
+    let mut names = HashSet::new();
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !name.ends_with(".thalas") {
+            continue;
+        }
+        let meta = fs::symlink_metadata(entry.path())?;
+        if !meta.is_file() {
+            return Ok(None);
+        }
+        match File::open(entry.path())
+            .map_err(Into::into)
+            .and_then(|mut f| header(&mut f, key))
+        {
+            Ok(m) => names.extend(m.objects),
+            Err(_) => return Ok(None),
+        }
+    }
+    Ok(Some(names))
+}
+/// Objects older than this are the only ones retention may remove, so an object written for an
+/// archive that is still being made is never taken.
+pub const OBJECT_GRACE: std::time::Duration = std::time::Duration::from_secs(3600);
+/// Removes files in `dir/objects` that no archive in `dir` names. Does nothing when an archive
+/// cannot be read. Only plain files named like an object are removed; links, folders and
+/// temporary files are left. Returns the names removed.
+pub fn prune_objects(dir: &Path, key: &[u8], now: std::time::SystemTime) -> Fallible<Vec<String>> {
+    let objects = dir.join("objects");
+    if !fs::symlink_metadata(&objects).is_ok_and(|m| m.is_dir()) {
+        return Ok(vec![]);
+    }
+    let Some(keep) = referenced(dir, key)? else {
+        return Ok(vec![]);
+    };
+    let mut removed = vec![];
+    for entry in fs::read_dir(&objects)? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.len() != 64 || !name.bytes().all(|b| b.is_ascii_hexdigit()) || keep.contains(&name)
+        {
+            continue;
+        }
+        let meta = fs::symlink_metadata(entry.path())?;
+        let old = meta
+            .modified()
+            .ok()
+            .and_then(|m| now.duration_since(m).ok())
+            .is_some_and(|age| age >= OBJECT_GRACE);
+        if meta.is_file() && !meta.file_type().is_symlink() && !reparse_point(&meta) && old {
+            fs::remove_file(entry.path())?;
+            removed.push(name);
+        }
+    }
+    Ok(removed)
+}
+
 /// An archive header with sealed objects and no database frames, for
 /// transfer tests that only read dependencies and raw bytes.
 #[cfg(test)]
@@ -374,6 +482,7 @@ pub(crate) fn transfer_fixture(path: &Path, key: &[u8; 32], objects: &[&[u8]]) {
         hash: hex::encode(Sha256::digest(b"")),
         parts: 0,
         objects: names,
+        edition: None,
     };
     let mut file = File::create(path).unwrap();
     frame(
@@ -415,6 +524,7 @@ mod tests {
             hash: hex::encode(Sha256::digest(&bytes)),
             parts: bytes.len().div_ceil(CHUNK),
             objects: vec![],
+            edition: None,
         };
         let mut file = File::create_new(&archive).unwrap();
         frame(
@@ -460,6 +570,7 @@ mod tests {
             hash: hex::encode(Sha256::digest(&bytes)),
             parts: bytes.len().div_ceil(CHUNK),
             objects: names,
+            edition: None,
         };
         let mut file = File::create(archive).unwrap();
         frame(
@@ -741,6 +852,34 @@ mod tests {
             1
         );
     }
+    /// Windows: a junction (a reparse point that is not a symbolic link) or a file link in the
+    /// objects folder is never read. Compiled and run only on Windows.
+    #[cfg(windows)]
+    #[test]
+    fn archived_objects_refuse_windows_junctions_and_links() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("target");
+        fs::create_dir(&target).unwrap();
+        let junction = dir.path().join("junction");
+        assert!(std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&junction)
+            .arg(&target)
+            .status()
+            .unwrap()
+            .success());
+        assert!(reparse_point(&fs::symlink_metadata(&junction).unwrap()));
+        assert!(open_object(&junction).is_err());
+        let plain = dir.path().join("plain");
+        fs::write(&plain, b"synthetic").unwrap();
+        assert!(!reparse_point(&fs::symlink_metadata(&plain).unwrap()));
+        assert!(open_object(&plain).is_ok());
+        // File links need a privilege Windows may not grant; when one can be made it is refused.
+        let link = dir.path().join("link");
+        if std::os::windows::fs::symlink_file(&plain, &link).is_ok() {
+            assert!(open_object(&link).is_err());
+        }
+    }
     #[cfg(unix)]
     #[test]
     fn archived_objects_open_without_following_links_or_waiting_on_fifos() {
@@ -792,6 +931,7 @@ mod tests {
             hash: String::new(),
             parts: 0,
             objects: vec![obj.clone()],
+            edition: None,
         };
         let today = NaiveDate::from_ymd_opt(2026, 12, 15).unwrap();
         let header = seal(&key, "thalas-v1", &serde_json::to_vec(&m).unwrap()).unwrap();

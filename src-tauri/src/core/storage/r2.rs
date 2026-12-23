@@ -1,6 +1,6 @@
 use super::super::backup::archive::{dependencies, Fallible};
 use rusty_s3::{
-    actions::{GetObject, PutObject, S3Action},
+    actions::{DeleteObject, GetObject, PutObject, S3Action},
     Bucket, Credentials, UrlStyle,
 };
 use serde::{Deserialize, Serialize};
@@ -135,6 +135,37 @@ impl Remote {
             && !self.access.is_empty()
             && !self.secret.is_empty()
     }
+    fn bucket(&self) -> Fallible<Bucket> {
+        Ok(Bucket::new(
+            format!("https://{}.r2.cloudflarestorage.com", self.account)
+                .parse()
+                .map_err(|_| "configuration")?,
+            UrlStyle::Path,
+            self.bucket.clone(),
+            "auto",
+        )
+        .map_err(|_| "configuration")?)
+    }
+    /// Removes the archive `name` from the bucket. An archive that is already gone counts as
+    /// removed. The attachment objects it shared with other archives stay.
+    pub async fn delete(&self, name: &str, transport: &dyn Transport) -> Fallible<()> {
+        if !self.valid() || !crate::core::backup::valid_archive_name(name) {
+            return Err("configuration".into());
+        }
+        let bucket = self.bucket()?;
+        let cred = Credentials::new(&self.access, &self.secret);
+        let object = format!("thalas/{name}");
+        let url = DeleteObject::new(&bucket, Some(&cred), &object).sign(Duration::from_secs(300));
+        let status = transport
+            .send(request(reqwest::Method::DELETE, url))
+            .await?
+            .status();
+        if status.is_success() || status == StatusCode::NOT_FOUND {
+            Ok(())
+        } else {
+            Err("remote delete".into())
+        }
+    }
     /// Copies the archive and its objects, then reads each copy back. Errors
     /// name the failing step only, never a URL, key or credential.
     pub async fn upload(
@@ -147,15 +178,7 @@ impl Remote {
         if !self.valid() {
             return Err("configuration".into());
         }
-        let bucket = Bucket::new(
-            format!("https://{}.r2.cloudflarestorage.com", self.account)
-                .parse()
-                .map_err(|_| "configuration")?,
-            UrlStyle::Path,
-            self.bucket.clone(),
-            "auto",
-        )
-        .map_err(|_| "configuration")?;
+        let bucket = self.bucket()?;
         let cred = Credentials::new(&self.access, &self.secret);
         let ttl = Duration::from_secs(300);
         let mut files = dependencies(path, key)?;
@@ -215,6 +238,20 @@ impl Remote {
             }
         }
         Ok(())
+    }
+}
+/// Removes the archive `name` from the sync folder. Missing counts as removed; a link or a
+/// folder under that name is refused.
+pub fn unsync(name: &str, dir: &Path) -> Fallible<()> {
+    if !crate::core::backup::valid_archive_name(name) {
+        return Err("name".into());
+    }
+    let path = dir.join(name);
+    match std::fs::symlink_metadata(&path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e.into()),
+        Ok(m) if m.is_file() => Ok(std::fs::remove_file(path)?),
+        Ok(_) => Err("not a file".into()),
     }
 }
 pub fn sync(path: &Path, key: &[u8], dir: &Path) -> Fallible<()> {
@@ -370,6 +407,12 @@ pub(crate) mod fake {
                 .and_then(|rule| rule(&r, &self.store));
             let out = custom.unwrap_or_else(|| {
                 let mut objects = self.store.objects.lock().unwrap();
+                if r.method() == reqwest::Method::DELETE {
+                    return match objects.remove(&key) {
+                        Some(_) => reply(204, None, b""),
+                        None => reply(404, None, b"<Error/>"),
+                    };
+                }
                 if r.method() == reqwest::Method::PUT {
                     let body = r
                         .body()

@@ -71,10 +71,36 @@ async fn upgrade(pool: &SqlitePool, path: &Path, key: &str, existing: bool) -> R
             }
         }
         if count < MIGRATIONS.iter().count() {
-            snapshot(pool, path, key).await?
+            let problems = snapshot(pool, path, key).await?;
+            MIGRATIONS.run(pool).await?;
+            return record_media_check(pool, problems).await;
         }
     }
     MIGRATIONS.run(pool).await?;
+    Ok(())
+}
+/// Audit record id of the attachment check made before each upgrade. Backup status shows the
+/// newest one.
+pub const MEDIA_CHECK_RECORD: &str = "attachment-check";
+/// Records the attachment check of the pre-upgrade snapshot in the audit log, by the system
+/// actor, with the number of missing or damaged attachments.
+async fn record_media_check(pool: &SqlitePool, problems: usize) -> Result<()> {
+    let reason = if problems == 0 {
+        "Attachment check before the upgrade: every attachment opened".to_string()
+    } else {
+        format!("Attachment check before the upgrade: {problems} attachments are missing or damaged; the upgrade continued")
+    };
+    let t = super::now();
+    sqlx::query("INSERT INTO audit_logs(id,created_at,updated_at,created_by,module,record_id,action,reason,trace_id,changes_json) VALUES(?1,?2,?2,?3,'administration',?4,'STATUS_CHANGE',?5,?6,?7)")
+        .bind(super::id())
+        .bind(&t)
+        .bind(super::SYSTEM_ACTOR)
+        .bind(MEDIA_CHECK_RECORD)
+        .bind(reason)
+        .bind(super::id())
+        .bind(serde_json::json!({ "problems": problems }).to_string())
+        .execute(pool)
+        .await?;
     Ok(())
 }
 /// Closes every connection of the pool before returning, so its files can be
@@ -92,7 +118,11 @@ pub async fn close(pool: SqlitePool) {
         tokio::time::sleep(Duration::from_millis(1)).await;
     }
 }
-pub async fn snapshot(pool: &SqlitePool, path: &Path, key: &str) -> Result<()> {
+/// Writes a verified copy of the database next to it before an upgrade. The copy must pass the
+/// integrity and foreign key checks. Attachments are checked too, but a missing or damaged one
+/// does not stop the upgrade (migrations never touch the media folder): the count is returned
+/// and recorded.
+pub async fn snapshot(pool: &SqlitePool, path: &Path, key: &str) -> Result<usize> {
     let dest = path.with_file_name(format!(
         "pre-migration-{}-{}.db",
         chrono::Utc::now().format("%Y%m%dT%H%M%SZ"),
@@ -106,7 +136,7 @@ pub async fn snapshot(pool: &SqlitePool, path: &Path, key: &str) -> Result<()> {
         .max_connections(1)
         .connect_with(options(&dest, key)?.read_only(true))
         .await?;
-    let result: Result<()> = async {
+    let result: Result<usize> = async {
         let result: String = sqlx::query_scalar("PRAGMA integrity_check")
             .fetch_one(&copy)
             .await?;
@@ -118,7 +148,7 @@ pub async fn snapshot(pool: &SqlitePool, path: &Path, key: &str) -> Result<()> {
         {
             return Err("Snapshot invalid".into());
         }
-        super::storage::verify_manifest(&copy, path.with_file_name("media"), key).await
+        super::storage::count_damaged(&copy, path.with_file_name("media"), key).await
     }
     .await;
     close(copy).await;
