@@ -1,23 +1,16 @@
 import { Mode } from "./shared/ui/License";
 import type { CurrentAccount } from "./shared/api/generated";
 import { request } from "./shared/api/client";
-import { Inventory } from "./features/medicines";
 import { PatientCare } from "./features/profile";
 import { Registration } from "./features/registration";
 import { useEffect, useRef, useState } from "react";
-import {
-  Brand,
-  Login,
-  UpdateNotice,
-  Admin,
-  DeletedRecords,
-  logout,
-  type Session,
-} from "./features/administration";
-import { CsvDesk, CsvDeskOff } from "./shared/ui/CsvDesk";
-import { ClinicSettings } from "./features/administration/pages/ClinicSettings";
+// Straight from their files: the folder's index would pull the lazy settings screens in.
+import { Brand } from "./features/administration/components/Brand";
+import { Login } from "./features/administration/pages/Login";
+import { UpdateNotice } from "./features/administration/components/Updates";
+import { logout } from "./features/administration/api";
+import type { Session } from "./features/administration/types";
 import { ChangePassword } from "./features/administration/components/ChangePassword";
-import { LabCatalogue } from "./features/labs/pages/LabCatalogue";
 import { Strip } from "./shared/layout/Strip";
 import { BootScreen, NoScreens } from "./shared/layout/BootScreens";
 import { Dialog as DialogPrimitive } from "radix-ui";
@@ -33,17 +26,66 @@ import { Label } from "./shared/ui/label";
 import { ApiError, authorize, bearer, pause } from "./shared/api/client";
 import { PasswordInput } from "./shared/ui/PasswordInput";
 import { can, edit as canEdit } from "./shared/ui/Operations";
-import { Dashboard } from "./features/dashboard";
-import { Queues, Today } from "./features/alerts";
-import { Board } from "./features/demand";
-import { Donors } from "./features/blood_donors";
+import { Today } from "./features/alerts/components/Today";
 import { lazy, Suspense } from "react";
+// Screens other than Today, Patients and Registration load when first opened, so the
+// first screen does not wait for charts, the map, money, staff or settings code.
 const AreaMap = lazy(async () => ({
   default: (await import("./features/locations")).AreaMap,
 }));
-import { Ledger, PaymentSetup } from "./features/accounting";
-import { Giving } from "./features/donations";
-import { Team, AttendanceGrid, Payroll } from "./features/hr";
+const Dashboard = lazy(async () => ({
+  default: (await import("./features/dashboard")).Dashboard,
+}));
+const Queues = lazy(async () => ({
+  default: (await import("./features/alerts")).Queues,
+}));
+const Board = lazy(async () => ({
+  default: (await import("./features/demand")).Board,
+}));
+const Donors = lazy(async () => ({
+  default: (await import("./features/blood_donors")).Donors,
+}));
+const Inventory = lazy(async () => ({
+  default: (await import("./features/medicines")).Inventory,
+}));
+const Ledger = lazy(async () => ({
+  default: (await import("./features/accounting")).Ledger,
+}));
+const PaymentSetup = lazy(async () => ({
+  default: (await import("./features/accounting")).PaymentSetup,
+}));
+const Giving = lazy(async () => ({
+  default: (await import("./features/donations")).Giving,
+}));
+const Team = lazy(async () => ({
+  default: (await import("./features/hr")).Team,
+}));
+const AttendanceGrid = lazy(async () => ({
+  default: (await import("./features/hr")).AttendanceGrid,
+}));
+const Payroll = lazy(async () => ({
+  default: (await import("./features/hr")).Payroll,
+}));
+const Admin = lazy(async () => ({
+  default: (await import("./features/administration/pages/Admin")).Admin,
+}));
+const DeletedRecords = lazy(async () => ({
+  default: (await import("./features/administration/pages/DeletedRecords"))
+    .DeletedRecords,
+}));
+const ClinicSettings = lazy(async () => ({
+  default: (await import("./features/administration/pages/ClinicSettings"))
+    .ClinicSettings,
+}));
+const LabCatalogue = lazy(async () => ({
+  default: (await import("./features/labs/pages/LabCatalogue")).LabCatalogue,
+}));
+const CsvDesk = lazy(async () => ({
+  default: (await import("./shared/ui/CsvDesk")).CsvDesk,
+}));
+const CsvDeskOff = lazy(async () => ({
+  default: (await import("./shared/ui/CsvDesk")).CsvDeskOff,
+}));
 /** Money and staff screens on the new layout (not the 0.1.6 legacy styles). */
 const MONEY_SCREENS = new Set([
   "cash_book",
@@ -499,11 +541,7 @@ export default function App() {
       case "blood_donors":
         return <Donors p={p} superAdmin={superAdmin} village={place.village} />;
       case "area_map":
-        return (
-          <Suspense fallback={<p role="status">Loading map…</p>}>
-            <AreaMap p={p} superAdmin={superAdmin} open={byVillage} />
-          </Suspense>
-        );
+        return <AreaMap p={p} superAdmin={superAdmin} open={byVillage} />;
       case "cash_book":
         return <Ledger p={p} superAdmin={superAdmin} />;
       case "financial_donors":
@@ -780,7 +818,15 @@ export default function App() {
             <ScreenBoundary
               key={screen + ":" + (place.patient ?? "") + ":" + place.family}
             >
-              {page()}
+              <Suspense
+                fallback={
+                  <p role="status" className="text-muted-foreground">
+                    Loading…
+                  </p>
+                }
+              >
+                {page()}
+              </Suspense>
             </ScreenBoundary>
             {password && (
               <ChangePassword

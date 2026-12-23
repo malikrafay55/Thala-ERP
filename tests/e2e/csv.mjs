@@ -22,9 +22,12 @@ export async function exerciseCsv(page, dir) {
   await navTo(page, "Data import and export");
   const panel = page.locator(".csv-desk");
   const choose = panel.locator("select");
+  // The screen loads on demand: wait for its list before reading the record types.
+  await choose.locator("option").first().waitFor({ state: "attached" });
   const paths = await choose
     .locator("option")
     .evaluateAll((xs) => xs.map((x) => x.value));
+  assert(paths.length >= 25, "record types listed: " + paths.length);
   const button = (name) => panel.getByRole("button", { name, exact: true });
   const problems = [];
   let reg = "REG-" + new Date().getFullYear() + "-0001";
