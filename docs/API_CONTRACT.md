@@ -275,6 +275,14 @@ New routes
 | Method and path | Grant | Input | Result |
 | --- | --- | --- | --- |
 | POST /auth/recover | public (no session) | Recover {username, recovery_key, new_password} | {reset: true, revoked: true}. A Super Admin who forgot their password sets a new one with the clinic recovery key from the printed recovery sheet (64 hexadecimal characters; spaces and dashes are ignored). Every session of that account is signed out. Audited (UPDATE on success, STATUS_CHANGE on a wrong key). Allowed in emergency mode |
+| POST /auth/lock | any session, locked or not | none | {locked: true}. Locks the caller's session on the server: every other request with it answers 401 LOCKED until unlock or sign out. Locking twice is fine. Audited ("Screen locked"). Allowed in emergency mode |
+| POST /auth/unlock | the locked session | Reauth {password} | {locked: false}. The account's password unlocks the session (401 UNAUTHENTICATED when wrong; 429 RATE_LIMITED after 12 tries for one account in a minute). Audited ("Screen unlocked"). Allowed in emergency mode |
+| GET /backup/leftovers | Super Admin | none | Leftover[] {name, kind: pre_migration \| before_restore \| rejected, bytes, modified_at, keep}, newest first. keep is true for the newest pre-migration copy. Links are never listed |
+| POST /backup/leftovers/cleanup | Super Admin | LeftoverCleanup {names: string[], 1 to 200} | CleanupResult {removed: Leftover[], remaining: Leftover[]}. Every name must be a listed leftover (404 NOT_FOUND otherwise) and not the kept copy (409 KEEP_NEWEST_COPY); otherwise nothing is removed. Each removal is audited with its name and size |
+| GET /backup/inventory | Super Admin | none | Inventory: counts, sizes and ages of restore evidence, interrupted restores, staging leftovers, pre-migration copies, orphan and unlinked media, live media verification (referenced, verified, missing, damaged, legacy_plaintext), browser profiles and links not followed. Reads only; can take a while on a large media folder |
+| POST /backup/inventory/acknowledge | Super Admin | none | Acknowledged {audit_id}: an audit row records the inventory counts. Removes nothing |
+
+While a session is locked, GET /auth/me, POST /auth/refresh and every module route answer 401 LOCKED; POST /auth/logout still signs it out. Locks live in memory: a restart signs every session out anyway.
 
 Errors for POST /auth/recover: 401 UNAUTHENTICATED for a wrong key, an unknown username, or an account that is not an active Super Admin (the answer does not say which); 429 RATE_LIMITED after 5 tries for one username in a minute (60 tries in a minute in all, shared with sign-in); 400 INVALID_INPUT when the new password is not 12 to 128 characters; 503 NOT_CONFIGURED when backups were never set up, so no recovery key exists yet.
 
@@ -294,6 +302,20 @@ Changed behaviour and fields
 - Payroll draft (POST /payroll-runs) includes a resigned staff member who has attendance marks in that month.
 - New staff codes are one more than the highest STF number ever given, archived staff included, so a code is never reused.
 - Marking attendance on a day whose mark was removed brings that mark back live with the new status. Month reads of attendance use a date range on work_date (index ix_staff_attendance_work_date).
+- GET /blood-donors filters (district_id, tehsil_id, village_id, blood_group, status, eligible_today) and searches (q: name, any case, or phone digits; up to 100 characters) in SQL, newest first (created_at descending, id), with limit 1 to 100 (default 25) and a signed seek cursor bound to the filters (400 INVALID_CURSOR for a cursor from other filters). This is the endpoint for the donor picker: `?q=...&limit=25`.
+- GET /blood-donations?donor_id= (optional from, to) reads one donor's live donations in SQL a page at a time, newest first (donated_on, then created_at descending, then id), with limit and a signed seek cursor.
+- GET /families takes only q (father's name, family code or CNIC; up to 100 characters), limit (1 to 100, default 25) and cursor (signed, family_code descending then id). Other parameters are 400 INVALID_INPUT. This is the endpoint for the family picker.
+- GET /audit-logs?q= finds the records whose readable label holds the text first, then reads the matching entries newest first a page at a time and labels only that page. A search text with a space, or one the fallback labels could hold ("Record", "Sign-in session", "Support session", "Number sequence"), still labels every entry the filters allow before paging.
+- GET /patients/{id} keeps the 100 most recent entries of transfusions, consultations, reports, orders, issues, assistance, documents and activity, and adds counts {recent: 100, transfusions, consultations, reports, orders, issues, assistance, documents, activity} with the full numbers. A profile tab shows the rest from the paged lists (GET /transfusions, /consultations, /lab-reports, /lab-orders, /issues, /aid with patient_id), GET /patients/{id}/timeline and GET /patients/{id}/documents. counts is null everywhere else; prints and GET /patients/{id}/print keep the whole history.
+- GET /staff reads the documents of the returned page in one query.
+- BackupStatus gains media_problems (attachments found missing or damaged by the check before the last upgrade) and media_checked_at. A missing or damaged attachment no longer stops an upgrade: the copy taken first must still pass the database integrity and foreign key checks, and the attachment count is written to the audit log (record attachment-check, by the system actor).
+- Closing Thalas writes a close-time backup only when clinic records changed after the newest verified daily started (sign-ins and the backups' own bookkeeping do not count).
+- Archives record their edition. A restore check of an archive from the other edition fails with job error_code OTHER_EDITION; an archive from 0.1.7 or older (no edition recorded) passes with error_code EDITION_UNKNOWN on the verified job as a warning.
+- Daily retention also removes expired dailies from the cloud copy and the sync folder (when that fails, the local file stays for the next pass) and removes attachment copies (objects/) that no remaining archive in that folder names, here and in the sync folder. Attachment copies in the cloud are not pruned.
+- A queued cloud or sync copy whose archive name is not valid fails with job error_code INVALID_NAME (audited); the rest of the queue continues.
+- Uploads that no record used within 24 hours are soft deleted at startup, their files removed and each one audited ("Unused upload removed").
+- Only one native file dialog opens at a time (POST /backup/select, POST /reports/{key}/save, POST /media/{id}/save); a second answers 409 DIALOG_OPEN.
+- Licence request code (GET /license/activation): new codes hash the Windows machine GUID with the board serial number and leave out the disk numbered 0. Licences issued for 0.1.7 request codes keep working, and after one start with a complete hardware read a failed read or a different disk 0 on the same computer keeps the licence active.
 - Adding an account, expense category, medicine or lab category under the name of a retired one brings the retired record back (same id, history kept), audited as RESTORE. Different settings under a retired name (for example another account kind) stay 409 CONFLICT.
 
 New error codes
@@ -305,5 +327,10 @@ New error codes
 | DONATION_SAME_DAY | 409 | The donor already has a live donation on that day |
 | GROUP_NOTE_REQUIRED | 422 | Committing a compatible donor of another blood group without a reason |
 | ZAKAT_NOT_ELIGIBLE | 409 | Zakat aid or Zakat medicine for a family that is not Zakat eligible, without a reason |
+| LOCKED | 401 | The session was locked with POST /auth/lock; unlock with the password or sign out |
+| DIALOG_OPEN | 409 | Another native file dialog is already open |
+| KEEP_NEWEST_COPY | 409 | A leftover cleanup named the newest pre-migration copy |
+
+Backup job error codes added: OTHER_EDITION (restore check refused), EDITION_UNKNOWN (warning on a verified restore check), INVALID_NAME (queued copy refused).
 
 Schema: migration 017 (017_blood_donation_live_unique.sql) ships in 0.1.8 and is locked with 001 to 016 in `released_sql_is_immutable`. It rebuilds blood_donations with every row copied and checked, and adds indexes for the attendance month and the transfusion list order. Further schema changes go in 018 and up.

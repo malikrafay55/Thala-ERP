@@ -14,7 +14,16 @@ export type EndConsent = { reason: string, };
 export type Ended = { ended_at: string, };
 export type Diagnostics = { version: string, health: string, backup_status: BackupStatus, };
 export type License = { mode: string, renewal_on: string | null, grace_remaining_days: number, modules: Array<string>, organization: string, logo_url: string | null, activated: boolean, };
-export type BackupStatus = { local_at: string | null, cloud_at: string | null, pending: number, local_color: string, cloud_color: string, cloud_configured: boolean, sync_configured: boolean, secondary: boolean, };
+export type BackupStatus = { local_at: string | null, cloud_at: string | null, pending: number, local_color: string, cloud_color: string, cloud_configured: boolean, sync_configured: boolean, secondary: boolean, 
+/**
+ * Attachments found missing or damaged by the check before the last upgrade (0 when that
+ * check found none or no upgrade has run since 0.1.8).
+ */
+media_problems: number, 
+/**
+ * When that check ran.
+ */
+media_checked_at: string | null, };
 export type Job = { id: string, target: string, operation: string, status: string, created_at: string, updated_at: string, created_by: string, finished_at: string | null, error_code: string | null, retries: number, };
 export type FinancialDonor = { id: string, created_at: string, updated_at: string, created_by: string, name: string, phone: string | null, email: string | null, city: string | null, country: string | null, kind: string, pledge_paisa: number, pledge_start: string | null, pledge_end: string | null, district_id: string | null, tehsil_id: string | null, village_id: string | null, };
 export type FinancialDonorInput = { name: string, phone: string | null, email: string | null, city: string | null, country: string | null, kind: string, pledge_paisa: number, pledge_start: string | null, pledge_end: string | null, 
@@ -270,7 +279,19 @@ stopped: boolean,
  */
 photo_id: string | null, };
 export type Lifecycle = { lifecycle_status: string, status_date: string, status_note: string | null, };
-export type Profile = { issues: Array<Issue> | null, assistance: Array<Aid> | null, transfusions: Array<Transfusion> | null, consultations: Array<Consultation> | null, reports: Array<LabReport> | null, orders: Array<LabOrder> | null, categories: Array<LabTestType>, metrics: Array<LabMetric>, last_hb: number | null, next_due: string | null, next_checkup: string | null, editable: Array<string>, donor_access: boolean, patient: Patient, documents: Array<Document>, history: Array<Support>, activity: Array<Activity>, area: string, family: Family | null, siblings: Array<PatientHit>, support: Support | null, age_months: number, warnings: Array<string>, };
+export type Profile = { issues: Array<Issue> | null, assistance: Array<Aid> | null, transfusions: Array<Transfusion> | null, consultations: Array<Consultation> | null, reports: Array<LabReport> | null, orders: Array<LabOrder> | null, categories: Array<LabTestType>, metrics: Array<LabMetric>, last_hb: number | null, next_due: string | null, next_checkup: string | null, editable: Array<string>, donor_access: boolean, patient: Patient, documents: Array<Document>, history: Array<Support>, activity: Array<Activity>, area: string, family: Family | null, siblings: Array<PatientHit>, support: Support | null, age_months: number, warnings: Array<string>, 
+/**
+ * Set only by GET /patients/{id}: each history list there holds the most recent
+ * [`PROFILE_RECENT`] entries, and these are the full counts. The paged list endpoints
+ * (transfusions, consultations, lab reports and orders, issues, aid with `patient_id`)
+ * and /patients/{id}/timeline and /documents give the rest.
+ */
+counts: ProfileCounts | null, };
+export type ProfileCounts = { 
+/**
+ * Entries kept per list (PROFILE_RECENT).
+ */
+recent: number, transfusions: number, consultations: number, reports: number, orders: number, issues: number, assistance: number, documents: number, activity: number, };
 export type Document = { original_name: string | null, id: string, purpose: string, mime: string, created_at: string, bytes: number, };
 export type Links = { media_ids: Array<string>, };
 export type Activity = { date: string, event: string, actor: string, };
@@ -294,6 +315,66 @@ export type Recover = { username: string,
  * The 64 hexadecimal characters of the recovery sheet; spaces and dashes are ignored.
  */
 recovery_key: string, new_password: string, };
+export type LeftoverCleanup = { names: Array<string>, };
+export type CleanupResult = { removed: Array<Leftover>, remaining: Array<Leftover>, };
+export type Acknowledged = { audit_id: string, };
+export type Leftover = { 
+/**
+ * Folder or file name inside the data folder.
+ */
+name: string, 
+/**
+ * pre_migration, before_restore or rejected.
+ */
+kind: string, bytes: number, 
+/**
+ * Last change, RFC 3339 UTC.
+ */
+modified_at: string | null, 
+/**
+ * The newest pre-migration copy, which cleanup always keeps.
+ */
+keep: boolean, };
+export type Inventory = { 
+/**
+ * before-restore-* and rejected-* folders kept by restore recovery.
+ */
+restore_evidence: Group, 
+/**
+ * pending-restore or restore-journal still present outside startup.
+ */
+interrupted_restore: Group, 
+/**
+ * Temporary files and folders left by an interrupted backup, restore or conversion.
+ */
+staging_leftovers: Group, pre_migration_copies: Group, 
+/**
+ * Files under media with no media record.
+ */
+orphan_media: Group, 
+/**
+ * Files for media records that are not linked to any record owner.
+ */
+unlinked_media: Group, live_media: LiveMedia, 
+/**
+ * Browser engine profile folders in the data folder.
+ */
+webview_profiles: Group, 
+/**
+ * Links and junctions that were counted but not followed.
+ */
+links_skipped: number, };
+export type Group = { count: number, bytes: number, ages: Ages, 
+/**
+ * Entries whose database opens with this clinic's key and passes integrity checks.
+ */
+verified: number, unreadable: number, };
+export type Ages = { under_7_days: number, under_30_days: number, under_180_days: number, older: number, };
+export type LiveMedia = { referenced: number, verified: number, missing: number, damaged: number, 
+/**
+ * Verified files still stored in the original unencrypted form.
+ */
+legacy_plaintext: number, };
 export type NewUser = { username: string, password: string, role: string, };
 export type EditUser = { active: boolean | null, username: string | null, role: string | null, };
 export type Password = { current_password: string | null, new_password: string, };

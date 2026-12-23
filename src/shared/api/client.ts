@@ -55,6 +55,17 @@ const messages: Record<string, string> = {
   RATE_LIMITED: "Too many attempts. Wait a minute before trying again.",
   BUSY: "The clinic database is busy. Nothing was saved. Wait a moment and try again.",
   INVALID_CURSOR: "The list position is no longer valid. Reload the list.",
+  LOCKED: "The screen is locked. Enter your password to continue.",
+  DIALOG_OPEN:
+    "Another save or open window is already showing. Finish or close it first.",
+  KEEP_NEWEST_COPY:
+    "The newest copy from before an update is always kept. Leave it out of the cleanup.",
+  OTHER_EDITION:
+    "This backup was made by the other edition of Thalas and cannot be restored here.",
+  EDITION_UNKNOWN:
+    "This backup was made by an older version that did not record its edition. Restore it only if it came from this clinic.",
+  INVALID_NAME:
+    "This copy was skipped because the backup file name is not valid.",
   STALE_CURSOR: "The list changed after a restart. Reload the list.",
 };
 /** A failed API call; `code` is the server's error code when it sent one. */
