@@ -44,6 +44,7 @@ pub fn router() -> Router<App> {
         .route("/auth/me", get(me))
         .route("/auth/logout", post(logout))
         .route("/auth/password", post(password))
+        .route("/auth/recover", post(recover_password))
         .route("/users", get(users).post(create))
         .route("/users/{id}", get(one).patch(edit))
         .route("/users/{id}/permissions", put(permissions))
@@ -75,6 +76,13 @@ async fn create(State(s): State<App>, h: HeaderMap, Json(i): Json<NewUser>) -> R
 }
 async fn login(State(s): State<App>, Json(i): Json<Login>) -> Result<Json<Envelope<Session>>> {
     Ok(ok(service::login(&s, i).await?))
+}
+async fn recover_password(
+    State(s): State<App>,
+    Json(i): Json<Recover>,
+) -> Result<Json<Envelope<Value>>> {
+    service::recover(&s, i).await?;
+    Ok(ok(json!({"reset":true,"revoked":true})))
 }
 async fn refresh(State(s): State<App>, h: HeaderMap) -> Result<Json<Envelope<Session>>> {
     Ok(ok(service::refresh(&s, &h).await?))

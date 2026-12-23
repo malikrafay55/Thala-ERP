@@ -7017,3 +7017,146 @@ async fn retired_catalog_names_come_back_on_add_with_their_history() {
     .await;
 }
 
+#[tokio::test]
+async fn super_admin_resets_a_forgotten_password_with_the_recovery_key() {
+    use thalas::core::backup::{Config, Runtime};
+    let dir = tempfile::tempdir().unwrap();
+    let db = db::memory().await.unwrap();
+    let mut app = App::new(
+        db.clone(),
+        LocalFsStorage::new(dir.path().into(), &"ab".repeat(32)).unwrap(),
+    );
+    let recovery: [u8; 32] = [7u8; 32];
+    app.backup = std::sync::Arc::new(Runtime::configured(
+        Config {
+            root: dir.path().into(),
+            db_key: "ab".repeat(32),
+            recovery,
+        },
+        Default::default(),
+        None,
+    ));
+    let mut c = Client {
+        setup: app.setup.clone(),
+        router: thalas::router(app, "localhost".into(), "http://localhost:5173"),
+        token: String::new(),
+    };
+    c.post(
+        "setup",
+        json!({"username":"admin","password":"synthetic-1234","role":"super_admin"}),
+        201,
+    )
+    .await;
+    c.token = c
+        .post(
+            "auth/login",
+            json!({"username":"admin","password":"synthetic-1234"}),
+            200,
+        )
+        .await["token"]
+        .as_str()
+        .unwrap()
+        .into();
+    c.post(
+        "users",
+        json!({"username":"manager-one","password":"synthetic-only-123","role":"manager"}),
+        201,
+    )
+    .await;
+    let key_text = hex::encode(recovery);
+    let grouped: String = key_text
+        .as_bytes()
+        .chunks(4)
+        .map(|c| std::str::from_utf8(c).unwrap().to_uppercase())
+        .collect::<Vec<_>>()
+        .join("-");
+    let recover =
+        |user: &str, k: &str, pw: &str| json!({"username":user,"recovery_key":k,"new_password":pw});
+    // Wrong key, a manager, an unknown user and a short password are all refused.
+    let wrong = hex::encode([8u8; 32]);
+    assert_eq!(
+        c.refused(
+            "POST",
+            "auth/recover",
+            recover("admin", &wrong, "new-synthetic-pass"),
+            "",
+            401
+        )
+        .await,
+        "UNAUTHENTICATED"
+    );
+    assert_eq!(
+        c.refused(
+            "POST",
+            "auth/recover",
+            recover("manager-one", &key_text, "new-synthetic-pass"),
+            "",
+            401
+        )
+        .await,
+        "UNAUTHENTICATED"
+    );
+    c.post(
+        "auth/recover",
+        recover("nobody", &key_text, "new-synthetic-pass"),
+        401,
+    )
+    .await;
+    c.post("auth/recover", recover("admin", &key_text, "short"), 400)
+        .await;
+    assert_eq!(
+        count(&db, "SELECT count(*) FROM audit_logs WHERE reason LIKE 'Password reset with the recovery key refused%'").await,
+        1
+    );
+    // The printed key may be typed in groups with dashes and in capitals.
+    let done = c
+        .post(
+            "auth/recover",
+            recover("admin", &grouped, "new-synthetic-pass"),
+            200,
+        )
+        .await;
+    assert_eq!(done["reset"], true);
+    // Every session of the account is signed out; the new password signs in, the old does not.
+    c.get("auth/me", 401).await;
+    c.post(
+        "auth/login",
+        json!({"username":"admin","password":"synthetic-1234"}),
+        401,
+    )
+    .await;
+    c.post(
+        "auth/login",
+        json!({"username":"admin","password":"new-synthetic-pass"}),
+        200,
+    )
+    .await;
+    assert_eq!(
+        count(&db, "SELECT count(*) FROM audit_logs WHERE reason='Password reset with the clinic recovery key'").await,
+        1
+    );
+    // Rate limited per account like sign-in.
+    let mut codes = vec![];
+    for _ in 0..6 {
+        let (code, _) = c
+            .keyed(
+                "auth/recover",
+                &recover("admin", &wrong, "new-synthetic-pass"),
+                &id(),
+            )
+            .await;
+        codes.push(code);
+    }
+    assert_eq!(codes.last(), Some(&429), "{codes:?}");
+}
+
+#[tokio::test]
+async fn recovery_without_a_configured_key_is_not_available() {
+    let (c, _dir, _, _) = Client::fixture().await;
+    c.post(
+        "auth/recover",
+        json!({"username":"staff","recovery_key":"00","new_password":"new-synthetic-pass"}),
+        503,
+    )
+    .await;
+}

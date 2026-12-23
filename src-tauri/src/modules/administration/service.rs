@@ -179,6 +179,91 @@ pub async fn login(s: &App, input: Login) -> Result<Session> {
         mode: s.policy.summary().mode,
     })
 }
+/// Recovery-key password resets allowed per username per minute (the sign-in limit is 12).
+const RECOVER_PER_MINUTE: usize = 5;
+/// A Super Admin who forgot their password sets a new one with the clinic recovery key (the key
+/// on the printed recovery sheet). Rate limited like sign-in, audited, and every session of that
+/// account is signed out. A wrong key, an unknown user or a user who is not an active Super Admin
+/// all answer 401 UNAUTHENTICATED, so the answer does not say which part was wrong.
+pub async fn recover(s: &App, v: Recover) -> Result<()> {
+    let n = name(&v.username)?;
+    {
+        let tag = format!("recover:{n}");
+        let mut attempts = s.attempts.lock().map_err(|_| INTERNAL)?;
+        attempts.retain(|(_, t)| t.elapsed().as_secs() < 60);
+        if attempts.len() >= 60
+            || attempts.iter().filter(|(user, _)| user == &tag).count() >= RECOVER_PER_MINUTE
+        {
+            return Err(Error(429, "RATE_LIMITED"));
+        }
+        attempts.push((tag, std::time::Instant::now()));
+    }
+    let recovery = s.backup.config()?.recovery;
+    let typed: String = v
+        .recovery_key
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '-')
+        .collect();
+    let given = hex::decode(typed.to_ascii_lowercase()).unwrap_or_default();
+    // Compared without stopping at the first difference.
+    let matches = given.len() == recovery.len()
+        && given
+            .iter()
+            .zip(recovery.iter())
+            .fold(0u8, |acc, (a, b)| acc | (a ^ b))
+            == 0;
+    let account: Option<(String, String)> = sqlx::query_as(
+        "SELECT id,password_hash FROM users WHERE username=? AND active=1 AND deleted_at IS NULL AND role='super_admin'",
+    )
+    .bind(&n)
+    .fetch_optional(&s.db)
+    .await?;
+    // The new password is hashed in every case, so the answer takes as long whatever was wrong.
+    let hash = auth::hash(v.new_password).await?;
+    let Some((uid, prior)) = account else {
+        return Err(AUTH);
+    };
+    let mut tx = s.db.begin_with("BEGIN IMMEDIATE").await?;
+    if !matches {
+        log(
+            &mut tx,
+            &uid,
+            "administration",
+            &uid,
+            "STATUS_CHANGE",
+            Some("Password reset with the recovery key refused: the key did not match"),
+        )
+        .await?;
+        tx.commit().await?;
+        return Err(AUTH);
+    }
+    if sqlx::query(
+        "UPDATE users SET password_hash=?1,updated_at=?2 WHERE id=?3 AND password_hash=?4",
+    )
+    .bind(hash)
+    .bind(now())
+    .bind(&uid)
+    .bind(prior)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected()
+        != 1
+    {
+        return Err(CONFLICT);
+    }
+    log(
+        &mut tx,
+        &uid,
+        "administration",
+        &uid,
+        "UPDATE",
+        Some("Password reset with the clinic recovery key"),
+    )
+    .await?;
+    revoke(&mut tx, &uid, &uid, None).await?;
+    tx.commit().await?;
+    Ok(())
+}
 pub enum Change {
     Edit(EditUser),
     Permissions(Matrix),
