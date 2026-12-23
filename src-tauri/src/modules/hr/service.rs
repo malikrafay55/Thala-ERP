@@ -29,11 +29,15 @@ pub async fn members(s: &App, h: &HeaderMap, f: Filters) -> Result<Json<Envelope
                 .to_lowercase()
                 .contains(&q)
     });
-    for r in &mut rows {
-        r.media_ids = reg::clinical_ids(&mut tx, MODULE, &r.id).await?;
-    }
     f.order(&mut rows, Some("name"), |x| (&x.id, &x.created_at, &x.name))?;
-    f.page("member", rows, |x| &x.id)
+    let mut page = f.page("member", rows, |x| &x.id)?;
+    // Documents of the page's staff in one query.
+    let ids: Vec<&str> = page.0.data.iter().map(|r| r.id.as_str()).collect();
+    let mut media = reg::media_by_record(&mut tx, MODULE, &ids).await?;
+    for r in &mut page.0.data {
+        r.media_ids = media.remove(&r.id).unwrap_or_default();
+    }
+    Ok(page)
 }
 pub async fn add_member(s: &App, h: &HeaderMap, v: StaffInput) -> Result<Staff> {
     let (mut tx, a) = auth::access(s, h, MODULE, true).await?;

@@ -117,3 +117,142 @@ async fn audit_page_reads_the_newest_entries_through_an_index() {
         );
     }
 }
+
+/// A search pages the matching entries first and labels only that page. On a log with thousands
+/// of entries every search answers exactly what labelling every entry would, page by page, and
+/// the entries are read newest first through index audit_recent.
+#[tokio::test]
+async fn audit_search_pages_before_labelling_and_matches_the_full_search() {
+    let db = crate::core::db::memory().await.unwrap();
+    let mut tx = db.begin().await.unwrap();
+    let admin = crate::core::id();
+    let clerk = crate::core::id();
+    for (id, name, role) in [
+        (&admin, "search-admin", "super_admin"),
+        (&clerk, "search-clerk", "manager"),
+    ] {
+        sqlx::query("INSERT INTO users(id,created_at,updated_at,created_by,username,password_hash,role,active) VALUES(?1,'t','t',?2,?3,'unused',?4,1)")
+            .bind(id).bind(&admin).bind(name).bind(role).execute(&mut *tx).await.unwrap();
+    }
+    let tehsil: String = sqlx::query_scalar("SELECT id FROM tehsils LIMIT 1")
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    let village = crate::core::id();
+    sqlx::query("INSERT INTO villages(id,created_at,updated_at,created_by,tehsil_id,name) VALUES(?,'t','t',?,?,'Synthetic Village')")
+        .bind(&village).bind(&admin).bind(&tehsil).execute(&mut *tx).await.unwrap();
+    let mut donors = vec![];
+    for i in 0..40 {
+        let d = crate::core::id();
+        sqlx::query("INSERT INTO blood_donors(id,created_by,created_at,updated_at,name,blood_group,phone,village_id,dob,gender,status) VALUES(?1,?2,'t','t',?3,'B+','03001234567',?4,'1990-01-01','male','eligible')")
+            .bind(&d).bind(&admin).bind(format!("Donor Kamran {i:02}")).bind(&village).execute(&mut *tx).await.unwrap();
+        donors.push(d);
+    }
+    for i in 0..4000 {
+        let record = match i % 7 {
+            0 => donors[i % donors.len()].clone(),
+            1 => clerk.clone(),
+            2 => "license-mode".to_string(),
+            _ => crate::core::id(),
+        };
+        let actor = if i % 5 == 0 { &clerk } else { &admin };
+        let reason = format!(
+            "entry {i} {}",
+            if i % 11 == 0 { "zakat note" } else { "plain" }
+        );
+        crate::core::audit::log(&mut tx, actor, "labs", &record, "UPDATE", Some(&reason))
+            .await
+            .unwrap();
+    }
+    for q in [
+        "kamran 0",
+        "Kamran",
+        "search-clerk",
+        "ZAKAT",
+        "manager",
+        "licence",
+        "entry 39",
+        "nothing-like-this",
+        "B+)",
+    ] {
+        let mode = super::repo::search_mode(Some(q));
+        for (limit, cursor) in [(25, 0), (25, 25), (100, 300)] {
+            let page = audit_page(&mut tx, Some(q), limit, cursor, None).await;
+            // The same page from the query that labels every entry first.
+            let f = crate::core::http::Filter {
+                limit: Some(limit),
+                cursor: Some(cursor),
+                q: Some(q.into()),
+                ..Default::default()
+            };
+            let full: Vec<Row> =
+                sqlx::query_as::<_, super::models::AuditLog>(&super::repo::audit_sql(true))
+                    .bind(None::<String>)
+                    .bind(None::<String>)
+                    .bind(None::<String>)
+                    .bind(None::<String>)
+                    .bind(true)
+                    .bind(&f.q)
+                    .bind(f.limit() + 1)
+                    .bind(f.start())
+                    .bind(None::<String>)
+                    .fetch_all(&mut *tx)
+                    .await
+                    .unwrap()
+                    .into_iter()
+                    .map(|mut r| {
+                        crate::core::audit::describe(&mut r);
+                        (r.id, r.actor_label, r.record_label, r.reason)
+                    })
+                    .collect();
+            assert_eq!(page, full, "{q} {limit}/{cursor} {mode:?}");
+        }
+    }
+    assert_eq!(
+        super::repo::search_mode(Some("Kamran")),
+        super::repo::Search::Candidates
+    );
+    assert_eq!(
+        super::repo::search_mode(Some("rec")),
+        super::repo::Search::Full
+    );
+    assert_eq!(
+        super::repo::search_mode(Some("kamran 0")),
+        super::repo::Search::Full
+    );
+    assert_eq!(
+        super::repo::search_mode(Some("")),
+        super::repo::Search::None
+    );
+    assert!(
+        audit_page(&mut tx, Some("Kamran"), 100, 0, None)
+            .await
+            .len()
+            > 100
+    );
+    // The candidate search walks the newest entries through the index and never labels the
+    // whole log first.
+    let plan: Vec<String> = sqlx::query(&format!(
+        "EXPLAIN QUERY PLAN {}",
+        super::repo::audit_query(super::repo::Search::Candidates)
+    ))
+    .bind(None::<String>)
+    .bind(None::<String>)
+    .bind(None::<String>)
+    .bind(None::<String>)
+    .bind(true)
+    .bind("kamran")
+    .bind(26)
+    .bind(0)
+    .bind(None::<String>)
+    .fetch_all(&mut *tx)
+    .await
+    .unwrap()
+    .iter()
+    .map(|r| sqlx::Row::get::<String, _>(r, 3))
+    .collect();
+    assert!(
+        plan.iter().any(|p| p.contains("USING INDEX audit_recent")),
+        "{plan:?}"
+    );
+}

@@ -349,16 +349,6 @@ pub fn fund(f: &str) -> Result<()> {
     }
     Ok(())
 }
-fn within(x: &Voucher, f: &Filters) -> bool {
-    f.dated(&x.posted_on)
-        && f.account_id
-            .as_ref()
-            .is_none_or(|a| Some(a) == x.account_id.as_ref())
-        && f.category_id
-            .as_ref()
-            .is_none_or(|c| Some(c) == x.category_id.as_ref())
-        && f.fund.as_ref().is_none_or(|v| v == &x.fund)
-}
 async fn get_voucher(tx: &mut Tx<'_>, key: &str) -> Result<Voucher> {
     let mut row = repo::ledger(tx, Some(key)).await?.pop().ok_or(MISSING)?;
     row.media_ids = reg::clinical_ids(tx, MODULE, key).await?;
@@ -460,16 +450,7 @@ pub async fn financial(tx: &mut Tx<'_>, a: &auth::Actor, f: &Filters) -> Result<
         fund(v)?
     }
     let month = f.period()?;
-    let mut rows = repo::ledger(tx, None).await?;
-    rows.retain(|x| {
-        !x.kind.starts_with("transfer_")
-            && x.void_reason.is_none()
-            && x.kind != "noncash"
-            && x.posted_on.starts_with(&month)
-            && within(x, f)
-    });
-    rows.reverse();
-    Ok(rows)
+    repo::financial(tx, &month, f).await
 }
 pub async fn summary(
     tx: &mut Tx<'_>,

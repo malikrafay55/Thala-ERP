@@ -253,7 +253,68 @@ pub async fn profile(s: &App, h: &HeaderMap, uid: &str) -> Result<Profile> {
         support,
         age_months,
         warnings,
+        counts: None,
     })
+}
+/// Keeps the `n` entries with the latest `date` (ties: the earlier position), in their order.
+fn recent<T>(rows: &mut Vec<T>, n: usize, date: impl Fn(&T) -> String) -> i32 {
+    let total = rows.len();
+    if total > n {
+        let mut order: Vec<(String, usize)> =
+            rows.iter().enumerate().map(|(i, r)| (date(r), i)).collect();
+        order.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        let keep: std::collections::HashSet<usize> =
+            order.into_iter().take(n).map(|x| x.1).collect();
+        let mut i = 0;
+        rows.retain(|_| {
+            i += 1;
+            keep.contains(&(i - 1))
+        });
+    }
+    total as i32
+}
+/// The child's file for the profile screen: everything [`profile`] reads, with each history list
+/// cut to the most recent [`PROFILE_RECENT`] entries and the full counts in `counts`. Prints,
+/// the timeline and the document list keep using the complete [`profile`].
+pub async fn summary(s: &App, h: &HeaderMap, uid: &str) -> Result<Profile> {
+    let mut p = profile(s, h, uid).await?;
+    let n = PROFILE_RECENT;
+    let counts = ProfileCounts {
+        recent: n as i32,
+        transfusions: p.transfusions.as_mut().map_or(0, |r| {
+            recent(r, n, |x| {
+                x.performed_on
+                    .clone()
+                    .or(x.due_on.clone())
+                    .unwrap_or_default()
+            })
+        }),
+        consultations: p.consultations.as_mut().map_or(0, |r| {
+            recent(r, n, |x| {
+                x.completed_on.clone().unwrap_or(x.scheduled_on.clone())
+            })
+        }),
+        reports: p
+            .reports
+            .as_mut()
+            .map_or(0, |r| recent(r, n, |x| x.test_date.clone())),
+        orders: p
+            .orders
+            .as_mut()
+            .map_or(0, |r| recent(r, n, |x| x.due_on.clone())),
+        issues: p
+            .issues
+            .as_mut()
+            .map_or(0, |r| recent(r, n, |x| x.issued_on.clone())),
+        assistance: p
+            .assistance
+            .as_mut()
+            .map_or(0, |r| recent(r, n, |x| x.paid_on.clone())),
+        documents: recent(&mut p.documents, n, |x| x.created_at.clone()),
+        activity: recent(&mut p.activity, n, |x| x.date.clone()),
+    };
+    p.counts = Some(counts);
+    Ok(p)
 }
 
 /// Fields left out of the donor-safe copy of the complete patient file, in plain words. The copy
@@ -451,4 +512,18 @@ pub async fn output(s: &App, h: &HeaderMap, template: &str, req: PrintRequest) -
         donor_safe(&mut out);
     }
     Ok(out)
+}
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn recent_keeps_the_latest_entries_in_their_order_and_counts_all() {
+        let mut rows = vec![
+            "2024-03", "2026-01", "2023-01", "2025-06", "2026-01", "2022-09",
+        ];
+        assert_eq!(super::recent(&mut rows, 3, |x| x.to_string()), 6);
+        assert_eq!(rows, vec!["2026-01", "2025-06", "2026-01"]);
+        let mut few = vec!["b", "a"];
+        assert_eq!(super::recent(&mut few, 3, |x| x.to_string()), 2);
+        assert_eq!(few, vec!["b", "a"]);
+    }
 }

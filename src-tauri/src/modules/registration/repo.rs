@@ -137,10 +137,24 @@ pub async fn apply_status(tx: &mut Tx<'_>, i: &Lifecycle, uid: &str) -> Result<P
 pub async fn names(tx: &mut Tx<'_>, f: &Family, uid: &str) -> Result<Vec<String>> {
     Ok(sqlx::query_scalar("SELECT p.full_name FROM patients p JOIN families f ON f.id=p.family_id WHERE p.deleted_at IS NULL AND p.id<>? AND (f.father_cnic=? OR f.id=?)").bind(uid).bind(&f.father_cnic).bind(&f.id).fetch_all(&mut **tx).await?)
 }
-pub async fn families(tx: &mut Tx<'_>, f: &crate::core::http::Filter) -> Result<Vec<Family>> {
-    let q = f.q.as_deref().unwrap_or("");
-    let rows=sqlx::query_as("SELECT * FROM families WHERE deleted_at IS NULL AND (father_name LIKE ?1 OR family_code LIKE ?1 OR father_cnic LIKE ?1) ORDER BY family_code DESC LIMIT ?2 OFFSET ?3").bind(format!("%{q}%")).bind(f.limit()+1).bind(f.start()).fetch_all(&mut **tx).await?;
-    Ok(rows)
+/// Families newest code first (family_code descending, id), searched in SQL by father's name,
+/// family code or CNIC (`q`, lowercase), a page at a time.
+pub async fn families(
+    tx: &mut Tx<'_>,
+    q: &str,
+    after: Option<(&str, &str)>,
+    limit: i64,
+) -> Result<Vec<Family>> {
+    Ok(sqlx::query_as("SELECT * FROM families WHERE deleted_at IS NULL
+        AND (?1='' OR instr(lower(father_name),?1)>0 OR instr(lower(family_code),?1)>0 OR instr(coalesce(father_cnic,''),?1)>0)
+        AND (?2 IS NULL OR family_code<?2 OR (family_code=?2 AND id>?3))
+        ORDER BY family_code DESC,id LIMIT ?4")
+        .bind(q)
+        .bind(after.map(|a| a.0))
+        .bind(after.map(|a| a.1))
+        .bind(limit)
+        .fetch_all(&mut **tx)
+        .await?)
 }
 pub async fn purpose(tx: &mut Tx<'_>, key: &str) -> Result<String> {
     Ok(sqlx::query_scalar("SELECT purpose FROM media WHERE id=?")

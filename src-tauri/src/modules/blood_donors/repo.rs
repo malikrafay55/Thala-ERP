@@ -5,21 +5,93 @@ pub async fn linked_donations(tx: &mut Tx<'_>, ids: &[&str]) -> Result<Vec<(Stri
     Ok(sqlx::query_as("SELECT transfusion_id, donor_id FROM blood_donations WHERE deleted_at IS NULL AND transfusion_id IN (SELECT value FROM json_each(?))")
         .bind(serde_json::to_string(ids).map_err(|_| INTERNAL)?).fetch_all(&mut **tx).await?)
 }
+/// Narrowing for the donor list, applied in SQL. Empty means every live donor.
+#[derive(Default)]
+pub struct DonorQuery<'a> {
+    pub key: Option<&'a str>,
+    /// Lowercase text matched in the name or the phone number.
+    pub q: String,
+    pub blood_group: Option<&'a str>,
+    pub status: Option<&'a str>,
+    pub district_id: Option<&'a str>,
+    pub tehsil_id: Option<&'a str>,
+    pub village_id: Option<&'a str>,
+    /// Only donors ready today and not committed to a visit.
+    pub ready_only: bool,
+    /// Resume after this (created_at, id).
+    pub after: Option<(&'a str, &'a str)>,
+    /// Rows to read; negative reads all.
+    pub limit: i64,
+}
 pub async fn rows(tx: &mut Tx<'_>, key: Option<&str>, on: &str) -> Result<Vec<BloodDonor>> {
+    find(
+        tx,
+        &DonorQuery {
+            key,
+            limit: -1,
+            ..Default::default()
+        },
+        on,
+    )
+    .await
+}
+/// Donors newest first (created_at descending, id), filtered and limited in SQL. The next
+/// eligible date counts the last donation and the last visit the donor gave blood for that has
+/// no donation recorded, each read through the donor's own index.
+pub async fn find(tx: &mut Tx<'_>, f: &DonorQuery<'_>, on: &str) -> Result<Vec<BloodDonor>> {
     use crate::modules::locations::models::AREA_LABEL;
-    Ok(sqlx::query_as(&format!("WITH provisional AS (
-        SELECT tr.actual_donor_id, max(tr.performed_on) AS last_use
-        FROM transfusions tr
-        WHERE tr.deleted_at IS NULL AND tr.performed_on IS NOT NULL AND tr.actual_donor_id IS NOT NULL
-          AND NOT EXISTS (SELECT 1 FROM blood_donations bd WHERE bd.transfusion_id=tr.id
-            AND bd.donor_id=tr.actual_donor_id AND bd.deleted_at IS NULL)
-        GROUP BY tr.actual_donor_id
-    ), availability AS (
-        SELECT b.*, date(max(coalesce(last_use,''),coalesce(last_donation_date,'')),'+90 days') AS available_on
-        FROM blood_donors b LEFT JOIN provisional ON provisional.actual_donor_id=b.id
+    Ok(sqlx::query_as(&format!("WITH availability AS (
+        SELECT b.*, date(max(coalesce((SELECT max(tr.performed_on) FROM transfusions tr
+            WHERE tr.actual_donor_id=b.id AND tr.deleted_at IS NULL AND tr.performed_on IS NOT NULL
+              AND NOT EXISTS (SELECT 1 FROM blood_donations bd WHERE bd.transfusion_id=tr.id
+                AND bd.donor_id=tr.actual_donor_id AND bd.deleted_at IS NULL)),''),
+            coalesce(b.last_donation_date,'')),'+90 days') AS available_on,
+          (SELECT r.id FROM transfusions r WHERE r.assigned_donor_id=b.id AND r.performed_on IS NULL
+            AND r.deleted_at IS NULL AND r.cancelled_at IS NULL LIMIT 1) AS reserved_visit
+        FROM blood_donors b
+        WHERE b.deleted_at IS NULL AND {}
+          AND (?3 IS NULL OR b.blood_group=?3) AND (?4 IS NULL OR b.status=?4)
+          AND (?5 IS NULL OR b.village_id=?5)
+          AND (?6='' OR instr(lower(b.name),?6)>0 OR instr(b.phone,?6)>0)
+          AND (?7 IS NULL OR b.created_at<?7 OR (b.created_at=?7 AND b.id>?8))
     )
     SELECT b.id,b.created_at,b.updated_at,b.created_by,b.name,b.blood_group,b.phone,b.village_id,
-    b.dob,b.gender,b.last_donation_date,b.available_on next_eligible_date,b.status,b.reason,t.district_id,v.tehsil_id,{AREA_LABEL} area,r.id reserved,(b.status='eligible' AND (b.available_on IS NULL OR b.available_on<=?1)) ready,CASE b.status WHEN 'permanently_deferred' THEN 'Permanently deferred' WHEN 'temporarily_deferred' THEN 'Temporarily deferred' END eligibility_note FROM availability b JOIN villages v ON b.village_id=v.id JOIN tehsils t ON v.tehsil_id=t.id JOIN districts d ON t.district_id=d.id LEFT JOIN transfusions r ON r.assigned_donor_id=b.id AND r.performed_on IS NULL AND r.deleted_at IS NULL AND r.cancelled_at IS NULL WHERE b.deleted_at IS NULL AND {} ORDER BY b.created_at DESC,b.id", only("b.id", 2, key))).bind(on).bind(key).fetch_all(&mut **tx).await?)
+    b.dob,b.gender,b.last_donation_date,b.available_on next_eligible_date,b.status,b.reason,t.district_id,v.tehsil_id,{AREA_LABEL} area,b.reserved_visit reserved,(b.status='eligible' AND (b.available_on IS NULL OR b.available_on<=?1)) ready,CASE b.status WHEN 'permanently_deferred' THEN 'Permanently deferred' WHEN 'temporarily_deferred' THEN 'Temporarily deferred' END eligibility_note
+    FROM availability b JOIN villages v ON b.village_id=v.id JOIN tehsils t ON v.tehsil_id=t.id JOIN districts d ON t.district_id=d.id
+    WHERE (?9 IS NULL OR t.district_id=?9) AND (?10 IS NULL OR v.tehsil_id=?10)
+      AND (NOT ?11 OR (b.status='eligible' AND (b.available_on IS NULL OR b.available_on<=?1) AND b.reserved_visit IS NULL))
+    ORDER BY b.created_at DESC,b.id LIMIT ?12", only("b.id", 2, f.key)))
+        .bind(on).bind(f.key).bind(f.blood_group).bind(f.status).bind(f.village_id).bind(&f.q)
+        .bind(f.after.map(|a| a.0)).bind(f.after.map(|a| a.1)).bind(f.district_id).bind(f.tehsil_id)
+        .bind(f.ready_only).bind(f.limit)
+        .fetch_all(&mut **tx).await?)
+}
+/// Live donations newest first, optionally of one donor and within dates, read in SQL a page at
+/// a time (donated_on descending, created_at descending, id).
+pub async fn history(
+    tx: &mut Tx<'_>,
+    donor: Option<&str>,
+    from: Option<&str>,
+    to: Option<&str>,
+    after: Option<(&str, &str, &str)>,
+    limit: i64,
+) -> Result<Vec<BloodDonation>> {
+    Ok(sqlx::query_as(&format!(
+        "SELECT * FROM blood_donations WHERE deleted_at IS NULL AND {}
+          AND (?2 IS NULL OR donated_on>=?2) AND (?3 IS NULL OR donated_on<=?3)
+          AND (?4 IS NULL OR donated_on<?4 OR (donated_on=?4 AND (created_at<?5 OR (created_at=?5 AND id>?6))))
+        ORDER BY donated_on DESC,created_at DESC,id LIMIT ?7",
+        only("donor_id", 1, donor)
+    ))
+    .bind(donor)
+    .bind(from)
+    .bind(to)
+    .bind(after.map(|a| a.0))
+    .bind(after.map(|a| a.1))
+    .bind(after.map(|a| a.2))
+    .bind(limit)
+    .fetch_all(&mut **tx)
+    .await?)
 }
 pub async fn save(tx: &mut Tx<'_>, actor: &str, key: &str, v: &BloodDonorInput) -> Result<()> {
     if !sqlx::query_scalar::<_, bool>(

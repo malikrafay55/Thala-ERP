@@ -1,20 +1,32 @@
 use super::models::*;
 use crate::core::{error::*, *};
+/// The visit list page: newest visit or due date first. Without a child it walks index
+/// ix_transfusions_clinical_day (migration 017) instead of sorting every visit.
+pub(crate) fn clinical_sql(patient: Option<&str>) -> String {
+    format!("SELECT * FROM transfusions WHERE deleted_at IS NULL
+        AND {} AND (?2 IS NULL OR coalesce(performed_on,due_on)>=?2)
+        AND (?3 IS NULL OR coalesce(performed_on,due_on)<=?3) AND (?4 IS NULL OR arrangement_status=?4)
+        AND (?5 IS NULL OR coalesce(performed_on,due_on)<?5 OR (coalesce(performed_on,due_on)=?5
+            AND (created_at<?6 OR (created_at=?6 AND id>?7))))
+        ORDER BY coalesce(performed_on,due_on) DESC,created_at DESC,id LIMIT ?8", only("patient_id", 1, patient))
+}
 pub async fn clinical_page(
     tx: &mut Tx<'_>,
     q: &http::ClinicalFilter,
     seek: &http::Seek,
 ) -> Result<Vec<Transfusion>> {
     let (from, to, status) = q.criteria();
-    Ok(sqlx::query_as(&format!("SELECT * FROM transfusions WHERE deleted_at IS NULL
-        AND {} AND (?2 IS NULL OR coalesce(performed_on,due_on)>=?2)
-        AND (?3 IS NULL OR coalesce(performed_on,due_on)<=?3) AND (?4 IS NULL OR arrangement_status=?4)
-        AND (?5 IS NULL OR coalesce(performed_on,due_on)<?5 OR (coalesce(performed_on,due_on)=?5
-            AND (created_at<?6 OR (created_at=?6 AND id>?7))))
-        ORDER BY coalesce(performed_on,due_on) DESC,created_at DESC,id LIMIT ?8", only("patient_id", 1, q.patient_id.as_deref())))
-        .bind(q.patient_id.as_deref()).bind(from).bind(to).bind(status)
-        .bind(seek.after(0)).bind(seek.after(1)).bind(seek.after(2))
-        .bind(seek.fetch()).fetch_all(&mut **tx).await?)
+    Ok(sqlx::query_as(&clinical_sql(q.patient_id.as_deref()))
+        .bind(q.patient_id.as_deref())
+        .bind(from)
+        .bind(to)
+        .bind(status)
+        .bind(seek.after(0))
+        .bind(seek.after(1))
+        .bind(seek.after(2))
+        .bind(seek.fetch())
+        .fetch_all(&mut **tx)
+        .await?)
 }
 pub async fn transfusions(
     tx: &mut Tx<'_>,
@@ -69,4 +81,36 @@ pub async fn cancel(
 pub async fn deferred_donors(tx: &mut Tx<'_>, ids: &[&str]) -> Result<Vec<String>> {
     Ok(sqlx::query_scalar("SELECT id FROM blood_donors WHERE status<>'eligible' AND id IN (SELECT value FROM json_each(?))")
         .bind(serde_json::to_string(ids).map_err(|_| INTERNAL)?).fetch_all(&mut **tx).await?)
+}
+#[cfg(test)]
+mod tests {
+    /// R1 #9: the whole-clinic visit list, first page and later pages, reads index
+    /// ix_transfusions_clinical_day in order with no sort of every visit.
+    #[tokio::test]
+    async fn the_visit_list_pages_through_its_index_without_sorting() {
+        let db = crate::core::db::memory().await.unwrap();
+        for after in [None, Some(("2026-01-01", "t", "x"))] {
+            let plan: Vec<String> =
+                sqlx::query(&format!("EXPLAIN QUERY PLAN {}", super::clinical_sql(None)))
+                    .bind(None::<String>)
+                    .bind(None::<String>)
+                    .bind(None::<String>)
+                    .bind(None::<String>)
+                    .bind(after.map(|a| a.0))
+                    .bind(after.map(|a| a.1))
+                    .bind(after.map(|a| a.2))
+                    .bind(26)
+                    .fetch_all(&db)
+                    .await
+                    .unwrap()
+                    .iter()
+                    .map(|r| sqlx::Row::get::<String, _>(r, 3))
+                    .collect();
+            let plan = plan.join("; ");
+            assert!(
+                plan.contains("ix_transfusions_clinical_day") && !plan.contains("TEMP B-TREE"),
+                "{plan}"
+            );
+        }
+    }
 }

@@ -126,6 +126,28 @@ pub async fn ledger(tx: &mut Tx<'_>, key: Option<&str>) -> Result<Vec<Voucher>> 
             .await?,
     )
 }
+/// Posted vouchers of `month` (YYYY-MM) that count as income or spending: no transfers,
+/// no voided vouchers and no non-cash entries, optionally of one account, category or fund.
+/// Filtered in SQL, oldest first (posted_on, created_at, id descending).
+pub async fn financial(tx: &mut Tx<'_>, month: &str, f: &http::Filters) -> Result<Vec<Voucher>> {
+    let vouchers = LEDGER
+        .split(" UNION ALL ")
+        .next()
+        .unwrap_or_default()
+        .replace(
+            "{voucher}",
+            "v.posted_on BETWEEN ?1||'-01' AND ?1||'-31' AND z.reason IS NULL AND v.kind<>'noncash'
+             AND v.kind NOT LIKE 'transfer%' AND (?2 IS NULL OR v.account_id=?2)
+             AND (?3 IS NULL OR v.category_id=?3) AND (?4 IS NULL OR v.fund=?4)",
+        );
+    Ok(sqlx::query_as(&format!("{vouchers} ORDER BY 6,2,1 DESC"))
+        .bind(month)
+        .bind(&f.account_id)
+        .bind(&f.category_id)
+        .bind(&f.fund)
+        .fetch_all(&mut **tx)
+        .await?)
+}
 pub async fn ledger_page(
     tx: &mut Tx<'_>,
     f: &http::Filters,

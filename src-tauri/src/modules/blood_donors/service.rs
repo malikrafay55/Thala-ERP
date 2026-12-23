@@ -81,18 +81,42 @@ pub async fn donor(tx: &mut Tx<'_>, key: &str) -> Result<BloodDonor> {
         .pop()
         .ok_or(MISSING)
 }
+/// Longest search text for the donor and donation pickers, in characters.
+pub const QUERY_MAX: usize = 100;
+/// Seek cursor over (created_at, id) bound to every other filter.
+fn seek(s: &App, a: &auth::Actor, scope: &str, f: &Filters, arity: usize) -> Result<http::Seek> {
+    let mut filters = f.clone();
+    let cursor = filters.cursor.take();
+    let limit = filters.limit.take();
+    http::Seek::new(s, a, scope, &filters, cursor.as_deref(), limit, arity)
+}
+/// GET /blood-donors: filtered, searched (`q`: name or phone) and paged in SQL, newest first.
+/// `limit` (1-100, default 25) and `q` serve the donor pickers.
 pub async fn list(s: &App, h: &HeaderMap, f: Filters) -> Result<Json<Envelope<Vec<BloodDonor>>>> {
-    let (mut tx, _) = auth::access(s, h, MODULE, false).await?;
-    let q = f.q.clone().unwrap_or_default().to_lowercase();
-    let mut rows = pool(&mut tx).await?;
-    rows.retain(|x| {
-        f.area(&x.district_id, &x.tehsil_id, &x.village_id)
-            && f.blood_group.as_ref().is_none_or(|g| g == &x.blood_group)
-            && f.status.as_ref().is_none_or(|v| v == &x.status)
-            && (!f.eligible_today.unwrap_or(false) || x.ready && x.reserved.is_none())
-            && (x.name.to_lowercase().contains(&q) || x.phone.contains(&q))
-    });
-    f.page(MODULE, rows, |x| &x.id)
+    let (mut tx, a) = auth::access(s, h, MODULE, false).await?;
+    let q = f.q.as_deref().unwrap_or("").trim().to_lowercase();
+    if q.chars().count() > QUERY_MAX {
+        return Err(INVALID);
+    }
+    let seek = seek(s, &a, MODULE, &f, 2)?;
+    let rows = repo::find(
+        &mut tx,
+        &repo::DonorQuery {
+            key: None,
+            q,
+            blood_group: f.blood_group.as_deref(),
+            status: f.status.as_deref(),
+            district_id: f.district_id.as_deref(),
+            tehsil_id: f.tehsil_id.as_deref(),
+            village_id: f.village_id.as_deref(),
+            ready_only: f.eligible_today.unwrap_or(false),
+            after: seek.after(0).zip(seek.after(1)),
+            limit: seek.fetch(),
+        },
+        &reg::today().to_string(),
+    )
+    .await?;
+    seek.finish(rows, |x| vec![x.created_at.clone(), x.id.clone()])
 }
 pub async fn one(s: &App, h: &HeaderMap, key: &str) -> Result<BloodDonor> {
     let (mut tx, _) = auth::access(s, h, MODULE, false).await?;
@@ -261,10 +285,31 @@ pub async fn history(
     h: &HeaderMap,
     f: Filters,
 ) -> Result<Json<Envelope<Vec<BloodDonation>>>> {
-    let (mut tx, _) = auth::access(s, h, MODULE, false).await?;
-    let mut rows = repo::events(&mut tx, None).await?;
-    rows.retain(|r| f.donor_id.as_ref().is_none_or(|d| d == &r.donor_id) && f.dated(&r.donated_on));
-    f.page("donations_blood", rows, |x| &x.id)
+    let (mut tx, a) = auth::access(s, h, MODULE, false).await?;
+    if f.from
+        .iter()
+        .chain(&f.to)
+        .any(|d| d.parse::<chrono::NaiveDate>().is_err())
+    {
+        return Err(INVALID);
+    }
+    let seek = seek(s, &a, "donations_blood", &f, 3)?;
+    let after = match (seek.after(0), seek.after(1), seek.after(2)) {
+        (Some(a), Some(b), Some(c)) => Some((a, b, c)),
+        _ => None,
+    };
+    let rows = repo::history(
+        &mut tx,
+        f.donor_id.as_deref(),
+        f.from.as_deref(),
+        f.to.as_deref(),
+        after,
+        seek.fetch(),
+    )
+    .await?;
+    seek.finish(rows, |x| {
+        vec![x.donated_on.clone(), x.created_at.clone(), x.id.clone()]
+    })
 }
 pub async fn event(s: &App, h: &HeaderMap, key: &str) -> Result<BloodDonation> {
     let (mut tx, _) = auth::access(s, h, MODULE, false).await?;

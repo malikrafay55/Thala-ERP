@@ -38,11 +38,9 @@ async fn add(State(s): State<App>, h: HeaderMap, Json(i): Json<Intake>) -> Resul
 async fn list(
     State(s): State<App>,
     h: HeaderMap,
-    Query(f): Query<Filter>,
+    Query(f): Query<service::FamilyFilter>,
 ) -> Result<Json<Envelope<Vec<Family>>>> {
-    let (mut tx, _) = service::access(&s, &h, false).await?;
-    let rows = service::families(&mut tx, &f).await?;
-    Ok(page(rows, &f))
+    service::families(&s, &h, f).await
 }
 async fn one(
     State(s): State<App>,

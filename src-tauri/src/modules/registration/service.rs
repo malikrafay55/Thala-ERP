@@ -242,7 +242,7 @@ pub async fn lifecycle(s: &App, h: &HeaderMap, uid: &str, i: Lifecycle) -> Resul
     Ok(row)
 }
 
-pub use super::repo::{documents, families};
+pub use super::repo::documents;
 pub async fn upload(
     s: &App,
     h: &HeaderMap,
@@ -626,4 +626,30 @@ pub async fn zakat_check(
     Ok(Some(format!(
         "Zakat given to a family that is not Zakat eligible ({tier}): {reason}"
     )))
+}
+
+/// GET /families query: `q` searches father's name, family code or CNIC; `limit` 1-100
+/// (default 25); `cursor` is the signed position from the previous page.
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct FamilyFilter {
+    pub q: Option<String>,
+    pub limit: Option<usize>,
+    pub cursor: Option<String>,
+}
+/// Family list and the family picker, searched and paged in SQL.
+pub async fn families(
+    s: &App,
+    h: &HeaderMap,
+    f: FamilyFilter,
+) -> Result<axum::Json<http::Envelope<Vec<Family>>>> {
+    let (mut tx, a) = access(s, h, false).await?;
+    let q = f.q.as_deref().unwrap_or("").trim().to_lowercase();
+    if q.chars().count() > http::DIRECTORY_QUERY_MAX {
+        return Err(INVALID);
+    }
+    let seek = http::Seek::new(s, &a, "families", &q, f.cursor.as_deref(), f.limit, 2)?;
+    let rows =
+        super::repo::families(&mut tx, &q, seek.after(0).zip(seek.after(1)), seek.fetch()).await?;
+    seek.finish(rows, |x| vec![x.family_code.clone(), x.id.clone()])
 }

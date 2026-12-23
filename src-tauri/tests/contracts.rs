@@ -7264,3 +7264,242 @@ async fn a_locked_session_is_refused_until_unlocked_or_signed_out() {
         "RATE_LIMITED"
     );
 }
+
+impl Client {
+    /// Every page of a list, following next_cursor; also checks no row repeats.
+    async fn every_page(&self, path: &str) -> Vec<Value> {
+        let mut rows: Vec<Value> = vec![];
+        let mut cursor: Option<String> = None;
+        loop {
+            let sep = if path.contains('?') { '&' } else { '?' };
+            let url = match &cursor {
+                Some(c) => format!("{path}{sep}cursor={c}"),
+                None => path.to_string(),
+            };
+            let (code, body) = self.envelope(&url).await;
+            assert_eq!(code, 200, "{url} {body}");
+            rows.extend(body["data"].as_array().unwrap().iter().cloned());
+            match body["meta"]["next_cursor"].as_str() {
+                Some(c) => cursor = Some(c.to_string()),
+                None => break,
+            }
+        }
+        let mut ids: Vec<&str> = rows.iter().map(|r| r["id"].as_str().unwrap()).collect();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), rows.len(), "{path}: a row repeated across pages");
+        rows
+    }
+}
+
+/// AG 5.1: donors, one donor's donations and families are filtered, searched and paged in SQL
+/// (q and limit serve the pickers). Pages follow each other without gaps or repeats.
+#[tokio::test]
+async fn donor_donation_and_family_lists_page_and_search_in_sql() {
+    let (c, _dir, p, db) = Client::fixture().await;
+    let village = c.get(&format!("patients/{p}"), 200).await["patient"]["village_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let actor: String = sqlx::query_scalar("SELECT id FROM users WHERE username='staff'")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    let groups = ["A+", "B-", "O+"];
+    let recent = (chrono::Utc::now() - chrono::Duration::days(10))
+        .date_naive()
+        .to_string();
+    let mut donors = vec![];
+    for i in 0..260 {
+        let k = id();
+        let name = if i % 5 == 0 {
+            format!("Kamran Ali {i:03}")
+        } else {
+            format!("Bilal Khan {i:03}")
+        };
+        let status = if i % 13 == 0 {
+            "temporarily_deferred"
+        } else {
+            "eligible"
+        };
+        // Several donors share a creation time, so the id breaks the tie.
+        let created = format!("2026-01-01T00:{:02}:00.000000Z", i / 3);
+        sqlx::query("INSERT INTO blood_donors(id,created_by,created_at,updated_at,name,blood_group,phone,village_id,dob,gender,status,reason,last_donation_date) VALUES(?1,?2,?3,?3,?4,?5,?6,?7,'1990-01-01','male',?8,?9,?10)")
+            .bind(&k).bind(&actor).bind(&created).bind(&name).bind(groups[i % 3]).bind(format!("0300{i:07}"))
+            .bind(&village).bind(status).bind((status != "eligible").then_some("Synthetic"))
+            .bind((i % 4 == 0).then_some(&recent))
+            .execute(&db).await.unwrap();
+        donors.push((k, created, name, groups[i % 3], status, i % 4 == 0));
+    }
+    let mut newest = donors.clone();
+    newest.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    let ids = |rows: &[Value]| {
+        rows.iter()
+            .map(|r| r["id"].as_str().unwrap().to_string())
+            .collect::<Vec<_>>()
+    };
+    // Every donor, newest first, at the default and the largest page size.
+    for size in ["", "?limit=100"] {
+        let all = c.every_page(&format!("blood-donors{size}")).await;
+        // The fixture may hold donors of its own; ours come in order.
+        let ours: Vec<String> = ids(&all)
+            .into_iter()
+            .filter(|x| donors.iter().any(|d| &d.0 == x))
+            .collect();
+        assert_eq!(ours, newest.iter().map(|d| d.0.clone()).collect::<Vec<_>>());
+    }
+    // Search by name (any case) or phone, with a small page as the pickers use.
+    let kamran = c.every_page("blood-donors?q=KAMRAN&limit=7").await;
+    assert_eq!(kamran.len(), 52);
+    assert!(kamran
+        .iter()
+        .all(|r| r["name"].as_str().unwrap().starts_with("Kamran")));
+    let phone = c.get("blood-donors?q=03000000017&limit=25", 200).await;
+    assert_eq!(phone.as_array().unwrap().len(), 1);
+    assert_eq!(phone[0]["name"], "Bilal Khan 017");
+    // Group and status filters, and donors who can give today.
+    let b = c
+        .every_page("blood-donors?blood_group=B-&status=eligible&limit=50")
+        .await;
+    let expected = donors
+        .iter()
+        .filter(|d| d.3 == "B-" && d.4 == "eligible")
+        .count();
+    assert_eq!(b.len(), expected);
+    let today = c
+        .every_page("blood-donors?eligible_today=true&q=khan&limit=100")
+        .await;
+    let expected = donors
+        .iter()
+        .filter(|d| d.2.contains("Khan") && d.4 == "eligible" && !d.5)
+        .count();
+    assert_eq!(today.len(), expected);
+    assert!(today
+        .iter()
+        .all(|r| r["ready"] == true && r["reserved"].is_null()));
+    // A cursor belongs to its filters; a tampered or foreign one is refused.
+    let (_, first) = c.envelope("blood-donors?q=khan&limit=5").await;
+    let cursor = first["meta"]["next_cursor"].as_str().unwrap();
+    assert_eq!(
+        c.refused(
+            "GET",
+            &format!("blood-donors?q=kamran&limit=5&cursor={cursor}"),
+            Value::Null,
+            "",
+            400
+        )
+        .await,
+        "INVALID_CURSOR"
+    );
+    assert_eq!(
+        c.refused(
+            "GET",
+            &format!("blood-donors?q={}", "x".repeat(101)),
+            Value::Null,
+            "",
+            400
+        )
+        .await,
+        "INVALID_INPUT"
+    );
+    // One donor's donations, newest first, a page at a time; another donor's never mix in.
+    let (one, other) = (&newest[0].0, &newest[1].0);
+    for n in 0..30 {
+        for (donor, offset) in [(one, 0), (other, 400)] {
+            let on = (chrono::NaiveDate::from_ymd_opt(2020, 1, 1).unwrap()
+                + chrono::Duration::days(100 * n + offset))
+            .to_string();
+            sqlx::query("INSERT INTO blood_donations(id,created_by,created_at,updated_at,donor_id,donated_on) VALUES(?1,?2,?3,?3,?4,?5)")
+                .bind(id()).bind(&actor).bind(format!("2026-02-01T00:00:{n:02}.000000Z")).bind(donor).bind(on)
+                .execute(&db).await.unwrap();
+        }
+    }
+    let history = c
+        .every_page(&format!("blood-donations?donor_id={one}&limit=7"))
+        .await;
+    assert_eq!(history.len(), 30);
+    assert!(history.iter().all(|r| r["donor_id"] == one.as_str()));
+    let dates: Vec<&str> = history
+        .iter()
+        .map(|r| r["donated_on"].as_str().unwrap())
+        .collect();
+    assert!(dates.windows(2).all(|w| w[0] > w[1]));
+    let ranged = c
+        .every_page(&format!(
+            "blood-donations?donor_id={one}&from=2021-01-01&to=2022-12-31"
+        ))
+        .await;
+    assert!(
+        !ranged.is_empty()
+            && ranged
+                .iter()
+                .all(|r| ("2021-01-01".."2023-01-01").contains(&r["donated_on"].as_str().unwrap()))
+    );
+    // Families: code descending, searched by father's name, code or CNIC.
+    for i in 0..80 {
+        sqlx::query("INSERT INTO families(id,created_at,updated_at,created_by,family_code,father_name,father_cnic,father_alive,income_paisa,members,earners,affected_children,housing,tier) VALUES(?1,'t','t',?2,?3,?4,?5,1,0,3,1,1,'rented','partial')")
+            .bind(id()).bind(&actor).bind(format!("SF-{i:04}")).bind(if i % 4 == 0 { "Tariq Mehmood" } else { "Imran Shah" })
+            .bind(format!("12345-{i:07}-1"))
+            .execute(&db).await.unwrap();
+    }
+    let all = c.every_page("families?limit=9").await;
+    let codes: Vec<&str> = all
+        .iter()
+        .map(|r| r["family_code"].as_str().unwrap())
+        .collect();
+    assert!(codes.windows(2).all(|w| w[0] > w[1]));
+    assert!(codes.len() > 80);
+    assert_eq!(c.every_page("families?q=tariq&limit=6").await.len(), 20);
+    assert_eq!(c.every_page("families?q=sf-007").await.len(), 10);
+    assert_eq!(
+        c.get("families?q=12345-0000042", 200)
+            .await
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        c.refused("GET", "families?offset=3", Value::Null, "", 400)
+            .await,
+        "INVALID_INPUT"
+    );
+}
+
+/// AG 5.3: the profile screen gets each history list cut to the most recent entries with full
+/// counts; the printed file still reads the whole history.
+#[tokio::test]
+async fn the_profile_summary_carries_counts_and_prints_keep_everything() {
+    let (c, _dir, p, db) = Client::fixture().await;
+    let actor: String = sqlx::query_scalar("SELECT id FROM users WHERE username='staff'")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    for n in 0..130 {
+        let on = (chrono::NaiveDate::from_ymd_opt(2015, 1, 1).unwrap()
+            + chrono::Duration::days(14 * n))
+        .to_string();
+        sqlx::query("INSERT INTO transfusions(id,created_at,updated_at,created_by,patient_id,due_on,performed_on,arrangement_status,facility,transfused_group,quantity,unit) VALUES(?1,?2,?2,?3,?4,?5,?5,'pending','Synthetic clinic','B+',1,'units')")
+            .bind(id()).bind(format!("2026-03-01T00:00:{:02}.{n:06}Z", n % 60)).bind(&actor).bind(&p).bind(on)
+            .execute(&db).await.unwrap();
+    }
+    let profile = c.get(&format!("patients/{p}"), 200).await;
+    let counts = &profile["counts"];
+    assert_eq!(counts["recent"], 100);
+    assert_eq!(counts["transfusions"], 130);
+    let kept = profile["transfusions"].as_array().unwrap();
+    assert_eq!(kept.len(), 100);
+    // The oldest visits are the ones left out.
+    assert!(kept
+        .iter()
+        .all(|t| t["performed_on"].as_str().unwrap() > "2016-02-01"));
+    let printed = c.get(&format!("patients/{p}/print"), 200).await;
+    assert!(printed.to_string().matches("2015-01-01").count() >= 1);
+    // The rest of the history pages from the visit list.
+    assert_eq!(
+        c.every_page(&format!("transfusions?patient_id={p}&limit=50"))
+            .await
+            .len(),
+        130
+    );
+}
