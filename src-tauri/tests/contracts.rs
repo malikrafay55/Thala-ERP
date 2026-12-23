@@ -5177,7 +5177,7 @@ async fn own_super_admin_role_stays_while_another_admin_exists() {
 }
 
 #[tokio::test]
-async fn donor_safe_copy_leaves_out_identity_contact_and_infection_results() {
+async fn donor_copy_hides_identity_and_contact_but_retains_screening() {
     let (c, _dir, p, db) = Client::fixture().await;
     sqlx::query("UPDATE patients SET b_form='1234567890123',secondary_phone='0311-1111111',hep_b='positive',hep_c='negative',hiv='negative' WHERE id=?").bind(&p).execute(&db).await.unwrap();
     sqlx::query("UPDATE families SET verification_notes='Synthetic note'")
@@ -5205,7 +5205,7 @@ async fn donor_safe_copy_leaves_out_identity_contact_and_infection_results() {
         .await;
     assert_eq!(safe["copy"], "donor_safe");
     let patient = &safe["sections"]["patient"];
-    for field in ["b_form", "secondary_phone", "hep_b", "hep_c", "hiv"] {
+    for field in ["b_form", "secondary_phone"] {
         assert!(patient[field].is_null(), "{field}");
     }
     assert_eq!(
@@ -5215,7 +5215,7 @@ async fn donor_safe_copy_leaves_out_identity_contact_and_infection_results() {
     let family = &safe["sections"]["family"];
     assert!(family["father_cnic"].is_null() && family["verification_notes"].is_null());
     assert_eq!(family["income_paisa"], 0);
-    assert!(!safe["sections"]["warnings"]
+    assert!(safe["sections"]["warnings"]
         .as_array()
         .unwrap()
         .iter()
@@ -5227,11 +5227,10 @@ async fn donor_safe_copy_leaves_out_identity_contact_and_infection_results() {
         "0311-1111111",
         father.as_str(),
         "Synthetic note",
-        "positive",
     ] {
         assert!(!text.contains(secret), "{secret} leaked");
     }
-    assert!(safe["hidden"]
+    assert!(!safe["hidden"]
         .as_array()
         .unwrap()
         .contains(&json!("Hepatitis B, hepatitis C and HIV results")));
@@ -5246,7 +5245,11 @@ async fn donor_safe_copy_leaves_out_identity_contact_and_infection_results() {
             200,
         )
         .await;
-    assert!(posted["sections"]["patient"]["hep_b"].is_null());
+    for field in ["hep_b", "hep_c", "hiv"] {
+        assert_eq!(patient[field], full["sections"]["patient"][field]);
+        assert_eq!(posted["sections"]["patient"][field], patient[field]);
+    }
+    assert_eq!(posted["sections"]["patient"]["phone"], "");
     c.post(
         "outputs/registration-slip",
         json!({"id":p,"format":"a4","copy":"donor_safe"}),

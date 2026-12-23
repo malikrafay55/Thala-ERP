@@ -254,9 +254,8 @@ pub async fn profile(s: &App, h: &HeaderMap, uid: &str) -> Result<Profile> {
 /// Fields left out of the donor-safe copy of the complete patient file, in plain words. Photo,
 /// name, village, diagnosis, transfusions and lab results stay. CNIC, B-Form, phone, street
 /// address, father CNIC, secondary phone, household income, verification notes, identity
-/// documents and the hepatitis B, hepatitis C and HIV results are hidden. Owner decision D6:
-/// this whole list is a default until the owner confirms it.
-pub const DONOR_SAFE_HIDDEN: [&str; 10] = [
+/// documents are hidden. D6 keeps hepatitis B, hepatitis C and HIV results on donor copies.
+pub const DONOR_SAFE_HIDDEN: [&str; 9] = [
     "CNIC",
     "B-Form",
     "Phone",
@@ -265,7 +264,6 @@ pub const DONOR_SAFE_HIDDEN: [&str; 10] = [
     "Secondary phone",
     "Household income",
     "Verification notes",
-    "Hepatitis B, hepatitis C and HIV results",
     "Identity and B-Form documents",
 ];
 /// Removes the D6 fields server-side so no screen or print can show them on a donor-safe copy.
@@ -275,11 +273,6 @@ pub fn donor_safe(o: &mut Output) {
     p.patient.phone = String::new();
     p.patient.secondary_phone = None;
     p.patient.address = String::new();
-    p.patient.hep_b = None;
-    p.patient.hep_c = None;
-    p.patient.hiv = None;
-    p.warnings
-        .retain(|w| !matches!(w.as_str(), "Hep B" | "Hep C" | "HIV"));
     if let Some(f) = &mut p.family {
         f.father_cnic = None;
         f.income_paisa = 0;

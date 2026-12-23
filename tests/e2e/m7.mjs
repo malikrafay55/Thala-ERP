@@ -472,7 +472,9 @@ async function run({ page, browser, out, kept }) {
     assert(full.includes(v), "full copy shows " + v);
   assert.match(full, /Positive/, "full copy shows screening results");
   await shot("complete-file");
-  await dialog.getByRole("checkbox", { name: "Donor-safe copy" }).click();
+  await dialog
+    .getByRole("checkbox", { name: /Donor copy \(includes hepatitis/ })
+    .click();
   await dialog.locator('.paper.doc[data-copy="donor_safe"]').waitFor();
   const safe = await printTo(
     "complete-file-donor-safe.pdf",
@@ -490,20 +492,19 @@ async function run({ page, browser, out, kept }) {
     assert(!flat.includes(digits(value)), "donor-safe copy shows the " + what);
   for (const part of ["House 88", "Street 14", "Printwala"])
     assert(!safe.includes(part), "donor-safe copy shows the street address");
-  assert.doesNotMatch(
-    safe,
-    /Positive|Negative|Not tested/,
-    "screening results",
-  );
+  assert.match(safe, /Positive/, "donor copy includes positive results");
+  assert.match(safe, /Negative/, "donor copy includes negative results");
   assert.doesNotMatch(safe, /Monthly income|33,000/, "household income");
   assert.doesNotMatch(safe, /Verified at a home visit/, "verification notes");
   assert(safe.includes(CHILD.name) && safe.includes(child.reg_no));
   await shot("complete-file-donor-safe");
   console.log(
-    "PASS donor-safe copy PDF has no B-Form, CNIC, phone, street address, screening results or income; paper stays white in dark mode",
+    "PASS donor copy PDF includes screening and omits B-Form, CNIC, phone, street address and income; paper stays white in dark mode",
   );
   // The date range filters the history.
-  await dialog.getByRole("checkbox", { name: "Donor-safe copy" }).click();
+  await dialog
+    .getByRole("checkbox", { name: /Donor copy \(includes hepatitis/ })
+    .click();
   await dialog.locator('.paper.doc[data-copy="full"]').waitFor();
   // A start date after every record empties the history but keeps current details.
   const [y, m, d] = karachiDay(-2).split("-");

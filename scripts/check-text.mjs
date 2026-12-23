@@ -5,7 +5,9 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 
-const root = new URL("..", import.meta.url).pathname;
+import { fileURLToPath } from "node:url";
+
+const root = fileURLToPath(new URL("..", import.meta.url));
 const TEXT = /\.(tsx?|mjs|js|css|html|json|md)$/;
 const SKIP = new Set(["node_modules", "dist", "generated"]);
 // Sequences that only appear when UTF-8 text was decoded as Windows-1252 or Latin-1.

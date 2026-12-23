@@ -24,29 +24,34 @@
   type(document.querySelector('[name="username"]'), "review-test");
   type(document.querySelector('[name="password"]'), crypto.randomUUID());
   await click("Create account");
-  await button("Register Child");
-  await click("AJK Area Map");
+  const group = async name => (await until(() => enabled().find(b => b.dataset.navGroup === name))).click();
+  await group("Patients");
+  await button("Register child");
+  await group("Blood bank");
+  await click("Area map");
   await area("Kotli");
   await area("Kotli");
   await click("Add village");
   type(await until(() => document.querySelector("dialog input")), "Sample village");
   (await until(() => Array.from(document.querySelectorAll("dialog button:enabled"))
     .find(b => b.textContent.trim() === "Add village"))).click();
-  await until(() => Array.from(document.querySelectorAll(".villages strong"))
+  await until(() => Array.from(document.querySelectorAll(".villages *"))
     .some(s => s.textContent === "Sample village"));
-  await click("Blood Donors");
+  await click("Blood donors");
   await button("Add blood donor");
-  await click("Payment Setup");
+  await group("Money and staff");
+  await click("Payment setup");
   await button("Add account");
-  await click("Cash Book");
-  await button("Add expense");
-  await click("Financial Donors");
+  await click("Cash book");
+  await button("Add money spent");
+  await click("Donors");
   await button("Add donor");
-  await click("Staff Directory");
+  await click("Staff");
   await button("Add staff");
   if (window.__CSV_SMOKE__) {
-    const desk=document.querySelector(".csv-desk");
-    desk.querySelector("summary").click();
+    await group("Settings");
+    await click("Data import and export");
+    const desk=await until(()=>document.querySelector(".csv-desk"));
     const select=await until(()=>desk.querySelector("select"));
     select.value="medicines";
     select.dispatchEvent(new Event("change",{bubbles:true}));

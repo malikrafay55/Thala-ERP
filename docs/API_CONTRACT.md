@@ -233,7 +233,7 @@ New routes
 | POST /blood-donations/{id}/replace | blood_donors.F | DonationReplace {donor_id, reason} | BloodDonation: the new row. The old row is soft-deleted with replaced_by; both donors' last_donation_date are recomputed; demand is released where needed |
 | POST /payroll-runs/{id}/undo | Super Admin | PayrollUndo {reason} | PayrollRun (soft-deleted). The payroll voucher is voided by an appended void voucher; the original stays. A second undo is refused |
 | GET /attendance/summary?month=YYYY-MM | hr.V | none | AttendanceSummary {month, locked, lock_message?, weekly_off_day, rows: StaffAttendanceSummary[] {staff_id, name, staff_code, from, to, present, absent, paid_leave, half_days, public_holidays, weekly_off, unmarked_working_days}} |
-| GET /patients/{id}/print?copy=donor_safe\|full&from&to | patients.V | none | Print read model {copy, hidden: string[], ...}. donor_safe removes the hidden fields on the server |
+| GET /patients/{id}/print?copy=donor_safe\|full&from&to | patients.V | none | Print read model {copy, hidden: string[], ...}. donor_safe removes the hidden fields on the server and retains hepatitis B, hepatitis C and HIV results (D6). The copy identifies the child. |
 | POST /media/{id}/save | source module V | none | Saved file name (backend save dialog) |
 | GET /clinic-settings | A | none | ClinicSettings {weekly_off?, slip_reminder?, hb_reference_g_dl?, hb_check_low_g_dl?, hb_check_high_g_dl?} |
 | PUT /clinic-settings | Super Admin | ClinicSettingsInput {settings, reason} | ClinicSettings (audited) |

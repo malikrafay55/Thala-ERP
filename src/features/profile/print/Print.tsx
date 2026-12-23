@@ -177,7 +177,7 @@ export function Print({
       })}
       reference={c.full_name + ", " + c.reg_no}
       close={close}
-      busy={busy}
+      busy={busy || data.job !== job || !!error}
       tools={
         <>
           {ranged && (
@@ -209,7 +209,9 @@ export function Print({
                 checked={job.safe}
                 onCheckedChange={(v) => setJob({ ...job, safe: v === true })}
               />
-              <label htmlFor="donor-safe-copy">Donor-safe copy</label>
+              <label htmlFor="donor-safe-copy">
+                Donor copy (includes hepatitis B, hepatitis C and HIV results)
+              </label>
             </span>
           )}
           {error && (
@@ -220,7 +222,13 @@ export function Print({
         </>
       }
     >
-      {kind === "slip" ? (
+      {data.job !== job || error ? (
+        <p role="status">
+          {error
+            ? "Preview unavailable. Close and try again."
+            : "Loading preview…"}
+        </p>
+      ) : kind === "slip" ? (
         <RegistrationSlip out={out} photo={photo} reminder={reminder} />
       ) : kind === "log" ? (
         <TransfusionLog out={out} range={data.job} />
@@ -387,7 +395,7 @@ function PatientFile({
     <article className="paper doc" data-copy={out.copy}>
       <Letterhead
         organisation={out.branding}
-        title={safe ? "Patient file, donor-safe copy" : "Complete patient file"}
+        title={safe ? "Patient file, donor copy" : "Complete patient file"}
         detail={rangeText(range)}
       />
       <div className="doc-identity">
@@ -399,7 +407,8 @@ function PatientFile({
       </div>
       {safe && (
         <p className="doc-notes doc-lead">
-          Donor-safe copy. Left out:{" "}
+          Donor copy. Includes hepatitis B, hepatitis C and HIV results. Left
+          out:{" "}
           {out.hidden
             .map((h) =>
               /^[A-Z][a-z]/.test(h) ? h[0].toLowerCase() + h.slice(1) : h,
@@ -463,15 +472,15 @@ function PatientFile({
                 wide: true,
               },
               { label: "Splenectomy", value: say(splenectomy, c.splenectomy) },
-              !safe && {
+              {
                 label: "Hepatitis B",
                 value: c.hep_b ? say(screening, c.hep_b) : "Not tested",
               },
-              !safe && {
+              {
                 label: "Hepatitis C",
                 value: c.hep_c ? say(screening, c.hep_c) : "Not tested",
               },
-              !safe && {
+              {
                 label: "HIV",
                 value: c.hiv ? say(screening, c.hiv) : "Not tested",
               },

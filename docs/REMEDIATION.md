@@ -263,7 +263,7 @@ Recorded 22 Dec 2026. Each default lives in one named constant or clinic setting
 | D3 | Cancel booking reasons | "Transfused at another centre, no record here", "Booked by mistake", "Child moved, stopped or died", "Other (write the reason)"; a note is required for Other |
 | D4 | Who may undo an approved salary month | Super Admin only, reason required, no time limit |
 | D5 | Weekly off day and holiday codes | Sunday is the weekly off day; PH and OFF are not absences; salary amounts stay manual |
-| D6 | What the donor-safe copy hides | CNIC, B-Form, phone, street address, father CNIC, secondary phone, household income, verification notes, identity documents, and the hepatitis B, hepatitis C and HIV results. The whole list is a default until the owner confirms it |
+| D6 | What the donor copy hides | CNIC, B-Form, phone, street address, father CNIC, secondary phone, household income, verification notes, and identity documents. Owner confirmed that hepatitis B, hepatitis C and HIV results stay visible |
 | D7 | Amount in words on receipts | Pakistani usage: "Rupees one lakh twenty thousand only" |
 | D8 | Registration slip reminder line | Empty clinic setting; nothing printed until set |
 | D9 | Separate Download PDF button | One "Print or save as PDF" button through the Windows print dialog with the suggested file name |
