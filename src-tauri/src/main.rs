@@ -158,7 +158,7 @@ let api = thalas::router(state, host, origin);
             .on_navigation(move |url| url.origin().ascii_serialization() == origin);
             if smoke {
                 window=window.visible(false).data_directory(dir.join("webview"))
-                .initialization_script(if REVIEW && cfg!(debug_assertions) { concat!("window.__CSV_SMOKE__=true;",include_str!("../tests/review-smoke.js")) } else if REVIEW {include_str!("../tests/review-smoke.js")} else { "setInterval(()=>{if(document.querySelector('form button:enabled')?.innerText.includes('Create account'))document.title='setup-ready'},250)" })
+                .initialization_script(if REVIEW && cfg!(debug_assertions) { concat!("window.__CSV_SMOKE__=true;",include_str!("../tests/review-smoke.js")) } else if REVIEW {include_str!("../tests/review-smoke.js")} else { "setInterval(()=>{if(Array.from(document.querySelectorAll('form button:enabled')).some(b=>b.innerText.includes('Create account')))document.title='setup-ready'},250)" })
                 .on_document_title_changed(move |w,title|{if title=="setup-ready"{signal.store(true,std::sync::atomic::Ordering::SeqCst);println!("PASS WebView2 setup connected");let _=w.close();}});
                 std::thread::spawn(||{std::thread::sleep(std::time::Duration::from_secs(45));std::process::exit(2);});
             }
