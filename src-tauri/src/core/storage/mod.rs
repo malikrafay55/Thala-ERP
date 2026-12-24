@@ -208,8 +208,10 @@ pub async fn verify_manifest(
     }
     Ok(())
 }
-/// Opens and verifies every linked attachment named in `copy` and counts the ones that are
-/// missing or damaged, instead of stopping at the first. Each distinct content is checked once.
+/// Counts the linked attachments named in `copy` whose content cannot be read, instead of
+/// stopping at the first. Each distinct content (sha256) is opened and verified once, as the
+/// backup does: when one record's file for a content opens, every record with that content is
+/// covered, and only when none opens are all of that content's records counted.
 pub async fn count_damaged(
     copy: &sqlx::SqlitePool,
     root: PathBuf,
@@ -222,20 +224,27 @@ pub async fn count_damaged(
     if !present {
         return Ok(0);
     }
-    let rows:Vec<Stored>=sqlx::query_as("SELECT * FROM media WHERE patient_id IS NOT NULL OR report_id IS NOT NULL OR consultation_id IS NOT NULL OR transfusion_id IS NOT NULL OR aid_id IS NOT NULL OR voucher_id IS NOT NULL OR staff_id IS NOT NULL").fetch_all(copy).await?;
+    let rows:Vec<Stored>=sqlx::query_as("SELECT * FROM media WHERE patient_id IS NOT NULL OR report_id IS NOT NULL OR consultation_id IS NOT NULL OR transfusion_id IS NOT NULL OR aid_id IS NOT NULL OR voucher_id IS NOT NULL OR staff_id IS NOT NULL ORDER BY sha256,id").fetch_all(copy).await?;
     let store = LocalFsStorage::new(root, key)?;
     Ok(tokio::task::spawn_blocking(move || {
-        let mut bad = 0;
-        for row in rows {
-            if row
-                .object()
-                .and_then(|obj| store.open(obj.owner, &obj))
-                .is_err()
-            {
-                bad += 1;
+        let mut groups: Vec<Vec<&Stored>> = vec![];
+        for row in &rows {
+            match groups.last_mut() {
+                Some(g) if g[0].sha256 == row.sha256 => g.push(row),
+                _ => groups.push(vec![row]),
             }
         }
-        bad
+        groups
+            .into_iter()
+            .filter(|g| {
+                !g.iter().any(|row| {
+                    row.object()
+                        .and_then(|obj| store.open(obj.owner, &obj))
+                        .is_ok()
+                })
+            })
+            .map(|g| g.len())
+            .sum()
     })
     .await?)
 }

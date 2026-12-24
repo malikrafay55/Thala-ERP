@@ -264,6 +264,19 @@ async fn upgrade_continues_past_a_missing_attachment_and_records_it() {
     let kept = fs.stage(actor, "application/pdf", b"%PDF-kept").unwrap();
     fs.commit(actor, &kept).unwrap();
     sqlx::query("INSERT INTO media(id,created_at,updated_at,created_by,relative_key,sha256,mime,bytes,purpose,staff_id) VALUES(?1,'t','t',?2,?3,?4,?5,?6,'identity',?7)").bind(kept.id.to_string()).bind(&a).bind(format!("{actor}/{}.media",kept.id)).bind(&kept.sha256).bind(&kept.mime).bind(kept.bytes as i64).bind(&staff).execute(&mut conn).await.unwrap();
+    // A third record with the same content as the second, whose own file is gone. The content
+    // is checked once and opens from the second record's file, so this record is not counted.
+    let same = fs.stage(actor, "application/pdf", b"%PDF-kept").unwrap();
+    fs.commit(actor, &same).unwrap();
+    assert_eq!(same.sha256, kept.sha256);
+    std::fs::remove_file(
+        dir.path()
+            .join("media")
+            .join(actor.to_string())
+            .join(format!("{}.media", same.id)),
+    )
+    .unwrap();
+    sqlx::query("INSERT INTO media(id,created_at,updated_at,created_by,relative_key,sha256,mime,bytes,purpose,staff_id) VALUES(?1,'t','t',?2,?3,?4,?5,?6,'identity',?7)").bind(same.id.to_string()).bind(&a).bind(format!("{actor}/{}.media",same.id)).bind(&same.sha256).bind(&same.mime).bind(same.bytes as i64).bind(&staff).execute(&mut conn).await.unwrap();
     conn.close().await.unwrap();
     // The first record's file never reached the media folder (it is still staged). The upgrade
     // still runs: the snapshot passes its database checks and the missing file is recorded.
