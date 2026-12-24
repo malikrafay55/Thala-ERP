@@ -13,6 +13,16 @@ async fn audit_page(
     cursor: u32,
     module: Option<&str>,
 ) -> Vec<Row> {
+    audit_page_as(tx, q, limit, cursor, module, true).await
+}
+async fn audit_page_as(
+    tx: &mut crate::core::Tx<'_>,
+    q: Option<&str>,
+    limit: u32,
+    cursor: u32,
+    module: Option<&str>,
+    admin: bool,
+) -> Vec<Row> {
     let f = crate::core::http::Filter {
         limit: Some(limit),
         cursor: Some(cursor),
@@ -20,7 +30,7 @@ async fn audit_page(
         module: module.map(String::from),
         ..Default::default()
     };
-    super::repo::audit(tx, &f, true)
+    super::repo::audit(tx, &f, admin)
         .await
         .unwrap()
         .into_iter()
@@ -148,11 +158,19 @@ async fn audit_search_pages_before_labelling_and_matches_the_full_search() {
             .bind(&d).bind(&admin).bind(format!("Donor Kamran {i:02}")).bind(&village).execute(&mut *tx).await.unwrap();
         donors.push(d);
     }
+    let counter = crate::core::id();
+    sqlx::query("INSERT INTO code_counters(id,created_at,updated_at,created_by,prefix,year,last_number) VALUES(?,'t','t',?,'SYN',2026,1)")
+        .bind(&counter)
+        .bind(&admin)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
     for i in 0..4000 {
         let record = match i % 7 {
             0 => donors[i % donors.len()].clone(),
             1 => clerk.clone(),
             2 => "license-mode".to_string(),
+            3 if i % 19 == 3 => counter.clone(),
             _ => crate::core::id(),
         };
         let actor = if i % 5 == 0 { &clerk } else { &admin };
@@ -160,7 +178,14 @@ async fn audit_search_pages_before_labelling_and_matches_the_full_search() {
             "entry {i} {}",
             if i % 11 == 0 { "zakat note" } else { "plain" }
         );
-        crate::core::audit::log(&mut tx, actor, "labs", &record, "UPDATE", Some(&reason))
+        // Some entries get the fallback labels: sign-in sessions and support sessions.
+        let module = if i % 13 == 4 { "auth" } else { "labs" };
+        let action = if i % 17 == 5 {
+            "VENDOR_SUPPORT"
+        } else {
+            "UPDATE"
+        };
+        crate::core::audit::log(&mut tx, actor, module, &record, action, Some(&reason))
             .await
             .unwrap();
     }
@@ -174,10 +199,41 @@ async fn audit_search_pages_before_labelling_and_matches_the_full_search() {
         "entry 39",
         "nothing-like-this",
         "B+)",
+        // Several words: a donor's full name, a full label, words spanning the actor and the
+        // label or the label and the reason, words in another order, a fallback word with
+        // another word, only fallback words, repeated spaces and a tab.
+        "Donor Kamran 07",
+        "Donor Kamran 07 (B+)",
+        "search-admin (Super Admin) Donor Kamran 14",
+        "Super Admin) Donor",
+        "(B+) entry 0",
+        "B+) entry 77 zakat note",
+        "zakat note",
+        "entry 39 zakat",
+        "Kamran Donor",
+        "kamran record",
+        "Record entry 3",
+        "sign-in session",
+        "session",
+        "Support session entry",
+        "number sequence",
+        "Number sequence entry 1",
+        "record",
+        "rec",
+        "Sign-in session entry 4",
+        "Donor  Kamran",
+        "Kamran\t07",
+        "a b c d e f g h i j kamran",
     ] {
         let mode = super::repo::search_mode(Some(q));
-        for (limit, cursor) in [(25, 0), (25, 25), (100, 300)] {
-            let page = audit_page(&mut tx, Some(q), limit, cursor, None).await;
+        for (limit, cursor, admin) in [
+            (25, 0, true),
+            (25, 25, true),
+            (100, 300, true),
+            (25, 0, false),
+            (100, 100, false),
+        ] {
+            let page = audit_page_as(&mut tx, Some(q), limit, cursor, None, admin).await;
             // The same page from the query that labels every entry first.
             let f = crate::core::http::Filter {
                 limit: Some(limit),
@@ -191,7 +247,7 @@ async fn audit_search_pages_before_labelling_and_matches_the_full_search() {
                     .bind(None::<String>)
                     .bind(None::<String>)
                     .bind(None::<String>)
-                    .bind(true)
+                    .bind(admin)
                     .bind(&f.q)
                     .bind(f.limit() + 1)
                     .bind(f.start())
@@ -205,7 +261,7 @@ async fn audit_search_pages_before_labelling_and_matches_the_full_search() {
                         (r.id, r.actor_label, r.record_label, r.reason)
                     })
                     .collect();
-            assert_eq!(page, full, "{q} {limit}/{cursor} {mode:?}");
+            assert_eq!(page, full, "{q} {limit}/{cursor} admin {admin} {mode:?}");
         }
     }
     assert_eq!(
@@ -214,12 +270,43 @@ async fn audit_search_pages_before_labelling_and_matches_the_full_search() {
     );
     assert_eq!(
         super::repo::search_mode(Some("rec")),
-        super::repo::Search::Full
+        super::repo::Search::Words(0)
     );
     assert_eq!(
         super::repo::search_mode(Some("kamran 0")),
-        super::repo::Search::Full
+        super::repo::Search::Words(2)
     );
+    assert_eq!(
+        super::repo::search_mode(Some("kamran record")),
+        super::repo::Search::Words(1)
+    );
+    assert_eq!(
+        super::repo::search_mode(Some("sign-in session")),
+        super::repo::Search::Words(2)
+    );
+    assert_eq!(
+        super::repo::search_mode(Some("   ")),
+        super::repo::Search::None
+    );
+    assert_eq!(
+        super::repo::search_words("k1 k2 k3 record k4 k5 rec k6 k7 k8 k9"),
+        vec!["k1", "k2", "k3", "k4", "k5", "k6", "k7", "k8"]
+    );
+    // Matches the cases above actually found, so the comparison is not of empty lists only.
+    for (q, at_least) in [
+        ("Donor Kamran 07", 1),
+        ("search-admin (Super Admin) Donor Kamran 14", 1),
+        ("B+) entry 77 zakat note", 1),
+        ("Kamran record", 0),
+        ("sign-in session", 1),
+        ("support session", 1),
+        ("number sequence", 1),
+    ] {
+        assert!(
+            audit_page(&mut tx, Some(q), 100, 0, None).await.len() >= at_least,
+            "{q}"
+        );
+    }
     assert_eq!(
         super::repo::search_mode(Some("")),
         super::repo::Search::None
@@ -230,29 +317,44 @@ async fn audit_search_pages_before_labelling_and_matches_the_full_search() {
             .len()
             > 100
     );
-    // The candidate search walks the newest entries through the index and never labels the
-    // whole log first.
-    let plan: Vec<String> = sqlx::query(&format!(
-        "EXPLAIN QUERY PLAN {}",
-        super::repo::audit_query(super::repo::Search::Candidates)
-    ))
-    .bind(None::<String>)
-    .bind(None::<String>)
-    .bind(None::<String>)
-    .bind(None::<String>)
-    .bind(true)
-    .bind("kamran")
-    .bind(26)
-    .bind(0)
-    .bind(None::<String>)
-    .fetch_all(&mut *tx)
-    .await
-    .unwrap()
-    .iter()
-    .map(|r| sqlx::Row::get::<String, _>(r, 3))
-    .collect();
-    assert!(
-        plan.iter().any(|p| p.contains("USING INDEX audit_recent")),
-        "{plan:?}"
-    );
+    // The one-word and several-word searches walk the newest entries through the index and
+    // never label the whole log first.
+    for (search, q, words) in [
+        (super::repo::Search::Candidates, "kamran", vec![]),
+        (
+            super::repo::Search::Words(2),
+            "donor kamran",
+            vec!["donor", "kamran"],
+        ),
+    ] {
+        let sql = format!(
+            "EXPLAIN QUERY PLAN {}",
+            super::repo::audit_query(search, &words)
+        );
+        let mut query = sqlx::query(&sql)
+            .bind(None::<String>)
+            .bind(None::<String>)
+            .bind(None::<String>)
+            .bind(None::<String>)
+            .bind(true)
+            .bind(q)
+            .bind(26)
+            .bind(0)
+            .bind(None::<String>);
+        for w in &words {
+            query = query.bind(*w);
+        }
+        let plan: Vec<String> = query
+            .fetch_all(&mut *tx)
+            .await
+            .unwrap()
+            .iter()
+            .map(|r| sqlx::Row::get::<String, _>(r, 3))
+            .collect();
+        assert!(
+            plan.iter()
+                .any(|p| p.contains("SCAN l USING INDEX audit_recent")),
+            "{search:?} {plan:?}"
+        );
+    }
 }
