@@ -338,14 +338,23 @@ async function run({ page, browser, button, credentials, out }) {
     const client = await page.context().newCDPSession(page);
     await client.send("DOM.enable");
     await client.send("CSS.enable");
-    await page.evaluate(() => {
+    // Chrome can return an empty platform-font list before the first layout.
+    await page.evaluate(async () => {
       const node = document.createElement("span");
       node.lang = "ur";
       node.dir = "rtl";
       node.id = "urdu-sample";
       node.textContent = "\u0627\u0631\u062f\u0648";
+      node.style.cssText = "position:fixed;top:12px;left:12px;z-index:9999";
       document.body.append(node);
+      await document.fonts.ready;
+      await new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      );
     });
+    const sample = page.locator("#urdu-sample");
+    await sample.waitFor({ state: "visible" });
+    await sample.screenshot({ timeout: 5000 });
     const { root } = await client.send("DOM.getDocument");
     const { nodeId } = await client.send("DOM.querySelector", {
       nodeId: root.nodeId,
@@ -362,12 +371,14 @@ async function run({ page, browser, button, credentials, out }) {
           f.familyName &&
           !/LastResort/i.test(f.familyName),
       ),
+      "Expected installed Urdu fallback after painting, got " +
+        JSON.stringify(fonts),
     );
     console.log(
       "PASS Urdu fallback",
       fonts.map((f) => f.familyName).join(", "),
     );
-    await page.locator("#urdu-sample").evaluate((node) => node.remove());
+    await sample.evaluate((node) => node.remove());
     await client.detach();
   }
   for (const screen of [
