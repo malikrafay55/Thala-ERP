@@ -240,11 +240,11 @@ pub async fn start(
     let target = target.to_owned();
     tokio::spawn(async move {
         let _lock = app.backup.serial.lock().await;
-        let _ = snapshot(&app, &copy, folder, &target).await;
+        let _ = snapshot(&app, &copy, folder, &target, false).await;
     });
     Ok(job)
 }
-async fn snapshot(s: &App, job: &Job, folder: PathBuf, target: &str) -> Result<()> {
+async fn snapshot(s: &App, job: &Job, folder: PathBuf, target: &str, closing: bool) -> Result<()> {
     let ctx = s.backup.config()?;
     state(s, job, "running").await?;
     let name = format!(
@@ -274,8 +274,10 @@ async fn snapshot(s: &App, job: &Job, folder: PathBuf, target: &str) -> Result<(
         if job.operation == "daily" {
             *s.backup.retention_checked.lock().unwrap() = None;
             // Never wait for the network at shutdown. The transfer task retries pruning.
-            if let Ok(_guard) = s.backup.network.try_lock() {
-                rotate_daily(s, folder, ctx.recovery, &job.created_by).await?;
+            if !closing {
+                if let Ok(_guard) = s.backup.network.try_lock() {
+                    rotate_daily(s, folder, ctx.recovery, &job.created_by).await?;
+                }
             }
         }
     }
@@ -340,7 +342,7 @@ pub async fn daily(s: &App, closing: bool) -> Result<()> {
             return Ok(());
         }
         let job = enqueue(s, &a, "local", "daily", None).await?;
-        snapshot(s, &job, s.backup.folder()?, "local").await?
+        snapshot(s, &job, s.backup.folder()?, "local", closing).await?
     }
     Ok(())
 }
@@ -367,7 +369,7 @@ pub async fn safety(s: &App, actor: &str) -> Result<Job> {
     let folder = s.backup.folder()?;
     let _lock = s.backup.serial.lock().await;
     let job = enqueue(s, actor, "local", "safety", None).await?;
-    snapshot(s, &job, folder, "local").await?;
+    snapshot(s, &job, folder, "local", false).await?;
     list(s, Some(&job.id)).await?.pop().ok_or(INTERNAL)
 }
 /// Records that an administrator reviewed the recovery inventory. Nothing is
@@ -886,7 +888,7 @@ pub async fn apply(s: &App, actor: &str, key: &str) -> Result<Job> {
     db::close(pool).await;
     approved?;
     let safety = enqueue(s, actor, "local", "safety", None).await?;
-    snapshot(s, &safety, s.backup.folder()?, "local").await?;
+    snapshot(s, &safety, s.backup.folder()?, "local", false).await?;
     let mut tx = s.db.begin().await?;
     audit::log(
         &mut tx,
@@ -1923,10 +1925,74 @@ mod tests {
         // Once the file is back, the next backup holds both and clears the warning.
         fs::write(&lost, saved).unwrap();
         let job = enqueue(&app, &a, "local", "manual", None).await.unwrap();
-        snapshot(&app, &job, app.backup.folder().unwrap(), "local")
+        snapshot(&app, &job, app.backup.folder().unwrap(), "local", false)
             .await
             .unwrap();
         assert_eq!(status(&app).await.unwrap().media_problems, 0);
+    }
+    #[tokio::test]
+    async fn close_time_daily_makes_no_network_call() {
+        use r2::fake::Fake;
+        let dir = tempfile::tempdir().unwrap();
+        let remote = r2::Remote {
+            account: "0123456789abcdef0123456789abcdef".into(),
+            bucket: "clinic-backups".into(),
+            access: "synthetic-access-id".into(),
+            secret: "synthetic-secret-value".into(),
+        };
+        let settings = Settings {
+            remote: Some(remote.clone()),
+            ..Default::default()
+        };
+        let (mut app, config) = bare_app(dir.path(), settings).await;
+        let fake = Fake::new();
+        Arc::get_mut(&mut app.backup).unwrap().cloud = r2::Link(fake.clone());
+        let a = admin(&app).await;
+        let folder = app.backup.folder().unwrap();
+        fs::create_dir_all(&folder).unwrap();
+        let key = config.recovery;
+        // Two older dailies on one day so retention has an expired cloud copy ready to remove.
+        let old = "daily-20250101T000000000000-a.thalas";
+        let newer = "daily-20250101T000000000001-b.thalas";
+        archive::transfer_fixture(&folder.join(old), &key, &[b"only"]);
+        archive::transfer_fixture(&folder.join(newer), &key, &[b"kept"]);
+        let cloud_job = enqueue(&app, &a, "cloud", "daily", Some(old))
+            .await
+            .unwrap();
+        sqlx::query("UPDATE backup_logs SET status='verified' WHERE id=?")
+            .bind(&cloud_job.id)
+            .execute(&app.db)
+            .await
+            .unwrap();
+        remote
+            .upload(&folder.join(old), &key, &Default::default(), &*fake)
+            .await
+            .unwrap();
+        fake.clear();
+        // Record a clinic change so the close-time daily writes a new snapshot.
+        let mut tx = app.db.begin_with("BEGIN IMMEDIATE").await.unwrap();
+        audit::log(&mut tx, &a, "registration", &id(), "CREATE", Some("edit"))
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        // Close-time daily must write locally and queue cloud copy without touching the network.
+        daily(&app, true).await.unwrap();
+        assert_eq!(verified_dailies(&app).await, 1);
+        assert!(
+            fake.store.log.lock().unwrap().is_empty(),
+            "close-time daily contacted cloud: {:?}",
+            fake.store.log.lock().unwrap()
+        );
+        assert!(folder.join(old).exists());
+        // The background transfer task handles both upload and cloud retention on next run.
+        transfer(&app).await.unwrap();
+        assert!(!folder.join(old).exists());
+        assert!(!fake
+            .store
+            .objects
+            .lock()
+            .unwrap()
+            .contains_key(&format!("/clinic-backups/thalas/{old}")));
     }
     #[tokio::test]
     async fn archives_carry_their_edition_and_another_edition_is_refused() {
