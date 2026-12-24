@@ -285,8 +285,25 @@ async fn upgrade_continues_past_a_missing_attachment_and_records_it() {
     sqlx::query("INSERT INTO media(id,created_at,updated_at,created_by,relative_key,sha256,mime,bytes,purpose,staff_id) VALUES(?1,'t','t',?2,?3,?4,?5,?6,'identity',?7)").bind(same.id.to_string()).bind(&a).bind(format!("{actor}/{}.media",same.id)).bind(&same.sha256).bind(&same.mime).bind(same.bytes as i64).bind(&staff).execute(&mut conn).await.unwrap();
     conn.close().await.unwrap();
     // The first record's file never reached the media folder (it is still staged). The upgrade
-    // still runs: the snapshot passes its database checks and the missing file is recorded.
-    let pool = db::open(&path, &key).await.unwrap();
+    // runs without scanning media before the window opens; the pre-migration copy passes its
+    // database checks, and the post-upgrade check runs afterwards and records the missing file.
+    let (pool, upgraded) = db::open_upgraded(&path, &key).await.unwrap();
+    assert!(upgraded);
+    let early: i64 = sqlx::query_scalar("SELECT count(*) FROM audit_logs WHERE record_id=?")
+        .bind(db::MEDIA_CHECK_RECORD)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        early, 0,
+        "attachment scan must not run before the window opens"
+    );
+    assert_eq!(
+        db::check_attachments(&pool, dir.path().join("media"), &key)
+            .await
+            .unwrap(),
+        1
+    );
     let (reason, problems): (String, i64) = sqlx::query_as(
         "SELECT reason,json_extract(changes_json,'$.problems') FROM audit_logs WHERE record_id=? AND created_by=?",
     )
@@ -313,7 +330,8 @@ async fn upgrade_continues_past_a_missing_attachment_and_records_it() {
     );
     pool.close().await;
     // Starting again finds nothing pending: no second copy and no second check.
-    let pool = db::open(&path, &key).await.unwrap();
+    let (pool, upgraded) = db::open_upgraded(&path, &key).await.unwrap();
+    assert!(!upgraded);
     let checks: i64 = sqlx::query_scalar("SELECT count(*) FROM audit_logs WHERE record_id=?")
         .bind(db::MEDIA_CHECK_RECORD)
         .fetch_one(&pool)
@@ -822,7 +840,7 @@ async fn upgrade_v016(legacy_cbc: bool, used_lft_rft: bool) {
             .fetch_one(&pool)
             .await
             .unwrap();
-        // Besides 010's rows, the upgrade records one attachment check with nothing missing.
+        // The upgrade writes only 010's audit rows; attachment checking runs after the window opens.
         let checks: Vec<String> = sqlx::query_scalar(
             "SELECT changes_json FROM audit_logs WHERE record_id='attachment-check' AND created_by=?",
         )
@@ -830,8 +848,8 @@ async fn upgrade_v016(legacy_cbc: bool, used_lft_rft: bool) {
         .fetch_all(&pool)
         .await
         .unwrap();
-        assert_eq!(checks, vec![r#"{"problems":0}"#.to_string()]);
-        assert_eq!(total - audit_before, audited + 1);
+        assert!(checks.is_empty());
+        assert_eq!(total - audit_before, audited);
         // 008 order to the reading order: RBC, HCT / PCV and MCV move; hand-made Hb and HCT also leave 1000.
         let expected_order_changes: i64 = if legacy_cbc { 4 } else { 3 };
         assert_eq!(

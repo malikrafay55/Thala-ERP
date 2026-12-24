@@ -40,18 +40,24 @@ if state!=("wal".into(),1,5000){return Err(sqlx::Error::Protocol("unsafe databas
     Ok(pool)
 }
 pub async fn open(path: &Path, key: &str) -> Result<SqlitePool> {
+    open_upgraded(path, key).await.map(|(pool, _)| pool)
+}
+/// Opens the clinic database, writing a verified pre-migration copy before any pending
+/// migrations run, and reports whether an existing database was upgraded. Attachment
+/// verification is left to [`check_attachments`] so the window can open first.
+pub async fn open_upgraded(path: &Path, key: &str) -> Result<(SqlitePool, bool)> {
     let existing = path.try_exists()?;
     let pool = connect(path, key).await?;
     let upgraded = upgrade(&pool, path, key, existing).await;
     close(pool).await;
-    upgraded?;
+    let upgraded = upgraded?;
     // The screens get a fresh pool. The connection that ran the upgrade checks stayed several
     // times slower for large reads for the rest of the session (on a large clinic: dashboard
     // 2.0 s against 0.6 s, audit search 4.5 s against 1.1 s, every other request), and a new
     // pool has no such connection.
-    connect(path, key).await
+    Ok((connect(path, key).await?, upgraded))
 }
-async fn upgrade(pool: &SqlitePool, path: &Path, key: &str, existing: bool) -> Result<()> {
+async fn upgrade(pool: &SqlitePool, path: &Path, key: &str, existing: bool) -> Result<bool> {
     if existing {
         let known: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='_sqlx_migrations')",
@@ -78,24 +84,35 @@ async fn upgrade(pool: &SqlitePool, path: &Path, key: &str, existing: bool) -> R
             }
         }
         if count < MIGRATIONS.iter().count() {
-            let problems = snapshot(pool, path, key).await?;
+            snapshot(pool, path, key).await?;
             MIGRATIONS.run(pool).await?;
-            return record_media_check(pool, problems).await;
+            return Ok(true);
         }
     }
     MIGRATIONS.run(pool).await?;
-    Ok(())
+    Ok(false)
 }
-/// Audit record id of the attachment check made before each upgrade. Backup status shows the
-/// newest one.
+/// Audit record id of the post-upgrade attachment check. Backup status shows the newest one.
 pub const MEDIA_CHECK_RECORD: &str = "attachment-check";
-/// Records the attachment check of the pre-upgrade snapshot in the audit log, by the system
-/// actor, with the number of missing or damaged attachments.
+/// Checks every distinct linked attachment in `media` and records the result in the audit log
+/// under [`MEDIA_CHECK_RECORD`]. Called in the background after an upgrade once the window is
+/// open, so large media folders never delay start-up.
+pub async fn check_attachments(
+    pool: &SqlitePool,
+    media: std::path::PathBuf,
+    key: &str,
+) -> Result<usize> {
+    let problems = super::storage::count_damaged(pool, media, key).await?;
+    record_media_check(pool, problems).await?;
+    Ok(problems)
+}
+/// Records the attachment check made after an upgrade in the audit log, by the system actor,
+/// with the number of missing or damaged attachments.
 async fn record_media_check(pool: &SqlitePool, problems: usize) -> Result<()> {
     let reason = if problems == 0 {
-        "Attachment check before the upgrade: every attachment opened".to_string()
+        "Attachment check after the upgrade: every attachment opened".to_string()
     } else {
-        format!("Attachment check before the upgrade: {problems} attachments are missing or damaged; the upgrade continued")
+        format!("Attachment check after the upgrade: {problems} attachments are missing or damaged; the upgrade completed")
     };
     let t = super::now();
     sqlx::query("INSERT INTO audit_logs(id,created_at,updated_at,created_by,module,record_id,action,reason,trace_id,changes_json) VALUES(?1,?2,?2,?3,'administration',?4,'STATUS_CHANGE',?5,?6,?7)")
@@ -126,10 +143,9 @@ pub async fn close(pool: SqlitePool) {
     }
 }
 /// Writes a verified copy of the database next to it before an upgrade. The copy must pass the
-/// integrity and foreign key checks. Attachments are checked too, but a missing or damaged one
-/// does not stop the upgrade (migrations never touch the media folder): the count is returned
-/// and recorded.
-pub async fn snapshot(pool: &SqlitePool, path: &Path, key: &str) -> Result<usize> {
+/// integrity and foreign key checks. Migrations never touch the media folder, so attachment
+/// verification runs after the window opens via [`check_attachments`].
+pub async fn snapshot(pool: &SqlitePool, path: &Path, key: &str) -> Result<()> {
     let dest = path.with_file_name(format!(
         "pre-migration-{}-{}.db",
         chrono::Utc::now().format("%Y%m%dT%H%M%SZ"),
@@ -143,7 +159,7 @@ pub async fn snapshot(pool: &SqlitePool, path: &Path, key: &str) -> Result<usize
         .max_connections(1)
         .connect_with(options(&dest, key)?.read_only(true))
         .await?;
-    let result: Result<usize> = async {
+    let result: Result<()> = async {
         let result: String = sqlx::query_scalar("PRAGMA integrity_check")
             .fetch_one(&copy)
             .await?;
@@ -155,7 +171,7 @@ pub async fn snapshot(pool: &SqlitePool, path: &Path, key: &str) -> Result<usize
         {
             return Err("Snapshot invalid".into());
         }
-        super::storage::count_damaged(&copy, path.with_file_name("media"), key).await
+        Ok(())
     }
     .await;
     close(copy).await;

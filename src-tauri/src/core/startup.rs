@@ -294,6 +294,14 @@ pub fn check_database(dir: &Path) -> Result<(), StartupError> {
 /// key without changing it, so a wrong key is reported instead of starting a
 /// migration or creating a new database.
 pub async fn open_database(path: &Path, key: &str) -> Result<sqlx::SqlitePool, StartupError> {
+    open_database_with_status(path, key).await.map(|(p, _)| p)
+}
+
+/// Same as [`open_database`], also returning whether an existing database was upgraded.
+pub async fn open_database_with_status(
+    path: &Path,
+    key: &str,
+) -> Result<(sqlx::SqlitePool, bool), StartupError> {
     if !valid_db_key(key) {
         return Err(StartupError::MalformedCredential);
     }
@@ -302,7 +310,7 @@ pub async fn open_database(path: &Path, key: &str) -> Result<sqlx::SqlitePool, S
             .await
             .map_err(|_| StartupError::WrongCredential)?;
     }
-    db::open(path, key)
+    db::open_upgraded(path, key)
         .await
         .map_err(|_| StartupError::DatabaseUpgrade)
 }
