@@ -31,12 +31,14 @@ public static class QaSave {
             GetClassName(child,text,1024);
             if(text.ToString()!="Edit")return true;
             SendMessage(child,13,(IntPtr)1024,text);
-            if(text.ToString()!=destination && !System.Text.RegularExpressions.Regex.IsMatch(text.ToString(),@"^Children_by_Area_\d{4}-\d\d-\d\d(\.csv)?$"))return true;
-            SendMessage(child,12,IntPtr.Zero,new StringBuilder(destination));
+            // Quotes force the exact name even when Explorer hides known extensions.
+            var requested = (char)34 + destination + (char)34;
+            if(text.ToString()!=requested && text.ToString()!=destination && !System.Text.RegularExpressions.Regex.IsMatch(text.ToString(),@"^Children_by_Area_\d{4}-\d\d-\d\d(\.csv)?$"))return true;
+            SendMessage(child,12,IntPtr.Zero,new StringBuilder(requested));
             SendMessage(child,13,(IntPtr)1024,text);
             // Send the Save command directly to this dialog. BM_CLICK can be ignored
             // by an inactive window on a non-interactive Windows runner.
-            if(text.ToString()==destination && IsWindowEnabled(button))
+            if(text.ToString()==requested && IsWindowEnabled(button))
                 ok=PostMessage(window,0x0111,(IntPtr)1,button);
             return false;
         },IntPtr.Zero);

@@ -118,7 +118,7 @@ try {
       );
       // Observe the short-lived toast while the picker helper is still running.
       const timeout = 30000;
-      const [[code], response] = await Promise.all([
+      const [[code], , confirmation] = await Promise.all([
         once(child, "exit"),
         page
           .waitForResponse(
@@ -127,15 +127,27 @@ try {
               new URL(r.url()).pathname.endsWith("/reports/" + key + "/save"),
             { timeout },
           )
-          .then((r) => {
+          .then(async (r) => {
             assert.equal(r.status(), 200, "Native CSV export response");
-            return r;
+            const body = await r.json();
+            assert.equal(
+              body.data,
+              file,
+              "Filename returned by the native picker",
+            );
+            console.log(
+              "PASS native response filename matches the requested CSV",
+            );
           }),
-        page.getByText("Saved " + file, { exact: true }).waitFor({ timeout }),
+        page
+          .locator("[data-sonner-toast]:visible [data-title]:visible")
+          .filter({ hasText: /^Saved / })
+          .first()
+          .innerText({ timeout }),
         click("Download CSV"),
       ]);
       assert.equal(code, 0);
-      assert.equal((await response.json()).data, file);
+      assert.equal(confirmation, "Saved " + file);
       const data = await readFile(join(QA_CSV_DIR, file));
       assert.equal(data.subarray(0, 3).toString("hex"), "efbbbf");
       assert(data.length > 10);
