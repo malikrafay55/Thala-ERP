@@ -196,7 +196,11 @@ async function run({ page, browser, out, kept }) {
       patient_id: child.id,
       due_on: null,
       performed_on: karachiDay(-30 - (hbs.length - 1 - i) * 21),
-      facility: "Synthetic Thalassemia Centre",
+      // One long value with no break opportunity: it must wrap inside its cell on A4.
+      facility:
+        i === 0
+          ? "SyntheticRegionalThalassemiaCentreKotliWardFourteenBedTwelveUnitAOutpatients"
+          : "Synthetic Thalassemia Centre",
       pre_hb: hbs[i],
       transfused_group: "O+",
       quantity: 1,

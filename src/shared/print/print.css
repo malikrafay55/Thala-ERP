@@ -74,6 +74,7 @@
     sans-serif;
   font-size: 9.5pt;
   line-height: 1.4;
+  overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
 }
 .doc * {
@@ -236,6 +237,7 @@
   padding: 2.2pt 3pt;
   text-align: left;
   vertical-align: top;
+  overflow-wrap: anywhere;
 }
 .doc-table th:first-child,
 .doc-table td:first-child {
@@ -476,8 +478,11 @@
   }
 }
 
-/* The backup recovery key: one line of grouped characters in a fixed-width face. */
+/* The backup recovery key: one line of grouped characters in a fixed-width face. It wraps only
+   between groups, never inside one. */
 .doc-facts dd.doc-key {
+  overflow-wrap: normal;
+  word-break: keep-all;
   font-family: Consolas, "Cascadia Mono", ui-monospace, monospace;
   font-size: 12pt;
   word-spacing: 0.25em;
