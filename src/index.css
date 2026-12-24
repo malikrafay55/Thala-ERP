@@ -353,7 +353,7 @@ textarea[aria-invalid="true"] {
 
 @font-face {
   font-family: "Google Sans Flex";
-  src: url("/fonts/google-sans-flex/GoogleSansFlex.ttf") format("truetype");
+  src: url("/fonts/google-sans-flex/GoogleSansFlex.woff2") format("woff2");
   font-weight: 1 1000;
   font-display: swap;
 }
