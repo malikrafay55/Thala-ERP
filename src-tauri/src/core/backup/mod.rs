@@ -186,7 +186,7 @@ pub async fn status(s: &App) -> Result<BackupStatus> {
     })
 }
 pub async fn list(s: &App, key: Option<&str>) -> Result<Vec<Job>> {
-    Ok(sqlx::query_as(&format!("SELECT * FROM backup_logs WHERE deleted_at IS NULL AND {} ORDER BY created_at DESC LIMIT 100", only("id", 1, key))).bind(key).fetch_all(&s.db).await?)
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT * FROM backup_logs WHERE deleted_at IS NULL AND {} ORDER BY created_at DESC LIMIT 100", only("id", 1, key)))).bind(key).fetch_all(&s.db).await?)
 }
 async fn enqueue(s: &App, actor: &str, target: &str, op: &str, name: Option<&str>) -> Result<Job> {
     let mut tx = s.db.begin_with("BEGIN IMMEDIATE").await?;
@@ -353,11 +353,11 @@ const NOT_A_WRITE: &str = "a.module='auth' OR (a.module='administration' AND (a.
 /// The daily's start (created_at, before its database copy was taken) is used rather than its
 /// finish, so a change made while the copy was written still counts as after it.
 pub async fn unchanged_since_daily(s: &App) -> Result<bool> {
-    Ok(sqlx::query_scalar(&format!(
+    Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT EXISTS(SELECT 1 FROM backup_logs d WHERE d.target='local' AND d.operation='daily' AND d.status='verified' AND d.deleted_at IS NULL
            AND d.created_at=(SELECT max(created_at) FROM backup_logs WHERE target='local' AND operation='daily' AND status='verified' AND deleted_at IS NULL)
            AND NOT EXISTS(SELECT 1 FROM audit_logs a WHERE a.created_at>=d.created_at AND NOT ({NOT_A_WRITE})))"
-    ))
+    )))
     .fetch_one(&s.db)
     .await?)
 }

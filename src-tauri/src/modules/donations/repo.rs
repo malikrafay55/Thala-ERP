@@ -6,7 +6,10 @@ pub async fn directory(tx: &mut Tx<'_>, key: Option<&str>) -> Result<Vec<Financi
         "SELECT * FROM financial_donors WHERE deleted_at IS NULL AND {} ORDER BY name,id",
         only("id", 1, key)
     );
-    Ok(sqlx::query_as(&sql).bind(key).fetch_all(&mut **tx).await?)
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(sql.to_owned()))
+        .bind(key)
+        .fetch_all(&mut **tx)
+        .await?)
 }
 pub async fn insert(
     tx: &mut Tx<'_>,
@@ -29,7 +32,10 @@ pub async fn gifts(tx: &mut Tx<'_>, key: Option<&str>) -> Result<Vec<Donation>> 
         "{GIFTS} AND {} ORDER BY d.received_on DESC,d.id",
         only("d.id", 1, key)
     );
-    Ok(sqlx::query_as(&sql).bind(key).fetch_all(&mut **tx).await?)
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(sql.to_owned()))
+        .bind(key)
+        .fetch_all(&mut **tx)
+        .await?)
 }
 /// One donor's donations received from `from` to `to` (both optional, inclusive).
 pub async fn gifts_of(
@@ -41,7 +47,7 @@ pub async fn gifts_of(
     let sql = format!(
         "{GIFTS} AND d.donor_id=?1 AND (?2 IS NULL OR d.received_on>=?2) AND (?3 IS NULL OR d.received_on<=?3) ORDER BY d.received_on DESC,d.id"
     );
-    Ok(sqlx::query_as(&sql)
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(sql.to_owned()))
         .bind(donor)
         .bind(from)
         .bind(to)
@@ -72,7 +78,7 @@ pub async fn gift_page(
         AND (?4 IS NULL OR {stamp}<?4 OR ({stamp}=?4 AND d.id>?5)) ORDER BY {stamp} DESC,d.id LIMIT ?6",
         only("d.donor_id", 1, f.donor_id.as_deref())
     );
-    Ok(sqlx::query_as(&sql)
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(sql.to_owned()))
         .bind(&f.donor_id)
         .bind(&f.from)
         .bind(&f.to)
@@ -122,6 +128,6 @@ pub async fn restore(tx: &mut Tx<'_>, key: &str) -> Result<()> {
 }
 pub async fn deleted(tx: &mut Tx<'_>) -> Result<Vec<crate::core::audit::DeletedRecord>> {
     use crate::modules::locations::models::AREA_LABEL;
-    Ok(sqlx::query_as(&format!("SELECT f.id,'financial_donor' kind,f.name,replace(f.kind,'_',' ')||coalesce(', '||(SELECT count(*) FROM donations x WHERE x.donor_id=f.id AND x.deleted_at IS NULL)||' donations','') detail,coalesce({AREA_LABEL},(SELECT t.name||', '||d.name FROM tehsils t JOIN districts d ON d.id=t.district_id WHERE t.id=f.tehsil_id),(SELECT name FROM districts WHERE id=f.district_id),nullif(trim(coalesce(f.city,'')||' '||coalesce(f.country,'')),'')) area,f.deleted_at,u.username deleted_by,f.delete_reason reason,f.updated_at FROM financial_donors f LEFT JOIN users u ON u.id=f.deleted_by LEFT JOIN villages v ON v.id=f.village_id LEFT JOIN tehsils t ON t.id=v.tehsil_id LEFT JOIN districts d ON d.id=t.district_id WHERE f.deleted_at IS NOT NULL ORDER BY f.deleted_at DESC,f.id"))
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT f.id,'financial_donor' kind,f.name,replace(f.kind,'_',' ')||coalesce(', '||(SELECT count(*) FROM donations x WHERE x.donor_id=f.id AND x.deleted_at IS NULL)||' donations','') detail,coalesce({AREA_LABEL},(SELECT t.name||', '||d.name FROM tehsils t JOIN districts d ON d.id=t.district_id WHERE t.id=f.tehsil_id),(SELECT name FROM districts WHERE id=f.district_id),nullif(trim(coalesce(f.city,'')||' '||coalesce(f.country,'')),'')) area,f.deleted_at,u.username deleted_by,f.delete_reason reason,f.updated_at FROM financial_donors f LEFT JOIN users u ON u.id=f.deleted_by LEFT JOIN villages v ON v.id=f.village_id LEFT JOIN tehsils t ON t.id=v.tehsil_id LEFT JOIN districts d ON d.id=t.district_id WHERE f.deleted_at IS NOT NULL ORDER BY f.deleted_at DESC,f.id")))
         .fetch_all(&mut **tx).await?)
 }

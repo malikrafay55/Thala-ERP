@@ -36,7 +36,7 @@ mod tests {
     use super::only;
     async fn plan(db: &sqlx::SqlitePool, sql: &str, value: Option<&str>) -> String {
         let rows: Vec<(i64, i64, i64, String)> =
-            sqlx::query_as(&format!("EXPLAIN QUERY PLAN {sql}"))
+            sqlx::query_as(sqlx::AssertSqlSafe(format!("EXPLAIN QUERY PLAN {sql}")))
                 .bind(value)
                 .fetch_all(db)
                 .await
@@ -69,10 +69,10 @@ mod tests {
             .fetch_one(&db)
             .await
             .unwrap();
-        let all: i64 = sqlx::query_scalar(&format!(
+        let all: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
             "SELECT count(*) FROM districts WHERE {}",
             only("id", 1, None)
-        ))
+        )))
         .bind(Option::<&str>::None)
         .fetch_one(&db)
         .await

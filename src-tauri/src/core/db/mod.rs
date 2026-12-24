@@ -203,7 +203,7 @@ pub async fn prepare_restore(path: &Path, old: &str, new: &str) -> Result<()> {
     let result: Result<()> = async {
         if old != new {
             options(path, new)?;
-            sqlx::query(&format!("PRAGMA rekey=\"x'{new}'\""))
+            sqlx::query(sqlx::AssertSqlSafe(format!("PRAGMA rekey=\"x'{new}'\"")))
                 .execute(&mut conn)
                 .await?;
         }

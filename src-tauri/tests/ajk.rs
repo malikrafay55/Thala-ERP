@@ -263,7 +263,7 @@ async fn seed_is_complete_idempotent_and_owned_by_hidden_system_user() {
     let count = |t: &'static str| {
         let db = f.db.clone();
         async move {
-            sqlx::query_scalar::<_, i64>(&format!("SELECT count(*) FROM {t}"))
+            sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(format!("SELECT count(*) FROM {t}")))
                 .fetch_one(&db)
                 .await
                 .unwrap()

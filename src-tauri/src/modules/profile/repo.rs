@@ -7,7 +7,7 @@ pub async fn timeline(tx: &mut Tx<'_>, id: &str) -> Result<Vec<Activity>> {
 }
 pub async fn area(tx: &mut Tx<'_>, id: &str) -> Result<String> {
     use crate::modules::locations::models::AREA_LABEL;
-    Ok(sqlx::query_scalar(&format!("SELECT {AREA_LABEL} FROM villages v JOIN tehsils t ON t.id=v.tehsil_id JOIN districts d ON d.id=t.district_id WHERE v.id=?")).bind(id).fetch_one(&mut **tx).await?)
+    Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT {AREA_LABEL} FROM villages v JOIN tehsils t ON t.id=v.tehsil_id JOIN districts d ON d.id=t.district_id WHERE v.id=?"))).bind(id).fetch_one(&mut **tx).await?)
 }
 pub async fn actor_name(tx: &mut Tx<'_>, key: &str) -> Result<String> {
     Ok(sqlx::query_scalar("SELECT username FROM users WHERE id=?")
@@ -70,5 +70,8 @@ pub async fn totals(tx: &mut Tx<'_>, id: &str) -> Result<Totals> {
         files("report_id", "lab_reports"),
         files("aid_id", "patient_financial_assistance"),
     );
-    Ok(sqlx::query_as(&sql).bind(id).fetch_one(&mut **tx).await?)
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(sql.to_owned()))
+        .bind(id)
+        .fetch_one(&mut **tx)
+        .await?)
 }

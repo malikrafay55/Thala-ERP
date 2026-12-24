@@ -59,7 +59,9 @@ async fn upgrade_review(version: usize) {
         .pragma("key", format!("\"x'{key}'\""))
         .foreign_keys(true);
     let mut conn = SqliteConnection::connect_with(&opts).await.unwrap();
-    conn.ensure_migrations_table().await.unwrap();
+    conn.ensure_migrations_table("_sqlx_migrations")
+        .await
+        .unwrap();
     // SHA-384 of the two SQL files embedded in the original Windows Review executable.
     let hashes = [
         "af7fd891e6b2068233b78b6fee357a23b15646c917d3f05d5b200bc9fccd53af6e3427a98e378c588088f95862c20289",
@@ -67,7 +69,7 @@ async fn upgrade_review(version: usize) {
     ];
     for (migration, hash) in sqlx::migrate!().iter().zip(hashes) {
         assert_eq!(hex::encode(&migration.checksum), hash);
-        conn.apply(migration).await.unwrap();
+        conn.apply("_sqlx_migrations", migration).await.unwrap();
     }
     let actor = uuid::Uuid::new_v4();
     let user = actor.to_string();
@@ -86,7 +88,7 @@ async fn upgrade_review(version: usize) {
     sqlx::query("INSERT INTO media(id,created_at,updated_at,created_by,relative_key,sha256,mime,bytes,purpose,patient_id) VALUES(?,'t','t',?,?,?,?,?,'identity',?)").bind(obj.id.to_string()).bind(&user).bind(format!("{actor}/{}.media",obj.id)).bind(&obj.sha256).bind(&obj.mime).bind(obj.bytes as i64).bind(&p).execute(&mut conn).await.unwrap();
     if version > 2 {
         for migration in sqlx::migrate!().iter().skip(2).take(version - 2) {
-            conn.apply(migration).await.unwrap();
+            conn.apply("_sqlx_migrations", migration).await.unwrap();
         }
     }
     if version == 5 {
@@ -247,9 +249,13 @@ async fn upgrade_continues_past_a_missing_attachment_and_records_it() {
         .pragma("key", format!("\"x'{key}'\""))
         .foreign_keys(true);
     let mut conn = SqliteConnection::connect_with(&opts).await.unwrap();
-    conn.ensure_migrations_table().await.unwrap();
+    conn.ensure_migrations_table("_sqlx_migrations")
+        .await
+        .unwrap();
     let migrations = sqlx::migrate!();
-    conn.apply(migrations.iter().next().unwrap()).await.unwrap();
+    conn.apply("_sqlx_migrations", migrations.iter().next().unwrap())
+        .await
+        .unwrap();
     let actor = uuid::Uuid::new_v4();
     let a = actor.to_string();
     sqlx::query("INSERT INTO users(id,created_at,updated_at,created_by,username,password_hash,role,active) VALUES(?1,'t','t',?1,'demo','fixture','super_admin',1)").bind(&a).execute(&mut conn).await.unwrap();
@@ -382,10 +388,12 @@ async fn upgrade_013_in_memory() {
     let mut db = sqlx::SqliteConnection::connect("sqlite::memory:")
         .await
         .unwrap();
-    db.ensure_migrations_table().await.unwrap();
+    db.ensure_migrations_table("_sqlx_migrations")
+        .await
+        .unwrap();
     let migrations = sqlx::migrate!();
     for m in migrations.iter().take(4) {
-        db.apply(m).await.unwrap();
+        db.apply("_sqlx_migrations", m).await.unwrap();
     }
     let before = sqlx::query_scalar::<_, String>("SELECT name FROM districts ORDER BY id")
         .fetch_all(&mut db)
@@ -410,10 +418,10 @@ async fn repeated_save_lookup_uses_the_record_index() {
         .await
         .unwrap();
     sqlx::migrate!().run(&mut db).await.unwrap();
-    let plan: Vec<String> = sqlx::query(&format!(
+    let plan: Vec<String> = sqlx::query(sqlx::AssertSqlSafe(format!(
         "EXPLAIN QUERY PLAN {}",
         thalas::core::audit::CREATE_ENTRY
-    ))
+    )))
     .bind("any-key")
     .fetch_all(&mut db)
     .await
@@ -475,32 +483,38 @@ async fn v016_clinic(dir: &std::path::Path, legacy_cbc: bool, used_lft_rft: bool
     let path = dir.join("clinic.db");
     let key = "d6".repeat(32);
     let mut c = v016_connection(&path, &key).await;
-    c.ensure_migrations_table().await.unwrap();
+    c.ensure_migrations_table("_sqlx_migrations").await.unwrap();
     let all: Vec<_> = sqlx::migrate!().iter().cloned().collect();
-    c.apply(&all[0]).await.unwrap();
+    c.apply("_sqlx_migrations", &all[0]).await.unwrap();
     let admin = id();
     sqlx::query("INSERT INTO users(id,created_at,updated_at,created_by,username,password_hash,role,active) VALUES(?1,'2025-01-01T00:00:00Z','2025-01-01T00:00:00Z',?1,'admin-fixture','fixture','super_admin',1)").bind(&admin).execute(&mut c).await.unwrap();
     if legacy_cbc {
         // A clinic from before 008: CBC and some metrics created by hand at the default order.
         let cbc = id();
         sqlx::query("INSERT INTO lab_test_types(id,created_at,updated_at,created_by,name) VALUES(?1,'t','t',?2,'CBC')").bind(&cbc).bind(&admin).execute(&mut c).await.unwrap();
-        c.apply(&all[1]).await.unwrap();
+        c.apply("_sqlx_migrations", &all[1]).await.unwrap();
         for m in all.iter().skip(2).take(5) {
-            c.apply(m).await.unwrap();
+            c.apply("_sqlx_migrations", m).await.unwrap();
         }
         // 007 added display_order with default 1000.
         for (name, unit) in [("HCT / PCV", "%"), ("Hb", "g/dL"), ("Retic count", "%")] {
             sqlx::query("INSERT INTO lab_metrics(id,created_at,updated_at,created_by,test_type_id,name,unit) VALUES(?1,'t','t',?2,?3,?4,?5)").bind(id()).bind(&admin).bind(&cbc).bind(name).bind(unit).execute(&mut c).await.unwrap();
         }
         for m in all.iter().skip(7).take(2) {
-            c.apply(m).await.unwrap();
+            c.apply("_sqlx_migrations", m).await.unwrap();
         }
     } else {
         for m in all.iter().skip(1).take(8) {
-            c.apply(m).await.unwrap();
+            c.apply("_sqlx_migrations", m).await.unwrap();
         }
     }
-    assert_eq!(c.list_applied_migrations().await.unwrap().len(), 9);
+    assert_eq!(
+        c.list_applied_migrations("_sqlx_migrations")
+            .await
+            .unwrap()
+            .len(),
+        9
+    );
     let (d, t, v, f) = (id(), id(), id(), id());
     sqlx::query("INSERT INTO districts(id,created_at,updated_at,created_by,name) VALUES(?,'t','t',?,'Synthetic District')").bind(&d).bind(&admin).execute(&mut c).await.unwrap();
     sqlx::query("INSERT INTO tehsils(id,created_at,updated_at,created_by,district_id,name) VALUES(?,'t','t',?,?,'Synthetic Tehsil')").bind(&t).bind(&admin).bind(&d).execute(&mut c).await.unwrap();
@@ -629,11 +643,12 @@ where
         .map(|c| format!("quote(\"{c}\")"))
         .collect::<Vec<_>>()
         .join("||'|'||");
-    let lines: Vec<String> =
-        sqlx::query_scalar(&format!("SELECT {row} FROM \"{table}\" ORDER BY id"))
-            .fetch_all(db)
-            .await
-            .unwrap();
+    let lines: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT {row} FROM \"{table}\" ORDER BY id"
+    )))
+    .fetch_all(db)
+    .await
+    .unwrap();
     (
         lines.len() as i64,
         hex::encode(Sha256::digest(lines.join("\n"))),
@@ -644,9 +659,9 @@ async fn columns<'c, E>(db: E, table: &str) -> Vec<String>
 where
     E: sqlx::Executor<'c, Database = sqlx::Sqlite>,
 {
-    sqlx::query_scalar(&format!(
+    sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT name FROM pragma_table_info('{table}') ORDER BY cid"
-    ))
+    )))
     .fetch_all(db)
     .await
     .unwrap()
@@ -960,9 +975,15 @@ async fn upgrade_017_frees_replaced_donations_and_keeps_every_row() {
     let mut c = v016_connection(&l.path, &l.key).await;
     let all: Vec<_> = sqlx::migrate!().iter().cloned().collect();
     for m in all.iter().skip(9).take(7) {
-        c.apply(m).await.unwrap();
+        c.apply("_sqlx_migrations", m).await.unwrap();
     }
-    assert_eq!(c.list_applied_migrations().await.unwrap().len(), 16);
+    assert_eq!(
+        c.list_applied_migrations("_sqlx_migrations")
+            .await
+            .unwrap()
+            .len(),
+        16
+    );
     let donors: Vec<String> = sqlx::query_scalar("SELECT id FROM blood_donors ORDER BY name")
         .fetch_all(&mut c)
         .await
@@ -1025,14 +1046,16 @@ async fn upgrade_017_frees_replaced_donations_and_keeps_every_row() {
     let plan = |sql: &'static str| {
         let pool = pool.clone();
         async move {
-            sqlx::query_as::<_, (i64, i64, i64, String)>(&format!("EXPLAIN QUERY PLAN {sql}"))
-                .fetch_all(&pool)
-                .await
-                .unwrap()
-                .into_iter()
-                .map(|r| r.3)
-                .collect::<Vec<_>>()
-                .join("; ")
+            sqlx::query_as::<_, (i64, i64, i64, String)>(sqlx::AssertSqlSafe(format!(
+                "EXPLAIN QUERY PLAN {sql}"
+            )))
+            .fetch_all(&pool)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|r| r.3)
+            .collect::<Vec<_>>()
+            .join("; ")
         }
     };
     let visits = plan("SELECT * FROM transfusions WHERE deleted_at IS NULL ORDER BY coalesce(performed_on,due_on) DESC,created_at DESC,id LIMIT 51").await;

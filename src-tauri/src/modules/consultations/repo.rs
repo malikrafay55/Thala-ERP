@@ -6,12 +6,12 @@ pub async fn clinical_page(
     seek: &http::Seek,
 ) -> Result<Vec<Consultation>> {
     let (from, to, status) = q.criteria();
-    Ok(sqlx::query_as(&format!("SELECT * FROM doctor_consultations WHERE deleted_at IS NULL
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT * FROM doctor_consultations WHERE deleted_at IS NULL
         AND {} AND (?2 IS NULL OR coalesce(completed_on,scheduled_on)>=?2)
         AND (?3 IS NULL OR coalesce(completed_on,scheduled_on)<=?3) AND (?4 IS NULL OR status=?4)
         AND (?5 IS NULL OR coalesce(completed_on,scheduled_on)<?5 OR (coalesce(completed_on,scheduled_on)=?5
             AND (created_at<?6 OR (created_at=?6 AND id>?7))))
-        ORDER BY coalesce(completed_on,scheduled_on) DESC,created_at DESC,id LIMIT ?8", only("patient_id", 1, q.patient_id.as_deref())))
+        ORDER BY coalesce(completed_on,scheduled_on) DESC,created_at DESC,id LIMIT ?8", only("patient_id", 1, q.patient_id.as_deref()))))
         .bind(q.patient_id.as_deref()).bind(from).bind(to).bind(status)
         .bind(seek.after(0)).bind(seek.after(1)).bind(seek.after(2))
         .bind(seek.fetch()).fetch_all(&mut **tx).await?)
@@ -30,7 +30,7 @@ pub async fn doctor_consultations_latest(
     patient: Option<&str>,
     limit: i64,
 ) -> Result<Vec<Consultation>> {
-    Ok(sqlx::query_as(&format!("SELECT * FROM doctor_consultations WHERE deleted_at IS NULL AND {} AND {} ORDER BY coalesce(completed_on,scheduled_on) DESC,created_at DESC,id LIMIT ?3", only("id", 1, key), only("patient_id", 2, patient))).bind(key).bind(patient).bind(limit).fetch_all(&mut **tx).await?)
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT * FROM doctor_consultations WHERE deleted_at IS NULL AND {} AND {} ORDER BY coalesce(completed_on,scheduled_on) DESC,created_at DESC,id LIMIT ?3", only("id", 1, key), only("patient_id", 2, patient)))).bind(key).bind(patient).bind(limit).fetch_all(&mut **tx).await?)
 }
 pub async fn save_doctor_consultation(
     tx: &mut Tx<'_>,

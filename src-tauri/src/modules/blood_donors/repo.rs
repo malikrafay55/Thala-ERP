@@ -40,7 +40,7 @@ pub async fn rows(tx: &mut Tx<'_>, key: Option<&str>, on: &str) -> Result<Vec<Bl
 /// no donation recorded, each read through the donor's own index.
 pub async fn find(tx: &mut Tx<'_>, f: &DonorQuery<'_>, on: &str) -> Result<Vec<BloodDonor>> {
     use crate::modules::locations::models::AREA_LABEL;
-    Ok(sqlx::query_as(&format!("WITH availability AS (
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!("WITH availability AS (
         SELECT b.*, date(max(coalesce((SELECT max(tr.performed_on) FROM transfusions tr
             WHERE tr.actual_donor_id=b.id AND tr.deleted_at IS NULL AND tr.performed_on IS NOT NULL
               AND NOT EXISTS (SELECT 1 FROM blood_donations bd WHERE bd.transfusion_id=tr.id
@@ -60,7 +60,7 @@ pub async fn find(tx: &mut Tx<'_>, f: &DonorQuery<'_>, on: &str) -> Result<Vec<B
     FROM availability b JOIN villages v ON b.village_id=v.id JOIN tehsils t ON v.tehsil_id=t.id JOIN districts d ON t.district_id=d.id
     WHERE (?9 IS NULL OR t.district_id=?9) AND (?10 IS NULL OR v.tehsil_id=?10)
       AND (NOT ?11 OR (b.status='eligible' AND (b.available_on IS NULL OR b.available_on<=?1) AND b.reserved_visit IS NULL))
-    ORDER BY b.created_at DESC,b.id LIMIT ?12", only("b.id", 2, f.key)))
+    ORDER BY b.created_at DESC,b.id LIMIT ?12", only("b.id", 2, f.key))))
         .bind(on).bind(f.key).bind(f.blood_group).bind(f.status).bind(f.village_id).bind(&f.q)
         .bind(f.after.map(|a| a.0)).bind(f.after.map(|a| a.1)).bind(f.district_id).bind(f.tehsil_id)
         .bind(f.ready_only).bind(f.limit)
@@ -76,13 +76,13 @@ pub async fn history(
     after: Option<(&str, &str, &str)>,
     limit: i64,
 ) -> Result<Vec<BloodDonation>> {
-    Ok(sqlx::query_as(&format!(
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT * FROM blood_donations WHERE deleted_at IS NULL AND {}
           AND (?2 IS NULL OR donated_on>=?2) AND (?3 IS NULL OR donated_on<=?3)
           AND (?4 IS NULL OR donated_on<?4 OR (donated_on=?4 AND (created_at<?5 OR (created_at=?5 AND id>?6))))
         ORDER BY donated_on DESC,created_at DESC,id LIMIT ?7",
         only("donor_id", 1, donor)
-    ))
+    )))
     .bind(donor)
     .bind(from)
     .bind(to)
@@ -107,10 +107,10 @@ pub async fn save(tx: &mut Tx<'_>, actor: &str, key: &str, v: &BloodDonorInput) 
     Ok(())
 }
 pub async fn events(tx: &mut Tx<'_>, key: Option<&str>) -> Result<Vec<BloodDonation>> {
-    Ok(sqlx::query_as(&format!(
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT * FROM blood_donations WHERE deleted_at IS NULL AND {} ORDER BY donated_on DESC,id",
         only("id", 1, key)
-    ))
+    )))
     .bind(key)
     .fetch_all(&mut **tx)
     .await?)
@@ -164,7 +164,7 @@ pub async fn restore(tx: &mut Tx<'_>, key: &str) -> Result<()> {
 }
 pub async fn deleted(tx: &mut Tx<'_>) -> Result<Vec<crate::core::audit::DeletedRecord>> {
     use crate::modules::locations::models::AREA_LABEL;
-    Ok(sqlx::query_as(&format!("SELECT b.id,'blood_donor' kind,b.name,'Group '||b.blood_group||', '||b.phone detail,{AREA_LABEL} area,b.deleted_at,u.username deleted_by,b.delete_reason reason,b.updated_at FROM blood_donors b LEFT JOIN users u ON u.id=b.deleted_by LEFT JOIN villages v ON v.id=b.village_id LEFT JOIN tehsils t ON t.id=v.tehsil_id LEFT JOIN districts d ON d.id=t.district_id WHERE b.deleted_at IS NOT NULL ORDER BY b.deleted_at DESC,b.id"))
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT b.id,'blood_donor' kind,b.name,'Group '||b.blood_group||', '||b.phone detail,{AREA_LABEL} area,b.deleted_at,u.username deleted_by,b.delete_reason reason,b.updated_at FROM blood_donors b LEFT JOIN users u ON u.id=b.deleted_by LEFT JOIN villages v ON v.id=b.village_id LEFT JOIN tehsils t ON t.id=v.tehsil_id LEFT JOIN districts d ON d.id=t.district_id WHERE b.deleted_at IS NOT NULL ORDER BY b.deleted_at DESC,b.id")))
         .fetch_all(&mut **tx).await?)
 }
 /// Soft deletes `old` as replaced by `new` and recomputes both donors' last donation date.

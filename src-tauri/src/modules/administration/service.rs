@@ -112,7 +112,7 @@ pub async fn create(s: &App, h: &HeaderMap, input: NewUser, setup: bool) -> Resu
                     _ => ("", ""),
                 };
                 let row = id();
-                sqlx::query(&format!("INSERT INTO {table}(id,created_at,updated_at,created_by,name{cols}) VALUES(?1,?2,?2,?3,?4{vals})")).bind(&row).bind(now()).bind(&actor).bind(item).execute(&mut *tx).await?;
+                sqlx::query(sqlx::AssertSqlSafe(format!("INSERT INTO {table}(id,created_at,updated_at,created_by,name{cols}) VALUES(?1,?2,?2,?3,?4{vals})"))).bind(&row).bind(now()).bind(&actor).bind(item).execute(&mut *tx).await?;
                 log(
                     &mut tx,
                     &actor,

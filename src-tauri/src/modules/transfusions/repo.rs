@@ -16,17 +16,19 @@ pub async fn clinical_page(
     seek: &http::Seek,
 ) -> Result<Vec<Transfusion>> {
     let (from, to, status) = q.criteria();
-    Ok(sqlx::query_as(&clinical_sql(q.patient_id.as_deref()))
-        .bind(q.patient_id.as_deref())
-        .bind(from)
-        .bind(to)
-        .bind(status)
-        .bind(seek.after(0))
-        .bind(seek.after(1))
-        .bind(seek.after(2))
-        .bind(seek.fetch())
-        .fetch_all(&mut **tx)
-        .await?)
+    Ok(
+        sqlx::query_as(sqlx::AssertSqlSafe(clinical_sql(q.patient_id.as_deref())))
+            .bind(q.patient_id.as_deref())
+            .bind(from)
+            .bind(to)
+            .bind(status)
+            .bind(seek.after(0))
+            .bind(seek.after(1))
+            .bind(seek.after(2))
+            .bind(seek.fetch())
+            .fetch_all(&mut **tx)
+            .await?,
+    )
 }
 pub async fn transfusions(
     tx: &mut Tx<'_>,
@@ -42,7 +44,7 @@ pub async fn transfusions_latest(
     patient: Option<&str>,
     limit: i64,
 ) -> Result<Vec<Transfusion>> {
-    Ok(sqlx::query_as(&format!("SELECT * FROM transfusions WHERE deleted_at IS NULL AND {} AND {} ORDER BY coalesce(performed_on,due_on) DESC,created_at DESC,id LIMIT ?3", only("id", 1, key), only("patient_id", 2, patient))).bind(key).bind(patient).bind(limit).fetch_all(&mut **tx).await?)
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT * FROM transfusions WHERE deleted_at IS NULL AND {} AND {} ORDER BY coalesce(performed_on,due_on) DESC,created_at DESC,id LIMIT ?3", only("id", 1, key), only("patient_id", 2, patient)))).bind(key).bind(patient).bind(limit).fetch_all(&mut **tx).await?)
 }
 pub async fn save_transfusion(
     tx: &mut Tx<'_>,
@@ -99,22 +101,24 @@ mod tests {
     async fn the_visit_list_pages_through_its_index_without_sorting() {
         let db = crate::core::db::memory().await.unwrap();
         for after in [None, Some(("2026-01-01", "t", "x"))] {
-            let plan: Vec<String> =
-                sqlx::query(&format!("EXPLAIN QUERY PLAN {}", super::clinical_sql(None)))
-                    .bind(None::<String>)
-                    .bind(None::<String>)
-                    .bind(None::<String>)
-                    .bind(None::<String>)
-                    .bind(after.map(|a| a.0))
-                    .bind(after.map(|a| a.1))
-                    .bind(after.map(|a| a.2))
-                    .bind(26)
-                    .fetch_all(&db)
-                    .await
-                    .unwrap()
-                    .iter()
-                    .map(|r| sqlx::Row::get::<String, _>(r, 3))
-                    .collect();
+            let plan: Vec<String> = sqlx::query(sqlx::AssertSqlSafe(format!(
+                "EXPLAIN QUERY PLAN {}",
+                super::clinical_sql(None)
+            )))
+            .bind(None::<String>)
+            .bind(None::<String>)
+            .bind(None::<String>)
+            .bind(None::<String>)
+            .bind(after.map(|a| a.0))
+            .bind(after.map(|a| a.1))
+            .bind(after.map(|a| a.2))
+            .bind(26)
+            .fetch_all(&db)
+            .await
+            .unwrap()
+            .iter()
+            .map(|r| sqlx::Row::get::<String, _>(r, 3))
+            .collect();
             let plan = plan.join("; ");
             assert!(
                 plan.contains("ix_transfusions_clinical_day") && !plan.contains("TEMP B-TREE"),

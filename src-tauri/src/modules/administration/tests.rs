@@ -102,10 +102,10 @@ async fn audit_page_without_search_equals_the_fully_labelled_list() {
 async fn audit_page_reads_the_newest_entries_through_an_index() {
     let db = crate::core::db::memory().await.unwrap();
     for area in [None, Some(r#"["labs"]"#)] {
-        let plan: Vec<String> = sqlx::query(&format!(
+        let plan: Vec<String> = sqlx::query(sqlx::AssertSqlSafe(format!(
             "EXPLAIN QUERY PLAN {}",
             super::repo::audit_sql(false)
-        ))
+        )))
         .bind(None::<String>)
         .bind(None::<String>)
         .bind(None::<String>)
@@ -241,26 +241,27 @@ async fn audit_search_pages_before_labelling_and_matches_the_full_search() {
                 q: Some(q.into()),
                 ..Default::default()
             };
-            let full: Vec<Row> =
-                sqlx::query_as::<_, super::models::AuditLog>(&super::repo::audit_sql(true))
-                    .bind(None::<String>)
-                    .bind(None::<String>)
-                    .bind(None::<String>)
-                    .bind(None::<String>)
-                    .bind(admin)
-                    .bind(&f.q)
-                    .bind(f.limit() + 1)
-                    .bind(f.start())
-                    .bind(None::<String>)
-                    .fetch_all(&mut *tx)
-                    .await
-                    .unwrap()
-                    .into_iter()
-                    .map(|mut r| {
-                        crate::core::audit::describe(&mut r);
-                        (r.id, r.actor_label, r.record_label, r.reason)
-                    })
-                    .collect();
+            let full: Vec<Row> = sqlx::query_as::<_, super::models::AuditLog>(sqlx::AssertSqlSafe(
+                super::repo::audit_sql(true),
+            ))
+            .bind(None::<String>)
+            .bind(None::<String>)
+            .bind(None::<String>)
+            .bind(None::<String>)
+            .bind(admin)
+            .bind(&f.q)
+            .bind(f.limit() + 1)
+            .bind(f.start())
+            .bind(None::<String>)
+            .fetch_all(&mut *tx)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|mut r| {
+                crate::core::audit::describe(&mut r);
+                (r.id, r.actor_label, r.record_label, r.reason)
+            })
+            .collect();
             assert_eq!(page, full, "{q} {limit}/{cursor} admin {admin} {mode:?}");
         }
     }
@@ -331,7 +332,7 @@ async fn audit_search_pages_before_labelling_and_matches_the_full_search() {
             "EXPLAIN QUERY PLAN {}",
             super::repo::audit_query(search, &words)
         );
-        let mut query = sqlx::query(&sql)
+        let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.to_owned()))
             .bind(None::<String>)
             .bind(None::<String>)
             .bind(None::<String>)

@@ -32,7 +32,7 @@ pub async fn audit(tx: &mut Tx<'_>, f: &Filter, admin: bool) -> Result<Vec<Audit
         _ => vec![],
     };
     let sql = audit_query(search, &words);
-    let mut query = sqlx::query_as(&sql)
+    let mut query = sqlx::query_as(sqlx::AssertSqlSafe(sql.to_owned()))
         .bind(&f.module)
         .bind(&f.action)
         .bind(&f.record_id)
@@ -294,11 +294,13 @@ mod recovery_tests {
             "password_hash='changed'",
         ] {
             let mut tx = db.begin().await.unwrap();
-            sqlx::query(&format!("UPDATE users SET {change} WHERE id=?"))
-                .bind(&id)
-                .execute(&mut *tx)
-                .await
-                .unwrap();
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "UPDATE users SET {change} WHERE id=?"
+            )))
+            .bind(&id)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
             assert!(!reset_password(&mut tx, "example", &id, &prior, "new")
                 .await
                 .unwrap());

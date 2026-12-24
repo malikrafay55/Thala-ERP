@@ -539,9 +539,11 @@ mod tests {
             .create_if_missing(true)
             .pragma("key", format!("\"x'{old_key}'\""));
         let mut conn = SqliteConnection::connect_with(&opts).await.unwrap();
-        conn.ensure_migrations_table().await.unwrap();
+        conn.ensure_migrations_table("_sqlx_migrations")
+            .await
+            .unwrap();
         for step in sqlx::migrate!().iter().take(2) {
-            conn.apply(step).await.unwrap();
+            conn.apply("_sqlx_migrations", step).await.unwrap();
         }
         conn.close().await.unwrap();
         let ctx = crate::core::backup::Config {
@@ -633,10 +635,12 @@ mod tests {
             .pragma("key", format!("\"x'{key}'\""))
             .foreign_keys(true);
         let mut conn = SqliteConnection::connect_with(&opts).await.unwrap();
-        conn.ensure_migrations_table().await.unwrap();
+        conn.ensure_migrations_table("_sqlx_migrations")
+            .await
+            .unwrap();
         let steps: Vec<_> = sqlx::migrate!().iter().collect();
         for step in steps.iter().take(prefix.min(2)) {
-            conn.apply(step).await.unwrap();
+            conn.apply("_sqlx_migrations", step).await.unwrap();
         }
         let mut media = vec![];
         if prefix >= 2 {
@@ -660,7 +664,7 @@ mod tests {
             media.push((obj.sha256, raw));
         }
         for step in steps.iter().take(prefix).skip(2) {
-            conn.apply(step).await.unwrap();
+            conn.apply("_sqlx_migrations", step).await.unwrap();
         }
         conn.close().await.unwrap();
         media

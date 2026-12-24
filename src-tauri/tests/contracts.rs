@@ -2672,11 +2672,11 @@ async fn ten_thousand_rows_page_without_duplicate_dates_or_cross_filter_replay()
         .await
         .unwrap();
     let seed = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<10000)";
-    sqlx::query(&format!("{seed} INSERT INTO transfusions(id,created_at,updated_at,created_by,patient_id,arrangement_status,performed_on,facility,transfused_group,quantity,unit)
-        SELECT printf('00000000-0000-4000-8000-%012d',i),'2024-01-01','2024-01-01',?1,?2,'pending','2024-01-01','Synthetic','A+',1,'units' FROM n"))
+    sqlx::query(sqlx::AssertSqlSafe(format!("{seed} INSERT INTO transfusions(id,created_at,updated_at,created_by,patient_id,arrangement_status,performed_on,facility,transfused_group,quantity,unit)
+        SELECT printf('00000000-0000-4000-8000-%012d',i),'2024-01-01','2024-01-01',?1,?2,'pending','2024-01-01','Synthetic','A+',1,'units' FROM n")))
         .bind(&actor).bind(&patient).execute(&db).await.unwrap();
-    sqlx::query(&format!("{seed} INSERT INTO accounting_vouchers(id,created_at,updated_at,created_by,voucher_no,posted_on,kind,fund,amount_paisa)
-        SELECT printf('00000001-0000-4000-8000-%012d',i),'2024-01-01','2024-01-01',?1,printf('TEST-%d',i),'2024-01-01','noncash','general',100 FROM n"))
+    sqlx::query(sqlx::AssertSqlSafe(format!("{seed} INSERT INTO accounting_vouchers(id,created_at,updated_at,created_by,voucher_no,posted_on,kind,fund,amount_paisa)
+        SELECT printf('00000001-0000-4000-8000-%012d',i),'2024-01-01','2024-01-01',?1,printf('TEST-%d',i),'2024-01-01','noncash','general',100 FROM n")))
         .bind(&actor).execute(&db).await.unwrap();
     // Boundary rows: event dates either side of a three-day window and on both edges,
     // with creation stamps that tie in pairs so the id decides inside each pair.
@@ -2792,10 +2792,10 @@ async fn ten_thousand_rows_page_without_duplicate_dates_or_cross_filter_replay()
     }
     let walk_statements = statements() - before;
     // Independent ordering over every row ever in the window, deleted or not.
-    let all: Vec<String> = sqlx::query_scalar(&format!(
+    let all: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT id FROM transfusions WHERE patient_id=? AND coalesce(performed_on,due_on) BETWEEN '{window}'
          ORDER BY coalesce(performed_on,due_on) DESC, created_at DESC, id ASC"
-    ))
+    )))
     .bind(&patient)
     .fetch_all(&db)
     .await
@@ -2910,9 +2910,9 @@ async fn clinical_pages_survive_tied_inserts_and_deletes_between_pages() {
                 }
                 // Two rows already returned are removed.
                 1 => {
-                    sqlx::query(&format!(
+                    sqlx::query(sqlx::AssertSqlSafe(format!(
                         "UPDATE {table} SET deleted_at='2024-03-02T00:00:00Z' WHERE id IN (?1,?2)"
-                    ))
+                    )))
                     .bind(format!("{prefix:08}-0000-4000-8000-{:012}", 110))
                     .bind(format!("{prefix:08}-0000-4000-8000-{:012}", 111))
                     .execute(&db)
@@ -3323,7 +3323,10 @@ fn household(tier: &str) -> Value {
         "affected_children":1,"housing":"rented","tier":tier,"income_paisa":5000})
 }
 async fn count(db: &sqlx::SqlitePool, sql: &str) -> i64 {
-    sqlx::query_scalar(sql).fetch_one(db).await.unwrap()
+    sqlx::query_scalar(sqlx::AssertSqlSafe(sql.to_owned()))
+        .fetch_one(db)
+        .await
+        .unwrap()
 }
 /// Parses a formatted amount such as "-1,234.05" back into whole paisa.
 fn paisa(text: &str) -> i64 {
@@ -6225,14 +6228,14 @@ async fn donation_list_pages_in_sql_without_rebuilding_the_list_per_page() {
         .unwrap();
     // Received dates repeat every 28 rows and entry stamps tie in pairs, so ties are decided by id.
     let seed = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<6000)";
-    sqlx::query(&format!("{seed} INSERT INTO donations(id,created_at,updated_at,created_by,receipt_no,donor_id,received_on,amount_paisa,fund,method,account_id)
-        SELECT printf('00000004-0000-4000-8000-%012d',i),printf('2024-02-01T%02d:%02d:00Z',(i/2)/60%24,(i/2)%60),'2024-02-01',?1,printf('SYN-%d',i),CASE i%2 WHEN 1 THEN ?2 ELSE ?3 END,printf('2024-01-%02d',1+i%28),100+i,'general','cash',?4 FROM n"))
+    sqlx::query(sqlx::AssertSqlSafe(format!("{seed} INSERT INTO donations(id,created_at,updated_at,created_by,receipt_no,donor_id,received_on,amount_paisa,fund,method,account_id)
+        SELECT printf('00000004-0000-4000-8000-%012d',i),printf('2024-02-01T%02d:%02d:00Z',(i/2)/60%24,(i/2)%60),'2024-02-01',?1,printf('SYN-%d',i),CASE i%2 WHEN 1 THEN ?2 ELSE ?3 END,printf('2024-01-%02d',1+i%28),100+i,'general','cash',?4 FROM n")))
         .bind(&actor).bind(&a).bind(&b).bind(&cash).execute(&db).await.unwrap();
-    sqlx::query(&format!("{seed} INSERT INTO accounting_vouchers(id,created_at,updated_at,created_by,voucher_no,posted_on,kind,account_id,fund,amount_paisa,donation_id)
-        SELECT printf('00000005-0000-4000-8000-%012d',i),'2024-02-01','2024-02-01',?1,printf('SYNV-%d',i),printf('2024-01-%02d',1+i%28),'income',?2,'general',100+i,printf('00000004-0000-4000-8000-%012d',i) FROM n"))
+    sqlx::query(sqlx::AssertSqlSafe(format!("{seed} INSERT INTO accounting_vouchers(id,created_at,updated_at,created_by,voucher_no,posted_on,kind,account_id,fund,amount_paisa,donation_id)
+        SELECT printf('00000005-0000-4000-8000-%012d',i),'2024-02-01','2024-02-01',?1,printf('SYNV-%d',i),printf('2024-01-%02d',1+i%28),'income',?2,'general',100+i,printf('00000004-0000-4000-8000-%012d',i) FROM n")))
         .bind(&actor).bind(&cash).execute(&db).await.unwrap();
-    sqlx::query(&format!("{seed} INSERT INTO voucher_voids(id,created_at,updated_at,created_by,voucher_id,reason)
-        SELECT printf('00000006-0000-4000-8000-%012d',i),'2024-02-02','2024-02-02',?1,printf('00000005-0000-4000-8000-%012d',i),'Synthetic cancellation' FROM n WHERE i%500=0"))
+    sqlx::query(sqlx::AssertSqlSafe(format!("{seed} INSERT INTO voucher_voids(id,created_at,updated_at,created_by,voucher_id,reason)
+        SELECT printf('00000006-0000-4000-8000-%012d',i),'2024-02-02','2024-02-02',?1,printf('00000005-0000-4000-8000-%012d',i),'Synthetic cancellation' FROM n WHERE i%500=0")))
         .bind(&actor).execute(&db).await.unwrap();
     // "Recent donations" on the donor list: one request, newest received first.
     let (code, body) = c.envelope("donations?sort=date&limit=50").await;
@@ -6267,10 +6270,10 @@ async fn donation_list_pages_in_sql_without_rebuilding_the_list_per_page() {
         } else {
             format!("{path}{filter}&limit=100")
         };
-        let expected: Vec<(String, bool)> = sqlx::query_as(&format!(
+        let expected: Vec<(String, bool)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "SELECT d.id,z.id IS NOT NULL FROM donations d JOIN accounting_vouchers v ON v.donation_id=d.id
              LEFT JOIN voucher_voids z ON z.voucher_id=v.id WHERE d.deleted_at IS NULL{extra} ORDER BY {order}"
-        ))
+        )))
         .fetch_all(&db)
         .await
         .unwrap();
@@ -6330,7 +6333,7 @@ async fn donation_list_pages_in_sql_without_rebuilding_the_list_per_page() {
         .await;
     assert_eq!(code, 200);
     let statement = &body["data"];
-    let given: i64 = sqlx::query_scalar(&format!("SELECT sum(d.amount_paisa) FROM donations d JOIN accounting_vouchers v ON v.donation_id=d.id LEFT JOIN voucher_voids z ON z.voucher_id=v.id WHERE d.donor_id='{a}' AND z.id IS NULL"))
+    let given: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT sum(d.amount_paisa) FROM donations d JOIN accounting_vouchers v ON v.donation_id=d.id LEFT JOIN voucher_voids z ON z.voucher_id=v.id WHERE d.donor_id='{a}' AND z.id IS NULL")))
         .fetch_one(&db).await.unwrap();
     assert_eq!(statement["totals_by_fund"]["general"], given);
     assert_eq!(statement["donations"].as_array().unwrap().len(), 3001);

@@ -59,9 +59,9 @@ pub async fn save(
         if repo::dependent(&mut tx, t, &uid).await? {
             return Err(CONFLICT);
         }
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "UPDATE {t} SET deleted_at=?1,updated_at=?1 WHERE id=?2"
-        ))
+        )))
         .bind(&stamp)
         .bind(&uid)
         .execute(&mut *tx)
@@ -103,10 +103,10 @@ pub async fn save(
             if repo::clash(&mut tx, t, scope, n, sub.as_deref(), Some(&uid)).await? {
                 return Err(DUPLICATE_PLACE);
             }
-            sqlx::query(&format!(
+            sqlx::query(sqlx::AssertSqlSafe(format!(
                 "UPDATE {t} SET name=?,updated_at=?{} WHERE id=?",
                 if t == "villages" { ",sub_area=?" } else { "" }
-            ))
+            )))
             .bind(n)
             .bind(&stamp)
             .bind_if(t == "villages", sub.clone())
@@ -147,7 +147,7 @@ pub async fn save(
                 _ => ("", "", ""),
             };
             let sql=format!("INSERT INTO {t}(id,created_at,updated_at,created_by,name{col}{subcol}) VALUES(?1,?2,?2,?3,?4{extra}{subval})");
-            let mut q = sqlx::query(&sql)
+            let mut q = sqlx::query(sqlx::AssertSqlSafe(sql.to_owned()))
                 .bind(&uid)
                 .bind(&stamp)
                 .bind(&a.id)
@@ -188,7 +188,7 @@ pub async fn save(
 trait BindIf<'q> {
     fn bind_if(self, when: bool, v: Option<String>) -> Self;
 }
-impl<'q> BindIf<'q> for sqlx::query::Query<'q, sqlx::Sqlite, sqlx::sqlite::SqliteArguments<'q>> {
+impl<'q> BindIf<'q> for sqlx::query::Query<'q, sqlx::Sqlite, sqlx::sqlite::SqliteArguments> {
     fn bind_if(self, when: bool, v: Option<String>) -> Self {
         if when {
             self.bind(v)

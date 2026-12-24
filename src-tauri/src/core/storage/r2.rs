@@ -198,8 +198,13 @@ impl Remote {
                 return Err("remote list".into());
             }
             let body = response.bytes().await.map_err(|_| "remote list")?;
-            let page = ListObjectsV2::parse_response(&body).map_err(|_| "remote list")?;
-            out.extend(page.contents.into_iter().map(|c| (c.key, c.last_modified)));
+            let page = ListObjectsV2::parse_response(
+                std::str::from_utf8(&body).map_err(|_| "remote list")?,
+            )
+            .map_err(|_| "remote list")?;
+            for object in page.contents {
+                out.push((object.key, object.last_modified.ok_or("remote list")?));
+            }
             match page.next_continuation_token {
                 Some(t) if !t.is_empty() => token = Some(t),
                 _ => return Ok(out),
@@ -547,7 +552,7 @@ pub(crate) mod fake {
                         })
                         .collect();
                     names.sort();
-                    let mut xml = String::from("<ListBucketResult>");
+                    let mut xml = String::from(r#"<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">"#);
                     for (k, name, size, tag) in names {
                         let when = modified
                             .get(k)

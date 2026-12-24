@@ -1,10 +1,10 @@
 use super::models::*;
 use crate::core::{error::*, *};
 pub async fn accounts(tx: &mut Tx<'_>, key: Option<&str>) -> Result<Vec<LedgerAccount>> {
-    Ok(sqlx::query_as(&format!(
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT m.* FROM accounts m WHERE m.deleted_at IS NULL AND {}  ORDER BY m.name,m.id",
         only("m.id", 1, key)
-    ))
+    )))
     .bind(key)
     .fetch_all(&mut **tx)
     .await?)
@@ -41,7 +41,7 @@ pub async fn expense_categories(
     tx: &mut Tx<'_>,
     key: Option<&str>,
 ) -> Result<Vec<ExpenseCategory>> {
-    Ok(sqlx::query_as(&format!("SELECT m.* FROM expense_categories m WHERE m.deleted_at IS NULL AND {}  ORDER BY m.name,m.id", only("m.id", 1, key))).bind(key).fetch_all(&mut **tx).await?)
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT m.* FROM expense_categories m WHERE m.deleted_at IS NULL AND {}  ORDER BY m.name,m.id", only("m.id", 1, key)))).bind(key).fetch_all(&mut **tx).await?)
 }
 pub async fn insert_expense_categories(
     tx: &mut Tx<'_>,
@@ -119,12 +119,13 @@ fn ledger_sql(key: Option<&str>) -> String {
         .replace("{entry}", &only("e.id", 1, key))
 }
 pub async fn ledger(tx: &mut Tx<'_>, key: Option<&str>) -> Result<Vec<Voucher>> {
-    Ok(
-        sqlx::query_as(&format!("{} ORDER BY 6 DESC,2 DESC,1", ledger_sql(key)))
-            .bind(key)
-            .fetch_all(&mut **tx)
-            .await?,
-    )
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "{} ORDER BY 6 DESC,2 DESC,1",
+        ledger_sql(key)
+    )))
+    .bind(key)
+    .fetch_all(&mut **tx)
+    .await?)
 }
 /// Posted vouchers of `month` (YYYY-MM) that count as income or spending: no transfers,
 /// no voided vouchers and no non-cash entries, optionally of one account, category or fund.
@@ -140,13 +141,15 @@ pub async fn financial(tx: &mut Tx<'_>, month: &str, f: &http::Filters) -> Resul
              AND v.kind NOT LIKE 'transfer%' AND (?2 IS NULL OR v.account_id=?2)
              AND (?3 IS NULL OR v.category_id=?3) AND (?4 IS NULL OR v.fund=?4)",
         );
-    Ok(sqlx::query_as(&format!("{vouchers} ORDER BY 6,2,1 DESC"))
-        .bind(month)
-        .bind(&f.account_id)
-        .bind(&f.category_id)
-        .bind(&f.fund)
-        .fetch_all(&mut **tx)
-        .await?)
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "{vouchers} ORDER BY 6,2,1 DESC"
+    )))
+    .bind(month)
+    .bind(&f.account_id)
+    .bind(&f.category_id)
+    .bind(&f.fund)
+    .fetch_all(&mut **tx)
+    .await?)
 }
 pub async fn ledger_page(
     tx: &mut Tx<'_>,
@@ -166,7 +169,7 @@ pub async fn ledger_page(
         ORDER BY {stamp} DESC,id LIMIT ?9",
         ledger_sql(None)
     );
-    Ok(sqlx::query_as(&sql)
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(sql.to_owned()))
         .bind(Option::<&str>::None)
         .bind(&f.account_id)
         .bind(&f.category_id)
