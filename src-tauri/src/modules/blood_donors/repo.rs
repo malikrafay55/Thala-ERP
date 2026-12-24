@@ -227,3 +227,12 @@ pub async fn donated_before(tx: &mut Tx<'_>, donor: &str, dob: &str) -> Result<b
     Ok(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM blood_donations WHERE donor_id=? AND deleted_at IS NULL AND donated_on<?)")
         .bind(donor).bind(dob).fetch_one(&mut **tx).await?)
 }
+/// Live donation dates of this donor, used to verify donor age when `dob` is edited.
+pub async fn donation_dates(tx: &mut Tx<'_>, donor: &str) -> Result<Vec<String>> {
+    Ok(sqlx::query_scalar(
+        "SELECT donated_on FROM blood_donations WHERE donor_id=? AND deleted_at IS NULL",
+    )
+    .bind(donor)
+    .fetch_all(&mut **tx)
+    .await?)
+}

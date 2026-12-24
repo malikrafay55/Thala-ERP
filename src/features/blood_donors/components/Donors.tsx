@@ -277,18 +277,27 @@ export function Donors({
         village_id: place.village_id,
       };
       if (row)
-        await request(
-          url,
-          "PATCH",
-          {
-            ...input,
-            ...(last && last !== row.last_donation_date
-              ? { last_donation_date: last }
-              : {}),
-            reason: val(f, "reason"),
-          },
-          row.updated_at,
-        );
+        try {
+          await request(
+            url,
+            "PATCH",
+            {
+              ...input,
+              ...(last && last !== row.last_donation_date
+                ? {
+                    last_donation_date: last,
+                    ...(historical ? { historical: true } : {}),
+                  }
+                : {}),
+              reason: val(f, "reason"),
+            },
+            row.updated_at,
+          );
+        } catch (e) {
+          if (e instanceof ApiError && e.code === "DONOR_COOLDOWN")
+            setOfferOld(true);
+          throw e;
+        }
       else
         await request(
           "/blood-donors",
@@ -784,8 +793,20 @@ export function Donors({
                     type="date"
                     value={row?.last_donation_date}
                     max={today()}
-                    hint="The donor can give again 90 days after this date. A date within 90 days of another donation is kept as an old record, with the reason for change below."
+                    hint="The donor can give again 90 days after this date. A date within 90 days of another donation requires marking it as an old paper record."
                   />
+                  {mode === "Edit donor" && offerOld && (
+                    <label className="flex gap-2">
+                      <input
+                        className="w-auto!"
+                        type="checkbox"
+                        checked={historical}
+                        onChange={(e) => setHistorical(e.target.checked)}
+                      />
+                      This is an old paper record (uses the reason for change
+                      below)
+                    </label>
+                  )}
                 </>
               )}
               {mode !== "Edit donor" && (

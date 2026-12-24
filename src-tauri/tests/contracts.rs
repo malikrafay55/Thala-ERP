@@ -6694,13 +6694,51 @@ async fn donor_age_cooldown_same_day_and_replacement_round_trip() {
         "DONATION_SAME_DAY"
     );
     assert!(!theirs["id"].is_null());
-    // A last donation date entered on edit within 90 days of another is an old record: the edit
-    // reason is kept; on today it is refused.
+    // Moving a donation to a donor outside 18 to 60 on that donation date is refused.
+    assert_eq!(
+        c.refused(
+            "POST",
+            &format!("blood-donations/{}/replace", key(&mine)),
+            json!({"donor_id":key(&young),"reason":"Wrong donor picked"}),
+            rev(&mine),
+            422
+        )
+        .await,
+        "DONOR_AGE"
+    );
+    // Editing dob so an existing donation falls outside 18 to 60 is refused too.
+    let mut b_edit = c.get(&format!("blood-donors/{}", key(&b)), 200).await;
+    assert_eq!(
+        c.refused(
+            "PATCH",
+            &format!("blood-donors/{}", key(&b)),
+            json!({"dob":years_ago(18),"reason":"Typo check"}),
+            rev(&b_edit),
+            422
+        )
+        .await,
+        "DONOR_AGE"
+    );
+    b_edit = c.get(&format!("blood-donors/{}", key(&b)), 200).await;
+    assert_ne!(b_edit["dob"], json!(years_ago(18)));
+    // Editing last_donation_date within 90 days does not bypass cooldown with an edit reason alone.
     let fresh = c.get(&format!("blood-donors/{}", key(&other)), 200).await;
+    assert_eq!(
+        c.refused(
+            "PATCH",
+            &format!("blood-donors/{}", key(&other)),
+            json!({"last_donation_date":day(-40),"reason":"Updated details"}),
+            rev(&fresh),
+            409
+        )
+        .await,
+        "DONOR_COOLDOWN"
+    );
+    // Explicit historical flag on a past date allows it and audits the reason; today is still refused.
     c.send(
         "PATCH",
         &format!("blood-donors/{}", key(&other)),
-        json!({"last_donation_date":day(-40),"reason":"Gave at the district hospital"}),
+        json!({"last_donation_date":day(-40),"historical":true,"reason":"Gave at the district hospital"}),
         rev(&fresh),
         200,
     )
@@ -6708,6 +6746,18 @@ async fn donor_age_cooldown_same_day_and_replacement_round_trip() {
     assert_eq!(
         count(&db, "SELECT count(*) FROM audit_logs WHERE reason LIKE 'Old donation entered within 90 days%district hospital'").await,
         1
+    );
+    let after_edit = c.get(&format!("blood-donors/{}", key(&other)), 200).await;
+    assert_eq!(
+        c.refused(
+            "PATCH",
+            &format!("blood-donors/{}", key(&other)),
+            json!({"last_donation_date":day(0),"historical":true,"reason":"Today is not old"}),
+            rev(&after_edit),
+            409
+        )
+        .await,
+        "DONOR_COOLDOWN"
     );
 }
 

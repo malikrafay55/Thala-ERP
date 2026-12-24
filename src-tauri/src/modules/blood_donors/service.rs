@@ -216,11 +216,16 @@ pub async fn edit(
     s: &App,
     h: &HeaderMap,
     key: &str,
-    patch: serde_json::Value,
+    mut patch: serde_json::Value,
 ) -> Result<BloodDonor> {
     let (mut tx, a) = auth::access(s, h, MODULE, true).await?;
     let old = donor(&mut tx, key).await?;
     http::revision(h, &old.updated_at)?;
+    let historical = match patch.as_object_mut().and_then(|o| o.remove("historical")) {
+        None | Some(serde_json::Value::Null) => false,
+        Some(serde_json::Value::Bool(b)) => b,
+        Some(_) => return Err(INVALID),
+    };
     let (mut v, reason): (BloodDonorInput, _) = http::correction(
         &input(&old),
         patch,
@@ -235,13 +240,16 @@ pub async fn edit(
         ],
     )?;
     validate(&mut v)?;
-    if v.dob != old.dob {
-        donor_age(&v.dob, &reg::today().to_string())?;
-    }
     if old.reserved.is_some() && old.blood_group != v.blood_group
         || repo::donated_before(&mut tx, key, &v.dob).await?
     {
         return Err(CONFLICT);
+    }
+    if v.dob != old.dob {
+        donor_age(&v.dob, &reg::today().to_string())?;
+        for on in repo::donation_dates(&mut tx, key).await? {
+            donor_age(&v.dob, &on)?;
+        }
     }
     let newer = match (&v.last_donation_date, &old.last_donation_date) {
         (Some(new), Some(last)) if new < last => return Err(INVALID),
@@ -257,7 +265,14 @@ pub async fn edit(
     audit::change(&mut tx, &a.id, MODULE, key, &reason, &old).await?;
     repo::save(&mut tx, &a.id, key, &v).await?;
     if let Some(on) = newer {
-        prior_donation(&mut tx, &a.id, key, &on, Some(reason.trim())).await?;
+        prior_donation(
+            &mut tx,
+            &a.id,
+            key,
+            &on,
+            historical.then_some(reason.trim()),
+        )
+        .await?;
     }
     let r = donor(&mut tx, key).await?;
     if !r.ready {
@@ -406,6 +421,7 @@ pub(crate) async fn replace_in(
     let from = donor(tx, &old.donor_id).await?;
     let to = donor(tx, &v.donor_id).await?;
     reg::event_date(&old.donated_on, &to.dob, true)?;
+    donor_age(&to.dob, &old.donated_on)?;
     // A correction records who really gave: a donation within 90 days of another of the new
     // donor is kept with a note in the audit log; a second donation on the same day is refused.
     let (same, near) = repo::spacing(
