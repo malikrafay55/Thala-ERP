@@ -42,7 +42,6 @@ import {
   type Region,
   can,
   edit,
-  useRows,
   usePages,
   groups,
   query,
@@ -106,13 +105,13 @@ function History({
   donor: BloodDonor;
   change?: (r: BloodDonation) => void;
 }) {
-  const { rows, error } = useRows<BloodDonation>(
-    "/blood-donations?donor_id=" + donor.id,
-    true,
-  );
-  const sorted = [...rows].sort((a, b) =>
-    b.donated_on.localeCompare(a.donated_on),
-  );
+  // Newest first from the server, 50 at a time, so a long history never loads whole.
+  const {
+    rows: sorted,
+    error,
+    loading,
+    more,
+  } = usePages<BloodDonation>("/blood-donations?donor_id=" + donor.id);
   return (
     <div className="grid gap-4 px-4 pb-6">
       {deferred(donor) && (
@@ -132,7 +131,7 @@ function History({
         </p>
       )}
       {error}
-      {!error && !sorted.length && (
+      {!error && !loading && !sorted.length && (
         <p className="text-sm text-muted-foreground">
           No donations recorded yet.
         </p>
@@ -165,6 +164,7 @@ function History({
           ))}
         </ul>
       )}
+      {more && <div className="justify-self-start">{more}</div>}
     </div>
   );
 }
