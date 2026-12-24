@@ -136,16 +136,24 @@ pub async fn create(s: &App, h: &HeaderMap, input: NewUser, setup: bool) -> Resu
     }
     Ok(user)
 }
+/// Counts one attempt under `tag` in `bucket`: refused with 429 when the bucket already holds 60
+/// attempts in the last minute, or `per_tag` under this tag.
+fn throttle(
+    bucket: &std::sync::Mutex<Vec<(String, std::time::Instant)>>,
+    tag: String,
+    per_tag: usize,
+) -> Result<()> {
+    let mut attempts = bucket.lock().map_err(|_| INTERNAL)?;
+    attempts.retain(|(_, t)| t.elapsed().as_secs() < 60);
+    if attempts.len() >= 60 || attempts.iter().filter(|(x, _)| x == &tag).count() >= per_tag {
+        return Err(Error(429, "RATE_LIMITED"));
+    }
+    attempts.push((tag, std::time::Instant::now()));
+    Ok(())
+}
 pub async fn login(s: &App, input: Login) -> Result<Session> {
     let n = name(&input.username)?;
-    {
-        let mut attempts = s.attempts.lock().map_err(|_| INTERNAL)?;
-        attempts.retain(|(_, t)| t.elapsed().as_secs() < 60);
-        if attempts.len() >= 60 || attempts.iter().filter(|(user, _)| user == &n).count() >= 12 {
-            return Err(Error(429, "RATE_LIMITED"));
-        }
-        attempts.push((n.clone(), std::time::Instant::now()));
-    }
+    throttle(&s.attempts, n.clone(), 12)?;
     let account: Option<(String, String)> = sqlx::query_as(
         "SELECT id,password_hash FROM users WHERE username=? AND active=1 AND deleted_at IS NULL",
     )
@@ -187,17 +195,11 @@ const RECOVER_PER_MINUTE: usize = 5;
 /// all answer 401 UNAUTHENTICATED, so the answer does not say which part was wrong.
 pub async fn recover(s: &App, v: Recover) -> Result<()> {
     let n = name(&v.username)?;
-    {
-        let tag = format!("recover:{n}");
-        let mut attempts = s.attempts.lock().map_err(|_| INTERNAL)?;
-        attempts.retain(|(_, t)| t.elapsed().as_secs() < 60);
-        if attempts.len() >= 60
-            || attempts.iter().filter(|(user, _)| user == &tag).count() >= RECOVER_PER_MINUTE
-        {
-            return Err(Error(429, "RATE_LIMITED"));
-        }
-        attempts.push((tag, std::time::Instant::now()));
-    }
+    throttle(
+        &s.guard_attempts,
+        format!("recover:{n}"),
+        RECOVER_PER_MINUTE,
+    )?;
     let recovery = s.backup.config()?.recovery;
     let typed: String = v
         .recovery_key
@@ -422,17 +424,11 @@ pub async fn unlock(s: &App, h: &HeaderMap, v: Reauth) -> Result<()> {
         let mut tx = s.db.begin().await?;
         auth::actor_even_locked(&mut tx, h, s).await?
     };
-    {
-        let tag = format!("unlock:{}", a.id);
-        let mut attempts = s.attempts.lock().map_err(|_| INTERNAL)?;
-        attempts.retain(|(_, t)| t.elapsed().as_secs() < 60);
-        if attempts.len() >= 60
-            || attempts.iter().filter(|(user, _)| user == &tag).count() >= UNLOCK_PER_MINUTE
-        {
-            return Err(Error(429, "RATE_LIMITED"));
-        }
-        attempts.push((tag, std::time::Instant::now()));
-    }
+    throttle(
+        &s.guard_attempts,
+        format!("unlock:{}", a.id),
+        UNLOCK_PER_MINUTE,
+    )?;
     auth::verify(v.password, repo::password(&s.db, &a.id).await?).await?;
     let mut tx = s.db.begin_with("BEGIN IMMEDIATE").await?;
     // The session may have been signed out while the password was checked.

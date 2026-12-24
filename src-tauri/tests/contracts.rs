@@ -7325,6 +7325,32 @@ async fn super_admin_resets_a_forgotten_password_with_the_recovery_key() {
         codes.push(code);
     }
     assert_eq!(codes.last(), Some(&429), "{codes:?}");
+    // Recovery tries are counted apart from sign-in: 60 of them in a minute (the most the
+    // shared count allowed before) leave signing in open.
+    for n in 0..12 {
+        for _ in 0..5 {
+            c.keyed(
+                "auth/recover",
+                &recover(&format!("synthetic{n}"), &wrong, "new-synthetic-pass"),
+                &id(),
+            )
+            .await;
+        }
+    }
+    let (code, _) = c
+        .keyed(
+            "auth/recover",
+            &recover("synthetic-other", &wrong, "new-synthetic-pass"),
+            &id(),
+        )
+        .await;
+    assert_eq!(code, 429);
+    c.post(
+        "auth/login",
+        json!({"username":"admin","password":"new-synthetic-pass"}),
+        200,
+    )
+    .await;
 }
 
 #[tokio::test]

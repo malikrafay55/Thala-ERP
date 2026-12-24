@@ -22,6 +22,9 @@ pub struct App {
     pub setup: String,
     key: [u8; 32],
     attempts: Arc<Mutex<Vec<(String, std::time::Instant)>>>,
+    /// Password recovery and unlock attempts, counted apart from sign-in so fast tries there
+    /// never hold up signing in.
+    guard_attempts: Arc<Mutex<Vec<(String, std::time::Instant)>>>,
     /// Sessions locked from the lock screen (POST /auth/lock). Kept in memory: a restart signs
     /// every session out anyway, because the token signing key lives only as long as the process.
     pub locked: Arc<Mutex<std::collections::HashSet<String>>>,
@@ -38,6 +41,7 @@ impl App {
             setup: core::id(),
             key: rand::random(),
             attempts: Default::default(),
+            guard_attempts: Default::default(),
             locked: Default::default(),
             storage: Arc::new(storage),
         }
