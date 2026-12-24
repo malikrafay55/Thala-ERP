@@ -5259,7 +5259,7 @@ async fn own_super_admin_role_stays_while_another_admin_exists() {
 #[tokio::test]
 async fn donor_copy_keeps_the_clinical_minimum_only() {
     let (c, _dir, p, db) = Client::fixture().await;
-    sqlx::query("UPDATE patients SET b_form='1234567890123',secondary_phone='0311-1111111',hep_b='positive',hep_c='negative',hiv='positive',clinical_notes='Synthetic clinical remark',extra_data='{\"synthetic\":\"extra\"}' WHERE id=?").bind(&p).execute(&db).await.unwrap();
+    sqlx::query("UPDATE patients SET b_form='1234567890123',secondary_phone='0311-1111111',hep_b='positive',hep_c='negative',hiv='positive',previous_treatments='Synthetic prior interferon',status_note='Synthetic status remark',clinical_notes='Synthetic clinical remark',extra_data='{\"synthetic\":\"extra\"}' WHERE id=?").bind(&p).execute(&db).await.unwrap();
     sqlx::query("UPDATE families SET verification_notes='Synthetic note',mother_name='Synthetic Mother',mother_occupation='Synthetic tailoring',occupation='Synthetic driver',work_details='Synthetic Transport Company'")
         .execute(&db)
         .await
@@ -5269,6 +5269,7 @@ async fn donor_copy_keeps_the_clinical_minimum_only() {
     let family = c.get(&format!("patients/{p}"), 200).await["patient"]["family_id"].clone();
     c.post("patients", json!({"patient":{"full_name":"Synthetic Brother","dob":"2016-05-01","gender":"male","blood_group":"A+","address":"Synthetic","village_id":village,"phone":"0300-0000000","lifecycle_status":"active","status_date":"2025-01-01","diagnosis":"Synthetic"},"family":{"id":family},"support":{"effective_on":"2025-01-01","reason":"Initial","free_medicines":true,"free_lab_tests":false,"blood_transfusion_support":true,"financial_assistance":false},"media_ids":[]}), 201).await;
     c.post("transfusions", json!({"patient_id":p,"performed_on":day(-3),"facility":"Demo","transfused_group":"A+","pre_hb":8,"quantity":1,"unit":"units","reaction":"mild","reaction_notes":"Synthetic rash note"}), 201).await;
+    c.post("consultations", json!({"patient_id":p,"scheduled_on":day(-2),"completed_on":day(-2),"status":"completed","doctor":"Dr. Synthetic","facility":"Demo OPD","purpose":"Synthetic viral follow-up","weight_kg":18.5,"height_cm":112.0,"instructions":"Synthetic home advice","treatment":"Synthetic private plan"}), 201).await;
     // A viral screening report with an open order, and a custom HBsAg reading recorded beside an
     // ordinary reading in another category.
     let types = c.get("lab-test-types", 200).await;
@@ -5316,6 +5317,22 @@ async fn donor_copy_keeps_the_clinical_minimum_only() {
         )
         .await["id"]
         .clone();
+    let hbsab = c
+        .post(
+            "lab-metrics",
+            json!({"test_type_id":blood,"name":"Anti-HBs","unit":"mIU/mL"}),
+            201,
+        )
+        .await["id"]
+        .clone();
+    let hbeag = c
+        .post(
+            "lab-metrics",
+            json!({"test_type_id":blood,"name":"HBeAg","unit":"index"}),
+            201,
+        )
+        .await["id"]
+        .clone();
     let ferritin = c
         .post(
             "lab-metrics",
@@ -5333,7 +5350,7 @@ async fn donor_copy_keeps_the_clinical_minimum_only() {
     let media = c.upload("lab_report", "report").await;
     c.post("lab-reports", json!({"patient_id":p,"test_type_id":viral,"test_date":day(-2),"lab_name":"Synthetic viral lab","media_ids":[media],"values":[{"metric_id":hcv,"value":41.53}]}), 201).await;
     let media = c.upload("lab_report", "report").await;
-    c.post("lab-reports", json!({"patient_id":p,"test_type_id":blood,"test_date":day(-1),"lab_name":"Synthetic mixed lab","media_ids":[media],"values":[{"metric_id":hbsag,"value":37.25},{"metric_id":short,"value":42.87},{"metric_id":ferritin,"value":812}]}), 201).await;
+    c.post("lab-reports", json!({"patient_id":p,"test_type_id":blood,"test_date":day(-1),"lab_name":"Synthetic mixed lab","media_ids":[media],"values":[{"metric_id":hbsag,"value":37.25},{"metric_id":short,"value":42.87},{"metric_id":hbsab,"value":51.12},{"metric_id":hbeag,"value":63.44},{"metric_id":ferritin,"value":812}]}), 201).await;
     let full = c.get(&format!("patients/{p}/print"), 200).await;
     assert_eq!(full["copy"], "full");
     let full_text = full.to_string();
@@ -5377,6 +5394,8 @@ async fn donor_copy_keeps_the_clinical_minimum_only() {
         "hep_b",
         "hep_c",
         "hiv",
+        "previous_treatments",
+        "status_note",
         "clinical_notes",
         "extra_data",
     ] {
@@ -5407,6 +5426,14 @@ async fn donor_copy_keeps_the_clinical_minimum_only() {
     assert!(visits
         .iter()
         .all(|t| t["reaction_notes"].is_null() && t["mismatch_reason"].is_null()));
+    let checkups = sections["consultations"].as_array().unwrap();
+    assert_eq!(checkups.len(), 1);
+    assert_eq!(checkups[0]["status"], "completed");
+    assert_eq!(checkups[0]["weight_kg"], 18.5);
+    assert_eq!(checkups[0]["height_cm"], 112.0);
+    assert_eq!(checkups[0]["purpose"], "");
+    assert!(checkups[0]["instructions"].is_null());
+    assert!(checkups[0]["treatment"].is_null());
     assert!(sections["support"]["notes"].is_null());
     let text = safe.to_string();
     for secret in [
@@ -5420,7 +5447,12 @@ async fn donor_copy_keeps_the_clinical_minimum_only() {
         "Synthetic driver",
         "Synthetic Transport Company",
         "Synthetic Brother",
+        "Synthetic prior interferon",
+        "Synthetic status remark",
         "Synthetic clinical remark",
+        "Synthetic viral follow-up",
+        "Synthetic home advice",
+        "Synthetic private plan",
         "Synthetic rash note",
         "synthetic\\\":\\\"extra",
         "positive",
@@ -5432,11 +5464,15 @@ async fn donor_copy_keeps_the_clinical_minimum_only() {
         "Synthetic viral lab",
         "Viral Screening",
         "Anti-HCV",
+        "Anti-HBs",
+        "HBeAg",
         "HBsAg (rapid)",
         "Hep C (rapid)",
         "42.87",
         "41.53",
         "37.25",
+        "51.12",
+        "63.44",
     ] {
         assert!(!text.contains(gone), "{gone} leaked");
     }
@@ -6694,13 +6730,51 @@ async fn donor_age_cooldown_same_day_and_replacement_round_trip() {
         "DONATION_SAME_DAY"
     );
     assert!(!theirs["id"].is_null());
-    // A last donation date entered on edit within 90 days of another is an old record: the edit
-    // reason is kept; on today it is refused.
+    // Moving a donation to a donor outside 18 to 60 on that donation date is refused.
+    assert_eq!(
+        c.refused(
+            "POST",
+            &format!("blood-donations/{}/replace", key(&mine)),
+            json!({"donor_id":key(&young),"reason":"Wrong donor picked"}),
+            rev(&mine),
+            422
+        )
+        .await,
+        "DONOR_AGE"
+    );
+    // Editing dob so an existing donation falls outside 18 to 60 is refused too.
+    let mut b_edit = c.get(&format!("blood-donors/{}", key(&b)), 200).await;
+    assert_eq!(
+        c.refused(
+            "PATCH",
+            &format!("blood-donors/{}", key(&b)),
+            json!({"dob":years_ago(18),"reason":"Typo check"}),
+            rev(&b_edit),
+            422
+        )
+        .await,
+        "DONOR_AGE"
+    );
+    b_edit = c.get(&format!("blood-donors/{}", key(&b)), 200).await;
+    assert_ne!(b_edit["dob"], json!(years_ago(18)));
+    // Editing last_donation_date within 90 days does not bypass cooldown with an edit reason alone.
     let fresh = c.get(&format!("blood-donors/{}", key(&other)), 200).await;
+    assert_eq!(
+        c.refused(
+            "PATCH",
+            &format!("blood-donors/{}", key(&other)),
+            json!({"last_donation_date":day(-40),"reason":"Updated details"}),
+            rev(&fresh),
+            409
+        )
+        .await,
+        "DONOR_COOLDOWN"
+    );
+    // Explicit historical flag on a past date allows it and audits the reason; today is still refused.
     c.send(
         "PATCH",
         &format!("blood-donors/{}", key(&other)),
-        json!({"last_donation_date":day(-40),"reason":"Gave at the district hospital"}),
+        json!({"last_donation_date":day(-40),"historical":true,"reason":"Gave at the district hospital"}),
         rev(&fresh),
         200,
     )
@@ -6708,6 +6782,18 @@ async fn donor_age_cooldown_same_day_and_replacement_round_trip() {
     assert_eq!(
         count(&db, "SELECT count(*) FROM audit_logs WHERE reason LIKE 'Old donation entered within 90 days%district hospital'").await,
         1
+    );
+    let after_edit = c.get(&format!("blood-donors/{}", key(&other)), 200).await;
+    assert_eq!(
+        c.refused(
+            "PATCH",
+            &format!("blood-donors/{}", key(&other)),
+            json!({"last_donation_date":day(0),"historical":true,"reason":"Today is not old"}),
+            rev(&after_edit),
+            409
+        )
+        .await,
+        "DONOR_COOLDOWN"
     );
 }
 
@@ -7561,6 +7647,62 @@ async fn a_locked_session_is_refused_until_unlocked_or_signed_out() {
     );
 }
 
+#[tokio::test]
+async fn locked_sessions_are_pruned_on_revocation_and_expiry() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = db::memory().await.unwrap();
+    let app = App::new(
+        db.clone(),
+        LocalFsStorage::new(dir.path().into(), &"ef".repeat(32)).unwrap(),
+    );
+    let mut c = Client {
+        setup: app.setup.clone(),
+        router: thalas::router(app.clone(), "localhost".into(), "http://localhost:5173"),
+        token: String::new(),
+    };
+    let seed = json!({"username":"pruneadmin","password":"synthetic-example","role":"super_admin"});
+    c.post("setup", seed, 201).await;
+    let login = json!({"username":"pruneadmin","password":"synthetic-example"});
+    let s1 = c.post("auth/login", login.clone(), 200).await;
+    c.token = s1["token"].as_str().unwrap().into();
+    c.post("auth/lock", json!({}), 200).await;
+    assert_eq!(app.locked.lock().unwrap().len(), 1);
+    // Revoking via password change removes the locked session.
+    let s2 = c.post("auth/login", login, 200).await;
+    c.token = s2["token"].as_str().unwrap().into();
+    c.post(
+        "auth/password",
+        json!({"current_password":"synthetic-example","new_password":"synthetic-example-2"}),
+        200,
+    )
+    .await;
+    assert_eq!(app.locked.lock().unwrap().len(), 0);
+    // Expiring a locked session and calling any auth route removes it immediately.
+    let login2 = json!({"username":"pruneadmin","password":"synthetic-example-2"});
+    let s3 = c.post("auth/login", login2.clone(), 200).await;
+    c.token = s3["token"].as_str().unwrap().into();
+    c.post("auth/lock", json!({}), 200).await;
+    assert_eq!(app.locked.lock().unwrap().len(), 1);
+    sqlx::query("UPDATE sessions SET expires_at='2020-01-01T00:00:00.000000Z'")
+        .execute(&db)
+        .await
+        .unwrap();
+    c.get("auth/me", 401).await;
+    assert_eq!(app.locked.lock().unwrap().len(), 0);
+    // An expired locked session that is never used again is pruned on the next lock.
+    let s4 = c.post("auth/login", login2.clone(), 200).await;
+    c.token = s4["token"].as_str().unwrap().into();
+    c.post("auth/lock", json!({}), 200).await;
+    sqlx::query("UPDATE sessions SET expires_at='2020-01-01T00:00:00.000000Z'")
+        .execute(&db)
+        .await
+        .unwrap();
+    let s5 = c.post("auth/login", login2, 200).await;
+    c.token = s5["token"].as_str().unwrap().into();
+    c.post("auth/lock", json!({}), 200).await;
+    assert_eq!(app.locked.lock().unwrap().len(), 1);
+}
+
 impl Client {
     /// Every page of a list, following next_cursor; also checks no row repeats.
     async fn every_page(&self, path: &str) -> Vec<Value> {
@@ -7779,10 +7921,34 @@ async fn the_profile_summary_carries_counts_and_prints_keep_everything() {
             .bind(id()).bind(format!("2026-03-01T00:00:{:02}.{n:06}Z", n % 60)).bind(&actor).bind(&p).bind(on)
             .execute(&db).await.unwrap();
     }
+    // An old registration photo stays on the profile even with more than 100 newer attachments.
+    let photo_id = id();
+    sqlx::query("INSERT INTO media(id,created_at,updated_at,created_by,relative_key,sha256,mime,bytes,purpose,patient_id) VALUES(?1,'2015-01-02T00:00:00.000000Z','2015-01-02T00:00:00.000000Z',?2,?3,?4,'image/png',8,'photo',?5)")
+        .bind(&photo_id).bind(&actor).bind(format!("{actor}/{photo_id}.media")).bind("aa".repeat(32)).bind(&p)
+        .execute(&db).await.unwrap();
+    for n in 0..105 {
+        let doc = id();
+        sqlx::query("INSERT INTO media(id,created_at,updated_at,created_by,relative_key,sha256,mime,bytes,purpose,patient_id) VALUES(?1,?2,?2,?3,?4,?5,'application/pdf',8,'identity',?6)")
+            .bind(&doc).bind(format!("2026-04-01T00:00:{:02}.{n:06}Z", n % 60)).bind(&actor).bind(format!("{actor}/{doc}.media")).bind("bb".repeat(32)).bind(&p)
+            .execute(&db).await.unwrap();
+    }
     let profile = c.get(&format!("patients/{p}"), 200).await;
     let counts = &profile["counts"];
     assert_eq!(counts["recent"], 100);
     assert_eq!(counts["transfusions"], 130);
+    assert_eq!(counts["documents"], 106);
+    assert_eq!(profile["photo_id"], json!(photo_id));
+    let docs = profile["documents"].as_array().unwrap();
+    assert!(
+        docs.iter().any(|d| d["id"] == photo_id),
+        "latest photo must stay out of the 100 document cap"
+    );
+    // An account without registration access never sees photo_id.
+    let restricted = c
+        .restricted(&[("profile", "view"), ("registration", "none")])
+        .await;
+    let limited = restricted.get(&format!("patients/{p}"), 200).await;
+    assert!(limited["photo_id"].is_null());
     let kept = profile["transfusions"].as_array().unwrap();
     assert_eq!(kept.len(), 100);
     // The oldest visits are the ones left out.

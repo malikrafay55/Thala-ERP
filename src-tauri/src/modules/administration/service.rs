@@ -246,8 +246,9 @@ pub async fn recover(s: &App, v: Recover) -> Result<()> {
         Some("Password reset with the clinic recovery key"),
     )
     .await?;
-    revoke(&mut tx, &uid, &uid, None).await?;
+    let revoked = revoke(&mut tx, &uid, &uid, None).await?;
     tx.commit().await?;
+    drop_locked(s, &revoked)?;
     Ok(())
 }
 pub enum Change {
@@ -348,18 +349,34 @@ pub async fn change(
         .execute(&mut *tx)
         .await?;
     log(&mut tx, &a.id, "administration", &uid, action, None).await?;
-    revoke(&mut tx, &a.id, &uid, None).await?;
+    let revoked = revoke(&mut tx, &a.id, &uid, None).await?;
     let user = repo::user(&mut tx, &uid).await?;
     let permissions = rbac::read(&mut tx, &uid, user.role == "super_admin").await?;
     tx.commit().await?;
+    drop_locked(s, &revoked)?;
     Ok(Account { user, permissions })
 }
-pub async fn revoke(tx: &mut Tx<'_>, actor: &str, uid: &str, sid: Option<&str>) -> Result<()> {
-    let rows:Vec<String>=sqlx::query_scalar("UPDATE sessions SET revoked_at=?1,updated_at=?1 WHERE user_id=?2 AND id=coalesce(?3,id) AND revoked_at IS NULL RETURNING id").bind(now()).bind(uid).bind(sid).fetch_all(&mut **tx).await?;
-    for row in rows {
-        log(tx, actor, "auth", &row, "STATUS_CHANGE", Some("revoked")).await?
+pub fn drop_locked(s: &App, sids: &[String]) -> Result<()> {
+    if sids.is_empty() {
+        return Ok(());
+    }
+    let mut locked = s.locked.lock().map_err(|_| INTERNAL)?;
+    for sid in sids {
+        locked.remove(sid);
     }
     Ok(())
+}
+pub async fn revoke(
+    tx: &mut Tx<'_>,
+    actor: &str,
+    uid: &str,
+    sid: Option<&str>,
+) -> Result<Vec<String>> {
+    let rows:Vec<String>=sqlx::query_scalar("UPDATE sessions SET revoked_at=?1,updated_at=?1 WHERE user_id=?2 AND id=coalesce(?3,id) AND revoked_at IS NULL RETURNING id").bind(now()).bind(uid).bind(sid).fetch_all(&mut **tx).await?;
+    for row in &rows {
+        log(tx, actor, "auth", row, "STATUS_CHANGE", Some("revoked")).await?
+    }
+    Ok(rows)
 }
 use crate::core::{
     backup::{self, BackupStatus, Job},
@@ -387,6 +404,7 @@ pub async fn lock(s: &App, h: &HeaderMap) -> Result<()> {
     let _transition = s.screen_transition.lock().await;
     let mut tx = s.db.begin_with("BEGIN IMMEDIATE").await?;
     let a = auth::actor_even_locked(&mut tx, h, s).await?;
+    auth::prune_locked(&mut tx, s).await?;
     if s.locked.lock().map_err(|_| INTERNAL)?.insert(a.sid.clone()) {
         log(
             &mut tx,

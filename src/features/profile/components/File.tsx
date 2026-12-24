@@ -103,6 +103,14 @@ function supportWords(s: Profile["support"]) {
   return text ? text.charAt(0).toUpperCase() + text.slice(1) + "." : "";
 }
 
+/** History tabs whose rows can carry attachment thumbnails backed by `p.documents`. */
+const WITH_DOCS = new Set<HistoryKey>([
+  "transfusions",
+  "consultations",
+  "reports",
+  "assistance",
+]);
+
 type Tab = "overview" | "visits" | "medicines" | "support" | "documents";
 type Adding = "labs" | "consultations" | "medicines" | "aid" | undefined;
 
@@ -140,14 +148,26 @@ export function File({
   const [shown, setShown] = useState<HistoryKey[]>([]);
   const [full, setFull] = useState<Partial<Profile>>({});
   const [fullError, setFullError] = useState("");
+  const fullRef = useRef(full);
+  fullRef.current = full;
+  const baseRef = useRef(base);
   const p = useMemo(() => ({ ...base, ...full }) as Profile, [base, full]);
   useEffect(() => {
     let live = true;
-    setFull({});
-    for (const key of shown)
+    const baseChanged = baseRef.current !== base;
+    baseRef.current = base;
+    const existing = baseChanged ? {} : fullRef.current;
+    if (baseChanged) setFull({});
+    for (const key of shown) {
+      if (!baseChanged && key in existing) continue;
       history(base.patient.id, key)
         .then((rows) => live && setFull((f) => ({ ...f, [key]: rows })))
-        .catch((e) => live && setFullError((e as Error).message));
+        .catch((e) => {
+          if (!live) return;
+          setFullError((e as Error).message);
+          setShown((s) => s.filter((k) => k !== key));
+        });
+    }
     return () => {
       live = false;
     };
@@ -170,7 +190,12 @@ export function File({
           disabled={loading}
           onClick={() => {
             setFullError("");
-            setShown((s) => [...new Set([...s, ...keys])]);
+            const needDocs =
+              keys.some((k) => WITH_DOCS.has(k)) &&
+              base.documents.length < counts.documents &&
+              !("documents" in full);
+            const next = needDocs ? [...keys, "documents" as HistoryKey] : keys;
+            setShown((s) => [...new Set([...s, ...next])]);
           }}
         >
           {loading ? "Loading…" : `Show all ${total} ${words}`}
@@ -233,6 +258,7 @@ export function File({
         .sort((a, b) => b.created_at.localeCompare(a.created_at))[0],
     [p.documents],
   );
+  const photoId = p.photo_id ?? photo?.id;
   const done = useMemo(
     () =>
       (p.transfusions ?? [])
@@ -258,7 +284,7 @@ export function File({
     const v = report?.values.find((x) => x.metric_id === hb.id);
     return report && v ? { value: v.value, date: report.test_date } : undefined;
   }, [p.metrics, p.categories, p.reports]);
-  const photoUrl = useMedia(photo?.id)?.url;
+  const photoUrl = useMedia(photoId)?.url;
   const chart = done
     .filter((t) => t.pre_hb != null)
     .slice(0, 7)
@@ -365,10 +391,12 @@ export function File({
           <div className="flex flex-col items-center gap-1.5">
             <PersonAvatar
               name={c.full_name}
-              mediaId={photo?.id}
+              mediaId={photoId}
               size="xl"
               alt={
-                photo ? c.full_name + ", photo" : c.full_name + ", no photo yet"
+                photoId
+                  ? c.full_name + ", photo"
+                  : c.full_name + ", no photo yet"
               }
             />
             {canChild && (
@@ -377,7 +405,7 @@ export function File({
                 className="h-auto p-0 text-caption"
                 onClick={() => setPhotoOpen(true)}
               >
-                {photo ? "Change photo" : "Add photo"}
+                {photoId ? "Change photo" : "Add photo"}
               </Button>
             )}
           </div>

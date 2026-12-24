@@ -108,7 +108,7 @@ let config=backup::Config{root:dir.clone(),db_key:key.clone(),recovery};
 tauri::async_runtime::block_on(backup::recover(&config)).map_err(|_|fail(StartupError::RestoreIncomplete))?;
 startup::check_database(&dir).map_err(fail)?;
 let settings=if smoke||isolated{Default::default()}else{startup::settings(&vault).map_err(fail)?};
-let db=tauri::async_runtime::block_on(startup::open_database(&path,&key)).map_err(fail)?;
+let (db,upgraded)=tauri::async_runtime::block_on(startup::open_database_with_status(&path,&key)).map_err(fail)?;
 let mut state=App::new(db,LocalFsStorage::new(dir.join("media"),&key).map_err(|_|fail(StartupError::StorageUnavailable))?);
 #[cfg(debug_assertions)]
 if smoke && REVIEW { state.qa_csv_dir=Some(dir.clone()); }
@@ -119,27 +119,9 @@ state.backup=Arc::new(runtime);
 if !REVIEW && !preview && !isolated && !smoke {state.policy=Arc::new(licensing::Policy::installed(dir.clone(),&key).map_err(|_|fail(StartupError::LicenseState))?);}
 startup::clear_report(&dir);
 app.manage(state.clone());if smoke{reject_forgery(app.handle())?;}
-if !smoke&&!isolated{
-let jobs=state.clone();
-let media=dir.join("media");
-tauri::async_runtime::spawn(async move{
-let _=thalas::core::storage::expire_unlinked(&jobs.db,&media,chrono::Utc::now()).await;
-let _=backup::resume(&jobs).await;let _=backup::daily(&jobs,false).await;
-loop{let _=backup::transfer(&jobs).await;tokio::time::sleep(std::time::Duration::from_secs(30)).await;}
-});
-let client=state.clone();
-// The read before the window is capped at 10 seconds; when it failed or ran out of time, read
-// again with the longer timeout and retries now that the window can open, then re-check.
-if !client.policy.hardware_read(){let audit=client.clone();
-std::thread::spawn(move||{if let Ok(id)=licensing::machine_within(licensing::BACKGROUND_READ){let _=audit.policy.reidentify(id);let _=tauri::async_runtime::block_on(licensing::audit_transition(&audit));}});}
-tauri::async_runtime::spawn(async move{let mut cycle=0;
-loop{
-let _=client.policy.checkpoint();
-let _=licensing::audit_transition(&client).await;
-if cycle%15==0{let _=client.policy.refresh().await;}
-cycle=(cycle+1)%1440;
-tokio::time::sleep(std::time::Duration::from_secs(60)).await;}});
-}
+let background_state=state.clone();
+let background_dir=dir.clone();
+let background_key=key.clone();
 let listener =
                 tauri::async_runtime::block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))?;
             let host = listener.local_addr()?.to_string();
@@ -176,7 +158,7 @@ let api = thalas::router(state, host, origin);
             .on_navigation(move |url| url.origin().ascii_serialization() == origin);
             if smoke {
                 window=window.visible(false).data_directory(dir.join("webview"))
-                .initialization_script(if REVIEW && cfg!(debug_assertions) { concat!("window.__CSV_SMOKE__=true;",include_str!("../tests/review-smoke.js")) } else if REVIEW {include_str!("../tests/review-smoke.js")} else { "setInterval(()=>{if(document.querySelector('form button:enabled')?.innerText.includes('Create account'))document.title='setup-ready'},250)" })
+                .initialization_script(if REVIEW && cfg!(debug_assertions) { concat!("window.__CSV_SMOKE__=true;",include_str!("../tests/review-smoke.js")) } else if REVIEW {include_str!("../tests/review-smoke.js")} else { "setInterval(()=>{if(Array.from(document.querySelectorAll('form button:enabled')).some(b=>b.innerText.includes('Create account')))document.title='setup-ready'},250)" })
                 .on_document_title_changed(move |w,title|{if title=="setup-ready"{signal.store(true,std::sync::atomic::Ordering::SeqCst);println!("PASS WebView2 setup connected");let _=w.close();}});
                 std::thread::spawn(||{std::thread::sleep(std::time::Duration::from_secs(45));std::process::exit(2);});
             }
@@ -186,6 +168,29 @@ window=window.visible(false).title("Thalas synthetic demo").data_directory(dir.j
 let handle=app.handle().clone();
 std::thread::spawn(move||{use std::io::BufRead;for line in std::io::stdin().lock().lines().map_while(Result::ok){match line.as_str(){"PEAK"=>println!("PEAK {}",d.peak()),"SHOW" if !d.benchmark=>{if let Some(w)=handle.get_webview_window("main"){let _=w.eval("location.reload()");let _=w.show();}},"EXIT"=>break,_=>{}}}handle.exit(0);});}
 window.build()?;
+if !smoke&&!isolated{
+let jobs=background_state.clone();
+let media=background_dir.join("media");
+let db_key=background_key;
+tauri::async_runtime::spawn(async move{
+if upgraded{let _=thalas::core::db::check_attachments(&jobs.db,media.clone(),&db_key).await;}
+let _=thalas::core::storage::expire_unlinked(&jobs.db,&media,chrono::Utc::now()).await;
+let _=backup::resume(&jobs).await;let _=backup::daily(&jobs,false).await;
+loop{let _=backup::transfer(&jobs).await;tokio::time::sleep(std::time::Duration::from_secs(30)).await;}
+});
+let client=background_state;
+// The read before the window is capped at 10 seconds; when it failed or ran out of time, read
+// again with the longer timeout and retries now that the window can open, then re-check.
+if !client.policy.hardware_read(){let audit=client.clone();
+std::thread::spawn(move||{if let Ok(id)=licensing::machine_within(licensing::BACKGROUND_READ){let _=audit.policy.reidentify(id);let _=tauri::async_runtime::block_on(licensing::audit_transition(&audit));}});}
+tauri::async_runtime::spawn(async move{let mut cycle=0;
+loop{
+let _=client.policy.checkpoint();
+let _=licensing::audit_transition(&client).await;
+if cycle%15==0{let _=client.policy.refresh().await;}
+cycle=(cycle+1)%1440;
+tokio::time::sleep(std::time::Duration::from_secs(60)).await;}});
+}
             Ok(())
         })
         .build(tauri::generate_context!())
