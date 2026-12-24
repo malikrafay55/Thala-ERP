@@ -18,19 +18,26 @@ public static class QaSave {
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr h,int msg,IntPtr wp,StringBuilder value);
     [DllImport("user32.dll")] static extern IntPtr GetDlgItem(IntPtr window,int id);
     [DllImport("user32.dll")] static extern bool PostMessage(IntPtr window,int msg,IntPtr wp,IntPtr lp);
+    [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr window);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr window);
     public static bool Complete(IntPtr window,string destination){
         var button=GetDlgItem(window,1);
-        if(button==IntPtr.Zero)return false;
+        if(button==IntPtr.Zero || !IsWindowEnabled(window) || !IsWindowVisible(window)
+           || !IsWindowEnabled(button)) return false;
         bool ok=false;
         EnumChildWindows(window,delegate(IntPtr child,IntPtr p) {
             var text=new StringBuilder(1024);
             GetClassName(child,text,1024);
             if(text.ToString()!="Edit")return true;
             SendMessage(child,13,(IntPtr)1024,text);
-            if(!System.Text.RegularExpressions.Regex.IsMatch(text.ToString(),@"^Children_by_Area_\d{4}-\d\d-\d\d(\.csv)?$"))return true;
+            if(text.ToString()!=destination && !System.Text.RegularExpressions.Regex.IsMatch(text.ToString(),@"^Children_by_Area_\d{4}-\d\d-\d\d(\.csv)?$"))return true;
             SendMessage(child,12,IntPtr.Zero,new StringBuilder(destination));
             SendMessage(child,13,(IntPtr)1024,text);
-            if(text.ToString()==destination)ok=PostMessage(button,245,IntPtr.Zero,IntPtr.Zero);
+            // Send the Save command directly to this dialog. BM_CLICK can be ignored
+            // by an inactive window on a non-interactive Windows runner.
+            if(text.ToString()==destination && IsWindowEnabled(button))
+                ok=PostMessage(window,0x0111,(IntPtr)1,button);
             return false;
         },IntPtr.Zero);
         return ok;
@@ -39,13 +46,24 @@ public static class QaSave {
 "@
 $root = [System.Windows.Automation.AutomationElement]::RootElement
 $condition = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ProcessIdProperty, $QaProcess)
-$deadline = [DateTime]::UtcNow.AddSeconds(9)
+$deadline = [DateTime]::UtcNow.AddSeconds(20)
 do {
     Start-Sleep -Milliseconds 250
     $windows=$root.FindAll([System.Windows.Automation.TreeScope]::Children, $condition)
     $dialog = $windows | Where-Object {$_.Current.ClassName -eq '#32770'} | Select-Object -First 1
     if (!$dialog -or $dialog.Current.ClassName -ne '#32770') { continue }
     $handle=[IntPtr]$dialog.Current.NativeWindowHandle
-    if ([QaSave]::Complete($handle,$Destination)) {exit 0}
+    # Wait for the shell to initialise the folder and filename controls.
+    Start-Sleep -Milliseconds 750
+    if ([QaSave]::Complete($handle,$Destination)) {
+        for ($i=0; $i -lt 12; $i++) {
+            Start-Sleep -Milliseconds 125
+            if (![QaSave]::IsWindow($handle)) {
+                Write-Output 'QA save dialog closed'
+                exit 0
+            }
+        }
+        Write-Output 'QA save dialog still open'
+    }
 } while ([DateTime]::UtcNow -lt $deadline)
-throw 'QA save picker not located'
+throw 'The QA save picker did not open and close as expected'

@@ -116,10 +116,26 @@ try {
         ],
         { windowsHide: true, stdio: "inherit" },
       );
-      const done = once(child, "exit");
-      await click("Download CSV");
-      assert.equal((await done)[0], 0);
-      await page.getByText("Saved " + file, { exact: true }).waitFor();
+      // Observe the short-lived toast while the picker helper is still running.
+      const timeout = 30000;
+      const [[code], response] = await Promise.all([
+        once(child, "exit"),
+        page
+          .waitForResponse(
+            (r) =>
+              r.request().method() === "POST" &&
+              new URL(r.url()).pathname.endsWith("/reports/" + key + "/save"),
+            { timeout },
+          )
+          .then((r) => {
+            assert.equal(r.status(), 200, "Native CSV export response");
+            return r;
+          }),
+        page.getByText("Saved " + file, { exact: true }).waitFor({ timeout }),
+        click("Download CSV"),
+      ]);
+      assert.equal(code, 0);
+      assert.equal((await response.json()).data, file);
       const data = await readFile(join(QA_CSV_DIR, file));
       assert.equal(data.subarray(0, 3).toString("hex"), "efbbbf");
       assert(data.length > 10);
