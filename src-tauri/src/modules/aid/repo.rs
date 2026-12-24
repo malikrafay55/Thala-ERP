@@ -1,7 +1,13 @@
 use super::models::*;
 use crate::core::{error::*, *};
-pub async fn aid(tx: &mut Tx<'_>, key: Option<&str>, patient: Option<&str>) -> Result<Vec<Aid>> {
-    Ok(sqlx::query_as(&format!("SELECT m.* FROM patient_financial_assistance m WHERE m.deleted_at IS NULL AND {} AND {} ORDER BY m.paid_on DESC,m.created_at DESC,m.id", only("m.id", 1, key), only("m.patient_id", 2, patient))).bind(key).bind(patient).fetch_all(&mut **tx).await?)
+/// The newest `limit` rows in the order the screens list them; a negative limit reads them all.
+pub async fn aid_latest(
+    tx: &mut Tx<'_>,
+    key: Option<&str>,
+    patient: Option<&str>,
+    limit: i64,
+) -> Result<Vec<Aid>> {
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT m.* FROM patient_financial_assistance m WHERE m.deleted_at IS NULL AND {} AND {} ORDER BY m.paid_on DESC,m.created_at DESC,m.id LIMIT ?3", only("m.id", 1, key), only("m.patient_id", 2, patient)))).bind(key).bind(patient).bind(limit).fetch_all(&mut **tx).await?)
 }
 pub async fn page(tx: &mut Tx<'_>, f: &http::Filters, page: &http::SeekPage) -> Result<Vec<Aid>> {
     let stamp = if page.date_order {
@@ -15,7 +21,7 @@ pub async fn page(tx: &mut Tx<'_>, f: &http::Filters, page: &http::SeekPage) -> 
         AND {patient} AND (?2 IS NULL OR paid_on>=?2) AND (?3 IS NULL OR paid_on<=?3)
         AND (?4 IS NULL OR {stamp}<?4 OR ({stamp}=?4 AND id>?5)) ORDER BY {stamp} DESC,id LIMIT ?6"
     );
-    Ok(sqlx::query_as(&sql)
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(sql.to_owned()))
         .bind(&f.patient_id)
         .bind(&f.from)
         .bind(&f.to)

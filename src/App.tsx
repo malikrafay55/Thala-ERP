@@ -1,23 +1,16 @@
 import { Mode } from "./shared/ui/License";
 import type { CurrentAccount } from "./shared/api/generated";
 import { request } from "./shared/api/client";
-import { Inventory } from "./features/medicines";
 import { PatientCare } from "./features/profile";
 import { Registration } from "./features/registration";
 import { useEffect, useRef, useState } from "react";
-import {
-  Brand,
-  Login,
-  UpdateNotice,
-  Admin,
-  DeletedRecords,
-  logout,
-  type Session,
-} from "./features/administration";
-import { CsvDesk, CsvDeskOff } from "./shared/ui/CsvDesk";
-import { ClinicSettings } from "./features/administration/pages/ClinicSettings";
+// Straight from their files: the folder's index would pull the lazy settings screens in.
+import { Brand } from "./features/administration/components/Brand";
+import { Login } from "./features/administration/pages/Login";
+import { UpdateNotice } from "./features/administration/components/Updates";
+import { logout } from "./features/administration/api";
+import type { Session } from "./features/administration/types";
 import { ChangePassword } from "./features/administration/components/ChangePassword";
-import { LabCatalogue } from "./features/labs/pages/LabCatalogue";
 import { Strip } from "./shared/layout/Strip";
 import { BootScreen, NoScreens } from "./shared/layout/BootScreens";
 import { Dialog as DialogPrimitive } from "radix-ui";
@@ -29,31 +22,71 @@ import {
   type Screen,
 } from "./shared/layout/navigation";
 import { Button } from "./shared/ui/button";
-import { Input } from "./shared/ui/input";
 import { Label } from "./shared/ui/label";
-import { authorize, bearer } from "./shared/api/client";
+import { ApiError, authorize, bearer, pause } from "./shared/api/client";
+import { PasswordInput } from "./shared/ui/PasswordInput";
 import { can, edit as canEdit } from "./shared/ui/Operations";
-import { Dashboard } from "./features/dashboard";
-import { Queues, Today } from "./features/alerts";
-import { Board } from "./features/demand";
-import { Donors } from "./features/blood_donors";
+import { Today } from "./features/alerts/components/Today";
 import { lazy, Suspense } from "react";
+// Screens other than Today, Patients and Registration load when first opened, so the
+// first screen does not wait for charts, the map, money, staff or settings code.
 const AreaMap = lazy(async () => ({
   default: (await import("./features/locations")).AreaMap,
 }));
-import { Ledger, PaymentSetup } from "./features/accounting";
-import { Giving } from "./features/donations";
-import { Team, AttendanceGrid, Payroll } from "./features/hr";
-/** Money and staff screens on the new layout (not the 0.1.6 legacy styles). */
-const MONEY_SCREENS = new Set([
-  "cash_book",
-  "payment_setup",
-  "financial_donors",
-  "staff",
-  "attendance",
-  "payroll",
-]);
-
+const Dashboard = lazy(async () => ({
+  default: (await import("./features/dashboard")).Dashboard,
+}));
+const Queues = lazy(async () => ({
+  default: (await import("./features/alerts")).Queues,
+}));
+const Board = lazy(async () => ({
+  default: (await import("./features/demand")).Board,
+}));
+const Donors = lazy(async () => ({
+  default: (await import("./features/blood_donors")).Donors,
+}));
+const Inventory = lazy(async () => ({
+  default: (await import("./features/medicines/components/Inventory"))
+    .Inventory,
+}));
+const Ledger = lazy(async () => ({
+  default: (await import("./features/accounting")).Ledger,
+}));
+const PaymentSetup = lazy(async () => ({
+  default: (await import("./features/accounting")).PaymentSetup,
+}));
+const Giving = lazy(async () => ({
+  default: (await import("./features/donations")).Giving,
+}));
+const Team = lazy(async () => ({
+  default: (await import("./features/hr")).Team,
+}));
+const AttendanceGrid = lazy(async () => ({
+  default: (await import("./features/hr")).AttendanceGrid,
+}));
+const Payroll = lazy(async () => ({
+  default: (await import("./features/hr")).Payroll,
+}));
+const Admin = lazy(async () => ({
+  default: (await import("./features/administration/pages/Admin")).Admin,
+}));
+const DeletedRecords = lazy(async () => ({
+  default: (await import("./features/administration/pages/DeletedRecords"))
+    .DeletedRecords,
+}));
+const ClinicSettings = lazy(async () => ({
+  default: (await import("./features/administration/pages/ClinicSettings"))
+    .ClinicSettings,
+}));
+const LabCatalogue = lazy(async () => ({
+  default: (await import("./features/labs/pages/LabCatalogue")).LabCatalogue,
+}));
+const CsvDesk = lazy(async () => ({
+  default: (await import("./shared/ui/CsvDesk")).CsvDesk,
+}));
+const CsvDeskOff = lazy(async () => ({
+  default: (await import("./shared/ui/CsvDesk")).CsvDeskOff,
+}));
 type Place = {
   screen?: Screen;
   /** Open patient profile on the Patients screen. */
@@ -78,15 +111,6 @@ import { privateSession } from "./shared/api/privateSession";
 import type { Region } from "./shared/ui/Operations";
 import { ScreenBoundary } from "./shared/ui/ScreenBoundary";
 import { leaveThen } from "./shared/ui/leave";
-/** Settings screens drawn with the new components (outside the 0.1.6 layout styles). */
-const SHADCN_SETTINGS: Screen[] = [
-  "users",
-  "backups",
-  "audit",
-  "deleted",
-  "clinic",
-  "lab_tests",
-];
 const workspace =
   "thalas:" +
   (window.__CLINIC__?.review ? "review:" : "clinic:") +
@@ -97,6 +121,8 @@ function resume(): Saved | undefined {
     const saved = JSON.parse(privateSession.getItem(workspace) || "null");
     if (saved?.token && saved.user?.id) {
       authorize(saved.token);
+      // A lock survives a reload: record requests stay paused until the password is entered.
+      if (saved.locked) pause(true);
       return saved;
     }
   } catch {
@@ -120,16 +146,6 @@ function retire(token: string) {
     .then((r) => r.arrayBuffer())
     .catch(() => {});
 }
-/** Screens drawn on the shared tokens only, outside the 0.1.6 layout styles. */
-const MODERN: Screen[] = [
-  "today",
-  "dashboard",
-  "data",
-  "alerts",
-  "blood_donors",
-  "demand",
-  "medicines",
-];
 export default function App() {
   const [checking, checkBoot] = useState(!!privateSession.getItem(workspace)),
     // A lock survives a reload: the password is needed again before any
@@ -139,7 +155,14 @@ export default function App() {
     [unlockError, deny] = useState(""),
     // A lock the user chose from the account menu, rather than idle time or expiry.
     [manual, lockByHand] = useState(false);
-  function accept(s: Session) {
+  // Locking pauses record requests at once, before the next poll, and the session is then
+  // locked on the server too (see the effect below).
+  function lockScreen() {
+    pause(true);
+    lock(true);
+  }
+  function accept(s: Saved) {
+    pause(false);
     authorize(s.token);
     privateSession.setItem(workspace, JSON.stringify(s));
     set(s);
@@ -204,6 +227,7 @@ export default function App() {
     return () => window.removeEventListener("alert-target", focus);
   }, []);
   function clear() {
+    pause(false);
     privateSession.clear();
     deny("");
     lock(false);
@@ -222,9 +246,18 @@ export default function App() {
         JSON.stringify({ ...session, locked: true }),
       );
   }, [session, locked]);
+  // Lock the session on the server as well: until the password is entered, the API answers
+  // 401 LOCKED to it for everything but unlock and sign out. A session that already ended
+  // answers 401 here, which changes nothing.
+  const token = session?.token;
+  useEffect(() => {
+    if (!token || !locked) return;
+    pause(true);
+    void request("/auth/lock", "POST").catch(() => {});
+  }, [token, locked]);
   useEffect(() => {
     if (!session) return;
-    const expired = () => lock(true);
+    const expired = () => lockScreen();
     window.addEventListener("signed-out", expired);
     let active = true,
       live = true,
@@ -233,7 +266,7 @@ export default function App() {
     const idleLimit = 15 * 60 * 1000;
     const touch = () => {
       if (Date.now() - lastActivity >= idleLimit) {
-        lock(true);
+        lockScreen();
         return;
       }
       lastActivity = Date.now();
@@ -245,7 +278,7 @@ export default function App() {
       if (!session || busy || locked || checking) return;
       const left = Date.parse(session.expires_at) - Date.now();
       if (Date.now() - lastActivity >= idleLimit || left <= 0) {
-        lock(true);
+        lockScreen();
         return;
       }
       if (!active || left > 36000000) return;
@@ -331,15 +364,13 @@ export default function App() {
     );
   if (!session)
     return (
-      <div className="legacy">
-        <Login
-          onLogin={(s, created) => {
-            showNotice(created);
-            accept(s);
-            go({});
-          }}
-        />
-      </div>
+      <Login
+        onLogin={(s, created) => {
+          showNotice(created);
+          accept(s);
+          go({});
+        }}
+      />
     );
   const p = session.permissions,
     access = { permissions: p, role: session.user.role },
@@ -482,11 +513,7 @@ export default function App() {
       case "blood_donors":
         return <Donors p={p} superAdmin={superAdmin} village={place.village} />;
       case "area_map":
-        return (
-          <Suspense fallback={<p role="status">Loading map…</p>}>
-            <AreaMap p={p} superAdmin={superAdmin} open={byVillage} />
-          </Suspense>
-        );
+        return <AreaMap p={p} superAdmin={superAdmin} open={byVillage} />;
       case "cash_book":
         return <Ledger p={p} superAdmin={superAdmin} />;
       case "financial_donors":
@@ -550,6 +577,20 @@ export default function App() {
     const form = e.currentTarget;
     const password = String(new FormData(form).get("password"));
     form.reset();
+    const token = session.token;
+    try {
+      // The usual case: the same session carries on with the account's password.
+      await request("/auth/unlock", "POST", { password });
+      if (bearer() === token) accept({ ...session, locked: false });
+      return;
+    } catch (e) {
+      if (e instanceof ApiError && e.code === "RATE_LIMITED") {
+        deny(e.message);
+        return;
+      }
+    }
+    // The session ended while locked (it expired, or Thalas restarted): sign in again with
+    // the same account and retire the old token.
     try {
       const next = (
         await request<Session>("/auth/login", "POST", {
@@ -558,9 +599,9 @@ export default function App() {
         })
       ).data;
       if (next.user.id !== session.user.id) throw Error("Account mismatch");
-      if (bearer() === session.token) {
+      if (bearer() === token) {
         accept(next);
-        retire(session.token);
+        retire(token);
       }
     } catch {
       deny(
@@ -670,16 +711,15 @@ export default function App() {
                 <Label htmlFor="lock-password">
                   Password for {session.user.username}
                 </Label>
-                <Input
+                <PasswordInput
                   id="lock-password"
                   name="password"
-                  type="password"
                   required
                   autoFocus
                   autoComplete="current-password"
                   aria-invalid={!!unlockError || undefined}
                   aria-describedby={unlockError ? "lock-error" : undefined}
-                  className="h-10"
+                  inputClassName="h-10"
                 />
                 {unlockError && (
                   <p
@@ -717,7 +757,12 @@ export default function App() {
           inert={locked}
         >
           <Shell
-            key={session.mode + JSON.stringify(session.permissions)}
+            userId={session.user.id}
+            key={
+              session.user.id +
+              session.mode +
+              JSON.stringify(session.permissions)
+            }
             brand={<Brand />}
             username={session.user.username}
             role={session.user.role}
@@ -728,17 +773,9 @@ export default function App() {
             back={back}
             search={can(p, "profile")}
             strips={strips}
-            legacy={
-              !!screen &&
-              screen !== "patients" &&
-              screen !== "register" &&
-              !(screen && MODERN.includes(screen)) &&
-              !MONEY_SCREENS.has(screen ?? "") &&
-              !(screen && SHADCN_SETTINGS.includes(screen))
-            }
             lock={() => {
               lockByHand(true);
-              lock(true);
+              lockScreen();
             }}
             signOut={() => leaveThen(() => void logout().finally(clear))}
             password={() => {
@@ -750,7 +787,15 @@ export default function App() {
             <ScreenBoundary
               key={screen + ":" + (place.patient ?? "") + ":" + place.family}
             >
-              {page()}
+              <Suspense
+                fallback={
+                  <p role="status" className="text-muted-foreground">
+                    Loading…
+                  </p>
+                }
+              >
+                {page()}
+              </Suspense>
             </ScreenBoundary>
             {password && (
               <ChangePassword

@@ -1,3 +1,5 @@
+import { Input } from "@/shared/ui/input";
+import { NativeSelect } from "@/shared/ui/native-select";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type {
   BloodDonor,
@@ -9,7 +11,7 @@ import { request } from "../../../shared/api/client";
 import { FormSheet } from "../../../shared/ui/FormSheet";
 import { DateField } from "../../../shared/ui/DateField";
 import { Button } from "../../../shared/ui/button";
-import { useRows } from "../../../shared/ui/Operations";
+import { RemotePicker } from "../../../shared/components/RemotePicker";
 import { field, num, today, val } from "../../../shared/ui/Care";
 import { reactions } from "../../../shared/ui/vocab";
 import { formatDate, joinParts, plural } from "../../../shared/format";
@@ -53,10 +55,6 @@ export function RecordVisit({
 }) {
   const c = p.patient,
     patient_id = c.id;
-  const donors = useRows<BloodDonor>(
-    p.donor_access ? "/blood-donors" : "",
-    true,
-  );
   const [found, setFound] = useState<Transfusion | null>();
   const [lookupError, setLookupError] = useState("");
   const [link, setLink] = useState<string>();
@@ -64,7 +62,7 @@ export function RecordVisit({
   const [cancelling, setCancelling] = useState<Transfusion>();
   const [day, setDay] = useState(today());
   const [group, setGroup] = useState(c.blood_group);
-  const [donor, setDonor] = useState("");
+  const [chosenDonor, setDonor] = useState<BloodDonor>();
   const [due, setDue] = useState("");
   const [manual, setManual] = useState(false);
   const [hint, setHint] = useState("");
@@ -147,7 +145,6 @@ export function RecordVisit({
     );
   }, [hb, range]);
 
-  const chosenDonor = donors.rows.find((d) => d.id === donor);
   // The centre of the last visit fills in when the booking does not name one.
   const lastFacility = [...(p.transfusions ?? [])]
     .filter((t) => t.performed_on && t.facility)
@@ -236,7 +233,7 @@ export function RecordVisit({
             <div className="grid gap-2">
               <label>
                 Which visit is this
-                <select
+                <NativeSelect
                   name="booking"
                   value={link}
                   onChange={(e) => {
@@ -250,7 +247,7 @@ export function RecordVisit({
                     </option>
                   ))}
                   <option value={NOT_BOOKED}>Not a booked visit</option>
-                </select>
+                </NativeSelect>
               </label>
               <div className="flex flex-wrap gap-x-4 gap-y-1">
                 <Button
@@ -304,7 +301,7 @@ export function RecordVisit({
         <div className="grid grid-cols-2 gap-3">
           <label>
             Group given
-            <select
+            <NativeSelect
               name="group"
               required
               value={group}
@@ -313,11 +310,11 @@ export function RecordVisit({
               {GROUPS.map((x) => (
                 <option key={x}>{x}</option>
               ))}
-            </select>
+            </NativeSelect>
           </label>
           <label>
             Hb before transfusion
-            <input
+            <Input
               ref={hbBox}
               name="pre_hb"
               type="number"
@@ -343,32 +340,26 @@ export function RecordVisit({
           {field("quantity", "Amount given", "number")}
           <label>
             Measured in
-            <select name="unit" defaultValue="units">
+            <NativeSelect name="unit" defaultValue="units">
               <option value="units">Units</option>
               <option value="ml">ml</option>
-            </select>
+            </NativeSelect>
           </label>
         </div>
         {p.donor_access && (
-          <label>
-            Donor (optional)
-            <select
-              name="actual_donor_id"
-              value={donor}
-              onChange={(e) => setDonor(e.target.value)}
-            >
-              <option value="">No linked donor</option>
-              {donors.rows.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.name} ({d.blood_group}), {d.area}
-                  {d.eligibility_note ? ", " + d.eligibility_note : ""}
-                </option>
-              ))}
-            </select>
-            {donors.error && (
-              <span className="field-error">{donors.error}</span>
-            )}
-          </label>
+          <RemotePicker<BloodDonor>
+            label="Donor (optional)"
+            name="actual_donor_id"
+            path="/blood-donors"
+            value={chosenDonor?.id ?? ""}
+            selected={chosenDonor}
+            pick={setDonor}
+            placeholder="No linked donor. Type a name or phone to find one"
+            option={(d) => ({
+              label: d.name + " (" + d.blood_group + ")",
+              hint: joinParts([d.phone, d.area, d.eligibility_note ?? ""]),
+            })}
+          />
         )}
         {chosenDonor?.eligibility_note && (
           <p role="status" className="text-sm font-medium text-warn">
@@ -379,14 +370,14 @@ export function RecordVisit({
         )}
         <label>
           Reaction
-          <select name="reaction" defaultValue="none">
+          <NativeSelect name="reaction" defaultValue="none">
             {reactions.map(([v, text]) => (
               <option key={v} value={v}>
                 {text}
               </option>
             ))}
             <option value="">Not recorded</option>
-          </select>
+          </NativeSelect>
         </label>
         {field("reaction_notes", "Notes (optional)", "text", true)}
         {keepsBooking ? (

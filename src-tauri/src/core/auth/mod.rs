@@ -71,7 +71,22 @@ impl Actor {
         }
     }
 }
+/// The session was locked from the lock screen. Only unlock and sign out accept it until the
+/// password is entered again.
+pub const LOCKED: Error = Error(401, "LOCKED");
 pub async fn actor(tx: &mut Tx<'_>, headers: &HeaderMap, app: &crate::App) -> Result<Actor> {
+    let a = actor_even_locked(tx, headers, app).await?;
+    if app.locked.lock().map_err(|_| INTERNAL)?.contains(&a.sid) {
+        return Err(LOCKED);
+    }
+    Ok(a)
+}
+/// The signed-in actor whether or not the session is locked. Only unlock and sign out use it.
+pub async fn actor_even_locked(
+    tx: &mut Tx<'_>,
+    headers: &HeaderMap,
+    app: &crate::App,
+) -> Result<Actor> {
     let token = headers
         .get("authorization")
         .and_then(|v| v.to_str().ok())

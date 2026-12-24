@@ -1,3 +1,4 @@
+import { NativeSelect as FormSelect } from "@/shared/ui/native-select";
 import { useEffect, useMemo, useState } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
@@ -66,6 +67,7 @@ import type {
   Voucher,
   VoucherInput,
 } from "../../../shared/api/generated";
+import { cashMonth, fundBalances, type Line } from "../cashbook";
 
 const FUNDS: [string, string][] = [
   ["general", "General"],
@@ -75,13 +77,6 @@ const FUNDS: [string, string][] = [
 const fundName = (f: string) => FUNDS.find(([v]) => v === f)?.[1] ?? f;
 const ALL = "all";
 
-/** Money in counts up, money out counts down; an in-kind gift touches no account. */
-function delta(v: Voucher) {
-  if (v.void_reason || v.kind === "noncash") return 0;
-  return v.kind === "expense" || v.kind === "transfer_out"
-    ? -v.amount_paisa
-    : v.amount_paisa;
-}
 const isIn = (v: Voucher) =>
   v.kind === "income" || v.kind === "transfer_in" || v.kind === "noncash";
 
@@ -129,8 +124,6 @@ function describe(v: Voucher): { main: string; sub: string } {
     };
   return { main: joinParts([v.payee, v.notes]), sub: v.category ?? "" };
 }
-
-type Line = { id: string; v?: Voucher; balance: number; date: string };
 
 /** A bill's small picture (or a file mark for a PDF); reports its type for the viewer. */
 function BillThumb({
@@ -241,28 +234,20 @@ export function Ledger({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
       .reduce((n, b) => n + b.balance_paisa, 0);
   const start = pick(opening.data);
 
-  const { lines, received, spent } = useMemo(() => {
-    const rows = [...(vouchers.data ?? [])].sort(
-      (a, b) =>
-        a.posted_on.localeCompare(b.posted_on) ||
-        a.created_at.localeCompare(b.created_at) ||
-        a.voucher_no.localeCompare(b.voucher_no),
-    );
-    let balance = start,
-      received = 0,
-      spent = 0;
-    const lines: Line[] = [
-      { id: "opening", balance: start, date: first },
-      ...rows.map((v) => {
-        const d = delta(v);
-        balance += d;
-        if (d > 0) received += d;
-        else spent -= d;
-        return { id: v.id, v, balance, date: v.posted_on };
-      }),
-    ];
-    return { lines, received, spent };
-  }, [vouchers.data, start, first]);
+  const { lines, received, spent, movedIn, movedOut, end } = useMemo(
+    () => cashMonth(vouchers.data ?? [], start, first),
+    [vouchers.data, start, first],
+  );
+  // With every fund shown, the balance mixes General, Sadaqah and Zakat: each fund's own
+  // balance is listed right under it.
+  const perFund =
+    fundId === ""
+      ? fundBalances(
+          closing.data,
+          FUNDS.map(([f]) => f),
+          accountId,
+        )
+      : [];
 
   const negatives = (current.data ?? []).filter((b) => b.balance_paisa < 0);
   const accountRows = accounts.data ?? [];
@@ -487,6 +472,8 @@ export function Ledger({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
   const loadError =
     vouchers.error ||
     opening.error ||
+    closing.error ||
+    current.error ||
     accounts.error ||
     categories.error ||
     print.error;
@@ -597,14 +584,28 @@ export function Ledger({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
               <span className="font-medium text-foreground">
                 {rupees(spent)}
               </span>
-              , balance {month === thisMonth ? "now" : "at the end"}{" "}
+              {movedIn + movedOut > 0 && (
+                <span data-cash-moved>
+                  , moved between accounts{" "}
+                  <span className="font-medium text-foreground">
+                    {rupees(movedIn)}
+                  </span>{" "}
+                  in and{" "}
+                  <span className="font-medium text-foreground">
+                    {rupees(movedOut)}
+                  </span>{" "}
+                  out
+                </span>
+              )}
+              , balance {month === thisMonth ? "now" : "at the end"}
+              {fundId === "" ? ", all funds together, " : " "}
               <span
                 className={cn(
                   "font-semibold text-foreground",
-                  start + received - spent < 0 && "text-danger",
+                  end < 0 && "text-danger",
                 )}
               >
-                {rupees(start + received - spent)}
+                {rupees(end)}
               </span>
               . Zakat is spent on eligible patient care only.
             </>
@@ -612,6 +613,26 @@ export function Ledger({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
             "Loading the month…"
           )}
         </p>
+        {perFund.length > 0 && closing.data && (
+          <p className="text-body text-muted-foreground" data-fund-balances>
+            By fund on {formatDate(closingDay)}:{" "}
+            {perFund.map((x, i) => (
+              <span key={x.fund}>
+                {i > 0 && (i === perFund.length - 1 ? " and " : ", ")}
+                {fundName(x.fund)}{" "}
+                <span
+                  className={cn(
+                    "font-medium text-foreground",
+                    x.balance < 0 && "text-danger",
+                  )}
+                >
+                  {rupees(x.balance)}
+                </span>
+              </span>
+            ))}
+            .
+          </p>
+        )}
         <div>
           <button
             type="button"
@@ -778,7 +799,7 @@ function NativeSelect({
   return (
     <label>
       {label}
-      <select name={name} required defaultValue="">
+      <FormSelect name={name} required defaultValue="">
         {placeholder ? (
           <option value="" disabled>
             {placeholder}
@@ -789,7 +810,7 @@ function NativeSelect({
             {t}
           </option>
         ))}
-      </select>
+      </FormSelect>
     </label>
   );
 }

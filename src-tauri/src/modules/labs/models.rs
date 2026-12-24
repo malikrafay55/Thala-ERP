@@ -5,7 +5,7 @@ use ts_rs::TS;
 pub struct LabTestTypeInput {
     pub name: String,
 }
-#[derive(Serialize, TS, sqlx::FromRow)]
+#[derive(Serialize, Deserialize, TS, sqlx::FromRow)]
 pub struct LabTestType {
     pub id: String,
     pub created_at: String,

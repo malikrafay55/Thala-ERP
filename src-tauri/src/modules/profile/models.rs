@@ -29,6 +29,26 @@ pub struct Profile {
     pub support: Option<Support>,
     pub age_months: i32,
     pub warnings: Vec<String>,
+    /// Set only by GET /patients/{id}: each history list there holds the most recent
+    /// [`PROFILE_RECENT`] entries, and these are the full counts. The paged list endpoints
+    /// (transfusions, consultations, lab reports and orders, issues, aid with `patient_id`)
+    /// and /patients/{id}/timeline and /documents give the rest.
+    pub counts: Option<ProfileCounts>,
+}
+/// Entries kept in each history list of GET /patients/{id}.
+pub const PROFILE_RECENT: usize = 100;
+#[derive(Serialize, TS, Default, Debug, PartialEq)]
+pub struct ProfileCounts {
+    /// Entries kept per list (PROFILE_RECENT).
+    pub recent: i32,
+    pub transfusions: i32,
+    pub consultations: i32,
+    pub reports: i32,
+    pub orders: i32,
+    pub issues: i32,
+    pub assistance: i32,
+    pub documents: i32,
+    pub activity: i32,
 }
 
 #[derive(Serialize, TS, sqlx::FromRow)]

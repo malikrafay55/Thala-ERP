@@ -261,7 +261,7 @@ export function Team({ write }: { write: boolean }) {
           {amount("base", "Monthly salary", old?.base_paisa)}
           {old && field("reason", "Reason for the change")}
           {old && (
-            <p className="hint">
+            <p className="mt-1 block text-caption text-muted-foreground">
               CNIC {cnic(old.cnic)}. Joined {formatDate(old.joined_on)}.
             </p>
           )}

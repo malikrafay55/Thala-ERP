@@ -188,7 +188,7 @@ export function Editor({
                 label="Address"
                 required
                 value={c.address}
-                className="wide"
+                className="sm:col-span-2"
               />
               <Field
                 name="phone"
@@ -252,13 +252,13 @@ export function Editor({
                 name="clinical_notes"
                 label="Clinical Notes"
                 value={c.clinical_notes}
-                className="wide"
+                className="sm:col-span-2"
               />
               <Field
                 name="reason"
                 label="Reason for Change"
                 required
-                className="wide"
+                className="sm:col-span-2"
               />
             </>
           )}
@@ -268,7 +268,7 @@ export function Editor({
                 name="reason"
                 label="Reason for Change"
                 required
-                className="wide"
+                className="sm:col-span-2"
               />
               <Field
                 name="father_name"
@@ -356,16 +356,19 @@ export function Editor({
                 name="verification_notes"
                 label="Verification Notes"
                 value={fam.verification_notes}
-                className="wide"
+                className="sm:col-span-2"
               />
             </>
           )}
           {mode === "support" && (
             <>
-              <fieldset className="support-strip col-span-full">
+              <fieldset className="flex flex-wrap items-center gap-4 rounded-md border px-4 py-3 [&_legend]:px-1 [&_legend]:text-sm col-span-full">
                 <legend>Support package</legend>
                 {supportPackages.map(([k, label]) => (
-                  <label key={k} className="check">
+                  <label
+                    key={k}
+                    className="flex items-center gap-2 text-sm font-medium accent-primary"
+                  >
                     <input
                       type="checkbox"
                       name={k}
@@ -424,7 +427,7 @@ export function Editor({
                 name="status_note"
                 label="Reason for Status Change"
                 required
-                className="wide"
+                className="sm:col-span-2"
               />
             </>
           )}

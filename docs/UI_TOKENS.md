@@ -17,20 +17,37 @@ Status is coloured text with words, never a pill or badge: `text-danger` (overdu
 
 Five steps: `text-caption` 13 px, `text-body` 15 px, `text-lead` 17 px, `text-title` 20 px, `text-display` 26 px.
 
-## Contrast (WCAG AA, measured on the approved prototype tokens)
+## Surfaces and accent
+
+- Light: the page (`--background`) is a light neutral grey and cards, tables, dialogs, sheets, inputs and menus are white (`--card`, `--popover`), so a card stands off the page. Borders and muted text are a step darker than in 0.1.7.
+- Dark: neutral near-black greys with no colour tint. The page is the darkest step; cards, dialogs and menus are one step lighter.
+- Teal is the accent only: primary buttons (`--primary`), the active page in the sidebar (`--sidebar-active-foreground`), focus rings (`--ring`) and links (`--link`, used by the link button). Hovered sidebar items use a neutral grey.
+- Dialogs, sheets, alert dialogs, the image viewer, selects, inputs, text areas, outline buttons and the active tab use `bg-card`, never the page colour.
+- Print paper (`.paper`) keeps the light values with a white `--background`, so a print preview is white in both themes.
+
+## Contrast (WCAG AA, 0.1.8 tokens, computed from src/index.css)
 
 | Pair | Light | Dark |
 | --- | --- | --- |
-| Body text on background | 14.8 | 15.0 |
-| Muted text on background / card / muted surface | 5.8 / 5.8 / 5.3 | 7.6 / 7.0 / 6.4 |
-| Red (overdue) text on background | 6.6 | 8.2 |
-| Red on its tinted notice | 5.8 | 6.9 |
-| Amber on its tint | 5.4 | 7.4 |
-| Blue on its tint | 5.5 | 8.0 |
-| Primary button text | 5.5 | 7.2 |
+| Body text on page / card / muted surface | 16.0 / 17.7 / 15.5 | 16.2 / 15.0 / 13.9 |
+| Muted text on page / card / muted / secondary / popover | 6.7 / 7.4 / 6.4 / 6.3 / 7.4 | 7.9 / 7.3 / 6.8 / 6.4 / 7.0 |
+| Primary button text | 5.5 | 7.5 |
+| Link on page / card | 5.8 / 6.4 | 10.6 / 9.8 |
+| Red text on page / card / its tint | 6.0 / 6.6 / 5.8 | 8.7 / 8.0 / 7.6 |
+| Amber text on page / card / its tint | 6.0 / 6.6 / 6.0 | 10.3 / 9.5 / 8.3 |
+| Green text on page / card | 6.4 / 7.1 | 10.6 / 9.8 |
+| Blue text on card / its tint | 6.9 / 6.0 | 9.9 / 9.1 |
+| Sidebar text on sidebar | 12.8 | 12.8 |
+| Active sidebar item on its highlight | 6.2 | 9.5 |
 | Destructive button text | 6.6 | 6.5 |
 | Area map name on its count shade (`--map-0` to `--map-5`, strong pair on 4 and 5) | 4.5 or more | 4.5 or more |
 
-## Screens still on the 0.1.6 layout
+Every text pair is 4.5 or more. Borders are not text: card on page 1.1 (light) and 1.1 (dark), input border on card 1.8 and 1.6; the border line carries the separation.
 
-Their styles live in `src/legacy.css`, scoped to `.legacy` (the content area, the sign-in screen and their portals) and recoloured onto the tokens above. Each milestone that rebuilds a screen deletes its rules there.
+## Appearance
+
+The shared controls in src/shared/ui use the tokens in src/index.css. Only the map needs a separate screen stylesheet for its geometry, labels and responsive directory. A4 documents keep their paper styles in src/shared/print/print.css.
+
+The default is Segoe UI, regular, 15 px. Settings offers small (14 px) and large (17 px), medium and bold, and an offline variable font. The app stores these preferences per account on this computer. Urdu text falls back to Windows fonts.
+
+[Google Sans Flex v6.000](https://github.com/googlefonts/googlesans-flex/releases/tag/v6.000) is bundled unmodified in public/fonts/google-sans-flex with [OFL.txt](https://github.com/googlefonts/googlesans-flex/blob/5d9c9bc687190eefd49a8b0c268ef881be0843f7/OFL.txt).

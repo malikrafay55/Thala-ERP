@@ -112,7 +112,7 @@ pub async fn create(s: &App, h: &HeaderMap, input: NewUser, setup: bool) -> Resu
                     _ => ("", ""),
                 };
                 let row = id();
-                sqlx::query(&format!("INSERT INTO {table}(id,created_at,updated_at,created_by,name{cols}) VALUES(?1,?2,?2,?3,?4{vals})")).bind(&row).bind(now()).bind(&actor).bind(item).execute(&mut *tx).await?;
+                sqlx::query(sqlx::AssertSqlSafe(format!("INSERT INTO {table}(id,created_at,updated_at,created_by,name{cols}) VALUES(?1,?2,?2,?3,?4{vals})"))).bind(&row).bind(now()).bind(&actor).bind(item).execute(&mut *tx).await?;
                 log(
                     &mut tx,
                     &actor,
@@ -136,16 +136,24 @@ pub async fn create(s: &App, h: &HeaderMap, input: NewUser, setup: bool) -> Resu
     }
     Ok(user)
 }
+/// Counts one attempt under `tag` in `bucket`: refused with 429 when the bucket already holds 60
+/// attempts in the last minute, or `per_tag` under this tag.
+fn throttle(
+    bucket: &std::sync::Mutex<Vec<(String, std::time::Instant)>>,
+    tag: String,
+    per_tag: usize,
+) -> Result<()> {
+    let mut attempts = bucket.lock().map_err(|_| INTERNAL)?;
+    attempts.retain(|(_, t)| t.elapsed().as_secs() < 60);
+    if attempts.len() >= 60 || attempts.iter().filter(|(x, _)| x == &tag).count() >= per_tag {
+        return Err(Error(429, "RATE_LIMITED"));
+    }
+    attempts.push((tag, std::time::Instant::now()));
+    Ok(())
+}
 pub async fn login(s: &App, input: Login) -> Result<Session> {
     let n = name(&input.username)?;
-    {
-        let mut attempts = s.attempts.lock().map_err(|_| INTERNAL)?;
-        attempts.retain(|(_, t)| t.elapsed().as_secs() < 60);
-        if attempts.len() >= 60 || attempts.iter().filter(|(user, _)| user == &n).count() >= 12 {
-            return Err(Error(429, "RATE_LIMITED"));
-        }
-        attempts.push((n.clone(), std::time::Instant::now()));
-    }
+    throttle(&s.attempts, n.clone(), 12)?;
     let account: Option<(String, String)> = sqlx::query_as(
         "SELECT id,password_hash FROM users WHERE username=? AND active=1 AND deleted_at IS NULL",
     )
@@ -178,6 +186,69 @@ pub async fn login(s: &App, input: Login) -> Result<Session> {
         expires_at,
         mode: s.policy.summary().mode,
     })
+}
+/// Recovery-key password resets allowed per username per minute (the sign-in limit is 12).
+const RECOVER_PER_MINUTE: usize = 5;
+/// A Super Admin who forgot their password sets a new one with the clinic recovery key (the key
+/// on the printed recovery sheet). Rate limited like sign-in, audited, and every session of that
+/// account is signed out. A wrong key, an unknown user or a user who is not an active Super Admin
+/// all answer 401 UNAUTHENTICATED, so the answer does not say which part was wrong.
+pub async fn recover(s: &App, v: Recover) -> Result<()> {
+    let n = name(&v.username)?;
+    throttle(
+        &s.guard_attempts,
+        format!("recover:{n}"),
+        RECOVER_PER_MINUTE,
+    )?;
+    let recovery = s.backup.config()?.recovery;
+    let typed: String = v
+        .recovery_key
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '-')
+        .collect();
+    let given = hex::decode(typed.to_ascii_lowercase()).unwrap_or_default();
+    // Compared without stopping at the first difference.
+    let matches = given.len() == recovery.len()
+        && given
+            .iter()
+            .zip(recovery.iter())
+            .fold(0u8, |acc, (a, b)| acc | (a ^ b))
+            == 0;
+    let account = repo::recovery_account(&s.db, &n).await?;
+    // The new password is hashed in every case, so the answer takes as long whatever was wrong.
+    let hash = auth::hash(v.new_password).await?;
+    let Some((uid, prior)) = account else {
+        return Err(AUTH);
+    };
+    let mut tx = s.db.begin_with("BEGIN IMMEDIATE").await?;
+    if !matches {
+        log(
+            &mut tx,
+            &uid,
+            "administration",
+            &uid,
+            "STATUS_CHANGE",
+            Some("Password reset with the recovery key refused: the key did not match"),
+        )
+        .await?;
+        tx.commit().await?;
+        return Err(AUTH);
+    }
+    if !repo::reset_password(&mut tx, &n, &uid, &prior, &hash).await? {
+        return Err(CONFLICT);
+    }
+    log(
+        &mut tx,
+        &uid,
+        "administration",
+        &uid,
+        "UPDATE",
+        Some("Password reset with the clinic recovery key"),
+    )
+    .await?;
+    revoke(&mut tx, &uid, &uid, None).await?;
+    tx.commit().await?;
+    Ok(())
 }
 pub enum Change {
     Edit(EditUser),
@@ -310,6 +381,87 @@ async fn note(s: &App, a: &auth::Actor, k: &str, action: &str, reason: &str) -> 
     tx.commit().await?;
     Ok(())
 }
+/// Locks the caller's session (lock screen). Every request with it then answers 401 LOCKED
+/// until [`unlock`] or sign out. Locking twice is fine.
+pub async fn lock(s: &App, h: &HeaderMap) -> Result<()> {
+    let _transition = s.screen_transition.lock().await;
+    let mut tx = s.db.begin_with("BEGIN IMMEDIATE").await?;
+    let a = auth::actor_even_locked(&mut tx, h, s).await?;
+    if s.locked.lock().map_err(|_| INTERNAL)?.insert(a.sid.clone()) {
+        log(
+            &mut tx,
+            &a.id,
+            "auth",
+            &a.sid,
+            "STATUS_CHANGE",
+            Some("Screen locked"),
+        )
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+/// Unlock attempts allowed per account per minute (the sign-in limit is 12).
+const UNLOCK_PER_MINUTE: usize = 12;
+/// Unlocks the caller's locked session with that account's password. Rate limited like sign-in.
+pub async fn unlock(s: &App, h: &HeaderMap, v: Reauth) -> Result<()> {
+    let a = {
+        let mut tx = s.db.begin().await?;
+        auth::actor_even_locked(&mut tx, h, s).await?
+    };
+    throttle(
+        &s.guard_attempts,
+        format!("unlock:{}", a.id),
+        UNLOCK_PER_MINUTE,
+    )?;
+    auth::verify(v.password, repo::password(&s.db, &a.id).await?).await?;
+    let _transition = s.screen_transition.lock().await;
+    let mut tx = s.db.begin_with("BEGIN IMMEDIATE").await?;
+    // The session may have been signed out while the password was checked.
+    let a = auth::actor_even_locked(&mut tx, h, s).await?;
+    if s.locked.lock().map_err(|_| INTERNAL)?.contains(&a.sid) {
+        log(
+            &mut tx,
+            &a.id,
+            "auth",
+            &a.sid,
+            "STATUS_CHANGE",
+            Some("Screen unlocked"),
+        )
+        .await?;
+    }
+    tx.commit().await?;
+    // Fail closed if either the audit write or its commit fails.
+    s.locked.lock().map_err(|_| INTERNAL)?.remove(&a.sid);
+    Ok(())
+}
+pub async fn leftovers(s: &App, h: &HeaderMap) -> Result<Vec<backup::inventory::Leftover>> {
+    operator(s, h, true).await?;
+    backup::leftovers(s)
+}
+pub async fn cleanup(s: &App, h: &HeaderMap, v: LeftoverCleanup) -> Result<CleanupResult> {
+    let a = operator(s, h, true).await?;
+    if v.names.is_empty() || v.names.len() > 200 {
+        return Err(INVALID);
+    }
+    let removed = backup::cleanup(s, &a.id, &v.names).await?;
+    Ok(CleanupResult {
+        removed,
+        remaining: backup::leftovers(s)?,
+    })
+}
+pub async fn inventory(s: &App, h: &HeaderMap) -> Result<backup::inventory::Inventory> {
+    operator(s, h, true).await?;
+    backup::inventory(s).await
+}
+/// Records that a Super Admin reviewed the recovery inventory. Removes nothing.
+pub async fn acknowledge(s: &App, h: &HeaderMap) -> Result<Acknowledged> {
+    let a = operator(s, h, true).await?;
+    let inv = backup::inventory(s).await?;
+    Ok(Acknowledged {
+        audit_id: backup::acknowledge(s, &a.id, &inv).await?,
+    })
+}
 pub async fn backup_status(s: &App, h: &HeaderMap) -> Result<BackupStatus> {
     operator(s, h, false).await?;
     backup::status(s).await
@@ -330,6 +482,10 @@ pub async fn job(s: &App, h: &HeaderMap, key: &str) -> Result<Job> {
 pub async fn pick(s: &App, h: &HeaderMap, v: Pick) -> Result<NativeSelection> {
     let a = operator(s, h, v.kind != "usb").await?;
     rbac::check(&a.grants, "administration", true)?;
+    if !matches!(v.kind.as_str(), "restore" | "usb" | "local" | "sync_folder") {
+        return Err(INVALID);
+    }
+    let _slot = http::dialog_slot()?;
     let path = match v.kind.as_str() {
         "restore" => {
             rfd::AsyncFileDialog::new()

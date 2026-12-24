@@ -52,7 +52,7 @@ import {
   BreadcrumbSeparator,
 } from "@/shared/ui/breadcrumb";
 import { useEmergency } from "../ui/License";
-import { request } from "../api/client";
+import { isPaused, request } from "../api/client";
 import type { AlertSummary } from "../api/generated";
 import { useTheme, type ThemePref } from "../theme";
 import { plural } from "../format/text";
@@ -74,6 +74,8 @@ function useAlerts(enabled: boolean, current?: Screen) {
     if (!enabled) return;
     let sequence = 0;
     const load = () => {
+      // Skipped while the screen is locked.
+      if (isPaused()) return;
       const n = ++sequence;
       request<AlertSummary>("/alerts/summary")
         .then((r) => {
@@ -199,13 +201,17 @@ const themeItems: { value: ThemePref; label: string; icon: typeof Sun }[] = [
   { value: "system", label: "Same as Windows", icon: Monitor },
 ];
 
+import { Appearance, useAppearance } from "../appearance";
+import { Type } from "lucide-react";
 function UserMenu({
+  appearance,
   username,
   role,
   password,
   lock,
   signOut,
 }: {
+  appearance: () => void;
   username: string;
   role: string;
   password: () => void;
@@ -282,6 +288,9 @@ function UserMenu({
               Change password
             </DropdownMenuItem>
           )}
+          <DropdownMenuItem onSelect={then(appearance)}>
+            <Type className="size-4" aria-hidden /> Appearance
+          </DropdownMenuItem>
           <DropdownMenuItem onSelect={then(lock)}>
             <Lock className="size-4" aria-hidden />
             Lock screen
@@ -297,6 +306,7 @@ function UserMenu({
 }
 
 function AppSidebar({
+  appearance,
   brand,
   groups,
   current,
@@ -309,6 +319,7 @@ function AppSidebar({
   current?: Screen;
   navigate: (s: Screen) => void;
   attention: number;
+  appearance: () => void;
   user: ReactNode;
 }) {
   const { isMobile, setOpenMobile, state } = useSidebar();
@@ -377,6 +388,25 @@ function AppSidebar({
                             </SidebarMenuSubButton>
                           </SidebarMenuSubItem>
                         ))}
+                        {g.name === "Settings" && (
+                          <SidebarMenuSubItem>
+                            <SidebarMenuSubButton
+                              asChild
+                              className="h-8 text-sm"
+                            >
+                              <button
+                                type="button"
+                                className="w-full"
+                                onClick={() => {
+                                  setOpenMobile(false);
+                                  appearance();
+                                }}
+                              >
+                                Appearance
+                              </button>
+                            </SidebarMenuSubButton>
+                          </SidebarMenuSubItem>
+                        )}
                       </SidebarMenuSub>
                     )}
                   </SidebarMenuItem>
@@ -434,7 +464,7 @@ export function Shell({
   password,
   lock,
   strips,
-  legacy = true,
+  userId,
   children,
 }: {
   brand: ReactNode;
@@ -454,10 +484,11 @@ export function Shell({
   lock: () => void;
   /** App-wide notices under the header (Review, licence, updates). */
   strips?: ReactNode;
-  /** The screen still uses the 0.1.6 layout styles (legacy.css). */
-  legacy?: boolean;
+  userId: string;
   children: ReactNode;
 }) {
+  const preferences = useAppearance(userId);
+  const [show, setShow] = useState(false);
   const [palette, setPalette] = useState(false);
   const enabled = groups.some((g) => g.items.some((i) => i.id === "alerts"));
   const summary = useAlerts(enabled, current);
@@ -483,7 +514,9 @@ export function Shell({
   };
   return (
     <SidebarProvider>
+      <Appearance open={show} onOpenChange={setShow} {...preferences} />
       <AppSidebar
+        appearance={() => setShow(true)}
         brand={brand}
         groups={groups}
         current={current}
@@ -491,6 +524,7 @@ export function Shell({
         attention={enabled ? (summary?.total_count ?? 0) : 0}
         user={
           <UserMenu
+            appearance={() => setShow(true)}
             username={username}
             role={role}
             password={password}
@@ -563,7 +597,7 @@ export function Shell({
           </div>
         </header>
         <div className="app-strips">{strips}</div>
-        <div className={legacy ? "legacy contents" : "contents"}>
+        <div className="contents">
           <main className="workspace-main mx-auto w-full max-w-[1540px] min-w-0 flex-1 px-[4%] py-[clamp(24px,4vw,60px)] max-md:px-4 max-md:py-[26px]">
             {back && (
               <Button variant="outline" className="mb-4" onClick={back.go}>

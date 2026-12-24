@@ -154,14 +154,14 @@ export const datasets = [
   spec(
     "medicines",
     "issues",
-    "patient_id batch_id issued_on dosage quantity# duration_days# funding",
+    "patient_id batch_id issued_on dosage quantity# duration_days# funding zakat_reason?",
     "REG-2025-0001|Example / 100mg / tablets / EX1|2025-02-01|Example|10|10|general",
     { ...patient, batch_id: "stock-batches" },
   ),
   spec(
     "aid",
     "aid",
-    "patient_id paid_on kind amount_paisa# fund method account_id recipient notes? auto_post!",
+    "patient_id paid_on kind amount_paisa# fund method account_id recipient notes? auto_post! zakat_reason?",
     "REG-2025-0001|2025-01-01|ration_other|10000|general|cash|Cash in Hand|Example||false",
     { ...patient, ...account },
     true,
@@ -858,7 +858,11 @@ export async function preview(
         (s.path === "aid" && body.fund === "zakat") ||
         (s.path === "issues" && body.funding === "zakat")
       )
-        warnings.push("Check household Zakat eligibility.");
+        warnings.push(
+          body.zakat_reason
+            ? "Zakat reason given; it is kept in the audit log."
+            : "Check household Zakat eligibility. A family that is not Zakat eligible needs a zakat_reason.",
+        );
       if (s.path === "aid" && body.auto_post === false)
         warnings.push("No voucher will be created.");
       if (warnings.length) entry.warning = warnings.join(" ");

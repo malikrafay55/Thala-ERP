@@ -7,6 +7,16 @@ pub struct Login {
     pub username: String,
     pub password: String,
 }
+/// Forgotten password, from the sign-in screen: a Super Admin sets a new password with the
+/// clinic recovery key printed on the recovery sheet. No session is needed.
+#[derive(Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct Recover {
+    pub username: String,
+    /// The 64 hexadecimal characters of the recovery sheet; spaces and dashes are ignored.
+    pub recovery_key: String,
+    pub new_password: String,
+}
 #[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct NewUser {
@@ -188,4 +198,19 @@ pub struct ClinicSettings {
 pub struct ClinicSettingsInput {
     pub settings: ClinicSettings,
     pub reason: String,
+}
+/// Leftover recovery copies a Super Admin chose to remove (names from GET /backup/leftovers).
+#[derive(Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct LeftoverCleanup {
+    pub names: Vec<String>,
+}
+#[derive(Serialize, TS)]
+pub struct CleanupResult {
+    pub removed: Vec<crate::core::backup::inventory::Leftover>,
+    pub remaining: Vec<crate::core::backup::inventory::Leftover>,
+}
+#[derive(Serialize, TS)]
+pub struct Acknowledged {
+    pub audit_id: String,
 }

@@ -1,3 +1,4 @@
+import { Input } from "@/shared/ui/input";
 import type { Profile } from "../api/generated";
 import { DateField } from "./DateField";
 export type Props = {
@@ -33,7 +34,7 @@ export function field(
   return (
     <label>
       {label}
-      <input
+      <Input
         name={name}
         type={type}
         dir={type === "text" ? "auto" : undefined}
@@ -73,16 +74,16 @@ export function Trend({
     <figure className="max-w-md my-3">
       <figcaption className="font-semibold">{title}</figcaption>
       <svg viewBox="0 0 360 96" role="img" aria-label={title}>
-        <path d="M10 84H350" stroke="#cbd5e1" />
+        <path d="M10 84H350" stroke="var(--border)" />
         <polyline
           fill="none"
-          stroke="#08766c"
+          stroke="var(--chart-1)"
           strokeWidth="2"
           points={coords.map((c) => c.join(",")).join(" ")}
         />
         {coords.map(([x, y], i) => (
           <g key={i}>
-            <circle cx={x} cy={y} r="3.5" fill="#08766c">
+            <circle cx={x} cy={y} r="3.5" fill="var(--chart-1)">
               <title>{data[i].join(", ")}</title>
             </circle>
             {(coords.length <= 5 || i === 0 || i === coords.length - 1) && (

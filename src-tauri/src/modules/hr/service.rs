@@ -29,11 +29,15 @@ pub async fn members(s: &App, h: &HeaderMap, f: Filters) -> Result<Json<Envelope
                 .to_lowercase()
                 .contains(&q)
     });
-    for r in &mut rows {
-        r.media_ids = reg::clinical_ids(&mut tx, MODULE, &r.id).await?;
-    }
     f.order(&mut rows, Some("name"), |x| (&x.id, &x.created_at, &x.name))?;
-    f.page("member", rows, |x| &x.id)
+    let mut page = f.page("member", rows, |x| &x.id)?;
+    // Documents of the page's staff in one query.
+    let ids: Vec<&str> = page.0.data.iter().map(|r| r.id.as_str()).collect();
+    let mut media = reg::media_by_record(&mut tx, MODULE, &ids).await?;
+    for r in &mut page.0.data {
+        r.media_ids = media.remove(&r.id).unwrap_or_default();
+    }
+    Ok(page)
 }
 pub async fn add_member(s: &App, h: &HeaderMap, v: StaffInput) -> Result<Staff> {
     let (mut tx, a) = auth::access(s, h, MODULE, true).await?;
@@ -350,11 +354,12 @@ pub async fn add_run(s: &App, h: &HeaderMap, v: PayrollRunInput) -> Result<Payro
     ledger::active_account(&mut tx, &v.account_id).await?;
     repo::draft(&mut tx, &a.id, &key, &v).await?;
     let mut any = false;
-    for m in repo::directory(&mut tx, None)
-        .await?
-        .iter()
-        .filter(|x| x.status != "resigned" && x.joined_on[..7] <= v.month[..])
-    {
+    // A member who resigned is still paid for a month in which they have attendance marks
+    // (AG 4.4), as the month's attendance summary already counts them.
+    let marked = repo::marked_in(&mut tx, &v.month).await?;
+    for m in repo::directory(&mut tx, None).await?.iter().filter(|x| {
+        (x.status != "resigned" || marked.contains(&x.id)) && x.joined_on[..7] <= v.month[..]
+    }) {
         let item = repo::snapshot(&mut tx, &a.id, &key, m).await?;
         audit::log(
             &mut tx,

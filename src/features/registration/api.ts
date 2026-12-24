@@ -1,5 +1,7 @@
-import { request, all } from "../../shared/api/client";
+import { request } from "../../shared/api/client";
 import type { Intake, Patient, Family } from "./types";
 export const submit = (body: Intake) =>
   request<Patient>("/patients", "POST", body);
-export const families = () => all<Family>("/families");
+/** One family by id (a sibling's, or the one a draft linked). */
+export const family = (id: string) =>
+  request<Family>("/families/" + encodeURIComponent(id));

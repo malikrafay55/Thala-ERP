@@ -45,7 +45,7 @@ async fn one(
     h: HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Json<Envelope<Profile>>> {
-    Ok(ok(service::profile(&s, &h, &id).await?))
+    Ok(ok(service::summary(&s, &h, &id).await?))
 }
 async fn history(
     State(s): State<App>,

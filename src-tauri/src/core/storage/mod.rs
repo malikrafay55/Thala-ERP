@@ -208,6 +208,98 @@ pub async fn verify_manifest(
     }
     Ok(())
 }
+/// Counts the linked attachments named in `copy` whose content cannot be read, instead of
+/// stopping at the first. Each distinct content (sha256) is opened and verified once, as the
+/// backup does: when one record's file for a content opens, every record with that content is
+/// covered, and only when none opens are all of that content's records counted.
+pub async fn count_damaged(
+    copy: &sqlx::SqlitePool,
+    root: PathBuf,
+    key: &str,
+) -> Result<usize, Box<dyn std::error::Error + Send + Sync>> {
+    let present: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='media')")
+            .fetch_one(copy)
+            .await?;
+    if !present {
+        return Ok(0);
+    }
+    let rows:Vec<Stored>=sqlx::query_as("SELECT * FROM media WHERE patient_id IS NOT NULL OR report_id IS NOT NULL OR consultation_id IS NOT NULL OR transfusion_id IS NOT NULL OR aid_id IS NOT NULL OR voucher_id IS NOT NULL OR staff_id IS NOT NULL ORDER BY sha256,id").fetch_all(copy).await?;
+    let store = LocalFsStorage::new(root, key)?;
+    Ok(tokio::task::spawn_blocking(move || {
+        let mut groups: Vec<Vec<&Stored>> = vec![];
+        for row in &rows {
+            match groups.last_mut() {
+                Some(g) if g[0].sha256 == row.sha256 => g.push(row),
+                _ => groups.push(vec![row]),
+            }
+        }
+        groups
+            .into_iter()
+            .filter(|g| {
+                !g.iter().any(|row| {
+                    row.object()
+                        .and_then(|obj| store.open(obj.owner, &obj))
+                        .is_ok()
+                })
+            })
+            .map(|g| g.len())
+            .sum()
+    })
+    .await?)
+}
+/// Uploads no record took up within this time are removed at startup.
+pub const UNLINKED_EXPIRY_HOURS: i64 = 24;
+/// Soft-deletes media rows that were uploaded more than [`UNLINKED_EXPIRY_HOURS`] before `now`
+/// and never linked to a record (a form closed without saving, a retaken photo), audits each one,
+/// and removes their files under `media`. Rows stay, as every table keeps its history. Returns
+/// how many uploads were removed.
+pub async fn expire_unlinked(
+    db: &sqlx::SqlitePool,
+    media: &std::path::Path,
+    now: chrono::DateTime<chrono::Utc>,
+) -> crate::core::error::Result<usize> {
+    use std::path::{Component, Path};
+    let cutoff = (now - chrono::Duration::hours(UNLINKED_EXPIRY_HOURS))
+        .to_rfc3339_opts(chrono::SecondsFormat::Micros, true);
+    let stamp = now.to_rfc3339_opts(chrono::SecondsFormat::Micros, true);
+    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "UPDATE media SET deleted_at=?1,updated_at=?1 WHERE deleted_at IS NULL AND created_at<?2 AND patient_id IS NULL AND report_id IS NULL AND consultation_id IS NULL AND transfusion_id IS NULL AND aid_id IS NULL AND voucher_id IS NULL AND staff_id IS NULL RETURNING id,relative_key",
+    )
+    .bind(&stamp)
+    .bind(&cutoff)
+    .fetch_all(&mut *tx)
+    .await?;
+    for (id, _) in &rows {
+        crate::core::audit::log(
+            &mut tx,
+            crate::core::SYSTEM_ACTOR,
+            "registration",
+            id,
+            "STATUS_CHANGE",
+            Some("Unused upload removed: no record used it within 24 hours"),
+        )
+        .await?;
+    }
+    tx.commit().await?;
+    for (id, key) in &rows {
+        let rel = Path::new(key);
+        if rel.components().count() != 2
+            || !rel.components().all(|c| matches!(c, Component::Normal(_)))
+        {
+            continue;
+        }
+        let file = media.join(rel);
+        for path in [file.clone(), file.with_file_name(format!("{id}.stage"))] {
+            // A link or folder in its place is left alone; only plain files go.
+            if std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file()) {
+                let _ = std::fs::remove_file(&path);
+            }
+        }
+    }
+    Ok(rows.len())
+}
 impl LocalFsStorage {
     pub fn restore(&self, obj: &Object, data: &[u8]) -> io::Result<()> {
         std::fs::create_dir_all(self.0.join(obj.owner.to_string()))?;
@@ -219,3 +311,78 @@ impl LocalFsStorage {
     }
 }
 pub mod r2;
+
+#[cfg(test)]
+mod expiry_tests {
+    use super::*;
+    #[tokio::test]
+    async fn unlinked_uploads_older_than_a_day_are_removed_and_audited() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::core::db::memory().await.unwrap();
+        let key = "cd".repeat(32);
+        let store = LocalFsStorage::new(dir.path().to_owned(), &key).unwrap();
+        let actor = uuid::Uuid::new_v4();
+        let a = actor.to_string();
+        sqlx::query("INSERT INTO users(id,created_at,updated_at,created_by,username,password_hash,role,active) VALUES(?1,'t','t',?1,'demo','disabled','super_admin',1)").bind(&a).execute(&db).await.unwrap();
+        let staff = crate::core::id();
+        sqlx::query("INSERT INTO staff(id,created_at,updated_at,created_by,staff_code,name,cnic,phone,address,designation,joined_on,status,base_paisa) VALUES(?1,'t','t',?2,'STF-0001','Synthetic','00000-0000000-0','0300','Synthetic','Nurse','2026-01-01','active',0)").bind(&staff).bind(&a).execute(&db).await.unwrap();
+        let now = chrono::Utc::now();
+        let ago = |h: i64| {
+            (now - chrono::Duration::hours(h)).to_rfc3339_opts(chrono::SecondsFormat::Micros, true)
+        };
+        // (age in hours, linked to staff, committed)
+        let mut made = vec![];
+        for (hours, linked, committed) in [
+            (25, false, true),
+            (30, false, false),
+            (23, false, true),
+            (48, true, true),
+        ] {
+            let o = store
+                .stage(actor, "application/pdf", format!("%PDF-{hours}").as_bytes())
+                .unwrap();
+            if committed {
+                store.commit(actor, &o).unwrap();
+            }
+            sqlx::query("INSERT INTO media(id,created_at,updated_at,created_by,relative_key,sha256,mime,bytes,purpose,staff_id) VALUES(?1,?2,?2,?3,?4,?5,?6,?7,'identity',?8)")
+                .bind(o.id.to_string()).bind(ago(hours)).bind(&a).bind(format!("{actor}/{}.media", o.id)).bind(&o.sha256).bind(&o.mime).bind(o.bytes as i64).bind(linked.then_some(&staff))
+                .execute(&db).await.unwrap();
+            made.push(o);
+        }
+        let file = |o: &Object, ext: &str| {
+            dir.path()
+                .join(actor.to_string())
+                .join(format!("{}.{ext}", o.id))
+        };
+        assert_eq!(expire_unlinked(&db, dir.path(), now).await.unwrap(), 2);
+        assert!(!file(&made[0], "media").exists() && !file(&made[1], "stage").exists());
+        assert!(file(&made[2], "media").exists() && file(&made[3], "media").exists());
+        let gone: Vec<String> = sqlx::query_scalar(
+            "SELECT id FROM media WHERE deleted_at IS NOT NULL ORDER BY created_at",
+        )
+        .fetch_all(&db)
+        .await
+        .unwrap();
+        assert_eq!(gone, vec![made[1].id.to_string(), made[0].id.to_string()]);
+        let audited: i64 = sqlx::query_scalar("SELECT count(*) FROM audit_logs WHERE created_by=? AND reason LIKE 'Unused upload removed%'")
+            .bind(crate::core::SYSTEM_ACTOR).fetch_one(&db).await.unwrap();
+        assert_eq!(audited, 2);
+        // Rows are kept (soft delete), and a second start removes nothing more.
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM media")
+                .fetch_one(&db)
+                .await
+                .unwrap(),
+            4
+        );
+        assert_eq!(expire_unlinked(&db, dir.path(), now).await.unwrap(), 0);
+        // A removed upload can no longer be attached to a record.
+        let r = sqlx::query("UPDATE media SET staff_id=? WHERE id=? AND deleted_at IS NULL")
+            .bind(&staff)
+            .bind(made[0].id.to_string())
+            .execute(&db)
+            .await
+            .unwrap();
+        assert_eq!(r.rows_affected(), 0);
+    }
+}

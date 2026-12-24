@@ -1,3 +1,4 @@
+import { Input } from "@/shared/ui/input";
 import { useEffect, useState } from "react";
 import { all, request } from "../api/client";
 import type { Counts, Location } from "../api/generated";
@@ -200,14 +201,20 @@ export function LocationCascader({
         }}
       />
       {prompt && (
-        <section className="duplicate col-span-full" aria-live="polite">
+        <section
+          className="grid gap-2.5 rounded-lg border border-warn-border bg-warn-surface p-4 [&_h4]:font-semibold col-span-full"
+          aria-live="polite"
+        >
           <h4>
             {prompt.matches.length
               ? `"${prompt.name}" already exists in ${tehsilName}`
               : `Add "${prompt.name}"`}
           </h4>
           {prompt.matches.map((m) => (
-            <div className="duplicate-row" key={m.id}>
+            <div
+              className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-warn-border bg-card px-3 py-2 [&_span]:grid [&_small]:text-muted-foreground"
+              key={m.id}
+            >
               <span>
                 <strong>{villageLabel(m)}</strong>
                 <small>{usage(counts.get(m.id)) || "No records yet"}</small>
@@ -224,10 +231,10 @@ export function LocationCascader({
               </Button>
             </div>
           ))}
-          <div className="duplicate-add">
+          <div className="flex flex-wrap items-end gap-2.5 [&_label]:flex-[1_1_240px]">
             <label>
               Union Council / Post Office / Mohalla
-              <input
+              <Input
                 value={qualifier}
                 maxLength={120}
                 placeholder="e.g. UC Nar, PO Sehnsa"

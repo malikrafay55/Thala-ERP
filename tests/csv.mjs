@@ -212,12 +212,51 @@ for (const amount of ["-10000", "0", "10.5"]) {
       "Example",
       "",
       "false",
+      "",
     ]),
     "",
   );
   assert(r.error, amount);
 }
 console.log("PASS negative, zero, fractional and malformed amounts refused");
+
+// Zakat for a family that is not Zakat eligible needs a reason: the aid and medicine
+// templates carry a zakat_reason column, sent to the server with the row.
+for (const path of ["aid", "issues"])
+  assert.equal(header(spec(path)).at(-1), "zakat_reason", path);
+const zakat = (ref, reason) =>
+  row("aid", [
+    ref,
+    "REG-2025-0001",
+    "2025-01-01",
+    "ration_other",
+    "10000",
+    "zakat",
+    "cash",
+    "Cash in Hand",
+    "Example",
+    "",
+    "true",
+    reason,
+  ]);
+const [withReason] = await preview(
+  spec("aid"),
+  zakat("z1", "Synthetic hardship after flood"),
+  "",
+);
+assert(!withReason.error, withReason.error);
+assert.equal(withReason.body.zakat_reason, "Synthetic hardship after flood");
+assert.match(withReason.warning, /kept in the audit log/);
+const [noReason] = await preview(spec("aid"), zakat("z2", ""), "");
+assert(!noReason.error, noReason.error);
+assert.equal(noReason.body.zakat_reason, null);
+assert.match(noReason.warning, /needs a zakat_reason/);
+posted.length = 0;
+await download(spec("issues"), true, "2025-01");
+assert.equal(posted[0].body.columns.at(-1), "zakat_reason");
+console.log(
+  "PASS Zakat rows carry a zakat_reason column on import, template and export",
+);
 
 // Formula text in a cell is kept as text; an exported protective apostrophe is
 // removed on the way back in.

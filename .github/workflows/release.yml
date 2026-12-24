@@ -36,8 +36,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $sha = git rev-parse HEAD
-          $main = gh api "repos/$env:GITHUB_REPOSITORY/commits/main" --jq .sha
-          if ($LASTEXITCODE -or $main -ne $sha) { throw "Tag must match current main" }
+          # The tagged commit must be on main. Main may have moved on since the tag was pushed.
+          git merge-base --is-ancestor $sha refs/remotes/origin/main
+          if ($LASTEXITCODE) { throw "Tag must be a commit on main" }
           $runs = gh api "repos/$env:GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=$sha&per_page=1" --jq '.workflow_runs[0].conclusion'
           if ($LASTEXITCODE -or $runs -ne 'success') { throw "Wait for successful main CI" }
 

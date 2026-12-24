@@ -1,8 +1,9 @@
-import { useEffect, type ReactNode } from "react";
-import { createPortal } from "react-dom";
+import { useState, useEffect, type ReactNode } from "react";
+
 import { ChevronLeft } from "lucide-react";
 import { Button } from "../ui/button";
-import { Preview } from "../ui/Operations";
+import { Dialog, DialogPortal, DialogTitle } from "../ui/dialog";
+import { Dialog as Primitive } from "radix-ui";
 import { formatDate, isoToday } from "../format";
 
 /** CSS string literal for an @page margin box. */
@@ -87,6 +88,7 @@ export function PrintFrame({
   busy?: boolean;
   children: ReactNode;
 }) {
+  const [trigger] = useState(() => opener ?? document.activeElement);
   useEffect(() => {
     const before = document.title;
     document.title = fileName;
@@ -101,28 +103,46 @@ export function PrintFrame({
     document.head.append(style);
     return () => style.remove();
   }, [reference]);
-  return createPortal(
-    <div data-print-preview className="print-frame">
-      <Preview label={label} close={close} opener={opener}>
-        <div className="print-toolbar">
-          <Button variant="outline" onClick={close}>
-            <ChevronLeft aria-hidden="true" />
-            {backLabel}
-          </Button>
-          {tools}
-          <span className="print-spacer" />
-          <span className="print-hint">
-            To keep a file, choose Save as PDF in the printer list.
-          </span>
-          <Button onClick={() => window.print()} disabled={busy}>
-            Print or save as PDF
-          </Button>
-        </div>
-        <div className="print-stage" aria-busy={busy}>
-          {children}
-        </div>
-      </Preview>
-    </div>,
-    document.body,
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) close();
+      }}
+    >
+      <DialogPortal>
+        <Primitive.Content
+          data-print-preview
+          className="print-frame"
+          aria-label={label}
+          aria-describedby={undefined}
+          onCloseAutoFocus={(event) => {
+            if (trigger instanceof HTMLElement && trigger.isConnected) {
+              event.preventDefault();
+              trigger.focus({ preventScroll: true });
+            }
+          }}
+        >
+          <DialogTitle className="sr-only print:hidden">{label}</DialogTitle>
+          <div className="print-toolbar">
+            <Button variant="outline" onClick={close}>
+              <ChevronLeft aria-hidden="true" />
+              {backLabel}
+            </Button>
+            {tools}
+            <span className="print-spacer" />
+            <span className="print-hint">
+              To keep a file, choose Save as PDF in the printer list.
+            </span>
+            <Button onClick={() => window.print()} disabled={busy}>
+              Print or save as PDF
+            </Button>
+          </div>
+          <div className="print-stage" aria-busy={busy}>
+            {children}
+          </div>
+        </Primitive.Content>
+      </DialogPortal>
+    </Dialog>
   );
 }

@@ -141,7 +141,10 @@ async fn add_document(
 }
 
 async fn count(pool: &sqlx::SqlitePool, sql: &str) -> i64 {
-    sqlx::query_scalar(sql).fetch_one(pool).await.unwrap()
+    sqlx::query_scalar(sqlx::AssertSqlSafe(sql.to_owned()))
+        .fetch_one(pool)
+        .await
+        .unwrap()
 }
 
 fn tree(dir: &Path) -> Tree {
@@ -821,7 +824,17 @@ async fn inventory_is_read_only_and_legacy_media_converts_only_after_a_verified_
         .execute(&c.pool).await.unwrap();
     // One linked document whose file went missing.
     let rows = db::inspect(&root.join("clinic.db"), &key).await.unwrap();
-    let encrypted_row = rows.iter().find(|r| r.id != legacy_id.to_string()).unwrap();
+    // A file whose content no other record shares: with a shared content the archive still
+    // holds the object from the other record, so nothing would be missing. Rows come back in
+    // id order (random), so the choice must not depend on it.
+    let unique = |r: &&thalas::core::storage::Stored| {
+        rows.iter().filter(|o| o.sha256 == r.sha256).count() == 1
+    };
+    let encrypted_row = rows
+        .iter()
+        .filter(unique)
+        .find(|r| r.id != legacy_id.to_string())
+        .unwrap();
     let gone = root.join("media").join(&encrypted_row.relative_key);
     let gone_bytes = fs::read(&gone).unwrap();
     fs::remove_file(&gone).unwrap();
@@ -914,17 +927,23 @@ async fn inventory_is_read_only_and_legacy_media_converts_only_after_a_verified_
     if cfg!(unix) {
         assert_eq!(inv.links_skipped, 3);
     }
-    // A backup with a missing live file fails. Nothing is repaired or converted.
+    // A backup with a missing live file still writes and verifies everything else and names the
+    // missing record. Nothing is repaired. The legacy file is converted only now that a verified
+    // archive holds it.
     let ctx = Config {
         root: root.clone(),
         db_key: key.clone(),
         recovery: rand::random(),
     };
-    let first = backups.join("manual-1.thalas");
-    assert!(archive::create(&c.pool, &ctx, first.clone()).await.is_err());
-    assert!(!first.exists() && !gone.exists());
     assert_eq!(fs::read(&legacy_file).unwrap(), legacy);
-    // Once the file is back, the verified archive allows the conversion.
+    let first = backups.join("manual-1.thalas");
+    let missing = archive::create_with(&c.pool, &ctx, first.clone(), Default::default())
+        .await
+        .unwrap();
+    assert_eq!(missing, vec![encrypted_row.id.clone()]);
+    assert!(first.exists() && !gone.exists());
+    assert!(store.encrypted(&legacy_file));
+    // Once the file is back, the next archive holds every attachment.
     fs::write(&gone, &gone_bytes).unwrap();
     let second = backups.join("manual-2.thalas");
     archive::create(&c.pool, &ctx, second.clone())
@@ -939,7 +958,7 @@ async fn inventory_is_read_only_and_legacy_media_converts_only_after_a_verified_
         fs::read(owner_dir.join(".tmpconvert")).unwrap(),
         &legacy[..10]
     );
-    // The archive written before conversion restores the same bytes.
+    // The archive restores the same bytes the legacy file held.
     let scratch = Config {
         root: dir.path().join("scratch"),
         db_key: "c6".repeat(32),
@@ -1082,20 +1101,28 @@ async fn repeated_snapshots_reuse_verified_objects_and_rewrite_damaged_ones() {
     assert_eq!(fs::read(&objects[2]).unwrap(), untouched);
     // Live media are still verified on every snapshot.
     let rows = db::inspect(&root.join("clinic.db"), &key).await.unwrap();
-    let live_file = root.join("media").join(&rows[0].relative_key);
+    // A record whose content no other record shares (see the inventory test): rows come back
+    // in random id order.
+    let live = rows
+        .iter()
+        .find(|r| rows.iter().filter(|o| o.sha256 == r.sha256).count() == 1)
+        .unwrap();
+    let live_file = root.join("media").join(&live.relative_key);
     let live_bytes = fs::read(&live_file).unwrap();
     let mut broken = live_bytes.clone();
     let last = broken.len() - 1;
     broken[last] ^= 1;
     fs::write(&live_file, &broken).unwrap();
-    assert!(archive::create_with(
+    // A damaged live file is found and left out of the archive, which still holds the rest.
+    let missing = archive::create_with(
         &c.pool,
         &ctx,
         backups.join("daily-3.thalas"),
-        sealed.clone()
+        sealed.clone(),
     )
     .await
-    .is_err());
+    .unwrap();
+    assert_eq!(missing, vec![live.id.clone()]);
     fs::write(&live_file, &live_bytes).unwrap();
     // Both archives restore with every object verified.
     for path in [first, second] {

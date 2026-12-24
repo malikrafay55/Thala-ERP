@@ -89,6 +89,7 @@ pub(crate) async fn save_dialog(
     if let Some(dir) = &_s.qa_csv_dir {
         return Ok(dir.join(name));
     }
+    let _slot = http::dialog_slot()?;
     let file = rfd::AsyncFileDialog::new()
         .add_filter(label, &[extension])
         .set_file_name(name)

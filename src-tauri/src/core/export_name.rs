@@ -71,8 +71,8 @@ pub fn print_parts(kind: &str, fields: &[(&str, &str)]) -> Vec<String> {
             words("Complete File"),
             get("date"),
         ],
+        // A donor copy leaves the building: its file name carries the registration number only.
         "donor_copy" => vec![
-            get("name"),
             get("reg_no"),
             words("Complete File"),
             words("Donor Copy"),

@@ -18,6 +18,26 @@ pub async fn release(tx: &mut Tx<'_>, actor: &str, id: &str, patient: bool) -> R
     }
     Ok(())
 }
+/// Releases every open booking holding this donor, blood arranged included, back to pending with
+/// no donor, audited with `reason`. Used when the donor is deferred or archived; a donation keeps
+/// an arranged booking (see [`release`]).
+pub async fn release_donor(tx: &mut Tx<'_>, actor: &str, donor: &str, reason: &str) -> Result<()> {
+    for row in repo::links(tx, donor, false).await? {
+        repo::set(tx, &row.id, "pending", None).await?;
+        audit::change(tx, actor, MODULE, &row.id, reason, &row).await?
+    }
+    Ok(())
+}
+/// Red cell compatibility: a recipient of group `recipient` may take blood of group `donor`.
+pub fn compatible(donor: &str, recipient: &str) -> bool {
+    let abo = |g: &str| g.trim_end_matches(['+', '-']).to_string();
+    let (d, r) = (abo(donor), abo(recipient));
+    let abo_ok = d == "O" || d == r || r == "AB";
+    let rh_ok = donor.ends_with('-') || recipient.ends_with('+');
+    donors::GROUPS.contains(&donor) && donors::GROUPS.contains(&recipient) && abo_ok && rh_ok
+}
+/// A committed donor of another, compatible group needs a note, which is audited.
+pub const GROUP_NOTE_REQUIRED: Error = Error(422, "GROUP_NOTE_REQUIRED");
 fn bucket(day: &str, f: &Filters) -> Result<Option<&'static str>> {
     let today = reg::today();
     let delta = (day.parse::<chrono::NaiveDate>().map_err(|_| INVALID)? - today).num_days();
@@ -141,7 +161,14 @@ pub async fn nearby(s: &App, h: &HeaderMap, g: &str, f: Filters) -> Result<Vec<B
     let (mut tx, a) = auth::access(s, h, MODULE, false).await?;
     rbac::check(&a.grants, "blood_donors", false)?;
     let mut pool = donors::pool(&mut tx).await?;
-    pool.retain(|x| x.ready && x.reserved.is_none() && x.blood_group == g);
+    // compatible=true also lists ready donors of other groups this child may receive, after the
+    // donors of the child's own group.
+    let wide = f.compatible.unwrap_or(false);
+    pool.retain(|x| {
+        x.ready
+            && x.reserved.is_none()
+            && (x.blood_group == g || wide && compatible(&x.blood_group, g))
+    });
     if let Some(pid) = f.patient_id {
         let p = repo::active(&mut tx, &reg::today().to_string())
             .await?
@@ -150,6 +177,7 @@ pub async fn nearby(s: &App, h: &HeaderMap, g: &str, f: Filters) -> Result<Vec<B
             .ok_or(INVALID)?;
         pool.sort_by_key(|d| {
             (
+                d.blood_group != g,
                 d.district_id != p.district_id,
                 d.tehsil_id != p.tehsil_id,
                 d.village_id != p.village_id,
@@ -166,6 +194,7 @@ pub async fn arrange(s: &App, h: &HeaderMap, key: &str, v: Arrangement) -> Resul
         .find(|x| x.transfusion_id.as_deref() == Some(key))
         .ok_or(MISSING)?;
     http::revision(h, old.updated_at.as_deref().ok_or(MISSING)?)?;
+    let mut cross = None;
     let assigned = match (
         old.arrangement_status.as_str(),
         v.arrangement_status.as_str(),
@@ -174,15 +203,30 @@ pub async fn arrange(s: &App, h: &HeaderMap, key: &str, v: Arrangement) -> Resul
             rbac::check(&a.grants, "blood_donors", false)?;
             let id = v.assigned_donor_id.as_deref().ok_or(INVALID)?;
             let d = donors::donor(&mut tx, id).await?;
-            if d.blood_group != old.blood_group || !d.ready || d.reserved.is_some() {
+            if !compatible(&d.blood_group, &old.blood_group) || !d.ready || d.reserved.is_some() {
                 return Err(CONFLICT);
+            }
+            if d.blood_group != old.blood_group {
+                let note = v
+                    .reason
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|r| !r.is_empty())
+                    .ok_or(GROUP_NOTE_REQUIRED)?;
+                cross = Some(format!(
+                    "Compatible donor of group {} for a child of group {}: {note}",
+                    d.blood_group, old.blood_group
+                ));
             }
             Some(id)
         }
         ("donor_committed", "blood_arranged") if v.assigned_donor_id.is_none() => {
             let id = old.assigned_donor_id.as_deref().ok_or(CONFLICT)?;
             let d = donors::donor(&mut tx, id).await?;
-            if !d.ready || d.blood_group != old.blood_group || d.reserved.as_deref() != Some(key) {
+            if !d.ready
+                || !compatible(&d.blood_group, &old.blood_group)
+                || d.reserved.as_deref() != Some(key)
+            {
                 return Err(CONFLICT);
             }
             Some(id)
@@ -201,7 +245,10 @@ pub async fn arrange(s: &App, h: &HeaderMap, key: &str, v: Arrangement) -> Resul
         &a.id,
         MODULE,
         key,
-        v.reason.as_deref().unwrap_or(&v.arrangement_status),
+        cross
+            .as_deref()
+            .or(v.reason.as_deref())
+            .unwrap_or(&v.arrangement_status),
         &old,
     )
     .await?;

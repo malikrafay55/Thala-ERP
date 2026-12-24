@@ -17,6 +17,11 @@ pub struct AidInput {
     pub auto_post: bool,
     #[serde(default)]
     pub media_ids: Vec<String>,
+    /// Why Zakat is given to a family that is not marked Zakat eligible. Required in that case
+    /// (409 ZAKAT_NOT_ELIGIBLE without it) and kept in the audit log.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "string | null")]
+    pub zakat_reason: Option<String>,
 }
 #[derive(Serialize, TS, sqlx::FromRow)]
 pub struct Aid {

@@ -1,9 +1,8 @@
 @import "tailwindcss";
 @import "tw-animate-css";
-/* Screens that keep their 0.1.6 layout until their milestone rebuilds them. */
-@import "./legacy.css";
 /* Every A4 document: patient file, slips, receipts, payroll and reports. */
 @import "./shared/print/print.css";
+@import "./features/locations/area-map.css";
 
 @custom-variant dark (&:is(.dark *));
 
@@ -70,13 +69,15 @@
 /* Theme tokens. Light values also apply inside .paper, so print previews stay
    white paper with dark text in dark mode. Contrast pairs: see docs/UI_TOKENS.md. */
 @theme inline {
-  --font-sans: "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-sans:
+    var(--ui-font, "Segoe UI"), "Segoe UI", "Nirmala UI", "Urdu Typesetting",
+    Arial, sans-serif;
   /* Five-step type scale: caption, body, lead, title, display. */
-  --text-caption: 13px;
-  --text-body: 15px;
-  --text-lead: 17px;
-  --text-title: 20px;
-  --text-display: 26px;
+  --text-caption: calc(13rem / 15);
+  --text-body: calc(15rem / 15);
+  --text-lead: calc(17rem / 15);
+  --text-title: calc(20rem / 15);
+  --text-display: calc(26rem / 15);
   --color-danger: var(--danger-text);
   --color-warn: var(--warn-text);
   --color-ok: var(--ok-text);
@@ -128,62 +129,68 @@
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
+  --color-sidebar-active-foreground: var(--sidebar-active-foreground);
+  --color-link: var(--link);
 }
 
 :root,
 .paper {
   color-scheme: light;
   --radius: 0.5rem;
-  --background: #ffffff;
-  --foreground: #1b2a2d;
+  /* The page is a light neutral grey so white cards, tables and dialogs stand off it. */
+  --background: #f3f4f5;
+  --foreground: #16191c;
   --card: #ffffff;
-  --card-foreground: #1b2a2d;
+  --card-foreground: #16191c;
   --popover: #ffffff;
-  --popover-foreground: #1b2a2d;
-  --primary: #12766d;
+  --popover-foreground: #16191c;
+  /* Teal is the accent only: primary buttons, the active page, focus rings and links. */
+  --primary: #0f766e;
   --primary-foreground: #ffffff;
-  --secondary: #f2f4f4;
-  --secondary-foreground: #1b2a2d;
-  --muted: #f4f6f6;
-  --muted-foreground: #5a686b;
-  --accent: #eef2f2;
-  --accent-foreground: #1b2a2d;
+  --link: #0d6b63;
+  --secondary: #eceef0;
+  --secondary-foreground: #16191c;
+  --muted: #eef0f2;
+  --muted-foreground: #4f575e;
+  --accent: #e8ebed;
+  --accent-foreground: #16191c;
   --destructive: #b42318;
-  --border: #e1e6e7;
-  --input: #d5dcdd;
-  --ring: #12766d;
-  --chart-1: #12766d;
-  --chart-2: #8a9a9c;
+  --border: #d5d9dd;
+  --input: #bcc3c9;
+  --ring: #0f766e;
+  --chart-1: #0f766e;
+  --chart-2: #8a9197;
   --chart-3: #b42318;
   --chart-4: #a15c07;
-  --chart-5: #1b2a2d;
-  --sidebar: #f7f8f8;
-  --sidebar-foreground: #2b3a3d;
-  --sidebar-primary: #12766d;
+  --chart-5: #16191c;
+  --sidebar: #fafafb;
+  --sidebar-foreground: #2b3035;
+  --sidebar-primary: #0f766e;
   --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #e7efee;
-  --sidebar-accent-foreground: #0d5c55;
-  --sidebar-border: #e1e6e7;
-  --sidebar-ring: #12766d;
+  --sidebar-accent: #eceef0;
+  --sidebar-accent-foreground: #16191c;
+  --sidebar-active-foreground: #0b625a;
+  --sidebar-border: #dcdfe2;
+  --sidebar-ring: #0f766e;
   /* status text (all pass WCAG AA on background, card and their tinted surfaces) */
   --danger-text: #b42318;
-  --warn-text: #995200;
-  --ok-text: #0d6b5f;
-  --info-text: #1f5fae;
+  --warn-text: #8f4c00;
+  --ok-text: #0b6457;
+  --info-text: #1d5aa6;
   /* tinted surfaces for notices and attendance cells */
   --danger-surface: #fdecea;
-  --danger-border: #f3c7c2;
-  --warn-surface: #fff4e0;
-  --warn-border: #f1d6a6;
+  --danger-border: #efbcb6;
+  --warn-surface: #fff3dc;
+  --warn-border: #ebcd94;
   --info-surface: #e8f0fb;
-  --info-border: #c5d7f0;
-  --off-surface: #e9edee;
+  --info-border: #bcd0ee;
+  --off-surface: #e6e9ec;
   /* image frames: a hairline so photos and scans never bleed into the page */
-  --image-border: rgb(27 42 45 / 0.12);
-  --image-backdrop: #f4f6f6;
-  --overlay: rgb(10 20 22 / 0.5);
+  --image-border: rgb(22 25 28 / 0.14);
+  --image-backdrop: #f1f3f4;
+  --overlay: rgb(10 12 14 / 0.5);
   /* area map counts, lowest to highest; labels use the strong pair on 4 and 5 */
-  --map-0: #eef3f3;
+  --map-0: #eceff1;
   --map-1: #cfe7e2;
   --map-2: #9fd0c6;
   --map-3: #5fae9f;
@@ -196,62 +203,70 @@
   --paper: #ffffff;
   --paper-foreground: #1b2a2d;
 }
+/* Paper is white all through, even where a part reads the page colour. */
+.paper {
+  --background: #ffffff;
+  --muted: #f4f6f6;
+}
 
+/* Dark: neutral near-black greys with no tint; teal stays the accent only. */
 .dark {
   color-scheme: dark;
-  --background: #101718;
-  --foreground: #e3ebec;
-  --card: #172022;
-  --card-foreground: #e3ebec;
-  --popover: #1a2426;
-  --popover-foreground: #e3ebec;
+  --background: #0f0f10;
+  --foreground: #ececed;
+  --card: #18181a;
+  --card-foreground: #ececed;
+  --popover: #1c1c1e;
+  --popover-foreground: #ececed;
   --primary: #3cbfae;
-  --primary-foreground: #062421;
-  --secondary: #1f2a2c;
-  --secondary-foreground: #e3ebec;
-  --muted: #1c2729;
-  --muted-foreground: #9aabae;
-  --accent: #223032;
-  --accent-foreground: #e3ebec;
+  --primary-foreground: #03201c;
+  --link: #5fd3c1;
+  --secondary: #242426;
+  --secondary-foreground: #ececed;
+  --muted: #1f1f21;
+  --muted-foreground: #a6a6ab;
+  --accent: #29292c;
+  --accent-foreground: #ececed;
   --destructive: #ff8f85;
-  --border: #2a3638;
-  --input: #374547;
+  --border: #2c2c2f;
+  --input: #3d3d41;
   --ring: #3cbfae;
   --chart-1: #3cbfae;
-  --chart-2: #6f8183;
+  --chart-2: #77777d;
   --chart-3: #ff8f85;
   --chart-4: #f2b25c;
-  --chart-5: #e3ebec;
-  --sidebar: #141c1e;
-  --sidebar-foreground: #d3dfe0;
+  --chart-5: #ececed;
+  --sidebar: #131314;
+  --sidebar-foreground: #d6d6d9;
   --sidebar-primary: #3cbfae;
-  --sidebar-primary-foreground: #062421;
-  --sidebar-accent: #1b3432;
-  --sidebar-accent-foreground: #8fe3d6;
-  --sidebar-border: #263234;
+  --sidebar-primary-foreground: #03201c;
+  --sidebar-accent: #232325;
+  --sidebar-accent-foreground: #ececed;
+  --sidebar-active-foreground: #6fdccb;
+  --sidebar-border: #252527;
   --sidebar-ring: #3cbfae;
   --danger-text: #ff8f85;
   --warn-text: #f2b25c;
   --ok-text: #5fd3c1;
   --info-text: #9cc3ff;
-  --danger-surface: #3a1d1c;
-  --danger-border: #6b302c;
-  --warn-surface: #3a2b14;
-  --warn-border: #6a4d1f;
-  --info-surface: #1d2a3d;
-  --info-border: #34496a;
-  --off-surface: #222d2f;
-  --image-border: rgb(227 235 236 / 0.16);
-  --image-backdrop: #1c2729;
+  --danger-surface: #2f1716;
+  --danger-border: #5e2c28;
+  --warn-surface: #2d2312;
+  --warn-border: #5c451d;
+  --info-surface: #17202d;
+  --info-border: #30425e;
+  --off-surface: #252527;
+  --image-border: rgb(236 236 237 / 0.14);
+  --image-backdrop: #1f1f21;
   --overlay: rgb(0 0 0 / 0.65);
-  --map-0: #243133;
+  --map-0: #252527;
   --map-1: #1c3a37;
   --map-2: #1f544e;
   --map-3: #237568;
   --map-4: #34a595;
   --map-5: #6fd8c8;
-  --map-halo: rgb(16 23 24 / 0.8);
-  --map-strong-text: #062421;
+  --map-halo: rgb(15 15 16 / 0.8);
+  --map-strong-text: #03201c;
   --map-strong-halo: rgb(255 255 255 / 0.35);
 }
 
@@ -260,15 +275,11 @@
     @apply border-border outline-ring/50;
   }
   :root {
-    /* 15px root keeps the 0.1.6 screens at their size until they move. */
-    font-size: 15px;
-  }
-  html {
+    font-size: var(--ui-size, 15px);
+    font-weight: var(--ui-weight, 400);
     font-family:
-      "Segoe UI",
-      system-ui,
-      -apple-system,
-      sans-serif;
+      var(--ui-font, "Segoe UI"), "Segoe UI", "Nirmala UI", "Urdu Typesetting",
+      Arial, sans-serif;
   }
   body {
     @apply bg-background text-foreground antialiased;
@@ -306,8 +317,7 @@
 }
 
 /* Form fields shared by sheets and screens: a plain sentence under a field that needs
-   attention, and the typed date box. Unlayered so the 0.1.6 field styles inside .legacy
-   do not win over them. */
+   attention, and the typed date box. */
 .field-error {
   display: block;
   margin-top: 4px;
@@ -322,6 +332,10 @@ textarea[aria-invalid="true"] {
   border-color: var(--danger-border);
   box-shadow: 0 0 0 1px var(--danger-border);
 }
+.date-field-input::placeholder {
+  color: var(--muted-foreground);
+  opacity: 1;
+}
 .date-field-input {
   display: block;
   width: 100%;
@@ -334,9 +348,31 @@ textarea[aria-invalid="true"] {
   color: var(--foreground);
   padding: 0 2.5rem 0 12px;
   font-size: 0.96rem;
-  font-weight: 400;
+  font-weight: var(--ui-weight, 400);
 }
-.legacy .date-field-input {
-  margin: 0;
-  padding-right: 2.5rem;
+
+@font-face {
+  font-family: "Google Sans Flex";
+  src: url("/fonts/google-sans-flex/GoogleSansFlex.ttf") format("truetype");
+  font-weight: 1 1000;
+  font-display: swap;
+}
+:root[data-font="Google Sans Flex"] {
+  --ui-font: "Google Sans Flex";
+}
+:root[data-size="Small"] {
+  --ui-size: 14px;
+}
+:root[data-size="Large"] {
+  --ui-size: 17px;
+}
+:root[data-weight="Medium"] {
+  --ui-weight: 500;
+  --font-weight-normal: 500;
+}
+:root[data-weight="Bold"] {
+  --ui-weight: 700;
+  --font-weight-normal: 700;
+  --font-weight-medium: 700;
+  --font-weight-semibold: 700;
 }

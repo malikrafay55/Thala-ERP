@@ -19,6 +19,59 @@ fn may_donate(d: &BloodDonor) -> Result<()> {
     }
     Ok(())
 }
+/// A donation within 90 days of another live donation of the same donor (or of a transfusion
+/// the donor gave for with no donation linked). Owner decision 2026-12-24: refused, except an old
+/// donation (dated before today) entered with `historical` and a reason, which is audited.
+pub const DONOR_COOLDOWN: Error = Error(409, "DONOR_COOLDOWN");
+/// The donor already has a live donation on that day (a new entry, or a donation moved to them).
+pub const DONATION_SAME_DAY: Error = Error(409, "DONATION_SAME_DAY");
+/// The donor is younger than 18 or older than 60 at registration or on the donation day.
+pub const DONOR_AGE: Error = Error(422, "DONOR_AGE");
+/// Owner decision 2026-12-24: blood donors are 18 to 60 years old (whole years, both included).
+pub const DONOR_AGES: std::ops::RangeInclusive<i32> = 18..=60;
+/// Whole years between `dob` and `on` must be within [`DONOR_AGES`].
+pub fn donor_age(dob: &str, on: &str) -> Result<()> {
+    use chrono::Datelike;
+    let (dob, on) = (reg::date(dob)?, reg::date(on)?);
+    let years =
+        on.year() - dob.year() - i32::from((on.month(), on.day()) < (dob.month(), dob.day()));
+    if !DONOR_AGES.contains(&years) {
+        return Err(DONOR_AGE);
+    }
+    Ok(())
+}
+/// Same-day and 90-day checks for a donation of `donor` on `on`. Returns the audit note when an
+/// old donation is accepted within 90 days of another with the staff member's reason.
+async fn spacing(
+    tx: &mut Tx<'_>,
+    donor: &str,
+    on: &str,
+    skip: Option<&str>,
+    transfusion: Option<&str>,
+    historical: Option<&str>,
+) -> Result<Option<String>> {
+    let (same, near) = repo::spacing(tx, donor, on, skip, transfusion).await?;
+    if same {
+        return Err(DONATION_SAME_DAY);
+    }
+    let Some(near) = near else { return Ok(None) };
+    match historical {
+        Some(reason) if on < reg::today().to_string().as_str() => Ok(Some(format!(
+            "Old donation entered within 90 days of the donation on {}: {reason}",
+            crate::core::text::date(&near)
+        ))),
+        _ => Err(DONOR_COOLDOWN),
+    }
+}
+/// The reason given with an old donation, when `historical` is set.
+fn historical(v: &BloodDonationInput) -> Result<Option<&str>> {
+    let reason = v.reason.as_deref().map(str::trim).filter(|r| !r.is_empty());
+    match (v.historical.unwrap_or(false), reason) {
+        (false, _) => Ok(None),
+        (true, Some(r)) if r.chars().count() <= 500 => Ok(Some(r)),
+        _ => Err(INVALID),
+    }
+}
 pub async fn pool(tx: &mut Tx<'_>) -> Result<Vec<BloodDonor>> {
     repo::rows(tx, None, &reg::today().to_string()).await
 }
@@ -28,18 +81,42 @@ pub async fn donor(tx: &mut Tx<'_>, key: &str) -> Result<BloodDonor> {
         .pop()
         .ok_or(MISSING)
 }
+/// Longest search text for the donor and donation pickers, in characters.
+pub const QUERY_MAX: usize = 100;
+/// Seek cursor over (created_at, id) bound to every other filter.
+fn seek(s: &App, a: &auth::Actor, scope: &str, f: &Filters, arity: usize) -> Result<http::Seek> {
+    let mut filters = f.clone();
+    let cursor = filters.cursor.take();
+    let limit = filters.limit.take();
+    http::Seek::new(s, a, scope, &filters, cursor.as_deref(), limit, arity)
+}
+/// GET /blood-donors: filtered, searched (`q`: name or phone) and paged in SQL, newest first.
+/// `limit` (1-100, default 25) and `q` serve the donor pickers.
 pub async fn list(s: &App, h: &HeaderMap, f: Filters) -> Result<Json<Envelope<Vec<BloodDonor>>>> {
-    let (mut tx, _) = auth::access(s, h, MODULE, false).await?;
-    let q = f.q.clone().unwrap_or_default().to_lowercase();
-    let mut rows = pool(&mut tx).await?;
-    rows.retain(|x| {
-        f.area(&x.district_id, &x.tehsil_id, &x.village_id)
-            && f.blood_group.as_ref().is_none_or(|g| g == &x.blood_group)
-            && f.status.as_ref().is_none_or(|v| v == &x.status)
-            && (!f.eligible_today.unwrap_or(false) || x.ready && x.reserved.is_none())
-            && (x.name.to_lowercase().contains(&q) || x.phone.contains(&q))
-    });
-    f.page(MODULE, rows, |x| &x.id)
+    let (mut tx, a) = auth::access(s, h, MODULE, false).await?;
+    let q = f.q.as_deref().unwrap_or("").trim().to_lowercase();
+    if q.chars().count() > QUERY_MAX {
+        return Err(INVALID);
+    }
+    let seek = seek(s, &a, MODULE, &f, 2)?;
+    let rows = repo::find(
+        &mut tx,
+        &repo::DonorQuery {
+            key: None,
+            q,
+            blood_group: f.blood_group.as_deref(),
+            status: f.status.as_deref(),
+            district_id: f.district_id.as_deref(),
+            tehsil_id: f.tehsil_id.as_deref(),
+            village_id: f.village_id.as_deref(),
+            ready_only: f.eligible_today.unwrap_or(false),
+            after: seek.after(0).zip(seek.after(1)),
+            limit: seek.fetch(),
+        },
+        &reg::today().to_string(),
+    )
+    .await?;
+    seek.finish(rows, |x| vec![x.created_at.clone(), x.id.clone()])
 }
 pub async fn one(s: &App, h: &HeaderMap, key: &str) -> Result<BloodDonor> {
     let (mut tx, _) = auth::access(s, h, MODULE, false).await?;
@@ -67,7 +144,14 @@ fn validate(v: &mut BloodDonorInput) -> Result<()> {
 }
 /// Records a donation the donor reports from before registration (or a newer one entered on edit)
 /// as donation history, so the next eligible date follows the usual 90-day rule.
-async fn prior_donation(tx: &mut Tx<'_>, actor: &str, key: &str, on: &str) -> Result<()> {
+async fn prior_donation(
+    tx: &mut Tx<'_>,
+    actor: &str,
+    key: &str,
+    on: &str,
+    reason: Option<&str>,
+) -> Result<()> {
+    let note = spacing(tx, key, on, None, None, reason).await?;
     let event = id();
     repo::log(
         tx,
@@ -79,6 +163,8 @@ async fn prior_donation(tx: &mut Tx<'_>, actor: &str, key: &str, on: &str) -> Re
             facility: None,
             transfusion_id: None,
             notes: Some("Last donation entered with donor details".into()),
+            historical: None,
+            reason: None,
         },
     )
     .await?;
@@ -88,7 +174,7 @@ async fn prior_donation(tx: &mut Tx<'_>, actor: &str, key: &str, on: &str) -> Re
         MODULE,
         &event,
         "CREATE",
-        Some("last donation date"),
+        Some(note.as_deref().unwrap_or("last donation date")),
     )
     .await
 }
@@ -99,9 +185,14 @@ pub async fn create(s: &App, h: &HeaderMap, mut v: BloodDonorInput) -> Result<Bl
     if let Some(original) = audit::original(&mut tx, &a.id, &key, "donor", &v).await? {
         return Ok(original);
     }
+    donor_age(&v.dob, &reg::today().to_string())?;
+    // The last donation typed at registration is a donation too: 18 to 60 on that day.
+    if let Some(on) = &v.last_donation_date {
+        donor_age(&v.dob, on)?;
+    }
     repo::save(&mut tx, &a.id, &key, &v).await?;
     if let Some(on) = &v.last_donation_date {
-        prior_donation(&mut tx, &a.id, &key, on).await?;
+        prior_donation(&mut tx, &a.id, &key, on, None).await?;
     }
     let r = donor(&mut tx, &key).await?;
     audit::created_record(&mut tx, &a.id, MODULE, &key, "donor", &v, &r).await?;
@@ -144,11 +235,11 @@ pub async fn edit(
         ],
     )?;
     validate(&mut v)?;
+    if v.dob != old.dob {
+        donor_age(&v.dob, &reg::today().to_string())?;
+    }
     if old.reserved.is_some() && old.blood_group != v.blood_group
-        || repo::events(&mut tx, None)
-            .await?
-            .iter()
-            .any(|e| e.donor_id == key && e.donated_on < v.dob)
+        || repo::donated_before(&mut tx, key, &v.dob).await?
     {
         return Err(CONFLICT);
     }
@@ -159,13 +250,14 @@ pub async fn edit(
         (None, Some(_)) => return Err(INVALID),
         (None, None) => None,
     };
-    if newer.is_some() {
+    if let Some(on) = &newer {
         may_donate(&old)?;
+        donor_age(&v.dob, on)?;
     }
     audit::change(&mut tx, &a.id, MODULE, key, &reason, &old).await?;
     repo::save(&mut tx, &a.id, key, &v).await?;
     if let Some(on) = newer {
-        prior_donation(&mut tx, &a.id, key, &on).await?;
+        prior_donation(&mut tx, &a.id, key, &on, Some(reason.trim())).await?;
     }
     let r = donor(&mut tx, key).await?;
     if !r.ready {
@@ -186,7 +278,8 @@ pub async fn status(s: &App, h: &HeaderMap, key: &str, d: Deferral) -> Result<Bl
     audit::change(&mut tx, &a.id, MODULE, key, &d.reason, &old).await?;
     repo::save(&mut tx, &a.id, key, &v).await?;
     if v.status != "eligible" {
-        crate::modules::demand::service::release(&mut tx, &a.id, key, false).await?
+        crate::modules::demand::service::release_donor(&mut tx, &a.id, key, "Donor deferred")
+            .await?
     }
     let r = donor(&mut tx, key).await?;
     tx.commit().await?;
@@ -197,10 +290,31 @@ pub async fn history(
     h: &HeaderMap,
     f: Filters,
 ) -> Result<Json<Envelope<Vec<BloodDonation>>>> {
-    let (mut tx, _) = auth::access(s, h, MODULE, false).await?;
-    let mut rows = repo::events(&mut tx, None).await?;
-    rows.retain(|r| f.donor_id.as_ref().is_none_or(|d| d == &r.donor_id) && f.dated(&r.donated_on));
-    f.page("donations_blood", rows, |x| &x.id)
+    let (mut tx, a) = auth::access(s, h, MODULE, false).await?;
+    if f.from
+        .iter()
+        .chain(&f.to)
+        .any(|d| d.parse::<chrono::NaiveDate>().is_err())
+    {
+        return Err(INVALID);
+    }
+    let seek = seek(s, &a, "donations_blood", &f, 3)?;
+    let after = match (seek.after(0), seek.after(1), seek.after(2)) {
+        (Some(a), Some(b), Some(c)) => Some((a, b, c)),
+        _ => None,
+    };
+    let rows = repo::history(
+        &mut tx,
+        f.donor_id.as_deref(),
+        f.from.as_deref(),
+        f.to.as_deref(),
+        after,
+        seek.fetch(),
+    )
+    .await?;
+    seek.finish(rows, |x| {
+        vec![x.donated_on.clone(), x.created_at.clone(), x.id.clone()]
+    })
 }
 pub async fn event(s: &App, h: &HeaderMap, key: &str) -> Result<BloodDonation> {
     let (mut tx, _) = auth::access(s, h, MODULE, false).await?;
@@ -213,10 +327,25 @@ pub async fn donate(s: &App, h: &HeaderMap, v: BloodDonationInput) -> Result<Blo
         let old = donor(&mut tx, &v.donor_id).await?;
         may_donate(&old)?;
         reg::event_date(&v.donated_on, &old.dob, true)?;
+        let why = historical(&v)?;
         if v.transfusion_id.is_some() {
             rbac::check(&a.grants, "transfusions", false)?
         }
+        donor_age(&old.dob, &v.donated_on)?;
+        repo::check_link(&mut tx, &v).await?;
+        let note = spacing(
+            &mut tx,
+            &v.donor_id,
+            &v.donated_on,
+            None,
+            v.transfusion_id.as_deref(),
+            why,
+        )
+        .await?;
         repo::log(&mut tx, &a.id, &key, &v).await?;
+        if let Some(note) = note {
+            audit::log(&mut tx, &a.id, MODULE, &key, "UPDATE", Some(&note)).await?;
+        }
         audit::change(
             &mut tx,
             &a.id,
@@ -277,6 +406,19 @@ pub(crate) async fn replace_in(
     let from = donor(tx, &old.donor_id).await?;
     let to = donor(tx, &v.donor_id).await?;
     reg::event_date(&old.donated_on, &to.dob, true)?;
+    // A correction records who really gave: a donation within 90 days of another of the new
+    // donor is kept with a note in the audit log; a second donation on the same day is refused.
+    let (same, near) = repo::spacing(
+        tx,
+        &v.donor_id,
+        &old.donated_on,
+        Some(&old.id),
+        old.transfusion_id.as_deref(),
+    )
+    .await?;
+    if same {
+        return Err(DONATION_SAME_DAY);
+    }
     if let Some(t) = &old.transfusion_id {
         rbac::check(&a.grants, "transfusions", false)?;
         // A donation linked to a transfusion follows that transfusion's actual donor.
@@ -306,7 +448,7 @@ pub(crate) async fn replace_in(
     audit::change(tx, &a.id, MODULE, &from.id, &reason, &from).await?;
     // Owner decision D2 (default until confirmed): a deferred donor may be recorded as the person
     // who actually gave; the audit note says so.
-    let note = if to.status == "eligible" {
+    let mut note = if to.status == "eligible" {
         reason.clone()
     } else {
         format!(
@@ -317,6 +459,12 @@ pub(crate) async fn replace_in(
                 .to_lowercase()
         )
     };
+    if let Some(near) = near {
+        note.push_str(&format!(
+            " (within 90 days of the donation on {})",
+            crate::core::text::date(&near)
+        ));
+    }
     audit::change(tx, &a.id, MODULE, &to.id, &note, &to).await?;
     for d in [&from.id, &to.id] {
         if !donor(tx, d).await?.ready {
@@ -336,7 +484,7 @@ pub async fn archive(s: &App, h: &HeaderMap, key: &str, reason: &str) -> Result<
     if reason.trim().is_empty() {
         return Err(INVALID);
     }
-    crate::modules::demand::service::release(&mut tx, &a.id, key, false).await?;
+    crate::modules::demand::service::release_donor(&mut tx, &a.id, key, "Donor archived").await?;
     let stamp = now();
     repo::archive(&mut tx, key, &a.id, reason.trim(), &stamp).await?;
     audit::archival(&mut tx, &a.id, MODULE, key, false, reason, &old).await?;

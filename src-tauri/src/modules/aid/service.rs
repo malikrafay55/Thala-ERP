@@ -11,8 +11,18 @@ pub async fn aid(
     key: Option<&str>,
     patient: Option<&str>,
 ) -> Result<Vec<Aid>> {
+    aid_latest(tx, a, key, patient, -1).await
+}
+/// The newest `limit` rows of [`aid`] read in SQL (the profile summary); negative reads all.
+pub async fn aid_latest(
+    tx: &mut Tx<'_>,
+    a: &auth::Actor,
+    key: Option<&str>,
+    patient: Option<&str>,
+    limit: i64,
+) -> Result<Vec<Aid>> {
     rbac::check(&a.grants, MODULE, false)?;
-    let rows = repo::aid(tx, key, patient).await?;
+    let rows = repo::aid_latest(tx, key, patient, limit).await?;
     hydrate(tx, a, rows).await
 }
 pub async fn page(
@@ -81,7 +91,15 @@ async fn pay(tx: &mut Tx<'_>, a: &auth::Actor, key: &str, v: &AidInput) -> Resul
         return Err(INVALID);
     }
     ledger::check_payment(tx, &v.account_id, &v.method).await?;
+    let zakat = if v.fund == "zakat" {
+        reg::zakat_check(tx, &v.patient_id, v.zakat_reason.as_deref()).await?
+    } else {
+        None
+    };
     repo::insert_aid(tx, key, &a.id, v).await?;
+    if let Some(note) = zakat {
+        audit::log(tx, &a.id, MODULE, key, "UPDATE", Some(&note)).await?;
+    }
     reg::clinical_link(tx, MODULE, key, a, &v.media_ids).await?;
     if v.auto_post {
         ledger::post_aid(tx, a, key).await?

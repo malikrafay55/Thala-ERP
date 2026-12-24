@@ -157,15 +157,18 @@ export function Attachments({
   );
   return (
     <fieldset ref={box} disabled={busy} className="col-span-full attachments">
-      <div className="photo-row">
-        <div className="thumb" aria-live="polite">
+      <div className="flex flex-wrap items-start gap-4">
+        <div
+          className="grid h-[116px] w-24 shrink-0 place-items-center overflow-hidden rounded-lg border border-dashed border-input bg-muted text-center text-caption text-muted-foreground [&_img]:size-full [&_img]:object-cover"
+          aria-live="polite"
+        >
           {source ? (
             <img src={source} alt="Child photo preview" />
           ) : (
             <span>No photo</span>
           )}
         </div>
-        <div className="photo-controls">
+        <div className="flex flex-[1_1_260px] flex-wrap items-end gap-2.5">
           {file("photo", "Child Photo", "image/png,image/jpeg")}
           <Button
             type="button"
@@ -194,7 +197,7 @@ export function Attachments({
           </Button>
         </div>
         {camera && (
-          <div className="camera">
+          <div className="grid w-full gap-2">
             <video
               className="max-w-full w-64"
               ref={video}
@@ -235,7 +238,7 @@ export function Attachments({
             }[doc.purpose] ?? doc.purpose,
           name = names.current.get(doc.id) ?? doc.original_name ?? "Attachment";
         return (
-          <div className="line" key={doc.id}>
+          <div className="flex flex-wrap items-center gap-2.5" key={doc.id}>
             {kind}
             {", "}
             <bdi>{name}</bdi> ({Math.ceil(doc.bytes / 1024)} KB)

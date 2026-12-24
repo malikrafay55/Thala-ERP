@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { PasswordInput } from "../../../shared/ui/PasswordInput";
 import type { ColumnDef } from "@tanstack/react-table";
 import { MoreHorizontal, UserPlus } from "lucide-react";
 import { toast } from "sonner";
@@ -311,10 +312,9 @@ function AddUser({ close, done }: { close: () => void; done: () => void }) {
         label="First password"
         hint="At least 12 characters."
       >
-        <Input
+        <PasswordInput
           id="new-password"
           name="password"
-          type="password"
           required
           minLength={12}
           autoComplete="new-password"
@@ -410,10 +410,9 @@ function ResetPassword({
         label="New password"
         hint="At least 12 characters."
       >
-        <Input
+        <PasswordInput
           id="reset-password"
           name="new_password"
-          type="password"
           required
           minLength={12}
           autoComplete="new-password"

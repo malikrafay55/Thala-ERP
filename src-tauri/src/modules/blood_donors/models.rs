@@ -63,6 +63,17 @@ pub struct BloodDonationInput {
     pub facility: Option<String>,
     pub transfusion_id: Option<String>,
     pub notes: Option<String>,
+    /// True when staff enter an old donation (dated before today) from paper records. Such an
+    /// entry may fall within 90 days of another donation of this donor if `reason` says why;
+    /// the reason is kept in the audit log. Without it, a donation within 90 days is refused
+    /// with 409 DONOR_COOLDOWN.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "boolean | null")]
+    pub historical: Option<bool>,
+    /// Why an old donation within 90 days of another is entered. Needed with `historical`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "string | null")]
+    pub reason: Option<String>,
 }
 #[derive(serde::Serialize, serde::Deserialize, ts_rs::TS, Clone)]
 #[serde(deny_unknown_fields)]

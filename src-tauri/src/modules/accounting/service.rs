@@ -5,6 +5,12 @@ use crate::{
 };
 use axum::http::HeaderMap;
 const MODULE: &str = "accounting";
+/// Audit reason when adding a name that a retired record holds brings that record back.
+/// Adding under the name of a retired account or expense category with other settings (another
+/// account kind, classification or Zakat setting). The retired record keeps its history and its
+/// settings; staff rename the new one or change the retired one after bringing it back.
+pub const RETIRED_DIFFERENT: Error = Error(409, "RETIRED_DIFFERENT");
+pub const REVIVED: &str = "Added again under the same name: the retired record was brought back";
 pub async fn accounts(
     tx: &mut Tx<'_>,
     a: &auth::Actor,
@@ -28,8 +34,20 @@ pub async fn create_accounts(
         return Ok(original);
     }
     validate_accounts(&mut tx, &v).await?;
-    repo::insert_accounts(&mut tx, &key, &a.id, &v).await?;
-    let row = one_accounts(&mut tx, &a, &key).await?;
+    let id = match repo::revive_accounts(&mut tx, &v).await? {
+        Some(old) => {
+            audit::log(&mut tx, &a.id, MODULE, &old, "RESTORE", Some(REVIVED)).await?;
+            old
+        }
+        None if repo::retired_account_named(&mut tx, &v.name).await? => {
+            return Err(RETIRED_DIFFERENT)
+        }
+        None => {
+            repo::insert_accounts(&mut tx, &key, &a.id, &v).await?;
+            key.clone()
+        }
+    };
+    let row = one_accounts(&mut tx, &a, &id).await?;
     audit::created_record(&mut tx, &a.id, MODULE, &key, "accounts", &v, &row).await?;
     tx.commit().await?;
     Ok(row)
@@ -93,8 +111,20 @@ pub async fn create_expense_categories(
         return Ok(original);
     }
     validate_expense_categories(&mut tx, &v).await?;
-    repo::insert_expense_categories(&mut tx, &key, &a.id, &v).await?;
-    let row = one_expense_categories(&mut tx, &a, &key).await?;
+    let id = match repo::revive_expense_categories(&mut tx, &v).await? {
+        Some(old) => {
+            audit::log(&mut tx, &a.id, MODULE, &old, "RESTORE", Some(REVIVED)).await?;
+            old
+        }
+        None if repo::retired_expense_category_named(&mut tx, &v.name).await? => {
+            return Err(RETIRED_DIFFERENT)
+        }
+        None => {
+            repo::insert_expense_categories(&mut tx, &key, &a.id, &v).await?;
+            key.clone()
+        }
+    };
+    let row = one_expense_categories(&mut tx, &a, &id).await?;
     audit::created_record(&mut tx, &a.id, MODULE, &key, "expense_categories", &v, &row).await?;
     tx.commit().await?;
     Ok(row)
@@ -329,16 +359,6 @@ pub fn fund(f: &str) -> Result<()> {
     }
     Ok(())
 }
-fn within(x: &Voucher, f: &Filters) -> bool {
-    f.dated(&x.posted_on)
-        && f.account_id
-            .as_ref()
-            .is_none_or(|a| Some(a) == x.account_id.as_ref())
-        && f.category_id
-            .as_ref()
-            .is_none_or(|c| Some(c) == x.category_id.as_ref())
-        && f.fund.as_ref().is_none_or(|v| v == &x.fund)
-}
 async fn get_voucher(tx: &mut Tx<'_>, key: &str) -> Result<Voucher> {
     let mut row = repo::ledger(tx, Some(key)).await?.pop().ok_or(MISSING)?;
     row.media_ids = reg::clinical_ids(tx, MODULE, key).await?;
@@ -440,16 +460,7 @@ pub async fn financial(tx: &mut Tx<'_>, a: &auth::Actor, f: &Filters) -> Result<
         fund(v)?
     }
     let month = f.period()?;
-    let mut rows = repo::ledger(tx, None).await?;
-    rows.retain(|x| {
-        !x.kind.starts_with("transfer_")
-            && x.void_reason.is_none()
-            && x.kind != "noncash"
-            && x.posted_on.starts_with(&month)
-            && within(x, f)
-    });
-    rows.reverse();
-    Ok(rows)
+    repo::financial(tx, &month, f).await
 }
 pub async fn summary(
     tx: &mut Tx<'_>,

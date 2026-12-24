@@ -1,3 +1,5 @@
+import { Input } from "@/shared/ui/input";
+import { NativeSelect } from "@/shared/ui/native-select";
 import { FundWarning } from "../../../shared/ui/FundWarning";
 import { Gallery } from "../../../shared/ui/Gallery";
 import { useEffect, useState } from "react";
@@ -38,7 +40,10 @@ export function AidLog({
   return (
     <>
       {p.assistance?.map((x) => (
-        <div key={x.id} className="event">
+        <div
+          key={x.id}
+          className="my-3 border-l-[3px] border-l-primary/30 px-3 py-1 text-sm wrap-anywhere"
+        >
           <strong>
             {x.paid_on}: {types[x.kind]}, PKR{" "}
             {Math.floor(x.amount_paisa / 100).toLocaleString("en-US")}.
@@ -111,6 +116,8 @@ export function Assistance({
       notes: val(f, "notes") || null,
       auto_post: f.has("auto_post"),
       media_ids,
+      zakat_reason:
+        val(f, "fund") === "zakat" ? val(f, "zakat_reason") || null : null,
     };
     await request("/aid", "POST", input, undefined, val(f, "submission_id"));
     await saved();
@@ -194,17 +201,17 @@ export function Assistance({
           {field("paid_on", "Paid on", "date", false, today())}
           <label>
             Type of help
-            <select name="kind">
+            <NativeSelect name="kind">
               {Object.entries(types).map(([k, t]) => (
                 <option key={k} value={k}>
                   {t}
                 </option>
               ))}
-            </select>
+            </NativeSelect>
           </label>
           <label>
             Amount (PKR)
-            <input
+            <Input
               name="amount"
               inputMode="decimal"
               required
@@ -213,7 +220,7 @@ export function Assistance({
           </label>
           <label>
             Paid from fund
-            <select
+            <NativeSelect
               name="fund"
               value={fund}
               onChange={(e) => selectFund(e.target.value)}
@@ -225,12 +232,12 @@ export function Assistance({
                     {text}
                   </option>
                 ))}
-            </select>
+            </NativeSelect>
           </label>
           <FundWarning profile={p} fund={fund} />
           <label>
             Paid by
-            <select
+            <NativeSelect
               name="method"
               value={method}
               onChange={(e) => choose(e.target.value)}
@@ -240,11 +247,11 @@ export function Assistance({
                   {t}
                 </option>
               ))}
-            </select>
+            </NativeSelect>
           </label>
           <label>
             Payment account
-            <select key={method} name="account_id" required>
+            <NativeSelect key={method} name="account_id" required>
               {!available?.length && (
                 <option value="">Select an account</option>
               )}
@@ -253,7 +260,7 @@ export function Assistance({
                   {a.name}
                 </option>
               ))}
-            </select>
+            </NativeSelect>
           </label>
           {error && <p role="alert">{error}</p>}
           {available?.length === 0 && (

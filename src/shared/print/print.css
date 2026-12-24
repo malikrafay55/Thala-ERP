@@ -72,6 +72,7 @@
     system-ui,
     -apple-system,
     sans-serif;
+  font-weight: 400;
   font-size: 9.5pt;
   line-height: 1.4;
   overflow-wrap: anywhere;
@@ -147,6 +148,7 @@
 }
 .doc-facts dd {
   margin: 0;
+  font-weight: 400;
   font-size: 9.5pt;
 }
 .doc-facts .wide {
@@ -165,6 +167,7 @@
 }
 .doc-section h3 {
   margin: 3mm 0 1.5mm;
+  font-weight: 400;
   font-size: 9.5pt;
   font-weight: 600;
   break-after: avoid;
@@ -414,6 +417,7 @@
   margin-top: 5mm;
   padding: 2.5mm 3.5mm;
   border-left: 2pt solid var(--doc-accent);
+  font-weight: 400;
   font-size: 9.5pt;
   break-inside: avoid;
 }
@@ -476,4 +480,14 @@
   .doc-columns {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+}
+
+/* The backup recovery key: one line of grouped characters in a fixed-width face. It wraps only
+   between groups, never inside one. */
+.doc-facts dd.doc-key {
+  overflow-wrap: normal;
+  word-break: keep-all;
+  font-family: Consolas, "Cascadia Mono", ui-monospace, monospace;
+  font-size: 12pt;
+  word-spacing: 0.25em;
 }

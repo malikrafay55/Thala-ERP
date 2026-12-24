@@ -1,3 +1,4 @@
+import { Table as EmbeddedTable } from "@/shared/ui/table";
 import { useState } from "react";
 import { Button } from "../../../shared/ui/button";
 import { FormSheet } from "../../../shared/ui/FormSheet";
@@ -79,7 +80,7 @@ export function Grid({
   const cell = "px-2 py-2 text-right tabular-nums";
   return (
     <div className="overflow-x-auto rounded-lg border">
-      <table className="w-full min-w-[760px] text-sm">
+      <EmbeddedTable embedded className="w-full min-w-[760px] text-sm">
         <caption className="sr-only">Blood demand by blood group</caption>
         <thead className="bg-muted/50 text-muted-foreground">
           <tr className="border-b">
@@ -162,7 +163,7 @@ export function Grid({
             </tr>
           </tfoot>
         )}
-      </table>
+      </EmbeddedTable>
     </div>
   );
 }
@@ -178,7 +179,11 @@ export function Board({ p }: { p: Access }) {
     [error, fail] = useState(""),
     [release, ask] = useState<DemandChild>(),
     [bucket, filter] = useState(""),
-    [status, select] = useState("");
+    [status, select] = useState(""),
+    // Also list ready donors of other groups this child can receive (ABO and Rh).
+    [wide, widen] = useState(false),
+    // A donor of another group needs a note before the commitment is saved.
+    [other, chooseOther] = useState<BloodDonor>();
   const f = {
     ...area,
     window,
@@ -196,7 +201,12 @@ export function Board({ p }: { p: Access }) {
     child = kids.rows.find((x) => x.patient_id === id) ?? kids.rows[0];
   const pool = useRows<BloodDonor>(
     can(p, "blood_donors")
-      ? base + "/donors" + query({ patient_id: child?.patient_id ?? "" })
+      ? base +
+          "/donors" +
+          query({
+            patient_id: child?.patient_id ?? "",
+            compatible: wide ? "true" : "",
+          })
       : "",
   );
   const write = edit(p, "demand");
@@ -424,6 +434,14 @@ export function Board({ p }: { p: Access }) {
             <h3 className="font-semibold">
               Available donors{child && " for " + child.name}
             </h3>
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={wide}
+                onChange={(e) => widen(e.target.checked)}
+              />
+              Also show donors of other groups this child can receive
+            </label>
             {pool.error}
             {!pool.error && !pool.rows.length && (
               <p className="text-sm text-muted-foreground">
@@ -441,6 +459,11 @@ export function Board({ p }: { p: Access }) {
                     <div className="font-semibold text-foreground">
                       {x.name}
                     </div>
+                    {x.blood_group !== group && (
+                      <div className="font-medium text-warn">
+                        Blood group {x.blood_group}, compatible with {group}
+                      </div>
+                    )}
                     <div className="tabular-nums">{x.phone}</div>
                     <div className="text-muted-foreground">{x.area}</div>
                   </div>
@@ -451,7 +474,9 @@ export function Board({ p }: { p: Access }) {
                         <Button
                           size="sm"
                           onClick={() =>
-                            arrange(child, "donor_committed", x.id)
+                            x.blood_group === group
+                              ? arrange(child, "donor_committed", x.id)
+                              : chooseOther(x)
                           }
                         >
                           Assign to child
@@ -470,6 +495,29 @@ export function Board({ p }: { p: Access }) {
           </div>
         </div>
       </section>
+      {other && child && (
+        <FormSheet
+          title="Assign a donor of another group"
+          description={
+            other.name +
+            " is " +
+            other.blood_group +
+            " and " +
+            child.name +
+            " needs " +
+            group +
+            ". The groups are compatible. Write why this donor is used; the note is kept in the audit log."
+          }
+          submitLabel="Assign to child"
+          close={() => chooseOther(undefined)}
+          save={async (f) => {
+            await arrange(child, "donor_committed", other.id, val(f, "reason"));
+            chooseOther(undefined);
+          }}
+        >
+          {field("reason", "Why this donor is used")}
+        </FormSheet>
+      )}
       {release && (
         <FormSheet
           title="Release arrangement"

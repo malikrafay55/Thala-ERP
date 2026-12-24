@@ -17,7 +17,7 @@ pub fn normalized(s: &str) -> String {
         .join(" ")
         .to_lowercase()
 }
-fn date(s: &str) -> Result<chrono::NaiveDate> {
+pub fn date(s: &str) -> Result<chrono::NaiveDate> {
     chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").map_err(|_| INVALID)
 }
 fn validate_family(f: &mut FamilyInput) -> Result<()> {
@@ -169,6 +169,40 @@ pub async fn change_support(s: &App, h: &HeaderMap, uid: &str, i: SupportInput) 
     tx.commit().await?;
     Ok(row)
 }
+/// A child who died or moved to another centre keeps no open plans here: open transfusion
+/// bookings are cancelled and scheduled checkups are closed, each audited with the reason
+/// (AG 4.2). Donors were already released by the caller.
+async fn close_open_plans(tx: &mut Tx<'_>, actor: &str, uid: &str, status: &str) -> Result<()> {
+    let why = if status == "deceased" {
+        "Child died"
+    } else {
+        "Child transferred to another centre"
+    };
+    let reason = format!("Child moved, stopped or died: {why}");
+    for id in repo::cancel_bookings(tx, uid, actor, &reason).await? {
+        audit::log(
+            tx,
+            actor,
+            "transfusions",
+            &id,
+            "STATUS_CHANGE",
+            Some(&format!("Booking cancelled: {why}")),
+        )
+        .await?;
+    }
+    for id in repo::close_checkups(tx, uid).await? {
+        audit::log(
+            tx,
+            actor,
+            "consultations",
+            &id,
+            "SOFT_DELETE",
+            Some(&format!("Scheduled checkup cancelled: {why}")),
+        )
+        .await?;
+    }
+    Ok(())
+}
 pub async fn lifecycle(s: &App, h: &HeaderMap, uid: &str, i: Lifecycle) -> Result<Patient> {
     let (mut tx, a) = access(s, h, true).await?;
     let p = patient(&mut tx, uid).await?;
@@ -182,6 +216,9 @@ pub async fn lifecycle(s: &App, h: &HeaderMap, uid: &str, i: Lifecycle) -> Resul
     validate_status(&i.lifecycle_status, &i.status_date, &p.dob)?;
     if i.lifecycle_status != "active" {
         crate::modules::demand::service::release(&mut tx, &a.id, uid, true).await?
+    }
+    if matches!(i.lifecycle_status.as_str(), "deceased" | "transferred") {
+        close_open_plans(&mut tx, &a.id, uid, &i.lifecycle_status).await?;
     }
     let row = repo::apply_status(&mut tx, &i, uid).await?;
     audit::correction(
@@ -205,7 +242,7 @@ pub async fn lifecycle(s: &App, h: &HeaderMap, uid: &str, i: Lifecycle) -> Resul
     Ok(row)
 }
 
-pub use super::repo::{documents, families};
+pub use super::repo::documents;
 pub async fn upload(
     s: &App,
     h: &HeaderMap,
@@ -560,4 +597,59 @@ pub async fn restore(s: &App, h: &HeaderMap, uid: &str, reason: &str) -> Result<
 /// Archived children for Administration → Deleted Records.
 pub async fn deleted(tx: &mut Tx<'_>) -> Result<Vec<audit::DeletedRecord>> {
     repo::deleted(tx).await
+}
+
+/// Zakat (aid or Zakat-funded medicine) for a child whose family is not marked Zakat eligible.
+/// Owner decision 2026-12-24: refused unless staff give a reason, which is kept in the audit log.
+pub const ZAKAT_NOT_ELIGIBLE: Error = Error(409, "ZAKAT_NOT_ELIGIBLE");
+/// Checks Zakat against the child's family. Returns the audit note when a reason allows Zakat for
+/// a family that is not Zakat eligible, None when the family is eligible.
+pub async fn zakat_check(
+    tx: &mut Tx<'_>,
+    patient_id: &str,
+    reason: Option<&str>,
+) -> Result<Option<String>> {
+    let p = patient(tx, patient_id).await?;
+    let f = family(tx, &p.family_id).await?;
+    if f.tier == "zakat_eligible" {
+        return Ok(None);
+    }
+    let reason = reason
+        .map(str::trim)
+        .filter(|r| !r.is_empty() && r.chars().count() <= 500)
+        .ok_or(ZAKAT_NOT_ELIGIBLE)?;
+    let tier = match f.tier.as_str() {
+        "partial" => "partly supported",
+        "self_sustaining" => "self-sustaining",
+        other => other,
+    };
+    Ok(Some(format!(
+        "Zakat given to a family that is not Zakat eligible ({tier}): {reason}"
+    )))
+}
+
+/// GET /families query: `q` searches father's name, family code or CNIC; `limit` 1-100
+/// (default 25); `cursor` is the signed position from the previous page.
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct FamilyFilter {
+    pub q: Option<String>,
+    pub limit: Option<usize>,
+    pub cursor: Option<String>,
+}
+/// Family list and the family picker, searched and paged in SQL.
+pub async fn families(
+    s: &App,
+    h: &HeaderMap,
+    f: FamilyFilter,
+) -> Result<axum::Json<http::Envelope<Vec<Family>>>> {
+    let (mut tx, a) = access(s, h, false).await?;
+    let q = f.q.as_deref().unwrap_or("").trim().to_lowercase();
+    if q.chars().count() > http::DIRECTORY_QUERY_MAX {
+        return Err(INVALID);
+    }
+    let seek = http::Seek::new(s, &a, "families", &q, f.cursor.as_deref(), f.limit, 2)?;
+    let rows =
+        super::repo::families(&mut tx, &q, seek.after(0).zip(seek.after(1)), seek.fetch()).await?;
+    seek.finish(rows, |x| vec![x.family_code.clone(), x.id.clone()])
 }

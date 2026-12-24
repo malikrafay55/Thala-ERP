@@ -82,7 +82,7 @@ pub async fn rows(tx: &mut Tx<'_>, t: &str, f: &Filter, id: Option<&str>) -> Res
         "villages" => f.tehsil_id.as_ref(),
         _ => None,
     };
-    Ok(sqlx::query_as(&format!("SELECT id,name,created_at,updated_at,created_by,{d},{v},{sub} FROM {t} WHERE deleted_at IS NULL AND id=coalesce(?1,id) AND {key}=coalesce(?2,{key}) AND {search} ORDER BY {order} LIMIT ?4 OFFSET ?5")).bind(id).bind(filter).bind(format!("%{}%",f.q.as_deref().unwrap_or(""))).bind(f.limit()+1).bind(f.start()).fetch_all(&mut **tx).await?)
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT id,name,created_at,updated_at,created_by,{d},{v},{sub} FROM {t} WHERE deleted_at IS NULL AND id=coalesce(?1,id) AND {key}=coalesce(?2,{key}) AND {search} ORDER BY {order} LIMIT ?4 OFFSET ?5"))).bind(id).bind(filter).bind(format!("%{}%",f.q.as_deref().unwrap_or(""))).bind(f.limit()+1).bind(f.start()).fetch_all(&mut **tx).await?)
 }
 pub async fn one(tx: &mut Tx<'_>, t: &str, id: &str) -> Result<Location> {
     rows(tx, t, &Filter::default(), Some(id))
@@ -144,9 +144,9 @@ pub async fn referencing(tx: &mut Tx<'_>, table: &str, village: &str) -> Result<
         "financial_donors" => "financial_donors",
         _ => return Err(INVALID),
     };
-    Ok(sqlx::query_scalar(&format!(
+    Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT id FROM {table} WHERE village_id=? ORDER BY id"
-    ))
+    )))
     .bind(village)
     .fetch_all(&mut **tx)
     .await?)
@@ -164,9 +164,9 @@ pub async fn move_village(
         "financial_donors" => "financial_donors",
         _ => return Err(INVALID),
     };
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "UPDATE {table} SET village_id=?1,updated_at=?2 WHERE village_id=?3"
-    ))
+    )))
     .bind(target)
     .bind(stamp)
     .bind(source)

@@ -2,8 +2,8 @@ use thalas::core::db;
 
 #[test]
 fn released_sql_is_immutable() {
-    // SHA-384 of the exact bytes (CRLF) of every released migration: 001-009 up to 0.1.6 and
-    // 010-016 in 0.1.7. Released files never change; new SQL goes in 017 and up.
+    // SHA-384 of the exact bytes (CRLF) of every released migration: 001-009 up to 0.1.6,
+    // 010-016 in 0.1.7 and 017 in 0.1.8. Released files never change; new SQL goes in 018 and up.
     let hashes = [
         "af7fd891e6b2068233b78b6fee357a23b15646c917d3f05d5b200bc9fccd53af6e3427a98e378c588088f95862c20289",
         "54c0e4da59d0f8e48e2787b3c1db69885dd7e083ab5f1325c19c30f0e73db44922dc31ac11d7b4673c6e68fb642fc7b4",
@@ -21,6 +21,8 @@ fn released_sql_is_immutable() {
         "2b436c1523c5ac89141fc755e5a007e81f62cf3bfdd6436eb18b30fec23c958f32b86b75ed59fb1f469b17329b4bc5b8",
         "525edfb44afdaccc47ab5fad96823dc701a942ba4229964e64eed50e9f01598c51788c623e58f74916625e6c744708f5",
         "16e2152ac5e8971851b9aca997505d7a355b90fddd3a36b9c12810fd7c2038f8b3c755f7c8dc76c79be6abc0f00c5f00",
+        // 017 in 0.1.8.
+        "41f0e89e31f768c74513124c3aed4b60c0f880117b87df58c0a55e337db83de3eae4b43777153e2b9ccf11b94a493912",
     ];
     let released: Vec<_> = sqlx::migrate!()
         .iter()
@@ -57,7 +59,9 @@ async fn upgrade_review(version: usize) {
         .pragma("key", format!("\"x'{key}'\""))
         .foreign_keys(true);
     let mut conn = SqliteConnection::connect_with(&opts).await.unwrap();
-    conn.ensure_migrations_table().await.unwrap();
+    conn.ensure_migrations_table("_sqlx_migrations")
+        .await
+        .unwrap();
     // SHA-384 of the two SQL files embedded in the original Windows Review executable.
     let hashes = [
         "af7fd891e6b2068233b78b6fee357a23b15646c917d3f05d5b200bc9fccd53af6e3427a98e378c588088f95862c20289",
@@ -65,7 +69,7 @@ async fn upgrade_review(version: usize) {
     ];
     for (migration, hash) in sqlx::migrate!().iter().zip(hashes) {
         assert_eq!(hex::encode(&migration.checksum), hash);
-        conn.apply(migration).await.unwrap();
+        conn.apply("_sqlx_migrations", migration).await.unwrap();
     }
     let actor = uuid::Uuid::new_v4();
     let user = actor.to_string();
@@ -84,7 +88,7 @@ async fn upgrade_review(version: usize) {
     sqlx::query("INSERT INTO media(id,created_at,updated_at,created_by,relative_key,sha256,mime,bytes,purpose,patient_id) VALUES(?,'t','t',?,?,?,?,?,'identity',?)").bind(obj.id.to_string()).bind(&user).bind(format!("{actor}/{}.media",obj.id)).bind(&obj.sha256).bind(&obj.mime).bind(obj.bytes as i64).bind(&p).execute(&mut conn).await.unwrap();
     if version > 2 {
         for migration in sqlx::migrate!().iter().skip(2).take(version - 2) {
-            conn.apply(migration).await.unwrap();
+            conn.apply("_sqlx_migrations", migration).await.unwrap();
         }
     }
     if version == 5 {
@@ -233,7 +237,7 @@ async fn failed_verification_blocks_pending_migration() {
 }
 
 #[tokio::test]
-async fn upgrade_preserves_verified_media_and_blocks_missing_bytes() {
+async fn upgrade_continues_past_a_missing_attachment_and_records_it() {
     use sqlx::{migrate::Migrate, sqlite::SqliteConnectOptions, Connection, SqliteConnection};
     use thalas::core::storage::{LocalFsStorage, StorageService};
     let dir = tempfile::tempdir().unwrap();
@@ -245,9 +249,13 @@ async fn upgrade_preserves_verified_media_and_blocks_missing_bytes() {
         .pragma("key", format!("\"x'{key}'\""))
         .foreign_keys(true);
     let mut conn = SqliteConnection::connect_with(&opts).await.unwrap();
-    conn.ensure_migrations_table().await.unwrap();
+    conn.ensure_migrations_table("_sqlx_migrations")
+        .await
+        .unwrap();
     let migrations = sqlx::migrate!();
-    conn.apply(migrations.iter().next().unwrap()).await.unwrap();
+    conn.apply("_sqlx_migrations", migrations.iter().next().unwrap())
+        .await
+        .unwrap();
     let actor = uuid::Uuid::new_v4();
     let a = actor.to_string();
     sqlx::query("INSERT INTO users(id,created_at,updated_at,created_by,username,password_hash,role,active) VALUES(?1,'t','t',?1,'demo','fixture','super_admin',1)").bind(&a).execute(&mut conn).await.unwrap();
@@ -257,12 +265,62 @@ async fn upgrade_preserves_verified_media_and_blocks_missing_bytes() {
     let o = fs
         .stage(actor, "application/pdf", b"%PDF-synthetic")
         .unwrap();
-    sqlx::query("INSERT INTO media(id,created_at,updated_at,created_by,relative_key,sha256,mime,bytes,purpose,staff_id) VALUES(?1,'t','t',?2,?3,?4,?5,?6,'identity',?7)").bind(o.id.to_string()).bind(&a).bind(format!("{actor}/{}.media",o.id)).bind(&o.sha256).bind(&o.mime).bind(o.bytes as i64).bind(staff).execute(&mut conn).await.unwrap();
+    sqlx::query("INSERT INTO media(id,created_at,updated_at,created_by,relative_key,sha256,mime,bytes,purpose,staff_id) VALUES(?1,'t','t',?2,?3,?4,?5,?6,'identity',?7)").bind(o.id.to_string()).bind(&a).bind(format!("{actor}/{}.media",o.id)).bind(&o.sha256).bind(&o.mime).bind(o.bytes as i64).bind(&staff).execute(&mut conn).await.unwrap();
+    // A second record whose file is in place.
+    let kept = fs.stage(actor, "application/pdf", b"%PDF-kept").unwrap();
+    fs.commit(actor, &kept).unwrap();
+    sqlx::query("INSERT INTO media(id,created_at,updated_at,created_by,relative_key,sha256,mime,bytes,purpose,staff_id) VALUES(?1,'t','t',?2,?3,?4,?5,?6,'identity',?7)").bind(kept.id.to_string()).bind(&a).bind(format!("{actor}/{}.media",kept.id)).bind(&kept.sha256).bind(&kept.mime).bind(kept.bytes as i64).bind(&staff).execute(&mut conn).await.unwrap();
+    // A third record with the same content as the second, whose own file is gone. The content
+    // is checked once and opens from the second record's file, so this record is not counted.
+    let same = fs.stage(actor, "application/pdf", b"%PDF-kept").unwrap();
+    fs.commit(actor, &same).unwrap();
+    assert_eq!(same.sha256, kept.sha256);
+    std::fs::remove_file(
+        dir.path()
+            .join("media")
+            .join(actor.to_string())
+            .join(format!("{}.media", same.id)),
+    )
+    .unwrap();
+    sqlx::query("INSERT INTO media(id,created_at,updated_at,created_by,relative_key,sha256,mime,bytes,purpose,staff_id) VALUES(?1,'t','t',?2,?3,?4,?5,?6,'identity',?7)").bind(same.id.to_string()).bind(&a).bind(format!("{actor}/{}.media",same.id)).bind(&same.sha256).bind(&same.mime).bind(same.bytes as i64).bind(&staff).execute(&mut conn).await.unwrap();
     conn.close().await.unwrap();
-    assert!(db::open(&path, &key).await.is_err());
-    let mut conn = SqliteConnection::connect_with(&opts).await.unwrap();
-    assert_eq!(conn.list_applied_migrations().await.unwrap().len(), 1);
-    conn.close().await.unwrap();
+    // The first record's file never reached the media folder (it is still staged). The upgrade
+    // still runs: the snapshot passes its database checks and the missing file is recorded.
+    let pool = db::open(&path, &key).await.unwrap();
+    let (reason, problems): (String, i64) = sqlx::query_as(
+        "SELECT reason,json_extract(changes_json,'$.problems') FROM audit_logs WHERE record_id=? AND created_by=?",
+    )
+    .bind(db::MEDIA_CHECK_RECORD)
+    .bind(thalas::core::SYSTEM_ACTOR)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(problems, 1);
+    assert!(
+        reason.contains("1 attachments are missing or damaged"),
+        "{reason}"
+    );
+    assert_eq!(
+        std::fs::read_dir(dir.path())
+            .unwrap()
+            .flatten()
+            .filter(|e| e
+                .file_name()
+                .to_string_lossy()
+                .starts_with("pre-migration-"))
+            .count(),
+        1
+    );
+    pool.close().await;
+    // Starting again finds nothing pending: no second copy and no second check.
+    let pool = db::open(&path, &key).await.unwrap();
+    let checks: i64 = sqlx::query_scalar("SELECT count(*) FROM audit_logs WHERE record_id=?")
+        .bind(db::MEDIA_CHECK_RECORD)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(checks, 1);
+    pool.close().await;
     fs.commit(actor, &o).unwrap();
     let pool = db::open(&path, &key).await.unwrap();
     let digest: String = sqlx::query_scalar("SELECT sha256 FROM media")
@@ -330,10 +388,12 @@ async fn upgrade_013_in_memory() {
     let mut db = sqlx::SqliteConnection::connect("sqlite::memory:")
         .await
         .unwrap();
-    db.ensure_migrations_table().await.unwrap();
+    db.ensure_migrations_table("_sqlx_migrations")
+        .await
+        .unwrap();
     let migrations = sqlx::migrate!();
     for m in migrations.iter().take(4) {
-        db.apply(m).await.unwrap();
+        db.apply("_sqlx_migrations", m).await.unwrap();
     }
     let before = sqlx::query_scalar::<_, String>("SELECT name FROM districts ORDER BY id")
         .fetch_all(&mut db)
@@ -358,10 +418,10 @@ async fn repeated_save_lookup_uses_the_record_index() {
         .await
         .unwrap();
     sqlx::migrate!().run(&mut db).await.unwrap();
-    let plan: Vec<String> = sqlx::query(&format!(
+    let plan: Vec<String> = sqlx::query(sqlx::AssertSqlSafe(format!(
         "EXPLAIN QUERY PLAN {}",
         thalas::core::audit::CREATE_ENTRY
-    ))
+    )))
     .bind("any-key")
     .fetch_all(&mut db)
     .await
@@ -423,32 +483,38 @@ async fn v016_clinic(dir: &std::path::Path, legacy_cbc: bool, used_lft_rft: bool
     let path = dir.join("clinic.db");
     let key = "d6".repeat(32);
     let mut c = v016_connection(&path, &key).await;
-    c.ensure_migrations_table().await.unwrap();
+    c.ensure_migrations_table("_sqlx_migrations").await.unwrap();
     let all: Vec<_> = sqlx::migrate!().iter().cloned().collect();
-    c.apply(&all[0]).await.unwrap();
+    c.apply("_sqlx_migrations", &all[0]).await.unwrap();
     let admin = id();
     sqlx::query("INSERT INTO users(id,created_at,updated_at,created_by,username,password_hash,role,active) VALUES(?1,'2025-01-01T00:00:00Z','2025-01-01T00:00:00Z',?1,'admin-fixture','fixture','super_admin',1)").bind(&admin).execute(&mut c).await.unwrap();
     if legacy_cbc {
         // A clinic from before 008: CBC and some metrics created by hand at the default order.
         let cbc = id();
         sqlx::query("INSERT INTO lab_test_types(id,created_at,updated_at,created_by,name) VALUES(?1,'t','t',?2,'CBC')").bind(&cbc).bind(&admin).execute(&mut c).await.unwrap();
-        c.apply(&all[1]).await.unwrap();
+        c.apply("_sqlx_migrations", &all[1]).await.unwrap();
         for m in all.iter().skip(2).take(5) {
-            c.apply(m).await.unwrap();
+            c.apply("_sqlx_migrations", m).await.unwrap();
         }
         // 007 added display_order with default 1000.
         for (name, unit) in [("HCT / PCV", "%"), ("Hb", "g/dL"), ("Retic count", "%")] {
             sqlx::query("INSERT INTO lab_metrics(id,created_at,updated_at,created_by,test_type_id,name,unit) VALUES(?1,'t','t',?2,?3,?4,?5)").bind(id()).bind(&admin).bind(&cbc).bind(name).bind(unit).execute(&mut c).await.unwrap();
         }
         for m in all.iter().skip(7).take(2) {
-            c.apply(m).await.unwrap();
+            c.apply("_sqlx_migrations", m).await.unwrap();
         }
     } else {
         for m in all.iter().skip(1).take(8) {
-            c.apply(m).await.unwrap();
+            c.apply("_sqlx_migrations", m).await.unwrap();
         }
     }
-    assert_eq!(c.list_applied_migrations().await.unwrap().len(), 9);
+    assert_eq!(
+        c.list_applied_migrations("_sqlx_migrations")
+            .await
+            .unwrap()
+            .len(),
+        9
+    );
     let (d, t, v, f) = (id(), id(), id(), id());
     sqlx::query("INSERT INTO districts(id,created_at,updated_at,created_by,name) VALUES(?,'t','t',?,'Synthetic District')").bind(&d).bind(&admin).execute(&mut c).await.unwrap();
     sqlx::query("INSERT INTO tehsils(id,created_at,updated_at,created_by,district_id,name) VALUES(?,'t','t',?,?,'Synthetic Tehsil')").bind(&t).bind(&admin).bind(&d).execute(&mut c).await.unwrap();
@@ -577,11 +643,12 @@ where
         .map(|c| format!("quote(\"{c}\")"))
         .collect::<Vec<_>>()
         .join("||'|'||");
-    let lines: Vec<String> =
-        sqlx::query_scalar(&format!("SELECT {row} FROM \"{table}\" ORDER BY id"))
-            .fetch_all(db)
-            .await
-            .unwrap();
+    let lines: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT {row} FROM \"{table}\" ORDER BY id"
+    )))
+    .fetch_all(db)
+    .await
+    .unwrap();
     (
         lines.len() as i64,
         hex::encode(Sha256::digest(lines.join("\n"))),
@@ -592,9 +659,9 @@ async fn columns<'c, E>(db: E, table: &str) -> Vec<String>
 where
     E: sqlx::Executor<'c, Database = sqlx::Sqlite>,
 {
-    sqlx::query_scalar(&format!(
+    sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT name FROM pragma_table_info('{table}') ORDER BY cid"
-    ))
+    )))
     .fetch_all(db)
     .await
     .unwrap()
@@ -658,10 +725,26 @@ async fn upgrade_v016(legacy_cbc: bool, used_lft_rft: bool) {
             .await
             .unwrap()
             .is_none());
-        // Rebuilt tables keep their indexes and triggers; payroll_runs swaps the month UNIQUE for one_live_run.
+        // Rebuilt tables keep their indexes and triggers; payroll_runs swaps the month UNIQUE for
+        // one_live_run; 017 adds the work_date index to attendance.
+        let mut expected_attendance = attendance_schema.clone();
+        expected_attendance.push("index ix_staff_attendance_work_date".into());
+        expected_attendance.sort();
         assert_eq!(
             schema_objects(&pool, "staff_attendance").await,
-            attendance_schema
+            expected_attendance
+        );
+        assert_eq!(
+            schema_objects(&pool, "blood_donations").await,
+            [
+                "index ix_blood_donations_donor_id",
+                "index ix_blood_donations_replaced_by",
+                "index ix_blood_donations_transfusion_id",
+                "index one_live_donation",
+                "table blood_donations",
+                "trigger blood_donation_replace",
+                "trigger no_delete_blood_donations"
+            ]
         );
         assert_eq!(
             schema_objects(&pool, "payroll_runs").await,
@@ -739,7 +822,16 @@ async fn upgrade_v016(legacy_cbc: bool, used_lft_rft: bool) {
             .fetch_one(&pool)
             .await
             .unwrap();
-        assert_eq!(total - audit_before, audited);
+        // Besides 010's rows, the upgrade records one attachment check with nothing missing.
+        let checks: Vec<String> = sqlx::query_scalar(
+            "SELECT changes_json FROM audit_logs WHERE record_id='attachment-check' AND created_by=?",
+        )
+        .bind(thalas::core::SYSTEM_ACTOR)
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(checks, vec![r#"{"problems":0}"#.to_string()]);
+        assert_eq!(total - audit_before, audited + 1);
         // 008 order to the reading order: RBC, HCT / PCV and MCV move; hand-made Hb and HCT also leave 1000.
         let expected_order_changes: i64 = if legacy_cbc { 4 } else { 3 };
         assert_eq!(
@@ -868,5 +960,110 @@ async fn upgraded_schema_takes_new_codes_cancellations_and_a_second_live_run() {
         .await
         .unwrap()
         .is_none());
+    pool.close().await;
+}
+
+/// 017 on a 0.1.7 clinic (001-016) that already moved a donation between donors: every row and
+/// link is kept, the moved-away row no longer blocks its donor and date, two live donations of one
+/// donor on one day are still refused, and the new indexes serve the month and visit lists.
+#[tokio::test]
+async fn upgrade_017_frees_replaced_donations_and_keeps_every_row() {
+    use sqlx::{migrate::Migrate, Connection};
+    use thalas::core::id;
+    let dir = tempfile::tempdir().unwrap();
+    let l = v016_clinic(dir.path(), false, false).await;
+    let mut c = v016_connection(&l.path, &l.key).await;
+    let all: Vec<_> = sqlx::migrate!().iter().cloned().collect();
+    for m in all.iter().skip(9).take(7) {
+        c.apply("_sqlx_migrations", m).await.unwrap();
+    }
+    assert_eq!(
+        c.list_applied_migrations("_sqlx_migrations")
+            .await
+            .unwrap()
+            .len(),
+        16
+    );
+    let donors: Vec<String> = sqlx::query_scalar("SELECT id FROM blood_donors ORDER BY name")
+        .fetch_all(&mut c)
+        .await
+        .unwrap();
+    // Donor 1 gave on 1 Aug; staff moved it to donor 2 (014), so donor 1's row is soft deleted.
+    let (moved, kept) = (id(), id());
+    sqlx::query("INSERT INTO blood_donations(id,created_at,updated_at,created_by,donor_id,donated_on,notes) VALUES(?,'t','t',?,?,'2026-08-01','Synthetic')").bind(&moved).bind(&l.admin).bind(&donors[0]).execute(&mut c).await.unwrap();
+    sqlx::query("INSERT INTO blood_donations(id,created_at,updated_at,created_by,donor_id,donated_on,notes) VALUES(?,'t','t',?,?,'2026-08-01','Synthetic')").bind(&kept).bind(&l.admin).bind(&donors[1]).execute(&mut c).await.unwrap();
+    sqlx::query("UPDATE blood_donations SET deleted_at='t2',replaced_by=?,replace_reason='Wrong donor' WHERE id=?").bind(&kept).bind(&moved).execute(&mut c).await.unwrap();
+    // Before 017 the old row still holds donor 1 and 1 Aug.
+    let mut probe = c.begin().await.unwrap();
+    assert!(sqlx::query("INSERT INTO blood_donations(id,created_at,updated_at,created_by,donor_id,donated_on) VALUES(?,'t','t',?,?,'2026-08-01')").bind(id()).bind(&l.admin).bind(&donors[0]).execute(&mut *probe).await.is_err());
+    probe.rollback().await.unwrap();
+    let cols = columns(&mut c, "blood_donations").await;
+    let before = fingerprint(&mut c, "blood_donations", &cols).await;
+    assert_eq!(before.0, 4);
+    c.close().await.unwrap();
+
+    let pool = db::open(&l.path, &l.key).await.unwrap();
+    assert_eq!(fingerprint(&pool, "blood_donations", &cols).await, before);
+    assert_eq!(columns(&pool, "blood_donations").await, cols);
+    let link: Option<String> =
+        sqlx::query_scalar("SELECT b.id FROM blood_donations a JOIN blood_donations b ON b.id=a.replaced_by WHERE a.id=?")
+            .bind(&moved)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(link.as_deref(), Some(kept.as_str()));
+    // A -> B -> A: donor 2's row moves back to donor 1 on the same date.
+    let back = id();
+    sqlx::query("INSERT INTO blood_donations(id,created_at,updated_at,created_by,donor_id,donated_on) VALUES(?,'t','t',?,?,'2026-08-01')").bind(&back).bind(&l.admin).bind(&donors[0]).execute(&pool).await.unwrap();
+    sqlx::query("UPDATE blood_donations SET deleted_at='t3',replaced_by=?,replace_reason='Back to the first donor' WHERE id=?").bind(&back).bind(&kept).execute(&pool).await.unwrap();
+    // Still one live donation per donor per day, and still no deletes or second replacement.
+    assert!(sqlx::query("INSERT INTO blood_donations(id,created_at,updated_at,created_by,donor_id,donated_on) VALUES(?,'t','t',?,?,'2026-08-01')").bind(id()).bind(&l.admin).bind(&donors[0]).execute(&pool).await.is_err());
+    assert!(sqlx::query("DELETE FROM blood_donations")
+        .execute(&pool)
+        .await
+        .is_err());
+    assert!(
+        sqlx::query("UPDATE blood_donations SET replaced_by=? WHERE id=?")
+            .bind(&back)
+            .bind(&moved)
+            .execute(&pool)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, String>("PRAGMA integrity_check")
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+        "ok"
+    );
+    assert!(sqlx::query("PRAGMA foreign_key_check")
+        .fetch_optional(&pool)
+        .await
+        .unwrap()
+        .is_none());
+    // The visit list order and the month of attendance use the new indexes, without a sort.
+    let plan = |sql: &'static str| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_as::<_, (i64, i64, i64, String)>(sqlx::AssertSqlSafe(format!(
+                "EXPLAIN QUERY PLAN {sql}"
+            )))
+            .fetch_all(&pool)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|r| r.3)
+            .collect::<Vec<_>>()
+            .join("; ")
+        }
+    };
+    let visits = plan("SELECT * FROM transfusions WHERE deleted_at IS NULL ORDER BY coalesce(performed_on,due_on) DESC,created_at DESC,id LIMIT 51").await;
+    assert!(
+        visits.contains("ix_transfusions_clinical_day") && !visits.contains("TEMP B-TREE"),
+        "{visits}"
+    );
+    let month = plan("SELECT * FROM staff_attendance WHERE deleted_at IS NULL AND work_date BETWEEN '2026-11'||'-01' AND '2026-11'||'-31'").await;
+    assert!(month.contains("ix_staff_attendance_work_date"), "{month}");
     pool.close().await;
 }

@@ -1,6 +1,6 @@
 import { request, authorize, all } from "../../shared/api/client";
 import type { User, Login, NewUser, Account, Session, AuditLog } from "./types";
-import type { DeletedRecord } from "../../shared/api/generated";
+import type { DeletedRecord, Recover } from "../../shared/api/generated";
 export const setupNeeded = () => request<boolean>("/setup");
 export async function login(credentials: Login, setup: boolean) {
   if (setup) await createUser({ ...credentials, role: "super_admin" }, true);
@@ -23,6 +23,9 @@ export const audit = (cursor = "0", filters = "") =>
     "/audit-logs?cursor=" + encodeURIComponent(cursor) + filters,
   );
 export const logout = () => request("/auth/logout", "POST");
+/** A Super Admin who forgot their password sets a new one with the clinic recovery key. */
+export const recover = (input: Recover) =>
+  request<{ reset: boolean; revoked: boolean }>("/auth/recover", "POST", input);
 export const changePassword = (
   current_password: string,
   new_password: string,

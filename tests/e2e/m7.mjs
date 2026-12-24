@@ -196,7 +196,11 @@ async function run({ page, browser, out, kept }) {
       patient_id: child.id,
       due_on: null,
       performed_on: karachiDay(-30 - (hbs.length - 1 - i) * 21),
-      facility: "Synthetic Thalassemia Centre",
+      // One long value with no break opportunity: it must wrap inside its cell on A4.
+      facility:
+        i === 0
+          ? "SyntheticRegionalThalassemiaCentreKotliWardFourteenBedTwelveUnitAOutpatients"
+          : "Synthetic Thalassemia Centre",
       pre_hb: hbs[i],
       transfused_group: "O+",
       quantity: 1,
@@ -296,6 +300,36 @@ async function run({ page, browser, out, kept }) {
         ],
       });
   }
+  // A viral screening report: on the complete file, never on the donor copy.
+  const viral =
+    types.find((t) => t.name === "Viral Screening") ??
+    (await call("POST", "/lab-test-types", { name: "Viral Screening" }));
+  const hbsag = await call("POST", "/lab-metrics", {
+    test_type_id: viral.id,
+    name: "HBsAg",
+    unit: "index",
+  });
+  await call("POST", "/lab-reports", {
+    patient_id: child.id,
+    test_type_id: viral.id,
+    test_date: karachiDay(-20),
+    lab_name: "Synthetic Print Lab",
+    notes: null,
+    order_id: null,
+    extra_data: null,
+    media_ids: [
+      await upload("lab_report", "report", "Viral.png", await scan("Viral")),
+    ],
+    values: [
+      {
+        metric_id: hbsag.id,
+        value: 0.42,
+        reference_low: null,
+        reference_high: null,
+        reference_source: null,
+      },
+    ],
+  });
   await call("POST", "/consultations", {
     patient_id: child.id,
     scheduled_on: karachiDay(-40),
@@ -471,15 +505,14 @@ async function run({ page, browser, out, kept }) {
   for (const v of [CHILD.bform, CHILD.phone, "Mohalla Printwala"])
     assert(full.includes(v), "full copy shows " + v);
   assert.match(full, /Positive/, "full copy shows screening results");
+  assert.match(full, /HBsAg/, "full copy shows the viral screening report");
   await shot("complete-file");
-  await dialog
-    .getByRole("checkbox", { name: /Donor copy \(includes hepatitis/ })
-    .click();
+  await dialog.getByRole("checkbox", { name: /^Donor copy/ }).click();
   await dialog.locator('.paper.doc[data-copy="donor_safe"]').waitFor();
   const safe = await printTo(
     "complete-file-donor-safe.pdf",
     [2, 6],
-    stem(CHILD.name, child.reg_no, "Complete File", "Donor Copy", today),
+    stem(child.reg_no, "Complete File", "Donor Copy", today),
   );
   const digits = (s) => s.replace(/\D/g, "");
   const flat = digits(safe);
@@ -492,19 +525,26 @@ async function run({ page, browser, out, kept }) {
     assert(!flat.includes(digits(value)), "donor-safe copy shows the " + what);
   for (const part of ["House 88", "Street 14", "Printwala"])
     assert(!safe.includes(part), "donor-safe copy shows the street address");
-  assert.match(safe, /Positive/, "donor copy includes positive results");
-  assert.match(safe, /Negative/, "donor copy includes negative results");
+  assert.doesNotMatch(safe, /Positive/, "donor copy hides screening results");
+  assert.doesNotMatch(safe, /Negative/, "donor copy hides screening results");
+  assert.doesNotMatch(
+    safe,
+    /HBsAg|Viral Screening/,
+    "donor copy hides the viral screening report",
+  );
   assert.doesNotMatch(safe, /Monthly income|33,000/, "household income");
   assert.doesNotMatch(safe, /Verified at a home visit/, "verification notes");
+  // Clinical minimum: no screening rows, family details or document index.
+  assert.doesNotMatch(safe, /Not tested|Hepatitis B\s|Document index/);
+  assert.doesNotMatch(safe, /Mother\s|Father's work|Brothers and sisters/);
+  assert.match(safe, /clinical minimum only/);
   assert(safe.includes(CHILD.name) && safe.includes(child.reg_no));
   await shot("complete-file-donor-safe");
   console.log(
-    "PASS donor copy PDF includes screening and omits B-Form, CNIC, phone, street address and income; paper stays white in dark mode",
+    "PASS donor copy PDF omits screening results and the viral screening report, B-Form, CNIC, phone, street address and income; paper stays white in dark mode",
   );
   // The date range filters the history.
-  await dialog
-    .getByRole("checkbox", { name: /Donor copy \(includes hepatitis/ })
-    .click();
+  await dialog.getByRole("checkbox", { name: /^Donor copy/ }).click();
   await dialog.locator('.paper.doc[data-copy="full"]').waitFor();
   // A start date after every record empties the history but keeps current details.
   const [y, m, d] = karachiDay(-2).split("-");

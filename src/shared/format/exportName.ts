@@ -46,7 +46,7 @@ export function exportFile(parts: ReadonlyArray<string>, extension: string) {
 
 const PRINT_KINDS: Record<string, ReadonlyArray<string>> = {
   complete_file: ["=name", "=reg_no", "Complete File", "=date"],
-  donor_copy: ["=name", "=reg_no", "Complete File", "Donor Copy", "=date"],
+  donor_copy: ["=reg_no", "Complete File", "Donor Copy", "=date"],
   registration_slip: ["=name", "=reg_no", "Registration Slip", "=date"],
   transfusion_log: ["=name", "=reg_no", "Transfusion Log", "=date"],
   salary_slip: ["=name", "=staff_code", "Salary Slip", "=month"],

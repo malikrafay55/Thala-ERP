@@ -25,6 +25,16 @@ const messages: Record<string, string> = {
     "Salary for this month is approved. Undo it to change attendance.",
   DONOR_DEFERRED:
     "This donor is deferred and cannot donate. Clear the deferral on the donor's record first if it no longer applies.",
+  DONOR_AGE:
+    "Blood donors must be 18 to 60 years old on the donation day. Check the date of birth.",
+  DONOR_COOLDOWN:
+    "This donor gave blood less than 90 days ago. For an old paper record, mark it as an old donation and write the reason.",
+  DONATION_SAME_DAY:
+    "This donor already has a donation on this day. Open that donation instead of adding another.",
+  GROUP_NOTE_REQUIRED:
+    "This donor has a different but compatible blood group. Write a note saying why this donor is used.",
+  ZAKAT_NOT_ELIGIBLE:
+    "This family is not marked Zakat eligible. Write the reason for giving Zakat, or choose another fund.",
   LAST_SUPER_ADMIN:
     "This is the last active Super Admin. Give another user the Super Admin role first.",
   FILE_WRITE:
@@ -41,10 +51,23 @@ const messages: Record<string, string> = {
   UNAUTHENTICATED: "Check your username and password.",
   INVALID_INPUT: "Check the required fields.",
   CONFLICT: "This name is already used or the record has linked entries.",
+  RETIRED_DIFFERENT:
+    "A retired record has this name with different settings. Use another name, or add it with its old settings to bring it back and then edit it.",
   STALE_VERSION: "This entry changed. Refresh and try again.",
   RATE_LIMITED: "Too many attempts. Wait a minute before trying again.",
   BUSY: "The clinic database is busy. Nothing was saved. Wait a moment and try again.",
   INVALID_CURSOR: "The list position is no longer valid. Reload the list.",
+  LOCKED: "The screen is locked. Enter your password to continue.",
+  DIALOG_OPEN:
+    "Another save or open window is already showing. Finish or close it first.",
+  KEEP_NEWEST_COPY:
+    "The newest copy from before an update is always kept. Leave it out of the cleanup.",
+  OTHER_EDITION:
+    "This backup was made by the other edition of Thalas and cannot be restored here.",
+  EDITION_UNKNOWN:
+    "This backup was made by an older version that did not record its edition. Restore it only if it came from this clinic.",
+  INVALID_NAME:
+    "This copy was skipped because the backup file name is not valid.",
   STALE_CURSOR: "The list changed after a restart. Reload the list.",
 };
 /** A failed API call; `code` is the server's error code when it sent one. */
@@ -59,6 +82,20 @@ let token = "";
 export function authorize(value: string) {
   token = value;
 }
+// While the screen is locked only the sign-in routes (/auth/...) are called: background
+// checks such as backup status and alerts wait, so the locked session is not used for records.
+let paused = false;
+/** Pauses (true) or resumes record requests while the screen is locked. */
+export function pause(value: boolean) {
+  paused = value;
+}
+/** True while the screen is locked. Pollers skip their turn. */
+export const isPaused = () => paused;
+const locked = () =>
+  new ApiError(
+    "The screen is locked. Enter your password to continue.",
+    "LOCKED",
+  );
 /** Current session token, for the desktop update command only. */
 export const bearer = () => token;
 export async function request<T>(
@@ -72,6 +109,7 @@ export async function request<T>(
   const config = window.__CLINIC__;
   if (!config)
     throw Error("Open Thalas from the desktop application to connect.");
+  if (paused && !path.startsWith("/auth/")) throw locked();
   const headers: Record<string, string> = {};
   if (token) headers.Authorization = "Bearer " + token;
   if (method === "POST")
@@ -95,6 +133,9 @@ export async function request<T>(
     token &&
     path !== "/backup/recovery" &&
     path !== "/auth/login" &&
+    path !== "/auth/lock" &&
+    path !== "/auth/unlock" &&
+    path !== "/auth/recover" &&
     headers.Authorization === "Bearer " + token
   ) {
     window.dispatchEvent(new Event("signed-out"));
@@ -172,6 +213,7 @@ export async function all<T>(path: string, signal?: AbortSignal) {
 }
 
 export async function media(id: string) {
+  if (paused) throw locked();
   const res = await fetch(window.__CLINIC__!.url + "/media/" + id, {
     headers: { Authorization: "Bearer " + token },
     cache: "no-store",
@@ -181,3 +223,19 @@ export async function media(id: string) {
     throw Error("The attachment is unavailable or could not be verified.");
   return res.blob();
 }
+/**
+ * Adds a catalog record (account, spending category, medicine, lab category). A new record
+ * takes this request's key as its id; when the server instead brings back a retired record
+ * of the same name, its old id comes back and `revived` is true.
+ */
+export async function addRecord<T extends { id: string }>(
+  path: string,
+  data: unknown,
+  key: string = crypto.randomUUID(),
+) {
+  const r = await request<T>(path, "POST", data, undefined, key);
+  return { data: r.data, revived: r.data.id !== key };
+}
+/** The note shown when an add brought back a retired record. */
+export const revivedNote = (name: string) =>
+  "Brought back the retired " + name + ".";

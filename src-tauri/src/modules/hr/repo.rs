@@ -2,10 +2,10 @@ use super::models::*;
 use crate::core::{error::*, Tx};
 use crate::core::{id, now, only};
 pub async fn directory(tx: &mut Tx<'_>, key: Option<&str>) -> Result<Vec<Staff>> {
-    Ok(sqlx::query_as(&format!(
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT * FROM staff WHERE deleted_at IS NULL AND {} ORDER BY name,id",
         only("id", 1, key)
-    ))
+    )))
     .bind(key)
     .fetch_all(&mut **tx)
     .await?)
@@ -32,16 +32,16 @@ pub async fn attendance(
     month: &str,
     staff: Option<&str>,
 ) -> Result<Vec<Attendance>> {
-    Ok(sqlx::query_as(&format!("SELECT * FROM staff_attendance WHERE deleted_at IS NULL AND substr(work_date,1,7)=?1 AND {} ORDER BY work_date,staff_id", only("staff_id", 2, staff))).bind(month).bind(staff).fetch_all(&mut **tx).await?)
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT * FROM staff_attendance WHERE deleted_at IS NULL AND work_date BETWEEN ?1||'-01' AND ?1||'-31' AND {} ORDER BY work_date,staff_id", only("staff_id", 2, staff)))).bind(month).bind(staff).fetch_all(&mut **tx).await?)
 }
 pub async fn attendance_locked(tx: &mut Tx<'_>, month: &str) -> Result<bool> {
     Ok(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM payroll_runs WHERE month=? AND status='approved' AND deleted_at IS NULL)").bind(month).fetch_one(&mut **tx).await?)
 }
 pub async fn mark(tx: &mut Tx<'_>, actor: &str, v: &AttendanceInput) -> Result<Attendance> {
-    Ok(sqlx::query_as("INSERT INTO staff_attendance(id,created_at,updated_at,created_by,staff_id,work_date,status) VALUES(?1,?2,?2,?3,?4,?5,?6) ON CONFLICT(staff_id,work_date) DO UPDATE SET status=excluded.status,updated_at=excluded.updated_at RETURNING *").bind(id()).bind(now()).bind(actor).bind(&v.staff_id).bind(&v.work_date).bind(&v.status).fetch_one(&mut **tx).await?)
+    Ok(sqlx::query_as("INSERT INTO staff_attendance(id,created_at,updated_at,created_by,staff_id,work_date,status) VALUES(?1,?2,?2,?3,?4,?5,?6) ON CONFLICT(staff_id,work_date) DO UPDATE SET status=excluded.status,updated_at=excluded.updated_at,deleted_at=NULL RETURNING *").bind(id()).bind(now()).bind(actor).bind(&v.staff_id).bind(&v.work_date).bind(&v.status).fetch_one(&mut **tx).await?)
 }
 pub async fn runs(tx: &mut Tx<'_>, key: Option<&str>) -> Result<Vec<PayrollRun>> {
-    Ok(sqlx::query_as(&format!("SELECT r.*,z.id IS NOT NULL voided FROM payroll_runs r LEFT JOIN accounting_vouchers v ON v.payroll_id=r.id LEFT JOIN voucher_voids z ON z.voucher_id=v.id WHERE r.deleted_at IS NULL AND {} ORDER BY r.month DESC", only("r.id", 1, key))).bind(key).fetch_all(&mut **tx).await?)
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT r.*,z.id IS NOT NULL voided FROM payroll_runs r LEFT JOIN accounting_vouchers v ON v.payroll_id=r.id LEFT JOIN voucher_voids z ON z.voucher_id=v.id WHERE r.deleted_at IS NULL AND {} ORDER BY r.month DESC", only("r.id", 1, key)))).bind(key).fetch_all(&mut **tx).await?)
 }
 pub async fn draft(tx: &mut Tx<'_>, actor: &str, key: &str, v: &PayrollRunInput) -> Result<()> {
     sqlx::query("INSERT INTO payroll_runs(id,created_at,updated_at,created_by,month,status,account_id) VALUES(?1,?2,?2,?3,?4,'draft',?5)").bind(key).bind(now()).bind(actor).bind(&v.month).bind(&v.account_id).execute(&mut **tx).await?;
@@ -57,11 +57,11 @@ pub async fn items(
     run: Option<&str>,
     key: Option<&str>,
 ) -> Result<Vec<PayrollItem>> {
-    Ok(sqlx::query_as(&format!("SELECT i.*,s.name,s.staff_code,
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT i.*,s.name,s.staff_code,
         (SELECT count(*) FROM staff_attendance a WHERE a.staff_id=i.staff_id AND a.deleted_at IS NULL AND a.work_date BETWEEN r.month||'-01' AND r.month||'-31' AND a.status='absent') AS absent_days,
         (SELECT count(*) FROM staff_attendance a WHERE a.staff_id=i.staff_id AND a.deleted_at IS NULL AND a.work_date BETWEEN r.month||'-01' AND r.month||'-31' AND a.status='half_day') AS half_days,
         (s.joined_on > r.month||'-01' OR s.status='resigned') AS possible_partial_month
-        FROM payroll_items i JOIN staff s ON i.staff_id=s.id JOIN payroll_runs r ON r.id=i.run_id WHERE i.deleted_at IS NULL AND {} AND {} ORDER BY s.name,i.id", only("i.run_id", 1, run), only("i.id", 2, key))).bind(run).bind(key).fetch_all(&mut **tx).await?)
+        FROM payroll_items i JOIN staff s ON i.staff_id=s.id JOIN payroll_runs r ON r.id=i.run_id WHERE i.deleted_at IS NULL AND {} AND {} ORDER BY s.name,i.id", only("i.run_id", 1, run), only("i.id", 2, key)))).bind(run).bind(key).fetch_all(&mut **tx).await?)
 }
 pub async fn adjust(tx: &mut Tx<'_>, old: &PayrollItem, v: &Adjustment) -> Result<()> {
     let time = now();
@@ -85,7 +85,9 @@ pub async fn approve(tx: &mut Tx<'_>, key: &str, actor: &str) -> Result<()> {
 
 pub async fn next_code(tx: &mut Tx<'_>) -> Result<String> {
     Ok(
-        sqlx::query_scalar("SELECT printf('STF-%04d',count(*)+1) FROM staff")
+        // One more than the highest STF number ever given, archived staff included, so a code is
+        // never reused even after a gap (count(*)+1 could repeat an existing code).
+        sqlx::query_scalar("SELECT printf('STF-%04d',coalesce(max(CAST(substr(staff_code,5) AS INTEGER)),0)+1) FROM staff WHERE staff_code GLOB 'STF-[0-9]*'")
             .fetch_one(&mut **tx)
             .await?,
     )
@@ -120,14 +122,19 @@ pub async fn month_counts(
     tx: &mut Tx<'_>,
     month: &str,
 ) -> Result<Vec<(String, String, i64, String)>> {
-    Ok(sqlx::query_as("SELECT staff_id,status,count(*),max(work_date) FROM staff_attendance WHERE deleted_at IS NULL AND substr(work_date,1,7)=? GROUP BY staff_id,status")
+    Ok(sqlx::query_as("SELECT staff_id,status,count(*),max(work_date) FROM staff_attendance WHERE deleted_at IS NULL AND work_date BETWEEN ?1||'-01' AND ?1||'-31' GROUP BY staff_id,status")
         .bind(month).fetch_all(&mut **tx).await?)
 }
 pub async fn marked_days(tx: &mut Tx<'_>, month: &str) -> Result<Vec<(String, String)>> {
-    Ok(sqlx::query_as("SELECT staff_id,work_date FROM staff_attendance WHERE deleted_at IS NULL AND substr(work_date,1,7)=?")
+    Ok(sqlx::query_as("SELECT staff_id,work_date FROM staff_attendance WHERE deleted_at IS NULL AND work_date BETWEEN ?1||'-01' AND ?1||'-31'")
         .bind(month).fetch_all(&mut **tx).await?)
 }
 pub async fn runs_with_deleted(tx: &mut Tx<'_>, key: &str) -> Result<Option<PayrollRun>> {
     Ok(sqlx::query_as("SELECT r.*,z.id IS NOT NULL voided FROM payroll_runs r LEFT JOIN accounting_vouchers v ON v.payroll_id=r.id LEFT JOIN voucher_voids z ON z.voucher_id=v.id WHERE r.id=?")
         .bind(key).fetch_optional(&mut **tx).await?)
+}
+/// Staff who have at least one attendance mark in `month` (resigned staff are paid for it).
+pub async fn marked_in(tx: &mut Tx<'_>, month: &str) -> Result<Vec<String>> {
+    Ok(sqlx::query_scalar("SELECT DISTINCT staff_id FROM staff_attendance WHERE deleted_at IS NULL AND work_date BETWEEN ?1||'-01' AND ?1||'-31'")
+        .bind(month).fetch_all(&mut **tx).await?)
 }

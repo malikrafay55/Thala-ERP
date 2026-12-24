@@ -22,6 +22,13 @@ pub struct App {
     pub setup: String,
     key: [u8; 32],
     attempts: Arc<Mutex<Vec<(String, std::time::Instant)>>>,
+    /// Password recovery and unlock attempts, counted apart from sign-in so fast tries there
+    /// never hold up signing in.
+    guard_attempts: Arc<Mutex<Vec<(String, std::time::Instant)>>>,
+    /// Sessions locked from the lock screen (POST /auth/lock). Kept in memory: a restart signs
+    /// every session out anyway, because the token signing key lives only as long as the process.
+    pub screen_transition: Arc<tokio::sync::Mutex<()>>,
+    pub locked: Arc<Mutex<std::collections::HashSet<String>>>,
     pub storage: Arc<dyn StorageService>,
 }
 impl App {
@@ -35,6 +42,9 @@ impl App {
             setup: core::id(),
             key: rand::random(),
             attempts: Default::default(),
+            guard_attempts: Default::default(),
+            screen_transition: Default::default(),
+            locked: Default::default(),
             storage: Arc::new(storage),
         }
     }
@@ -103,6 +113,7 @@ pub fn router(s: App, host: String, origin: &'static str) -> Router {
                         && !matches!(method, "OPTIONS")
                         && (path.starts_with("/api/v1/outputs/")
                             || path.starts_with("/api/v1/reports/")
+                            || path.starts_with("/api/v1/patients/") && path.ends_with("/print")
                             || !matches!(method, "GET" | "HEAD")
                                 && !matches!(
                                     path,
@@ -110,6 +121,9 @@ pub fn router(s: App, host: String, origin: &'static str) -> Router {
                                         | "/api/v1/auth/login"
                                         | "/api/v1/auth/refresh"
                                         | "/api/v1/auth/logout"
+                                        | "/api/v1/auth/lock"
+                                        | "/api/v1/auth/unlock"
+                                        | "/api/v1/auth/recover"
                                         | "/api/v1/license/import"
                                         | "/api/v1/license/refresh"
                                 ))

@@ -263,7 +263,7 @@ async fn seed_is_complete_idempotent_and_owned_by_hidden_system_user() {
     let count = |t: &'static str| {
         let db = f.db.clone();
         async move {
-            sqlx::query_scalar::<_, i64>(&format!("SELECT count(*) FROM {t}"))
+            sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(format!("SELECT count(*) FROM {t}")))
                 .fetch_one(&db)
                 .await
                 .unwrap()
@@ -583,6 +583,16 @@ async fn soft_delete_and_restore_children_and_donors() {
         )
         .await;
     assert_eq!(e["code"], "EMERGENCY_MODE");
+    // The printable patient file is an output: refused in emergency mode, full or donor copy,
+    // while the record itself stays readable.
+    for copy in ["", "?copy=donor_safe"] {
+        let e = locked
+            .get(&format!("patients/{pid}/print{copy}"), 403)
+            .await;
+        assert_eq!(e["code"], "EMERGENCY_MODE");
+    }
+    locked.get(&format!("patients/{pid}"), 200).await;
+    c.get(&format!("patients/{pid}/print"), 200).await;
 
     // A manager with full_void may archive; only Super Admin may restore.
     let voider = c.restricted(&[("registration", "full_void")]).await;

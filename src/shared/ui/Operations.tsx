@@ -1,6 +1,8 @@
+import { Table as EmbeddedTable } from "@/shared/ui/table";
+import { NativeSelect } from "@/shared/ui/native-select";
 import { useEmergency } from "./License";
 import { ReportPreview } from "../print/ReportDocument";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import type { Session, PrintData, Location, Report } from "../api/generated";
 import { Button } from "./button";
 import { money } from "./Finance";
@@ -187,7 +189,7 @@ export function Select({
   return (
     <label>
       {label}
-      <select
+      <NativeSelect
         required={!blank}
         name={name}
         defaultValue={initial}
@@ -204,7 +206,7 @@ export function Select({
             </option>
           );
         })}
-      </select>
+      </NativeSelect>
     </label>
   );
 }
@@ -267,7 +269,7 @@ export function Table({ r }: { r: Report }) {
   return (
     <div className="my-4 overflow-auto print:overflow-visible">
       <h2>{r.title}</h2>
-      <table className="w-full text-left text-sm report-table">
+      <EmbeddedTable embedded className="w-full text-left text-sm report-table">
         <thead>
           <tr>
             {r.columns.map((x) => (
@@ -308,7 +310,7 @@ export function Table({ r }: { r: Report }) {
             </tr>
           </tfoot>
         )}
-      </table>
+      </EmbeddedTable>
       {Object.keys(r.totals_paisa).length > 0 && (
         <p className="report-totals">
           {Object.entries(r.totals_paisa).map(([k, v]) => (
@@ -324,72 +326,6 @@ export function Table({ r }: { r: Report }) {
           <span className="border-t pt-2">Authorized Signature</span>
         </div>
       )}
-    </div>
-  );
-}
-/**
- * Full-screen print preview announced as a modal dialog: focus moves to its
- * first control and stays inside, Escape closes it, and focus returns to the
- * control that opened it.
- */
-export function Preview({
-  label,
-  close,
-  opener,
-  children,
-}: {
-  label: string;
-  close: () => void;
-  /** Control to refocus on close, when it was disabled while the preview loaded. */
-  opener?: Element | null;
-  children: ReactNode;
-}) {
-  const ref = useRef<HTMLDivElement>(null),
-    closing = useRef(close);
-  closing.current = close;
-  useEffect(() => {
-    const previous = opener ?? document.activeElement,
-      box = ref.current;
-    box?.querySelector<HTMLElement>("button")?.focus();
-    function key(e: KeyboardEvent) {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        closing.current();
-      } else if (e.key === "Tab" && box) {
-        const items = Array.from(
-          box.querySelectorAll<HTMLElement>("button, a[href], [tabindex='0']"),
-        );
-        if (!items.length) return;
-        const first = items[0],
-          last = items[items.length - 1];
-        if (!box.contains(document.activeElement)) {
-          e.preventDefault();
-          first.focus();
-        } else if (e.shiftKey && document.activeElement === first) {
-          e.preventDefault();
-          last.focus();
-        } else if (!e.shiftKey && document.activeElement === last) {
-          e.preventDefault();
-          first.focus();
-        }
-      }
-    }
-    document.addEventListener("keydown", key);
-    return () => {
-      document.removeEventListener("keydown", key);
-      if (previous instanceof HTMLElement && previous.isConnected)
-        previous.focus({ preventScroll: true });
-    };
-  }, []);
-  return (
-    <div
-      className="preview"
-      role="dialog"
-      aria-modal="true"
-      aria-label={label}
-      ref={ref}
-    >
-      {children}
     </div>
   );
 }

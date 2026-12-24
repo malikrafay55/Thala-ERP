@@ -685,6 +685,68 @@ async fn clinical_supersession() {
 }
 
 #[tokio::test]
+async fn profile_summary_cuts_lists_in_sql_and_keeps_full_totals() {
+    let (c, _dir, p, db) = Client::fixture().await;
+    let url = format!("patients/{p}");
+    // An old checkup still scheduled, a done transfusion with a slip, then 101 newer checkups.
+    let old = c.post("consultations", json!({"patient_id":p,"scheduled_on":"2020-01-06","status":"scheduled","doctor":"Demo","facility":"Centre","purpose":"Test"}), 201).await;
+    let slip = c.upload("slip", "transfusion").await;
+    c.post("transfusions", json!({"patient_id":p,"performed_on":"2020-01-05","facility":"Demo","transfused_group":"A+","pre_hb":7.5,"quantity":1,"unit":"units","reaction":"none","next_due_on":"2020-02-01","media_ids":[slip]}), 201).await;
+    for i in 0..101 {
+        sqlx::query("CREATE TEMP TABLE copy AS SELECT * FROM doctor_consultations WHERE id=?")
+            .bind(key(&old))
+            .execute(&db)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE copy SET id=?1,status='completed',scheduled_on=?2,completed_on=?2")
+            .bind(format!("00000000-0000-4000-8000-{i:012}"))
+            .bind(format!("2025-{:02}-{:02}", 1 + i / 28, 1 + i % 28))
+            .execute(&db)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO doctor_consultations SELECT * FROM copy")
+            .execute(&db)
+            .await
+            .unwrap();
+        sqlx::query("DROP TABLE copy").execute(&db).await.unwrap();
+    }
+    let profile = c.get(&url, 200).await;
+    let counts = &profile["counts"];
+    let visits = profile["consultations"].as_array().unwrap();
+    assert_eq!(
+        (visits.len(), counts["consultations"].as_i64()),
+        (100, Some(102))
+    );
+    // The newest 100, newest first; the old scheduled checkup is past the cut.
+    assert_eq!(visits[0]["completed_on"], "2025-04-17");
+    assert!(visits.iter().all(|v| v["status"] == "completed"));
+    // Values that read every row stay right even when the list is cut.
+    assert_eq!(profile["next_checkup"], "2020-01-06");
+    assert_eq!(profile["last_hb"], 7.5);
+    // The done transfusion books the next one.
+    assert_eq!(counts["transfusions"], 2);
+    assert_eq!(profile["next_due"], "2020-02-01");
+    // Totals match what the full timeline and document lists hold.
+    let timeline = c.get(&format!("{url}/timeline"), 200).await;
+    let documents = c.get(&format!("{url}/documents"), 200).await;
+    assert_eq!(
+        counts["activity"].as_u64(),
+        Some(timeline.as_array().unwrap().len() as u64)
+    );
+    assert_eq!(
+        counts["documents"].as_u64(),
+        Some(documents.as_array().unwrap().len() as u64)
+    );
+    assert!(timeline.as_array().unwrap().len() > 100);
+    assert_eq!(profile["activity"].as_array().unwrap().len(), 100);
+    assert!(documents
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|d| d["id"] == slip));
+}
+
+#[tokio::test]
 async fn clinical_transfusions() {
     let (c, _dir, p, db) = Client::fixture().await;
     let url = format!("patients/{p}");
@@ -1300,7 +1362,8 @@ async fn m4_repeat_boundary_and_atomicity() {
     c.get(&format!("{url}-preview?month=2024-13"), 400).await;
 }
 fn payment(p: &str, account: &str) -> Value {
-    json!({"patient_id":p,"paid_on":"2024-02-29","kind":"stipend","fund":"zakat","amount_paisa":12345,"method":"cash","account_id":account,"recipient":"Demo recipient"})
+    // The fixture household is partly supported, so Zakat needs a reason (0.1.8).
+    json!({"patient_id":p,"paid_on":"2024-02-29","kind":"stipend","fund":"zakat","amount_paisa":12345,"method":"cash","account_id":account,"recipient":"Demo recipient","zakat_reason":"Synthetic committee approval"})
 }
 #[tokio::test]
 async fn m4_aid_posting_rollback_and_methods() {
@@ -1567,12 +1630,14 @@ async fn m5_cooldown_and_deferral() {
         .await;
     let url = format!("blood-donors/{}", key(&d));
     for n in [-90, -200, -89] {
-        c.post(
-            "blood-donations",
-            json!({"donor_id":key(&d),"donated_on":day(n)}),
-            201,
-        )
-        .await;
+        let mut gift = json!({"donor_id":key(&d),"donated_on":day(n)});
+        if n == -89 {
+            // One day after another donation: refused unless entered as an old record with a reason.
+            c.post("blood-donations", gift.clone(), 409).await;
+            gift["historical"] = json!(true);
+            gift["reason"] = json!("Synthetic paper record");
+        }
+        c.post("blood-donations", gift, 201).await;
         let r = c.get(&url, 200).await;
         assert_eq!(r["ready"], n != -89);
         assert_eq!(r["next_eligible_date"], day(if n == -89 { 1 } else { 0 }));
@@ -1928,10 +1993,8 @@ async fn m6_donation_retries_pledges_and_statements() {
     let r = c.get(&stmt, 200).await;
     assert_eq!(r["totals_by_fund"]["zakat"], 12000);
     assert_eq!(r["in_kind_paisa"], 12000);
-    assert_eq!(
-        c.get("pledges/overdue?month=2024-02", 200).await[0]["due_paisa"],
-        10000
-    );
+    // January is due by February; the 29 February payment is counted in the checked month.
+    assert_eq!(c.get("pledges/overdue?month=2024-02", 200).await, json!([]));
     let due = c.get("pledges/overdue?month=2024-04", 200).await;
     assert_eq!(due[0]["due_paisa"], 20000);
     assert_eq!(due[0]["paid_paisa"], 12000);
@@ -2609,11 +2672,11 @@ async fn ten_thousand_rows_page_without_duplicate_dates_or_cross_filter_replay()
         .await
         .unwrap();
     let seed = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<10000)";
-    sqlx::query(&format!("{seed} INSERT INTO transfusions(id,created_at,updated_at,created_by,patient_id,arrangement_status,performed_on,facility,transfused_group,quantity,unit)
-        SELECT printf('00000000-0000-4000-8000-%012d',i),'2024-01-01','2024-01-01',?1,?2,'pending','2024-01-01','Synthetic','A+',1,'units' FROM n"))
+    sqlx::query(sqlx::AssertSqlSafe(format!("{seed} INSERT INTO transfusions(id,created_at,updated_at,created_by,patient_id,arrangement_status,performed_on,facility,transfused_group,quantity,unit)
+        SELECT printf('00000000-0000-4000-8000-%012d',i),'2024-01-01','2024-01-01',?1,?2,'pending','2024-01-01','Synthetic','A+',1,'units' FROM n")))
         .bind(&actor).bind(&patient).execute(&db).await.unwrap();
-    sqlx::query(&format!("{seed} INSERT INTO accounting_vouchers(id,created_at,updated_at,created_by,voucher_no,posted_on,kind,fund,amount_paisa)
-        SELECT printf('00000001-0000-4000-8000-%012d',i),'2024-01-01','2024-01-01',?1,printf('TEST-%d',i),'2024-01-01','noncash','general',100 FROM n"))
+    sqlx::query(sqlx::AssertSqlSafe(format!("{seed} INSERT INTO accounting_vouchers(id,created_at,updated_at,created_by,voucher_no,posted_on,kind,fund,amount_paisa)
+        SELECT printf('00000001-0000-4000-8000-%012d',i),'2024-01-01','2024-01-01',?1,printf('TEST-%d',i),'2024-01-01','noncash','general',100 FROM n")))
         .bind(&actor).execute(&db).await.unwrap();
     // Boundary rows: event dates either side of a three-day window and on both edges,
     // with creation stamps that tie in pairs so the id decides inside each pair.
@@ -2729,10 +2792,10 @@ async fn ten_thousand_rows_page_without_duplicate_dates_or_cross_filter_replay()
     }
     let walk_statements = statements() - before;
     // Independent ordering over every row ever in the window, deleted or not.
-    let all: Vec<String> = sqlx::query_scalar(&format!(
+    let all: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT id FROM transfusions WHERE patient_id=? AND coalesce(performed_on,due_on) BETWEEN '{window}'
          ORDER BY coalesce(performed_on,due_on) DESC, created_at DESC, id ASC"
-    ))
+    )))
     .bind(&patient)
     .fetch_all(&db)
     .await
@@ -2847,9 +2910,9 @@ async fn clinical_pages_survive_tied_inserts_and_deletes_between_pages() {
                 }
                 // Two rows already returned are removed.
                 1 => {
-                    sqlx::query(&format!(
+                    sqlx::query(sqlx::AssertSqlSafe(format!(
                         "UPDATE {table} SET deleted_at='2024-03-02T00:00:00Z' WHERE id IN (?1,?2)"
-                    ))
+                    )))
                     .bind(format!("{prefix:08}-0000-4000-8000-{:012}", 110))
                     .bind(format!("{prefix:08}-0000-4000-8000-{:012}", 111))
                     .execute(&db)
@@ -3260,7 +3323,10 @@ fn household(tier: &str) -> Value {
         "affected_children":1,"housing":"rented","tier":tier,"income_paisa":5000})
 }
 async fn count(db: &sqlx::SqlitePool, sql: &str) -> i64 {
-    sqlx::query_scalar(sql).fetch_one(db).await.unwrap()
+    sqlx::query_scalar(sqlx::AssertSqlSafe(sql.to_owned()))
+        .fetch_one(db)
+        .await
+        .unwrap()
 }
 /// Parses a formatted amount such as "-1,234.05" back into whole paisa.
 fn paisa(text: &str) -> i64 {
@@ -3371,6 +3437,12 @@ async fn donor_hold_days_89_and_90_linkage_correction_rollback_and_denials() {
     assert_eq!(count(&db, "SELECT count(*) FROM transfusions").await, rows);
     assert_eq!(c.get(&url(&second), 200).await, b);
     // Linking a real synthetic donation records its own date; the hold follows the latest evidence.
+    // The first donor also gave for an unlinked transfusion the day before, so it is entered as
+    // an old record with a reason (0.1.8 90-day rule).
+    let mut wrong = wrong;
+    c.post("blood-donations", wrong.clone(), 409).await;
+    wrong["historical"] = json!(true);
+    wrong["reason"] = json!("Synthetic paper record");
     let donation = c.post("blood-donations", wrong, 201).await;
     let a = c.get(&url(&first), 200).await;
     assert_eq!(a["last_donation_date"], day(-89));
@@ -3950,8 +4022,16 @@ async fn zakat_eligibility_unposted_aid_overdraft_and_reversal_stay_visible() {
         v
     };
     // Known eligible, unconfirmed (partial) and known self-sustaining households: Zakat aid is
-    // recorded for each; eligibility is flagged for review, not enforced.
-    for child in [key(&eligible), p.as_str(), key(&sustaining)] {
+    // recorded for each; outside an eligible household only with a reason (0.1.8, audited).
+    for child in [p.as_str(), key(&sustaining)] {
+        let mut bare = aid(child);
+        bare["zakat_reason"] = Value::Null;
+        c.post("aid", bare, 409).await;
+    }
+    let mut bare = aid(key(&eligible));
+    bare["zakat_reason"] = Value::Null;
+    c.post("aid", bare, 201).await;
+    for child in [p.as_str(), key(&sustaining)] {
         c.post("aid", aid(child), 201).await;
     }
     // Unknown eligibility: a user without household access sees no household and can still record.
@@ -5177,15 +5257,96 @@ async fn own_super_admin_role_stays_while_another_admin_exists() {
 }
 
 #[tokio::test]
-async fn donor_copy_hides_identity_and_contact_but_retains_screening() {
+async fn donor_copy_keeps_the_clinical_minimum_only() {
     let (c, _dir, p, db) = Client::fixture().await;
-    sqlx::query("UPDATE patients SET b_form='1234567890123',secondary_phone='0311-1111111',hep_b='positive',hep_c='negative',hiv='negative' WHERE id=?").bind(&p).execute(&db).await.unwrap();
-    sqlx::query("UPDATE families SET verification_notes='Synthetic note'")
+    sqlx::query("UPDATE patients SET b_form='1234567890123',secondary_phone='0311-1111111',hep_b='positive',hep_c='negative',hiv='positive',clinical_notes='Synthetic clinical remark',extra_data='{\"synthetic\":\"extra\"}' WHERE id=?").bind(&p).execute(&db).await.unwrap();
+    sqlx::query("UPDATE families SET verification_notes='Synthetic note',mother_name='Synthetic Mother',mother_occupation='Synthetic tailoring',occupation='Synthetic driver',work_details='Synthetic Transport Company'")
         .execute(&db)
         .await
         .unwrap();
+    // A brother, a performed transfusion with a reaction note and a support change.
+    let village = c.get(&format!("patients/{p}"), 200).await["patient"]["village_id"].clone();
+    let family = c.get(&format!("patients/{p}"), 200).await["patient"]["family_id"].clone();
+    c.post("patients", json!({"patient":{"full_name":"Synthetic Brother","dob":"2016-05-01","gender":"male","blood_group":"A+","address":"Synthetic","village_id":village,"phone":"0300-0000000","lifecycle_status":"active","status_date":"2025-01-01","diagnosis":"Synthetic"},"family":{"id":family},"support":{"effective_on":"2025-01-01","reason":"Initial","free_medicines":true,"free_lab_tests":false,"blood_transfusion_support":true,"financial_assistance":false},"media_ids":[]}), 201).await;
+    c.post("transfusions", json!({"patient_id":p,"performed_on":day(-3),"facility":"Demo","transfused_group":"A+","pre_hb":8,"quantity":1,"unit":"units","reaction":"mild","reaction_notes":"Synthetic rash note"}), 201).await;
+    // A viral screening report with an open order, and a custom HBsAg reading recorded beside an
+    // ordinary reading in another category.
+    let types = c.get("lab-test-types", 200).await;
+    let viral = match types
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "Viral Screening")
+    {
+        Some(t) => t["id"].clone(),
+        None => c
+            .post("lab-test-types", json!({"name":"Viral Screening"}), 201)
+            .await["id"]
+            .clone(),
+    };
+    let blood = c
+        .post(
+            "lab-test-types",
+            json!({"name":"Synthetic blood panel"}),
+            201,
+        )
+        .await["id"]
+        .clone();
+    let hcv = c
+        .post(
+            "lab-metrics",
+            json!({"test_type_id":viral,"name":"Anti-HCV","unit":"index"}),
+            201,
+        )
+        .await["id"]
+        .clone();
+    let hbsag = c
+        .post(
+            "lab-metrics",
+            json!({"test_type_id":blood,"name":"HBsAg (rapid)","unit":"index"}),
+            201,
+        )
+        .await["id"]
+        .clone();
+    let short = c
+        .post(
+            "lab-metrics",
+            json!({"test_type_id":blood,"name":"Hep C (rapid)","unit":"index"}),
+            201,
+        )
+        .await["id"]
+        .clone();
+    let ferritin = c
+        .post(
+            "lab-metrics",
+            json!({"test_type_id":blood,"name":"Synthetic ferritin","unit":"ng/mL"}),
+            201,
+        )
+        .await["id"]
+        .clone();
+    c.post(
+        "lab-orders",
+        json!({"patient_id":p,"test_type_id":viral,"due_on":day(5)}),
+        201,
+    )
+    .await;
+    let media = c.upload("lab_report", "report").await;
+    c.post("lab-reports", json!({"patient_id":p,"test_type_id":viral,"test_date":day(-2),"lab_name":"Synthetic viral lab","media_ids":[media],"values":[{"metric_id":hcv,"value":41.53}]}), 201).await;
+    let media = c.upload("lab_report", "report").await;
+    c.post("lab-reports", json!({"patient_id":p,"test_type_id":blood,"test_date":day(-1),"lab_name":"Synthetic mixed lab","media_ids":[media],"values":[{"metric_id":hbsag,"value":37.25},{"metric_id":short,"value":42.87},{"metric_id":ferritin,"value":812}]}), 201).await;
     let full = c.get(&format!("patients/{p}/print"), 200).await;
     assert_eq!(full["copy"], "full");
+    let full_text = full.to_string();
+    for shown in [
+        "Synthetic viral lab",
+        "Anti-HCV",
+        "HBsAg (rapid)",
+        "37.25",
+        "Hep C (rapid)",
+        "42.87",
+    ] {
+        assert!(full_text.contains(shown), "full copy keeps {shown}");
+    }
     let phone = full["sections"]["patient"]["phone"]
         .as_str()
         .unwrap()
@@ -5199,27 +5360,54 @@ async fn donor_copy_hides_identity_and_contact_but_retains_screening() {
     assert!(full["sections"]["warnings"]
         .as_array()
         .unwrap()
-        .contains(&json!("Hep B")));
+        .contains(&json!("HIV")));
+    assert_eq!(full["sections"]["siblings"].as_array().unwrap().len(), 1);
+    assert!(!full["sections"]["activity"].as_array().unwrap().is_empty());
+    assert!(full["sections"]["assistance"].is_array());
     let safe = c
         .get(&format!("patients/{p}/print?copy=donor_safe"), 200)
         .await;
     assert_eq!(safe["copy"], "donor_safe");
-    let patient = &safe["sections"]["patient"];
-    for field in ["b_form", "secondary_phone"] {
-        assert!(patient[field].is_null(), "{field}");
+    let sections = &safe["sections"];
+    let patient = &sections["patient"];
+    // Every field the owner removed from the donor copy is empty on the wire.
+    for field in [
+        "b_form",
+        "secondary_phone",
+        "hep_b",
+        "hep_c",
+        "hiv",
+        "clinical_notes",
+        "extra_data",
+    ] {
+        assert!(patient[field].is_null(), "patient.{field}");
     }
     assert_eq!(
         (patient["phone"].as_str(), patient["address"].as_str()),
         (Some(""), Some(""))
     );
-    let family = &safe["sections"]["family"];
-    assert!(family["father_cnic"].is_null() && family["verification_notes"].is_null());
+    let family = &sections["family"];
+    for field in [
+        "father_cnic",
+        "verification_notes",
+        "mother_name",
+        "mother_occupation",
+        "occupation",
+        "work_details",
+    ] {
+        assert!(family[field].is_null(), "family.{field}");
+    }
     assert_eq!(family["income_paisa"], 0);
-    assert!(safe["sections"]["warnings"]
-        .as_array()
-        .unwrap()
+    for list in ["warnings", "siblings", "history", "documents", "activity"] {
+        assert_eq!(sections[list], json!([]), "{list}");
+    }
+    assert!(sections["assistance"].is_null());
+    let visits = sections["transfusions"].as_array().unwrap();
+    assert!(!visits.is_empty());
+    assert!(visits
         .iter()
-        .any(|w| w == "Hep B"));
+        .all(|t| t["reaction_notes"].is_null() && t["mismatch_reason"].is_null()));
+    assert!(sections["support"]["notes"].is_null());
     let text = safe.to_string();
     for secret in [
         "1234567890123",
@@ -5227,16 +5415,63 @@ async fn donor_copy_hides_identity_and_contact_but_retains_screening() {
         "0311-1111111",
         father.as_str(),
         "Synthetic note",
+        "Synthetic Mother",
+        "Synthetic tailoring",
+        "Synthetic driver",
+        "Synthetic Transport Company",
+        "Synthetic Brother",
+        "Synthetic clinical remark",
+        "Synthetic rash note",
+        "synthetic\\\":\\\"extra",
+        "positive",
     ] {
         assert!(!text.contains(secret), "{secret} leaked");
     }
-    assert!(!safe["hidden"]
+    // Viral screening: no screening category, reading, report or order is left on the copy.
+    for gone in [
+        "Synthetic viral lab",
+        "Viral Screening",
+        "Anti-HCV",
+        "HBsAg (rapid)",
+        "Hep C (rapid)",
+        "42.87",
+        "41.53",
+        "37.25",
+    ] {
+        assert!(!text.contains(gone), "{gone} leaked");
+    }
+    for list in ["reports", "orders"] {
+        assert!(sections[list]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["test_type_id"] != viral));
+    }
+    // The ordinary reading in the mixed report stays, without the HBsAg value.
+    let mixed = sections["reports"]
         .as_array()
         .unwrap()
-        .contains(&json!("Hepatitis B, hepatitis C and HIV results")));
-    // Kept: name, diagnosis, village.
+        .iter()
+        .find(|r| r["lab_name"] == "Synthetic mixed lab")
+        .expect("mixed report kept");
+    assert_eq!(mixed["values"].as_array().unwrap().len(), 1);
+    assert_eq!(mixed["values"][0]["metric_id"], ferritin);
+    assert!(text.contains("Synthetic ferritin"));
+    let hidden = safe["hidden"].as_array().unwrap();
+    for name in [
+        "Viral screening lab results",
+        "Hepatitis B, hepatitis C and HIV results",
+        "Brothers and sisters",
+        "Financial aid",
+        "Documents and activity",
+    ] {
+        assert!(hidden.contains(&json!(name)), "{name}");
+    }
+    // Kept: name, registration number, diagnosis, village, transfusions.
     assert_eq!(patient["full_name"], "Demo Child");
+    assert_eq!(patient["reg_no"], full["sections"]["patient"]["reg_no"]);
     assert_eq!(patient["diagnosis"], "Synthetic");
+    assert_eq!(sections["area"], full["sections"]["area"]);
     // The POST print route takes the same option; other templates and values are refused.
     let posted = c
         .post(
@@ -5245,11 +5480,9 @@ async fn donor_copy_hides_identity_and_contact_but_retains_screening() {
             200,
         )
         .await;
-    for field in ["hep_b", "hep_c", "hiv"] {
-        assert_eq!(patient[field], full["sections"]["patient"][field]);
-        assert_eq!(posted["sections"]["patient"][field], patient[field]);
-    }
     assert_eq!(posted["sections"]["patient"]["phone"], "");
+    assert!(posted["sections"]["patient"]["hiv"].is_null());
+    assert_eq!(posted["sections"]["activity"], json!([]));
     c.post(
         "outputs/registration-slip",
         json!({"id":p,"format":"a4","copy":"donor_safe"}),
@@ -5995,14 +6228,14 @@ async fn donation_list_pages_in_sql_without_rebuilding_the_list_per_page() {
         .unwrap();
     // Received dates repeat every 28 rows and entry stamps tie in pairs, so ties are decided by id.
     let seed = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<6000)";
-    sqlx::query(&format!("{seed} INSERT INTO donations(id,created_at,updated_at,created_by,receipt_no,donor_id,received_on,amount_paisa,fund,method,account_id)
-        SELECT printf('00000004-0000-4000-8000-%012d',i),printf('2024-02-01T%02d:%02d:00Z',(i/2)/60%24,(i/2)%60),'2024-02-01',?1,printf('SYN-%d',i),CASE i%2 WHEN 1 THEN ?2 ELSE ?3 END,printf('2024-01-%02d',1+i%28),100+i,'general','cash',?4 FROM n"))
+    sqlx::query(sqlx::AssertSqlSafe(format!("{seed} INSERT INTO donations(id,created_at,updated_at,created_by,receipt_no,donor_id,received_on,amount_paisa,fund,method,account_id)
+        SELECT printf('00000004-0000-4000-8000-%012d',i),printf('2024-02-01T%02d:%02d:00Z',(i/2)/60%24,(i/2)%60),'2024-02-01',?1,printf('SYN-%d',i),CASE i%2 WHEN 1 THEN ?2 ELSE ?3 END,printf('2024-01-%02d',1+i%28),100+i,'general','cash',?4 FROM n")))
         .bind(&actor).bind(&a).bind(&b).bind(&cash).execute(&db).await.unwrap();
-    sqlx::query(&format!("{seed} INSERT INTO accounting_vouchers(id,created_at,updated_at,created_by,voucher_no,posted_on,kind,account_id,fund,amount_paisa,donation_id)
-        SELECT printf('00000005-0000-4000-8000-%012d',i),'2024-02-01','2024-02-01',?1,printf('SYNV-%d',i),printf('2024-01-%02d',1+i%28),'income',?2,'general',100+i,printf('00000004-0000-4000-8000-%012d',i) FROM n"))
+    sqlx::query(sqlx::AssertSqlSafe(format!("{seed} INSERT INTO accounting_vouchers(id,created_at,updated_at,created_by,voucher_no,posted_on,kind,account_id,fund,amount_paisa,donation_id)
+        SELECT printf('00000005-0000-4000-8000-%012d',i),'2024-02-01','2024-02-01',?1,printf('SYNV-%d',i),printf('2024-01-%02d',1+i%28),'income',?2,'general',100+i,printf('00000004-0000-4000-8000-%012d',i) FROM n")))
         .bind(&actor).bind(&cash).execute(&db).await.unwrap();
-    sqlx::query(&format!("{seed} INSERT INTO voucher_voids(id,created_at,updated_at,created_by,voucher_id,reason)
-        SELECT printf('00000006-0000-4000-8000-%012d',i),'2024-02-02','2024-02-02',?1,printf('00000005-0000-4000-8000-%012d',i),'Synthetic cancellation' FROM n WHERE i%500=0"))
+    sqlx::query(sqlx::AssertSqlSafe(format!("{seed} INSERT INTO voucher_voids(id,created_at,updated_at,created_by,voucher_id,reason)
+        SELECT printf('00000006-0000-4000-8000-%012d',i),'2024-02-02','2024-02-02',?1,printf('00000005-0000-4000-8000-%012d',i),'Synthetic cancellation' FROM n WHERE i%500=0")))
         .bind(&actor).execute(&db).await.unwrap();
     // "Recent donations" on the donor list: one request, newest received first.
     let (code, body) = c.envelope("donations?sort=date&limit=50").await;
@@ -6037,10 +6270,10 @@ async fn donation_list_pages_in_sql_without_rebuilding_the_list_per_page() {
         } else {
             format!("{path}{filter}&limit=100")
         };
-        let expected: Vec<(String, bool)> = sqlx::query_as(&format!(
+        let expected: Vec<(String, bool)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "SELECT d.id,z.id IS NOT NULL FROM donations d JOIN accounting_vouchers v ON v.donation_id=d.id
              LEFT JOIN voucher_voids z ON z.voucher_id=v.id WHERE d.deleted_at IS NULL{extra} ORDER BY {order}"
-        ))
+        )))
         .fetch_all(&db)
         .await
         .unwrap();
@@ -6100,7 +6333,7 @@ async fn donation_list_pages_in_sql_without_rebuilding_the_list_per_page() {
         .await;
     assert_eq!(code, 200);
     let statement = &body["data"];
-    let given: i64 = sqlx::query_scalar(&format!("SELECT sum(d.amount_paisa) FROM donations d JOIN accounting_vouchers v ON v.donation_id=d.id LEFT JOIN voucher_voids z ON z.voucher_id=v.id WHERE d.donor_id='{a}' AND z.id IS NULL"))
+    let given: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT sum(d.amount_paisa) FROM donations d JOIN accounting_vouchers v ON v.donation_id=d.id LEFT JOIN voucher_voids z ON z.voucher_id=v.id WHERE d.donor_id='{a}' AND z.id IS NULL")))
         .fetch_one(&db).await.unwrap();
     assert_eq!(statement["totals_by_fund"]["general"], given);
     assert_eq!(statement["donations"].as_array().unwrap().len(), 3001);
@@ -6240,4 +6473,1329 @@ async fn alert_list_reads_contacts_once_and_only_the_coming_week() {
         .unwrap();
     assert_ne!(moved["source"]["id"], key(&visit));
     assert_eq!(moved["contacts"][0]["notes"], "Asked to come later");
+}
+
+// ---- 0.1.8 rules (owner decisions 2026-12-24) ----
+
+impl Client {
+    /// A second handle on the same router and session, for closures that outlive a borrow.
+    fn clone_ref(&self) -> Client {
+        Client {
+            router: self.router.clone(),
+            setup: self.setup.clone(),
+            token: self.token.clone(),
+        }
+    }
+}
+fn years_ago(n: u32) -> String {
+    (thalas::modules::registration::service::today() - chrono::Months::new(12 * n)).to_string()
+}
+async fn audit_reason(db: &sqlx::SqlitePool, record: &str, like: &str) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM audit_logs WHERE record_id=? AND reason LIKE ?")
+        .bind(record)
+        .bind(like)
+        .fetch_one(db)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn donor_age_cooldown_same_day_and_replacement_round_trip() {
+    let (c, _dir, p, db) = Client::fixture().await;
+    let v = c.get(&format!("patients/{p}"), 200).await["patient"]["village_id"].clone();
+    let body = |dob: &str| {
+        json!({"name":"Synthetic donor","village_id":v,"blood_group":"A+","phone":"00000000000",
+            "gender":"male","dob":dob,"status":"eligible"})
+    };
+    // Age 18 to 60 at registration, whole years.
+    let too_young = (thalas::modules::registration::service::today()
+        - chrono::Months::new(12 * 18)
+        + chrono::Duration::days(1))
+    .to_string();
+    for dob in [too_young.as_str(), &years_ago(61)] {
+        assert_eq!(
+            c.refused("POST", "blood-donors", body(dob), "", 422).await,
+            "DONOR_AGE"
+        );
+    }
+    // The last donation typed at registration is checked on its own day: 18 now, 17 then.
+    let mut with_last = body(&years_ago(18));
+    with_last["last_donation_date"] = json!(day(-200));
+    assert_eq!(
+        c.refused("POST", "blood-donors", with_last.clone(), "", 422)
+            .await,
+        "DONOR_AGE"
+    );
+    with_last["dob"] = json!(years_ago(19));
+    let older = c.post("blood-donors", with_last, 201).await;
+    assert_eq!(older["last_donation_date"], json!(day(-200)));
+    let young = c.post("blood-donors", body(&years_ago(18)), 201).await;
+    c.post("blood-donors", body(&years_ago(60)), 201).await;
+    // And on edit: a newer last donation date from before the donor turned 18 is refused.
+    assert_eq!(
+        c.refused(
+            "PATCH",
+            &format!("blood-donors/{}", key(&young)),
+            json!({"last_donation_date":day(-100),"reason":"Synthetic paper record"}),
+            rev(&young),
+            422
+        )
+        .await,
+        "DONOR_AGE"
+    );
+    assert_eq!(
+        count(
+            &db,
+            &format!(
+                "SELECT count(*) FROM blood_donations WHERE donor_id='{}'",
+                key(&young)
+            )
+        )
+        .await,
+        0
+    );
+    // On the donation day too: an 18-year-old was 17 a year ago.
+    assert_eq!(
+        c.refused(
+            "POST",
+            "blood-donations",
+            json!({"donor_id":key(&young),"donated_on":day(-200)}),
+            "",
+            422
+        )
+        .await,
+        "DONOR_AGE"
+    );
+    // 90-day spacing.
+    let a = c.donor(&p, "A+").await;
+    let give = |on: i64| json!({"donor_id":key(&a),"donated_on":day(on)});
+    c.post("blood-donations", give(-300), 201).await;
+    assert_eq!(
+        c.refused("POST", "blood-donations", give(-300), "", 409)
+            .await,
+        "DONATION_SAME_DAY"
+    );
+    assert_eq!(
+        c.refused("POST", "blood-donations", give(-211), "", 409)
+            .await,
+        "DONOR_COOLDOWN"
+    );
+    // Day 90 is allowed; an old record within 90 days needs historical and a reason.
+    c.post("blood-donations", give(-210), 201).await;
+    let mut old = give(-250);
+    old["historical"] = json!(true);
+    c.post("blood-donations", old.clone(), 400).await;
+    old["reason"] = json!("   ");
+    c.post("blood-donations", old.clone(), 400).await;
+    old["reason"] = json!("Entered from the paper register");
+    let entered = c.post("blood-donations", old, 201).await;
+    assert_eq!(
+        audit_reason(
+            &db,
+            key(&entered),
+            "Old donation entered within 90 days%paper register"
+        )
+        .await,
+        1
+    );
+    // Today is not an old record: still refused.
+    c.post("blood-donations", give(-110), 201).await;
+    let mut now = give(-60);
+    now["historical"] = json!(true);
+    now["reason"] = json!("Synthetic");
+    c.post("blood-donations", now.clone(), 201).await;
+    now["donated_on"] = json!(day(0));
+    assert_eq!(
+        c.refused("POST", "blood-donations", now, "", 409).await,
+        "DONOR_COOLDOWN"
+    );
+    // Change donor A -> B -> A on the same date (migration 017 keeps replaced rows out of the rule).
+    let b = c.donor(&p, "A+").await;
+    let first = c
+        .get(&format!("blood-donations?donor_id={}", key(&a)), 200)
+        .await
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["donated_on"] == day(-300))
+        .unwrap()
+        .clone();
+    let moved = c
+        .send(
+            "POST",
+            &format!("blood-donations/{}/replace", key(&first)),
+            json!({"donor_id":key(&b),"reason":"Wrong donor picked"}),
+            rev(&first),
+            200,
+        )
+        .await;
+    assert_eq!(moved["donor_id"], b["id"]);
+    let back = c
+        .send(
+            "POST",
+            &format!("blood-donations/{}/replace", key(&moved)),
+            json!({"donor_id":key(&a),"reason":"It was the first donor after all"}),
+            rev(&moved),
+            200,
+        )
+        .await;
+    assert_eq!(
+        (back["donor_id"].clone(), back["donated_on"].clone()),
+        (a["id"].clone(), json!(day(-300)))
+    );
+    assert_eq!(
+        count(
+            &db,
+            &format!(
+                "SELECT count(*) FROM blood_donations WHERE donated_on='{}' AND donor_id='{}'",
+                day(-300),
+                key(&a)
+            )
+        )
+        .await,
+        2
+    );
+    assert_eq!(
+        count(
+            &db,
+            &format!(
+                "SELECT count(*) FROM blood_donations WHERE donated_on='{}' AND deleted_at IS NULL",
+                day(-300)
+            )
+        )
+        .await,
+        1
+    );
+    // Moving a donation to a donor who already gave that day says so.
+    let other = c.donor(&p, "A+").await;
+    let theirs = c
+        .post(
+            "blood-donations",
+            json!({"donor_id":key(&other),"donated_on":day(-100)}),
+            201,
+        )
+        .await;
+    let mine = c
+        .post(
+            "blood-donations",
+            json!({"donor_id":key(&b),"donated_on":day(-100)}),
+            201,
+        )
+        .await;
+    assert_eq!(
+        c.refused(
+            "POST",
+            &format!("blood-donations/{}/replace", key(&mine)),
+            json!({"donor_id":key(&other),"reason":"Synthetic"}),
+            rev(&mine),
+            409
+        )
+        .await,
+        "DONATION_SAME_DAY"
+    );
+    assert!(!theirs["id"].is_null());
+    // A last donation date entered on edit within 90 days of another is an old record: the edit
+    // reason is kept; on today it is refused.
+    let fresh = c.get(&format!("blood-donors/{}", key(&other)), 200).await;
+    c.send(
+        "PATCH",
+        &format!("blood-donors/{}", key(&other)),
+        json!({"last_donation_date":day(-40),"reason":"Gave at the district hospital"}),
+        rev(&fresh),
+        200,
+    )
+    .await;
+    assert_eq!(
+        count(&db, "SELECT count(*) FROM audit_logs WHERE reason LIKE 'Old donation entered within 90 days%district hospital'").await,
+        1
+    );
+}
+
+#[tokio::test]
+async fn arranged_blood_stays_on_donation_and_is_released_on_deferral_and_archive() {
+    let (c, _dir, p, db) = Client::fixture().await;
+    let arrange = |c: &Client, booking: Value, donor: Value| {
+        let c = c.clone_ref();
+        async move {
+            let committed = c
+                .send(
+                    "POST",
+                    &format!("demand/{}/arrangement", key(&booking)),
+                    json!({"arrangement_status":"donor_committed","assigned_donor_id":key(&donor)}),
+                    rev(&booking),
+                    200,
+                )
+                .await;
+            c.send(
+                "POST",
+                &format!("demand/{}/arrangement", key(&booking)),
+                json!({"arrangement_status":"blood_arranged"}),
+                rev(&committed),
+                200,
+            )
+            .await
+        }
+    };
+    let booking = c
+        .post("transfusions", json!({"patient_id":p,"due_on":day(3)}), 201)
+        .await;
+    let d = c.donor(&p, "A+").await;
+    arrange(&c, booking.clone(), d.clone()).await;
+    // A donation by the arranged donor keeps the arrangement.
+    c.post(
+        "blood-donations",
+        json!({"donor_id":key(&d),"donated_on":day(0)}),
+        201,
+    )
+    .await;
+    let row = &c.get("demand/A%2B/children", 200).await[0];
+    assert_eq!(row["arrangement_status"], "blood_arranged");
+    assert_eq!(row["assigned_donor_id"], d["id"]);
+    // Deferring that donor releases it to pending with no donor, audited.
+    let fresh = c.get(&format!("blood-donors/{}", key(&d)), 200).await;
+    c.send(
+        "POST",
+        &format!("blood-donors/{}/status", key(&d)),
+        json!({"status":"temporarily_deferred","reason":"Synthetic illness"}),
+        rev(&fresh),
+        200,
+    )
+    .await;
+    let row = &c.get("demand/A%2B/children", 200).await[0];
+    assert_eq!(row["arrangement_status"], "pending");
+    assert!(row["assigned_donor_id"].is_null());
+    assert_eq!(audit_reason(&db, key(&booking), "Donor deferred").await, 1);
+    // Archiving an arranged donor releases too.
+    let e = c.donor(&p, "A+").await;
+    let pending = c.get(&format!("transfusions/{}", key(&booking)), 200).await;
+    arrange(&c, pending, e.clone()).await;
+    let fresh = c.get(&format!("blood-donors/{}", key(&e)), 200).await;
+    c.send(
+        "DELETE",
+        &format!("blood-donors/{}", key(&e)),
+        json!({"reason":"Moved abroad"}),
+        rev(&fresh),
+        200,
+    )
+    .await;
+    let row = &c.get("demand/A%2B/children", 200).await[0];
+    assert_eq!(row["arrangement_status"], "pending");
+    assert_eq!(audit_reason(&db, key(&booking), "Donor archived").await, 1);
+}
+
+#[tokio::test]
+async fn demand_counts_bags_from_ml_and_takes_a_compatible_donor_with_a_note() {
+    let (c, _dir, p, db) = Client::fixture().await;
+    c.post("transfusions", json!({"patient_id":p,"performed_on":day(-20),"facility":"Demo","transfused_group":"A+","pre_hb":8,"quantity":450,"unit":"ml","reaction":"none","next_due_on":day(5)}), 201).await;
+    let row = &c.get("demand/A%2B/children", 200).await[0];
+    assert_eq!(
+        (row["bags"].clone(), row["estimated"].clone()),
+        (json!(2), json!(true))
+    );
+    let booking = c
+        .get(&format!("transfusions/{}", s(&row["transfusion_id"])), 200)
+        .await;
+    let universal = c.donor(&p, "O-").await;
+    let wrong = c.donor(&p, "B+").await;
+    let commit = |d: &Value, reason: Option<&str>| json!({"arrangement_status":"donor_committed","assigned_donor_id":key(d),"reason":reason});
+    let path = format!("demand/{}/arrangement", key(&booking));
+    c.send(
+        "POST",
+        &path,
+        commit(&wrong, Some("Synthetic")),
+        rev(&booking),
+        409,
+    )
+    .await;
+    assert_eq!(
+        c.refused("POST", &path, commit(&universal, None), rev(&booking), 422)
+            .await,
+        "GROUP_NOTE_REQUIRED"
+    );
+    let done = c
+        .send(
+            "POST",
+            &path,
+            commit(&universal, Some("No A+ donor this week")),
+            rev(&booking),
+            200,
+        )
+        .await;
+    assert_eq!(done["assigned_donor_id"], universal["id"]);
+    assert_eq!(
+        audit_reason(
+            &db,
+            key(&booking),
+            "Compatible donor of group O- for a child of group A+: No A+ donor this week"
+        )
+        .await,
+        1
+    );
+    // The arranged step accepts the compatible donor too.
+    c.send(
+        "POST",
+        &path,
+        json!({"arrangement_status":"blood_arranged"}),
+        rev(&done),
+        200,
+    )
+    .await;
+    // Nearby donors list other compatible groups only when asked, after the child's own group.
+    let own = c.donor(&p, "A+").await;
+    let spare = c.donor(&p, "O+").await;
+    let list = c
+        .get(&format!("demand/A%2B/donors?patient_id={p}"), 200)
+        .await;
+    assert_eq!(list.as_array().unwrap().len(), 1);
+    let wide = c
+        .get(
+            &format!("demand/A%2B/donors?patient_id={p}&compatible=true"),
+            200,
+        )
+        .await;
+    let ids: Vec<_> = wide
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x["id"].clone())
+        .collect();
+    assert_eq!(ids, vec![own["id"].clone(), spare["id"].clone()]);
+    for (d, r, ok) in [
+        ("O-", "AB+", true),
+        ("A-", "A+", true),
+        ("A+", "A-", false),
+        ("AB+", "AB-", false),
+        ("B-", "AB-", true),
+        ("B+", "A+", false),
+    ] {
+        assert_eq!(
+            thalas::modules::demand::service::compatible(d, r),
+            ok,
+            "{d}->{r}"
+        );
+    }
+}
+
+fn s(v: &Value) -> &str {
+    v.as_str().unwrap()
+}
+
+#[tokio::test]
+async fn zakat_needs_an_eligible_family_or_a_reason() {
+    let (c, _dir, p, db) = Client::fixture().await;
+    let cash = &c.get("payment-accounts", 200).await[0];
+    let mut pay = payment(&p, key(cash));
+    pay["auto_post"] = json!(false);
+    pay["zakat_reason"] = Value::Null;
+    assert_eq!(
+        c.refused("POST", "aid", pay.clone(), "", 409).await,
+        "ZAKAT_NOT_ELIGIBLE"
+    );
+    pay["zakat_reason"] = json!("Committee approved for this family");
+    let aid = c.post("aid", pay.clone(), 201).await;
+    assert_eq!(
+        audit_reason(&db, key(&aid), "Zakat given to a family that is not Zakat eligible (partly supported): Committee approved%").await,
+        1
+    );
+    // General fund needs nothing.
+    pay["fund"] = json!("general");
+    pay["zakat_reason"] = Value::Null;
+    c.post("aid", pay, 201).await;
+    // Zakat medicine follows the same rule.
+    let m = c.item("Zakat demo", 1).await;
+    let b = c.receive(&m, 200, 20, "purchased").await;
+    let mut give = issue(&p, &b, 2);
+    give["funding"] = json!("zakat");
+    assert_eq!(
+        c.refused("POST", "issues", give.clone(), "", 409).await,
+        "ZAKAT_NOT_ELIGIBLE"
+    );
+    assert_eq!(
+        c.get(&format!("stock-batches/{}", key(&b)), 200).await["remaining"],
+        20
+    );
+    give["zakat_reason"] = json!("Emergency, committee informed");
+    let issued = c.post("issues", give, 201).await;
+    assert_eq!(
+        audit_reason(&db, key(&issued), "Zakat given%Emergency%").await,
+        1
+    );
+    // An eligible family needs no reason.
+    sqlx::query("UPDATE families SET tier='zakat_eligible'")
+        .execute(&db)
+        .await
+        .unwrap();
+    let mut eligible = issue(&p, &b, 1);
+    eligible["funding"] = json!("zakat");
+    c.post("issues", eligible, 201).await;
+}
+
+#[tokio::test]
+async fn deceased_or_transferred_child_keeps_no_open_plans_and_prints_no_next_dates() {
+    let (c, _dir, p, db) = Client::fixture().await;
+    let booking = c
+        .post("transfusions", json!({"patient_id":p,"due_on":day(5)}), 201)
+        .await;
+    let d = c.donor(&p, "A+").await;
+    assert_eq!(c.reserve(key(&booking), rev(&booking), key(&d)).await, 200);
+    let checkup = c.post("consultations", json!({"patient_id":p,"scheduled_on":day(10),"status":"scheduled","doctor":"Demo","facility":"Centre","purpose":"Review"}), 201).await;
+    let profile = c.get(&format!("patients/{p}"), 200).await;
+    assert_eq!(profile["next_due"], day(5));
+    assert_eq!(profile["next_checkup"], day(10));
+    let child = &profile["patient"];
+    c.send(
+        "POST",
+        &format!("patients/{p}/lifecycle"),
+        json!({"lifecycle_status":"deceased","status_date":day(0),"status_note":"Synthetic note"}),
+        rev(child),
+        200,
+    )
+    .await;
+    let t = c.get(&format!("transfusions/{}", key(&booking)), 200).await;
+    assert!(!t["cancelled_at"].is_null());
+    assert_eq!(
+        t["cancel_reason"],
+        "Child moved, stopped or died: Child died"
+    );
+    assert!(t["assigned_donor_id"].is_null());
+    assert_eq!(
+        c.get(&format!("blood-donors/{}", key(&d)), 200).await["reserved"],
+        Value::Null
+    );
+    assert_eq!(
+        audit_reason(&db, key(&booking), "Booking cancelled: Child died").await,
+        1
+    );
+    assert_eq!(
+        audit_reason(
+            &db,
+            key(&checkup),
+            "Scheduled checkup cancelled: Child died"
+        )
+        .await,
+        1
+    );
+    let after = c.get(&format!("patients/{p}"), 200).await;
+    assert!(after["next_due"].is_null() && after["next_checkup"].is_null());
+    let print = c.get(&format!("patients/{p}/print"), 200).await;
+    assert!(print["sections"]["next_due"].is_null() && print["sections"]["next_checkup"].is_null());
+    // A child who completed BMT keeps the records but shows no next dates either.
+    let village = after["patient"]["village_id"].clone();
+    let family = after["patient"]["family_id"].clone();
+    let other = c.post("patients", json!({"patient":{"full_name":"Synthetic BMT","dob":"2016-05-01","gender":"male","blood_group":"A+","address":"Synthetic","village_id":village,"phone":"0300-0000000","lifecycle_status":"active","status_date":"2025-01-01","diagnosis":"Synthetic"},"family":{"id":family},"support":{"effective_on":"2025-01-01","reason":"Initial","free_medicines":true,"free_lab_tests":false,"blood_transfusion_support":true,"financial_assistance":false},"media_ids":[]}), 201).await;
+    let o = key(&other).to_string();
+    c.post("transfusions", json!({"patient_id":o,"due_on":day(7)}), 201)
+        .await;
+    let fresh = c.get(&format!("patients/{o}"), 200).await;
+    c.send(
+        "POST",
+        &format!("patients/{o}/lifecycle"),
+        json!({"lifecycle_status":"completed_bmt","status_date":day(0),"status_note":"Synthetic"}),
+        rev(&fresh["patient"]),
+        200,
+    )
+    .await;
+    let bmt = c.get(&format!("patients/{o}"), 200).await;
+    assert!(bmt["next_due"].is_null());
+    assert_eq!(
+        count(
+            &db,
+            &format!(
+                "SELECT count(*) FROM transfusions WHERE patient_id='{o}' AND cancelled_at IS NULL"
+            )
+        )
+        .await,
+        1
+    );
+}
+
+#[tokio::test]
+async fn overdue_pledges_count_catch_up_payments_in_the_checked_month() {
+    let (c, _dir, _, _) = Client::fixture().await;
+    let d = c.post("financial-donors", json!({"name":"Catch-up giver","kind":"monthly","pledge_paisa":5000,"pledge_start":"2024-01-15"}), 201).await;
+    let cash = &c.get("payment-accounts", 200).await[0];
+    let path = format!("pledges/overdue?month=2024-03&donor_id={}", key(&d));
+    // January and February are due by March; nothing paid yet.
+    let due = c.get(&path, 200).await;
+    assert_eq!(
+        (due[0]["due_paisa"].clone(), due[0]["paid_paisa"].clone()),
+        (json!(10000), json!(0))
+    );
+    // A payment on 10 January (before the 15th start day) counts for January.
+    c.post("donations", json!({"donor_id":key(&d),"amount_paisa":5000,"fund":"general","method":"cash","received_on":"2024-01-10","account_id":key(cash)}), 201).await;
+    assert_eq!(c.get(&path, 200).await[0]["paid_paisa"], 5000);
+    // A catch-up on 3 March clears February for the March check.
+    c.post("donations", json!({"donor_id":key(&d),"amount_paisa":5000,"fund":"general","method":"cash","received_on":"2024-03-03","account_id":key(cash)}), 201).await;
+    assert_eq!(c.get(&path, 200).await, json!([]));
+    // The February check still sees February's position at the end of February.
+    let feb = c
+        .get(
+            &format!("pledges/overdue?month=2024-02&donor_id={}", key(&d)),
+            200,
+        )
+        .await;
+    assert_eq!(feb, json!([]));
+    let apr = c
+        .get(
+            &format!("pledges/overdue?month=2024-05&donor_id={}", key(&d)),
+            200,
+        )
+        .await;
+    assert_eq!(
+        (apr[0]["due_paisa"].clone(), apr[0]["paid_paisa"].clone()),
+        (json!(20000), json!(10000))
+    );
+}
+
+#[tokio::test]
+async fn resigned_staff_with_marks_are_paid_codes_never_repeat_and_marks_come_back() {
+    let (c, _dir, _, db) = Client::fixture().await;
+    let staff = |name: &str, cnic: &str, status: &str| json!({"name":name,"phone":"000","cnic":cnic,"designation":"Demo","address":"Test","joined_on":"2024-01-01","base_paisa":100000,"status":status});
+    let a = c
+        .post(
+            "staff",
+            staff("Synthetic one", "0000000000010", "active"),
+            201,
+        )
+        .await;
+    let b = c
+        .post(
+            "staff",
+            staff("Synthetic two", "0000000000011", "active"),
+            201,
+        )
+        .await;
+    assert_eq!(
+        (a["staff_code"].clone(), b["staff_code"].clone()),
+        (json!("STF-0001"), json!("STF-0002"))
+    );
+    // A code given out of order (an import or an earlier version) is never repeated.
+    sqlx::query("UPDATE staff SET staff_code='STF-0007' WHERE id=?")
+        .bind(key(&b))
+        .execute(&db)
+        .await
+        .unwrap();
+    let n = c
+        .post(
+            "staff",
+            staff("Synthetic three", "0000000000012", "active"),
+            201,
+        )
+        .await;
+    assert_eq!(n["staff_code"], "STF-0008");
+    let gone = c
+        .post(
+            "staff",
+            staff("Synthetic resigned", "0000000000013", "resigned"),
+            201,
+        )
+        .await;
+    // The resigned member worked part of May; the one who left earlier did not.
+    let mark = |id: &str, day: &str| json!({"staff_id":id,"work_date":day,"status":"present"});
+    c.send(
+        "PUT",
+        "attendance",
+        json!({"month":"2024-05","entries":[mark(key(&gone),"2024-05-20"),mark(key(&a),"2024-05-20")]}),
+        "",
+        200,
+    )
+    .await;
+    // A mark removed earlier comes back live when marked again.
+    sqlx::query("UPDATE staff_attendance SET deleted_at='t' WHERE staff_id=?")
+        .bind(key(&a))
+        .execute(&db)
+        .await
+        .unwrap();
+    assert_eq!(
+        c.get(
+            &format!("attendance?month=2024-05&staff_id={}", key(&a)),
+            200
+        )
+        .await,
+        json!([])
+    );
+    c.send(
+        "PUT",
+        "attendance",
+        json!({"month":"2024-05","entries":[mark(key(&a),"2024-05-20")]}),
+        "",
+        200,
+    )
+    .await;
+    let back = c
+        .get(
+            &format!("attendance?month=2024-05&staff_id={}", key(&a)),
+            200,
+        )
+        .await;
+    assert_eq!(back.as_array().unwrap().len(), 1);
+    let cash = &c.get("payment-accounts", 200).await[0];
+    let run = c
+        .post(
+            "payroll-runs",
+            json!({"month":"2024-05","account_id":key(cash)}),
+            201,
+        )
+        .await;
+    let items = c
+        .get(&format!("payroll-runs/{}/items", key(&run)), 200)
+        .await;
+    let names: Vec<_> = items
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["name"].as_str().unwrap().to_string())
+        .collect();
+    assert!(
+        names.contains(&"Synthetic resigned".to_string()),
+        "{names:?}"
+    );
+    assert_eq!(names.len(), 4);
+    // A month without their marks leaves them out.
+    let june = c
+        .post(
+            "payroll-runs",
+            json!({"month":"2024-06","account_id":key(cash)}),
+            201,
+        )
+        .await;
+    let items = c
+        .get(&format!("payroll-runs/{}/items", key(&june)), 200)
+        .await;
+    assert_eq!(items.as_array().unwrap().len(), 3);
+}
+
+#[tokio::test]
+async fn retired_catalog_names_come_back_on_add_with_their_history() {
+    let (c, _dir, _, db) = Client::fixture().await;
+    let retire = |path: String, rev: String| {
+        let c = c.clone_ref();
+        async move {
+            c.send(
+                "POST",
+                &format!("{path}/retire"),
+                json!({"reason":"Not used"}),
+                &rev,
+                200,
+            )
+            .await
+        }
+    };
+    for (path, body) in [
+        ("accounts", json!({"name":"Synthetic bank","kind":"bank"})),
+        (
+            "expense-categories",
+            json!({"name":"Synthetic supplies","classification":"patient","zakat_allowed":true}),
+        ),
+        (
+            "medicines",
+            json!({"name":"Synthetic syrup","strength":"5 mg","unit":"ml","low_threshold":3}),
+        ),
+        ("lab-test-types", json!({"name":"Synthetic panel"})),
+    ] {
+        let first = c.post(path, body.clone(), 201).await;
+        retire(format!("{path}/{}", key(&first)), rev(&first).to_string()).await;
+        c.get(&format!("{path}/{}", key(&first)), 404).await;
+        let again = c.post(path, body.clone(), 201).await;
+        assert_eq!(again["id"], first["id"], "{path}");
+        assert_eq!(
+            count(&db, &format!("SELECT count(*) FROM audit_logs WHERE record_id='{}' AND action='RESTORE' AND reason LIKE 'Added again under the same name%'", key(&first))).await,
+            1,
+            "{path}"
+        );
+        // A second add of a live name is still a conflict.
+        c.post(path, body, 409).await;
+    }
+    // Different settings under a retired name: refused rather than changing the old record.
+    let first = c
+        .post(
+            "accounts",
+            json!({"name":"Synthetic till","kind":"cash_in_hand"}),
+            201,
+        )
+        .await;
+    retire(format!("accounts/{}", key(&first)), rev(&first).to_string()).await;
+    assert_eq!(
+        c.refused(
+            "POST",
+            "accounts",
+            json!({"name":"Synthetic till","kind":"bank"}),
+            "",
+            409
+        )
+        .await,
+        "RETIRED_DIFFERENT"
+    );
+    // The same for an expense category with another classification or Zakat setting.
+    let first = c
+        .post(
+            "expense-categories",
+            json!({"name":"Synthetic fuel","classification":"patient","zakat_allowed":true}),
+            201,
+        )
+        .await;
+    retire(
+        format!("expense-categories/{}", key(&first)),
+        rev(&first).to_string(),
+    )
+    .await;
+    for other in [
+        json!({"name":"Synthetic fuel","classification":"patient","zakat_allowed":false}),
+        json!({"name":"Synthetic fuel","classification":"administrative","zakat_allowed":false}),
+    ] {
+        assert_eq!(
+            c.refused("POST", "expense-categories", other, "", 409)
+                .await,
+            "RETIRED_DIFFERENT"
+        );
+    }
+    // The retired category kept its settings, and a live name stays the plain conflict.
+    let kept: (String, i64) = sqlx::query_as(
+        "SELECT classification,zakat_allowed FROM expense_categories WHERE name='Synthetic fuel'",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(kept, ("patient".into(), 1));
+    c.post(
+        "accounts",
+        json!({"name":"Synthetic live till","kind":"bank"}),
+        201,
+    )
+    .await;
+    assert_eq!(
+        c.refused(
+            "POST",
+            "accounts",
+            json!({"name":"Synthetic live till","kind":"cash_in_hand"}),
+            "",
+            409
+        )
+        .await,
+        "CONFLICT"
+    );
+}
+
+#[tokio::test]
+async fn super_admin_resets_a_forgotten_password_with_the_recovery_key() {
+    use thalas::core::backup::{Config, Runtime};
+    let dir = tempfile::tempdir().unwrap();
+    let db = db::memory().await.unwrap();
+    let mut app = App::new(
+        db.clone(),
+        LocalFsStorage::new(dir.path().into(), &"ab".repeat(32)).unwrap(),
+    );
+    let recovery: [u8; 32] = [7u8; 32];
+    app.backup = std::sync::Arc::new(Runtime::configured(
+        Config {
+            root: dir.path().into(),
+            db_key: "ab".repeat(32),
+            recovery,
+        },
+        Default::default(),
+        None,
+    ));
+    let mut c = Client {
+        setup: app.setup.clone(),
+        router: thalas::router(app, "localhost".into(), "http://localhost:5173"),
+        token: String::new(),
+    };
+    c.post(
+        "setup",
+        json!({"username":"admin","password":"synthetic-1234","role":"super_admin"}),
+        201,
+    )
+    .await;
+    c.token = c
+        .post(
+            "auth/login",
+            json!({"username":"admin","password":"synthetic-1234"}),
+            200,
+        )
+        .await["token"]
+        .as_str()
+        .unwrap()
+        .into();
+    c.post(
+        "users",
+        json!({"username":"manager-one","password":"synthetic-only-123","role":"manager"}),
+        201,
+    )
+    .await;
+    let key_text = hex::encode(recovery);
+    let grouped: String = key_text
+        .as_bytes()
+        .chunks(4)
+        .map(|c| std::str::from_utf8(c).unwrap().to_uppercase())
+        .collect::<Vec<_>>()
+        .join("-");
+    let recover =
+        |user: &str, k: &str, pw: &str| json!({"username":user,"recovery_key":k,"new_password":pw});
+    // Wrong key, a manager, an unknown user and a short password are all refused.
+    let wrong = hex::encode([8u8; 32]);
+    assert_eq!(
+        c.refused(
+            "POST",
+            "auth/recover",
+            recover("admin", &wrong, "new-synthetic-pass"),
+            "",
+            401
+        )
+        .await,
+        "UNAUTHENTICATED"
+    );
+    assert_eq!(
+        c.refused(
+            "POST",
+            "auth/recover",
+            recover("manager-one", &key_text, "new-synthetic-pass"),
+            "",
+            401
+        )
+        .await,
+        "UNAUTHENTICATED"
+    );
+    c.post(
+        "auth/recover",
+        recover("nobody", &key_text, "new-synthetic-pass"),
+        401,
+    )
+    .await;
+    c.post("auth/recover", recover("admin", &key_text, "short"), 400)
+        .await;
+    assert_eq!(
+        count(&db, "SELECT count(*) FROM audit_logs WHERE reason LIKE 'Password reset with the recovery key refused%'").await,
+        1
+    );
+    // The printed key may be typed in groups with dashes and in capitals.
+    let done = c
+        .post(
+            "auth/recover",
+            recover("admin", &grouped, "new-synthetic-pass"),
+            200,
+        )
+        .await;
+    assert_eq!(done["reset"], true);
+    // Every session of the account is signed out; the new password signs in, the old does not.
+    c.get("auth/me", 401).await;
+    c.post(
+        "auth/login",
+        json!({"username":"admin","password":"synthetic-1234"}),
+        401,
+    )
+    .await;
+    c.post(
+        "auth/login",
+        json!({"username":"admin","password":"new-synthetic-pass"}),
+        200,
+    )
+    .await;
+    assert_eq!(
+        count(&db, "SELECT count(*) FROM audit_logs WHERE reason='Password reset with the clinic recovery key'").await,
+        1
+    );
+    // Rate limited per account like sign-in.
+    let mut codes = vec![];
+    for _ in 0..6 {
+        let (code, _) = c
+            .keyed(
+                "auth/recover",
+                &recover("admin", &wrong, "new-synthetic-pass"),
+                &id(),
+            )
+            .await;
+        codes.push(code);
+    }
+    assert_eq!(codes.last(), Some(&429), "{codes:?}");
+    // Recovery tries are counted apart from sign-in: 60 of them in a minute (the most the
+    // shared count allowed before) leave signing in open.
+    for n in 0..12 {
+        for _ in 0..5 {
+            c.keyed(
+                "auth/recover",
+                &recover(&format!("synthetic{n}"), &wrong, "new-synthetic-pass"),
+                &id(),
+            )
+            .await;
+        }
+    }
+    let (code, _) = c
+        .keyed(
+            "auth/recover",
+            &recover("synthetic-other", &wrong, "new-synthetic-pass"),
+            &id(),
+        )
+        .await;
+    assert_eq!(code, 429);
+    c.post(
+        "auth/login",
+        json!({"username":"admin","password":"new-synthetic-pass"}),
+        200,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn recovery_without_a_configured_key_is_not_available() {
+    let (c, _dir, _, _) = Client::fixture().await;
+    c.post(
+        "auth/recover",
+        json!({"username":"staff","recovery_key":"00","new_password":"new-synthetic-pass"}),
+        503,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_locked_session_is_refused_until_unlocked_or_signed_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = db::memory().await.unwrap();
+    let state = App::new(
+        db.clone(),
+        LocalFsStorage::new(dir.path().to_owned(), &"ab".repeat(32)).unwrap(),
+    );
+    let mut c = Client {
+        setup: state.setup.clone(),
+        router: thalas::router(state, "localhost".into(), "http://localhost:5173"),
+        token: String::new(),
+    };
+    let seed = json!({"username":"lockadmin","password":"synthetic-example","role":"super_admin"});
+    c.post("setup", seed, 201).await;
+    let login = json!({"username":"lockadmin","password":"synthetic-example"});
+    let first = c.post("auth/login", login.clone(), 200).await;
+    let second = c.post("auth/login", login, 200).await;
+    c.token = first["token"].as_str().unwrap().into();
+    c.get("auth/me", 200).await;
+    c.post("auth/lock", json!({}), 200).await;
+    // Locking again is harmless; everything else answers LOCKED, including token refresh.
+    c.post("auth/lock", json!({}), 200).await;
+    assert_eq!(
+        c.refused("GET", "auth/me", Value::Null, "", 401).await,
+        "LOCKED"
+    );
+    assert_eq!(
+        c.refused("GET", "backup/status", Value::Null, "", 401)
+            .await,
+        "LOCKED"
+    );
+    assert_eq!(
+        c.refused("POST", "auth/refresh", json!({}), "", 401).await,
+        "LOCKED"
+    );
+    // Another session of the same account is not locked.
+    let other = Client {
+        setup: c.setup.clone(),
+        router: c.router.clone(),
+        token: second["token"].as_str().unwrap().into(),
+    };
+    other.get("auth/me", 200).await;
+    sqlx::query("CREATE TRIGGER refuse_unlock BEFORE INSERT ON audit_logs WHEN NEW.reason='Screen unlocked' BEGIN SELECT RAISE(ABORT,'synthetic audit failure'); END").execute(&db).await.unwrap();
+    c.post("auth/unlock", json!({"password":"synthetic-example"}), 500)
+        .await;
+    sqlx::query("DROP TRIGGER refuse_unlock")
+        .execute(&db)
+        .await
+        .unwrap();
+    assert_eq!(
+        c.refused("GET", "auth/me", Value::Null, "", 401).await,
+        "LOCKED"
+    );
+    // A wrong password keeps it locked.
+    assert_eq!(
+        c.refused(
+            "POST",
+            "auth/unlock",
+            json!({"password":"wrong-password"}),
+            "",
+            401
+        )
+        .await,
+        "UNAUTHENTICATED"
+    );
+    assert_eq!(
+        c.refused("GET", "auth/me", Value::Null, "", 401).await,
+        "LOCKED"
+    );
+    c.post("auth/unlock", json!({"password":"synthetic-example"}), 200)
+        .await;
+    c.get("auth/me", 200).await;
+    // Locked, then signed out: the session is gone, not just locked.
+    c.post("auth/lock", json!({}), 200).await;
+    c.post("auth/logout", json!({}), 200).await;
+    assert_eq!(
+        c.refused("GET", "auth/me", Value::Null, "", 401).await,
+        "UNAUTHENTICATED"
+    );
+    assert_eq!(
+        c.refused(
+            "POST",
+            "auth/unlock",
+            json!({"password":"synthetic-example"}),
+            "",
+            401
+        )
+        .await,
+        "UNAUTHENTICATED"
+    );
+    let audited: Vec<String> = sqlx::query_scalar(
+        "SELECT reason FROM audit_logs WHERE module='auth' AND reason LIKE 'Screen%' ORDER BY created_at",
+    )
+    .fetch_all(&db)
+    .await
+    .unwrap();
+    assert_eq!(
+        audited,
+        ["Screen locked", "Screen unlocked", "Screen locked"]
+    );
+    // Unlock attempts are rate limited like sign-in: twelve a minute per account (three were used, including the failed audit).
+    c.token = other.token.clone();
+    c.post("auth/lock", json!({}), 200).await;
+    let wrong = json!({"password":"wrong-password"});
+    for _ in 0..9 {
+        c.refused("POST", "auth/unlock", wrong.clone(), "", 401)
+            .await;
+    }
+    assert_eq!(
+        c.refused("POST", "auth/unlock", wrong, "", 429).await,
+        "RATE_LIMITED"
+    );
+}
+
+impl Client {
+    /// Every page of a list, following next_cursor; also checks no row repeats.
+    async fn every_page(&self, path: &str) -> Vec<Value> {
+        let mut rows: Vec<Value> = vec![];
+        let mut cursor: Option<String> = None;
+        loop {
+            let sep = if path.contains('?') { '&' } else { '?' };
+            let url = match &cursor {
+                Some(c) => format!("{path}{sep}cursor={c}"),
+                None => path.to_string(),
+            };
+            let (code, body) = self.envelope(&url).await;
+            assert_eq!(code, 200, "{url} {body}");
+            rows.extend(body["data"].as_array().unwrap().iter().cloned());
+            match body["meta"]["next_cursor"].as_str() {
+                Some(c) => cursor = Some(c.to_string()),
+                None => break,
+            }
+        }
+        let mut ids: Vec<&str> = rows.iter().map(|r| r["id"].as_str().unwrap()).collect();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), rows.len(), "{path}: a row repeated across pages");
+        rows
+    }
+}
+
+/// AG 5.1: donors, one donor's donations and families are filtered, searched and paged in SQL
+/// (q and limit serve the pickers). Pages follow each other without gaps or repeats.
+#[tokio::test]
+async fn donor_donation_and_family_lists_page_and_search_in_sql() {
+    let (c, _dir, p, db) = Client::fixture().await;
+    let village = c.get(&format!("patients/{p}"), 200).await["patient"]["village_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let actor: String = sqlx::query_scalar("SELECT id FROM users WHERE username='staff'")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    let groups = ["A+", "B-", "O+"];
+    let recent = (chrono::Utc::now() - chrono::Duration::days(10))
+        .date_naive()
+        .to_string();
+    let mut donors = vec![];
+    for i in 0..260 {
+        let k = id();
+        let name = if i % 5 == 0 {
+            format!("Kamran Ali {i:03}")
+        } else {
+            format!("Bilal Khan {i:03}")
+        };
+        let status = if i % 13 == 0 {
+            "temporarily_deferred"
+        } else {
+            "eligible"
+        };
+        // Several donors share a creation time, so the id breaks the tie.
+        let created = format!("2026-01-01T00:{:02}:00.000000Z", i / 3);
+        sqlx::query("INSERT INTO blood_donors(id,created_by,created_at,updated_at,name,blood_group,phone,village_id,dob,gender,status,reason,last_donation_date) VALUES(?1,?2,?3,?3,?4,?5,?6,?7,'1990-01-01','male',?8,?9,?10)")
+            .bind(&k).bind(&actor).bind(&created).bind(&name).bind(groups[i % 3]).bind(format!("0300{i:07}"))
+            .bind(&village).bind(status).bind((status != "eligible").then_some("Synthetic"))
+            .bind((i % 4 == 0).then_some(&recent))
+            .execute(&db).await.unwrap();
+        donors.push((k, created, name, groups[i % 3], status, i % 4 == 0));
+    }
+    let mut newest = donors.clone();
+    newest.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    let ids = |rows: &[Value]| {
+        rows.iter()
+            .map(|r| r["id"].as_str().unwrap().to_string())
+            .collect::<Vec<_>>()
+    };
+    // Every donor, newest first, at the default and the largest page size.
+    for size in ["", "?limit=100"] {
+        let all = c.every_page(&format!("blood-donors{size}")).await;
+        // The fixture may hold donors of its own; ours come in order.
+        let ours: Vec<String> = ids(&all)
+            .into_iter()
+            .filter(|x| donors.iter().any(|d| &d.0 == x))
+            .collect();
+        assert_eq!(ours, newest.iter().map(|d| d.0.clone()).collect::<Vec<_>>());
+    }
+    // Search by name (any case) or phone, with a small page as the pickers use.
+    let kamran = c.every_page("blood-donors?q=KAMRAN&limit=7").await;
+    assert_eq!(kamran.len(), 52);
+    assert!(kamran
+        .iter()
+        .all(|r| r["name"].as_str().unwrap().starts_with("Kamran")));
+    let phone = c.get("blood-donors?q=03000000017&limit=25", 200).await;
+    assert_eq!(phone.as_array().unwrap().len(), 1);
+    assert_eq!(phone[0]["name"], "Bilal Khan 017");
+    // Group and status filters, and donors who can give today.
+    let b = c
+        .every_page("blood-donors?blood_group=B-&status=eligible&limit=50")
+        .await;
+    let expected = donors
+        .iter()
+        .filter(|d| d.3 == "B-" && d.4 == "eligible")
+        .count();
+    assert_eq!(b.len(), expected);
+    let today = c
+        .every_page("blood-donors?eligible_today=true&q=khan&limit=100")
+        .await;
+    let expected = donors
+        .iter()
+        .filter(|d| d.2.contains("Khan") && d.4 == "eligible" && !d.5)
+        .count();
+    assert_eq!(today.len(), expected);
+    assert!(today
+        .iter()
+        .all(|r| r["ready"] == true && r["reserved"].is_null()));
+    // A cursor belongs to its filters; a tampered or foreign one is refused.
+    let (_, first) = c.envelope("blood-donors?q=khan&limit=5").await;
+    let cursor = first["meta"]["next_cursor"].as_str().unwrap();
+    assert_eq!(
+        c.refused(
+            "GET",
+            &format!("blood-donors?q=kamran&limit=5&cursor={cursor}"),
+            Value::Null,
+            "",
+            400
+        )
+        .await,
+        "INVALID_CURSOR"
+    );
+    assert_eq!(
+        c.refused(
+            "GET",
+            &format!("blood-donors?q={}", "x".repeat(101)),
+            Value::Null,
+            "",
+            400
+        )
+        .await,
+        "INVALID_INPUT"
+    );
+    // One donor's donations, newest first, a page at a time; another donor's never mix in.
+    let (one, other) = (&newest[0].0, &newest[1].0);
+    for n in 0..30 {
+        for (donor, offset) in [(one, 0), (other, 400)] {
+            let on = (chrono::NaiveDate::from_ymd_opt(2020, 1, 1).unwrap()
+                + chrono::Duration::days(100 * n + offset))
+            .to_string();
+            sqlx::query("INSERT INTO blood_donations(id,created_by,created_at,updated_at,donor_id,donated_on) VALUES(?1,?2,?3,?3,?4,?5)")
+                .bind(id()).bind(&actor).bind(format!("2026-02-01T00:00:{n:02}.000000Z")).bind(donor).bind(on)
+                .execute(&db).await.unwrap();
+        }
+    }
+    let history = c
+        .every_page(&format!("blood-donations?donor_id={one}&limit=7"))
+        .await;
+    assert_eq!(history.len(), 30);
+    assert!(history.iter().all(|r| r["donor_id"] == one.as_str()));
+    let dates: Vec<&str> = history
+        .iter()
+        .map(|r| r["donated_on"].as_str().unwrap())
+        .collect();
+    assert!(dates.windows(2).all(|w| w[0] > w[1]));
+    let ranged = c
+        .every_page(&format!(
+            "blood-donations?donor_id={one}&from=2021-01-01&to=2022-12-31"
+        ))
+        .await;
+    assert!(
+        !ranged.is_empty()
+            && ranged
+                .iter()
+                .all(|r| ("2021-01-01".."2023-01-01").contains(&r["donated_on"].as_str().unwrap()))
+    );
+    // Families: code descending, searched by father's name, code or CNIC.
+    for i in 0..80 {
+        sqlx::query("INSERT INTO families(id,created_at,updated_at,created_by,family_code,father_name,father_cnic,father_alive,income_paisa,members,earners,affected_children,housing,tier) VALUES(?1,'t','t',?2,?3,?4,?5,1,0,3,1,1,'rented','partial')")
+            .bind(id()).bind(&actor).bind(format!("SF-{i:04}")).bind(if i % 4 == 0 { "Tariq Mehmood" } else { "Imran Shah" })
+            .bind(format!("12345-{i:07}-1"))
+            .execute(&db).await.unwrap();
+    }
+    let all = c.every_page("families?limit=9").await;
+    let codes: Vec<&str> = all
+        .iter()
+        .map(|r| r["family_code"].as_str().unwrap())
+        .collect();
+    assert!(codes.windows(2).all(|w| w[0] > w[1]));
+    assert!(codes.len() > 80);
+    assert_eq!(c.every_page("families?q=tariq&limit=6").await.len(), 20);
+    assert_eq!(c.every_page("families?q=sf-007").await.len(), 10);
+    assert_eq!(
+        c.get("families?q=12345-0000042", 200)
+            .await
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        c.refused("GET", "families?offset=3", Value::Null, "", 400)
+            .await,
+        "INVALID_INPUT"
+    );
+}
+
+/// AG 5.3: the profile screen gets each history list cut to the most recent entries with full
+/// counts; the printed file still reads the whole history.
+#[tokio::test]
+async fn the_profile_summary_carries_counts_and_prints_keep_everything() {
+    let (c, _dir, p, db) = Client::fixture().await;
+    let actor: String = sqlx::query_scalar("SELECT id FROM users WHERE username='staff'")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    for n in 0..130 {
+        let on = (chrono::NaiveDate::from_ymd_opt(2015, 1, 1).unwrap()
+            + chrono::Duration::days(14 * n))
+        .to_string();
+        sqlx::query("INSERT INTO transfusions(id,created_at,updated_at,created_by,patient_id,due_on,performed_on,arrangement_status,facility,transfused_group,quantity,unit) VALUES(?1,?2,?2,?3,?4,?5,?5,'pending','Synthetic clinic','B+',1,'units')")
+            .bind(id()).bind(format!("2026-03-01T00:00:{:02}.{n:06}Z", n % 60)).bind(&actor).bind(&p).bind(on)
+            .execute(&db).await.unwrap();
+    }
+    let profile = c.get(&format!("patients/{p}"), 200).await;
+    let counts = &profile["counts"];
+    assert_eq!(counts["recent"], 100);
+    assert_eq!(counts["transfusions"], 130);
+    let kept = profile["transfusions"].as_array().unwrap();
+    assert_eq!(kept.len(), 100);
+    // The oldest visits are the ones left out.
+    assert!(kept
+        .iter()
+        .all(|t| t["performed_on"].as_str().unwrap() > "2016-02-01"));
+    let printed = c.get(&format!("patients/{p}/print"), 200).await;
+    assert!(printed.to_string().matches("2015-01-01").count() >= 1);
+    // The rest of the history pages from the visit list.
+    assert_eq!(
+        c.every_page(&format!("transfusions?patient_id={p}&limit=50"))
+            .await
+            .len(),
+        130
+    );
 }

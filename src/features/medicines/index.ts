@@ -1,1 +1,2 @@
-export { Inventory, Medicines, IssueLog } from "./components/Medicines";
+export { Inventory } from "./components/Inventory";
+export { Medicines, IssueLog } from "./components/Medicines";

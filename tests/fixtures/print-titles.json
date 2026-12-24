@@ -2,7 +2,7 @@
   "comment": "Saved PDF names of every printed document (document.title while the preview is open). Checked by Rust core/export_name.rs print_parts and TypeScript printParts in src/shared/format/exportName.ts.",
   "cases": [
     { "kind": "complete_file", "fields": { "name": "Ayesha Bibi", "reg_no": "REG-2026-0001", "date": "2026-12-22" }, "name": "Ayesha_Bibi_REG-2026-0001_Complete_File_2026-12-22" },
-    { "kind": "donor_copy", "fields": { "name": "Ayesha Bibi", "reg_no": "REG-2026-0001", "date": "2026-12-22" }, "name": "Ayesha_Bibi_REG-2026-0001_Complete_File_Donor_Copy_2026-12-22" },
+    { "kind": "donor_copy", "fields": { "name": "Ayesha Bibi", "reg_no": "REG-2026-0001", "date": "2026-12-22" }, "name": "REG-2026-0001_Complete_File_Donor_Copy_2026-12-22" },
     { "kind": "registration_slip", "fields": { "name": "Ayesha Bibi", "reg_no": "REG-2026-0001", "date": "2026-12-22" }, "name": "Ayesha_Bibi_REG-2026-0001_Registration_Slip_2026-12-22" },
     { "kind": "transfusion_log", "fields": { "name": "Ayesha Bibi", "reg_no": "REG-2026-0001", "date": "2026-12-22" }, "name": "Ayesha_Bibi_REG-2026-0001_Transfusion_Log_2026-12-22" },
     { "kind": "salary_slip", "fields": { "name": "Bilal Ahmed", "staff_code": "STF-0003", "month": "2026-12" }, "name": "Bilal_Ahmed_STF-0003_Salary_Slip_2026-12" },

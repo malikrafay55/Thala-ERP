@@ -1,7 +1,20 @@
 import * as React from "react";
 import { cn } from "@/shared/ui/utils";
 
-function Table({ className, ...props }: React.ComponentProps<"table">) {
+function Table({
+  className,
+  embedded,
+  ...props
+}: React.ComponentProps<"table"> & { embedded?: boolean }) {
+  // Sticky grids already own their scrolling container.
+  if (embedded)
+    return (
+      <table
+        data-slot="table"
+        className={cn("w-full caption-bottom text-sm", className)}
+        {...props}
+      />
+    );
   return (
     <div
       data-slot="table-container"

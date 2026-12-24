@@ -59,14 +59,16 @@ export function Gallery({
     <>
       {!docs.length && <p>No documents linked.</p>}
       {docs.map((d, i) => (
-        <div className="line" key={d.id}>
+        <div className="flex flex-wrap items-center gap-2.5" key={d.id}>
           <strong>{d.original_name || documentLabel(d)}</strong>
-          <span className="badge">{documentLabel(d)}</span>
+          <span className="text-sm font-medium">{documentLabel(d)}</span>
           <span>{context(profile, d.id)}</span>
           <span>
             {formatDate(d.created_at)},{" "}
-            <span className="reg">{kind(d.mime)}</span>,{" "}
-            {Math.ceil(d.bytes / 1024)} KB
+            <span className="text-sm text-muted-foreground">
+              {kind(d.mime)}
+            </span>
+            , {Math.ceil(d.bytes / 1024)} KB
           </span>
           <Button variant="outline" onClick={() => choose(i)}>
             {action}

@@ -32,8 +32,8 @@
   await area("Kotli");
   await area("Kotli");
   await click("Add village");
-  type(await until(() => document.querySelector("dialog input")), "Sample village");
-  (await until(() => Array.from(document.querySelectorAll("dialog button:enabled"))
+  type(await until(() => document.querySelector("[role='dialog'] input")), "Sample village");
+  (await until(() => Array.from(document.querySelectorAll("[role='dialog'] button:enabled"))
     .find(b => b.textContent.trim() === "Add village"))).click();
   await until(() => Array.from(document.querySelectorAll(".villages *"))
     .some(s => s.textContent === "Sample village"));

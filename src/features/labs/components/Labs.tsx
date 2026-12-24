@@ -1,3 +1,4 @@
+import { NativeSelect } from "@/shared/ui/native-select";
 import { useState } from "react";
 import { FormSheet } from "../../../shared/ui/FormSheet";
 import { field, today, val, num, type Props } from "../../../shared/ui/Care";
@@ -11,7 +12,8 @@ import {
 } from "../../../shared/ui/dropdown-menu";
 import { formatDate } from "../../../shared/format";
 import { SectionTitle, SimpleTable } from "../../profile/components/parts";
-import { request } from "../../../shared/api/client";
+import { addRecord, request, revivedNote } from "../../../shared/api/client";
+import { toast } from "sonner";
 import type {
   Profile,
   Reading,
@@ -42,7 +44,10 @@ export function LabLog({
         </p>
       ))}
       {p.reports?.map((r) => (
-        <div key={r.id} className="event">
+        <div
+          key={r.id}
+          className="my-3 border-l-[3px] border-l-primary/30 px-3 py-1 text-sm wrap-anywhere"
+        >
           <strong>
             {r.test_date}: {category(r.test_type_id)} at {r.lab_name}
           </strong>
@@ -122,9 +127,13 @@ export function Labs({
         test_type_id: type,
         unit: val(f, "unit"),
       });
-    else if (mode === "Add category")
-      await request("/lab-test-types", "POST", { name: val(f, "name") });
-    else {
+    else if (mode === "Add category") {
+      const name = val(f, "name");
+      const added = await addRecord<{ id: string }>("/lab-test-types", {
+        name,
+      });
+      if (added.revived) toast.success(revivedNote(name));
+    } else {
       const values: Reading[] = [];
       for (const m of metrics) {
         const value = num(f, m.id),
@@ -421,7 +430,7 @@ export function Labs({
           {!selected && !row && mode !== "Add category" && (
             <label>
               Lab Category
-              <select
+              <NativeSelect
                 required
                 value={type ?? ""}
                 onChange={(e) => choose(e.target.value)}
@@ -436,7 +445,7 @@ export function Labs({
                     {c.name}
                   </option>
                 ))}
-              </select>
+              </NativeSelect>
             </label>
           )}
           {selected ? (
@@ -473,7 +482,7 @@ export function Labs({
                   {field("notes", "Notes", "text", true)}
                   <label>
                     Link order
-                    <select name="order_id" key={type}>
+                    <NativeSelect name="order_id" key={type}>
                       <option value="">No order</option>
                       {p.orders
                         ?.filter((o) => o.test_type_id === type && !o.report_id)
@@ -482,7 +491,7 @@ export function Labs({
                             {o.due_on}
                           </option>
                         ))}
-                    </select>
+                    </NativeSelect>
                   </label>
                 </>
               )}

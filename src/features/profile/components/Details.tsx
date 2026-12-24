@@ -35,7 +35,7 @@ export const formatCnic = (n?: string | null) =>
   n?.replace(/^(\d{5})(\d{7})(\d)$/, "$1-$2-$3") ?? "Not recorded";
 export function Details({ record }: { record: object }) {
   return (
-    <dl className="details">
+    <dl className="my-4 grid grid-cols-[repeat(auto-fit,minmax(min(210px,100%),1fr))] gap-4 [&_dt]:text-caption [&_dt]:text-muted-foreground [&_dd]:wrap-anywhere">
       {details(record).map(([k, v]) => (
         <div
           key={k}
@@ -88,7 +88,10 @@ export function History({ items }: { items: Support[] }) {
   return (
     <>
       {items.map((s) => (
-        <article className="event" key={s.id}>
+        <article
+          className="my-3 border-l-[3px] border-l-primary/30 px-3 py-1 text-sm wrap-anywhere"
+          key={s.id}
+        >
           <strong>
             {s.effective_on}: {badges(s).join(", ") || "No entitlements"}
           </strong>

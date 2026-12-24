@@ -215,7 +215,18 @@ pub async fn overdue(s: &App, h: &HeaderMap, f: Filters) -> Result<Vec<Pledge>> 
     if cutoff > reg::today() {
         return Err(INVALID);
     }
-    let gifts = repo::money_given(&mut tx).await?;
+    // Payments count from the first day of the pledge's first month through the end of the
+    // checked month (today for the current month), so a catch-up payment made in the checked
+    // month clears the months before it (AG 4.3). Summed in SQL per donor.
+    let month_end = cutoff
+        .checked_add_months(chrono::Months::new(1))
+        .and_then(|d| d.pred_opt())
+        .ok_or(INVALID)?;
+    let through = month_end.min(reg::today()).to_string();
+    let paid: std::collections::HashMap<String, i64> = repo::pledge_paid(&mut tx, &through)
+        .await?
+        .into_iter()
+        .collect();
     let mut rows = vec![];
     for d in repo::directory(&mut tx, None).await? {
         if f.donor_id.as_ref().is_some_and(|k| k != &d.id) {
@@ -238,12 +249,7 @@ pub async fn overdue(s: &App, h: &HeaderMap, f: Filters) -> Result<Vec<Pledge>> 
         let months =
             12 * (last.year() - begin.year()) + last.month() as i32 - begin.month() as i32 + 1;
         let due_paisa = i64::from(months) * d.pledge_paisa;
-        let end = last.to_string();
-        let paid_paisa = gifts
-            .iter()
-            .filter(|(donor, on, _)| donor == &d.id && on >= &start && on <= &end)
-            .map(|(_, _, paisa)| paisa)
-            .sum();
+        let paid_paisa = paid.get(&d.id).copied().unwrap_or(0);
         if paid_paisa < due_paisa {
             rows.push(Pledge {
                 donor_id: d.id,

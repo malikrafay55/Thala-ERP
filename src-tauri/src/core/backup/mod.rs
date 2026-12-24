@@ -22,6 +22,12 @@ use std::{
     time::{Duration, Instant},
 };
 use ts_rs::TS;
+/// Edition this build writes into archives and accepts on restore.
+pub const EDITION: &str = if cfg!(feature = "review") {
+    "review"
+} else {
+    "standard"
+};
 #[derive(Clone)]
 pub struct Config {
     pub root: PathBuf,
@@ -52,6 +58,9 @@ pub struct Runtime {
     pub cloud: r2::Link,
     sealed: Arc<archive::Sealed>,
     retention_checked: Mutex<Option<Instant>>,
+    /// How many cloud backups held up the last cloud attachment cleanup, so the audit log
+    /// says so once per change instead of at every check.
+    cloud_prune_skipped: Mutex<usize>,
     pub network: tokio::sync::Mutex<()>,
     picks: Mutex<HashMap<String, (String, String, PathBuf, Instant)>>,
     stages: Mutex<HashMap<String, (String, tempfile::TempDir, Instant)>>,
@@ -137,6 +146,11 @@ pub struct BackupStatus {
     pub cloud_configured: bool,
     pub sync_configured: bool,
     pub secondary: bool,
+    /// Attachments found missing or damaged by the check before the last upgrade (0 when that
+    /// check found none or no upgrade has run since 0.1.8).
+    pub media_problems: i32,
+    /// When that check ran.
+    pub media_checked_at: Option<String>,
 }
 fn color(value: Option<&str>) -> String {
     let Some(time) = value.and_then(|x| chrono::DateTime::parse_from_rfc3339(x).ok()) else {
@@ -151,8 +165,16 @@ fn color(value: Option<&str>) -> String {
 }
 pub async fn status(s: &App) -> Result<BackupStatus> {
     let(local_at,cloud_at,pending):(Option<String>,Option<String>,i32)=sqlx::query_as("SELECT max(CASE WHEN target='local' AND status='verified' AND operation!='restore' THEN finished_at END),max(CASE WHEN target IN ('cloud','sync_folder') AND status='verified' THEN finished_at END),count(CASE WHEN status IN ('queued','running') THEN 1 END) FROM backup_logs").fetch_one(&s.db).await?;
+    let check: Option<(String, Option<i32>)> = sqlx::query_as(
+        "SELECT created_at,json_extract(changes_json,'$.problems') FROM audit_logs WHERE record_id=? ORDER BY created_at DESC,rowid DESC LIMIT 1",
+    )
+    .bind(db::MEDIA_CHECK_RECORD)
+    .fetch_optional(&s.db)
+    .await?;
     let set = s.backup.settings.lock().unwrap();
     Ok(BackupStatus {
+        media_problems: check.as_ref().and_then(|c| c.1).unwrap_or(0),
+        media_checked_at: check.map(|c| c.0),
         local_color: color(local_at.as_deref()),
         cloud_color: color(cloud_at.as_deref()),
         local_at,
@@ -164,7 +186,7 @@ pub async fn status(s: &App) -> Result<BackupStatus> {
     })
 }
 pub async fn list(s: &App, key: Option<&str>) -> Result<Vec<Job>> {
-    Ok(sqlx::query_as(&format!("SELECT * FROM backup_logs WHERE deleted_at IS NULL AND {} ORDER BY created_at DESC LIMIT 100", only("id", 1, key))).bind(key).fetch_all(&s.db).await?)
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT * FROM backup_logs WHERE deleted_at IS NULL AND {} ORDER BY created_at DESC LIMIT 100", only("id", 1, key)))).bind(key).fetch_all(&s.db).await?)
 }
 async fn enqueue(s: &App, actor: &str, target: &str, op: &str, name: Option<&str>) -> Result<Job> {
     let mut tx = s.db.begin_with("BEGIN IMMEDIATE").await?;
@@ -232,14 +254,13 @@ async fn snapshot(s: &App, job: &Job, folder: PathBuf, target: &str) -> Result<(
         job.id
     );
     let path = folder.join(&name);
-    if archive::create_with(&s.db, ctx, path.clone(), s.backup.sealed.clone())
-        .await
-        .is_err()
-    {
+    let Ok(missing) = archive::create_with(&s.db, ctx, path.clone(), s.backup.sealed.clone()).await
+    else {
         state(s, job, "failed").await?;
         return Err(INTERNAL);
-    }
+    };
     state(s, job, "verified").await?;
+    record_missing(s, job, &missing).await?;
     if target != "usb" && job.operation != "safety" {
         let settings = s.backup.settings.lock().unwrap().clone();
         for (kind, enabled) in [
@@ -260,6 +281,46 @@ async fn snapshot(s: &App, job: &Job, folder: PathBuf, target: &str) -> Result<(
     }
     Ok(())
 }
+/// Most media ids one attachment-check audit row lists.
+const MISSING_LISTED: usize = 100;
+/// Records attachments a backup had to leave out (missing or damaged in the live media folder)
+/// under the attachment-check record that backup status reads, so Settings warns about them.
+/// A clean backup after such a warning records the all-clear; other clean backups write nothing.
+async fn record_missing(s: &App, job: &Job, missing: &[String]) -> Result<()> {
+    let last: Option<i64> = sqlx::query_scalar(
+        "SELECT json_extract(changes_json,'$.problems') FROM audit_logs WHERE record_id=? ORDER BY created_at DESC,rowid DESC LIMIT 1",
+    )
+    .bind(db::MEDIA_CHECK_RECORD)
+    .fetch_optional(&s.db)
+    .await?
+    .flatten();
+    if missing.is_empty() && last.unwrap_or(0) == 0 {
+        return Ok(());
+    }
+    let reason = if missing.is_empty() {
+        "Backup check: every attachment was backed up".to_string()
+    } else {
+        format!(
+            "Backup check: {} attachments are missing or damaged and were left out; everything else was backed up",
+            missing.len()
+        )
+    };
+    let listed = &missing[..missing.len().min(MISSING_LISTED)];
+    let t = now();
+    let mut tx = s.db.begin_with("BEGIN IMMEDIATE").await?;
+    sqlx::query("INSERT INTO audit_logs(id,created_at,updated_at,created_by,module,record_id,action,reason,trace_id,changes_json) VALUES(?1,?2,?2,?3,'administration',?4,'STATUS_CHANGE',?5,?6,?7)")
+        .bind(id())
+        .bind(&t)
+        .bind(&job.created_by)
+        .bind(db::MEDIA_CHECK_RECORD)
+        .bind(reason)
+        .bind(id())
+        .bind(serde_json::json!({ "problems": missing.len(), "media_ids": listed, "backup": job.id }).to_string())
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(())
+}
 pub async fn daily(s: &App, closing: bool) -> Result<()> {
     if s.backup.stopping.load(Ordering::Acquire) {
         return Ok(());
@@ -275,10 +336,30 @@ pub async fn daily(s: &App, closing: bool) -> Result<()> {
         ).bind(today).fetch_one(&s.db).await? {
             return Ok(());
         }
+        if closing && unchanged_since_daily(s).await? {
+            return Ok(());
+        }
         let job = enqueue(s, &a, "local", "daily", None).await?;
         snapshot(s, &job, s.backup.folder()?, "local").await?
     }
     Ok(())
+}
+/// Audit rows that do not change clinic records: sign-in sessions and the backup jobs' own
+/// bookkeeping (job states, retention). Shared by the close-time check.
+const NOT_A_WRITE: &str = "a.module='auth' OR (a.module='administration' AND (a.record_id IN (SELECT id FROM backup_logs) OR a.record_id='attachment-check' OR a.reason LIKE 'Daily retention%' OR a.reason LIKE 'Backup retention%'))";
+/// True when the newest verified local daily was started after the last change to clinic
+/// records, so a close-time backup would copy the same data again. Every change writes an audit
+/// row in the same transaction, so "no audit row since the daily started" means no change.
+/// The daily's start (created_at, before its database copy was taken) is used rather than its
+/// finish, so a change made while the copy was written still counts as after it.
+pub async fn unchanged_since_daily(s: &App) -> Result<bool> {
+    Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT EXISTS(SELECT 1 FROM backup_logs d WHERE d.target='local' AND d.operation='daily' AND d.status='verified' AND d.deleted_at IS NULL
+           AND d.created_at=(SELECT max(created_at) FROM backup_logs WHERE target='local' AND operation='daily' AND status='verified' AND deleted_at IS NULL)
+           AND NOT EXISTS(SELECT 1 FROM audit_logs a WHERE a.created_at>=d.created_at AND NOT ({NOT_A_WRITE})))"
+    )))
+    .fetch_one(&s.db)
+    .await?)
 }
 /// Writes a verified local snapshot outside the daily rotation. Used right
 /// before a desktop update replaces the program files.
@@ -341,15 +422,19 @@ pub async fn resume(s: &App) -> Result<()> {
 }
 // Both the serial and network locks are held. A newer verified local daily
 // supersedes expired queued dailies. Never discard an active transfer or the
-// newest outstanding copy for a destination.
+// newest outstanding copy for a destination. An expired daily that was copied to
+// the cloud or the sync folder is removed there first; when that removal fails the
+// local file stays and the next pass tries again. Attachment copies (objects/) that
+// no remaining archive names are removed afterwards, here and in the sync folder.
 async fn rotate_daily(s: &App, folder: PathBuf, key: [u8; 32], actor: &str) -> Result<()> {
-    let expired = tokio::task::spawn_blocking(move || archive::expired_daily(&folder, &key))
+    let scan = folder.clone();
+    let expired = tokio::task::spawn_blocking(move || archive::expired_daily(&scan, &key))
         .await
         .map_err(|_| INTERNAL)?
         .map_err(|_| INTERNAL)?;
+    let settings = s.backup.settings.lock().unwrap().clone();
     for path in expired {
         let name = path.file_name().and_then(|n| n.to_str()).ok_or(INTERNAL)?;
-        let mut tx = s.db.begin_with("BEGIN IMMEDIATE").await?;
         let protect: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM backup_logs a WHERE a.manifest_key=? AND
              (a.status='running' OR (a.status='queued' AND NOT EXISTS(
@@ -357,9 +442,70 @@ async fn rotate_daily(s: &App, folder: PathBuf, key: [u8; 32], actor: &str) -> R
               AND b.created_at>a.created_at AND b.status IN ('queued','verified')))))",
         )
         .bind(name)
-        .fetch_one(&mut *tx)
+        .fetch_one(&s.db)
         .await?;
         if protect {
+            continue;
+        }
+        // Copies made by a verified transfer of this archive.
+        let copies: Vec<(String, String)> = sqlx::query_as(
+            "SELECT id,target FROM backup_logs WHERE manifest_key=? AND operation='daily' AND status='verified' AND target IN ('cloud','sync_folder') AND deleted_at IS NULL",
+        )
+        .bind(name)
+        .fetch_all(&s.db)
+        .await?;
+        let mut removed_copies = vec![];
+        let mut kept = false;
+        for (job, target) in copies {
+            let gone = match target.as_str() {
+                "cloud" => match &settings.remote {
+                    Some(remote) => remote.delete(name, &*s.backup.cloud.0).await.is_ok(),
+                    // A disconnected cloud destination cannot be cleaned; the local file may go.
+                    None => true,
+                },
+                _ => match settings.sync.clone() {
+                    Some(dir) => {
+                        let n = name.to_owned();
+                        tokio::task::spawn_blocking(move || r2::unsync(&n, &dir))
+                            .await
+                            .is_ok_and(|r| r.is_ok())
+                    }
+                    None => true,
+                },
+            };
+            if gone {
+                removed_copies.push((job, target));
+            } else {
+                kept = true;
+            }
+        }
+        let mut tx = s.db.begin_with("BEGIN IMMEDIATE").await?;
+        for (job, target) in &removed_copies {
+            // The copy is gone; its job leaves the list so it is not removed twice.
+            sqlx::query("UPDATE backup_logs SET deleted_at=?1,updated_at=?1 WHERE id=?2")
+                .bind(now())
+                .bind(job)
+                .execute(&mut *tx)
+                .await?;
+            audit::log(
+                &mut tx,
+                actor,
+                "administration",
+                job,
+                "STATUS_CHANGE",
+                Some(&format!(
+                    "Expired daily removed from the {}",
+                    if target == "cloud" {
+                        "cloud copy"
+                    } else {
+                        "sync folder"
+                    }
+                )),
+            )
+            .await?;
+        }
+        if kept {
+            tx.commit().await?;
             continue;
         }
         let jobs: Vec<String> = sqlx::query_scalar(
@@ -394,8 +540,116 @@ async fn rotate_daily(s: &App, folder: PathBuf, key: [u8; 32], actor: &str) -> R
         tx.commit().await?;
         fs::remove_file(path).map_err(|_| INTERNAL)?;
     }
+    let mut places = vec![folder];
+    if let Some(dir) = settings.sync.clone() {
+        places.push(dir);
+    }
+    for (i, dir) in places.into_iter().enumerate() {
+        let removed = tokio::task::spawn_blocking(move || {
+            archive::prune_objects(&dir, &key, std::time::SystemTime::now())
+        })
+        .await
+        .map_err(|_| INTERNAL)?
+        .map_err(|_| INTERNAL)?;
+        if !removed.is_empty() {
+            let mut tx = s.db.begin_with("BEGIN IMMEDIATE").await?;
+            audit::log(
+                &mut tx,
+                actor,
+                "administration",
+                &id(),
+                "STATUS_CHANGE",
+                Some(&format!(
+                    "Backup retention removed {} unused attachment copies from the {}",
+                    removed.len(),
+                    if i == 0 {
+                        "backup folder"
+                    } else {
+                        "sync folder"
+                    }
+                )),
+            )
+            .await?;
+            tx.commit().await?;
+        }
+    }
+    if let Some(remote) = &settings.remote {
+        let local = s.backup.folder()?;
+        // A cloud that cannot be reached now is tried again at the next retention check.
+        if let Ok(pruned) = remote
+            .prune_objects(&local, &key, &*s.backup.cloud.0, chrono::Utc::now())
+            .await
+        {
+            let note = cloud_prune_note(&pruned, &mut s.backup.cloud_prune_skipped.lock().unwrap());
+            if let Some(note) = note {
+                let mut tx = s.db.begin_with("BEGIN IMMEDIATE").await?;
+                audit::log(
+                    &mut tx,
+                    actor,
+                    "administration",
+                    &id(),
+                    "STATUS_CHANGE",
+                    Some(&note),
+                )
+                .await?;
+                tx.commit().await?;
+            }
+        }
+    }
     *s.backup.retention_checked.lock().unwrap() = Some(Instant::now());
     Ok(())
+}
+/// The audit line for one cloud attachment cleanup, if any. A skipped cleanup is noted once
+/// each time the number of cloud backups without a local copy changes; `last` keeps that number.
+fn cloud_prune_note(pruned: &r2::Pruned, last: &mut usize) -> Option<String> {
+    let changed = pruned.unknown != *last;
+    *last = pruned.unknown;
+    if pruned.unknown > 0 {
+        return changed.then(|| {
+            format!(
+                "Unused attachment copies in the cloud were kept: {} cloud {} no copy on this computer, so the attachments {} are not known",
+                pruned.unknown,
+                if pruned.unknown == 1 { "backup has" } else { "backups have" },
+                if pruned.unknown == 1 { "it needs" } else { "they need" },
+            )
+        });
+    }
+    (!pruned.removed.is_empty()).then(|| {
+        format!(
+            "Backup retention removed {} unused attachment copies from the cloud copy",
+            pruned.removed.len()
+        )
+    })
+}
+/// Marks a queued copy job failed with `code` and audits it, so one bad entry never holds up
+/// the rest of the queue.
+async fn reject(s: &App, job: &Job, code: &str, why: &str) -> Result<()> {
+    let mut tx = s.db.begin_with("BEGIN IMMEDIATE").await?;
+    sqlx::query("UPDATE backup_logs SET status='failed',error_code=?1,updated_at=?2,finished_at=?2 WHERE id=?3")
+        .bind(code)
+        .bind(now())
+        .bind(&job.id)
+        .execute(&mut *tx)
+        .await?;
+    audit::log(
+        &mut tx,
+        &job.created_by,
+        "administration",
+        &job.id,
+        "STATUS_CHANGE",
+        Some(why),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+/// A plain archive file name inside the backup folder: no folder parts, ends in .thalas.
+pub fn valid_archive_name(name: &str) -> bool {
+    name.ends_with(".thalas")
+        && name.len() > ".thalas".len()
+        && !name.contains(['/', ':', '\\'])
+        && name != ".."
+        && !name.starts_with('.')
 }
 pub async fn transfer(s: &App) -> Result<()> {
     let _lock = s.backup.network.lock().await;
@@ -408,11 +662,18 @@ pub async fn transfer(s: &App) -> Result<()> {
         *s.backup.retention_checked.lock().unwrap() = None;
     }
     for (k, name) in rows {
-        if !name.ends_with(".thalas") || name.contains(['/', ':', '\\']) {
-            return Err(INVALID);
+        let j = list(s, Some(&k)).await?.pop().ok_or(MISSING)?;
+        if !valid_archive_name(&name) {
+            reject(
+                s,
+                &j,
+                "INVALID_NAME",
+                "Copy refused: the archive name is not a backup file name",
+            )
+            .await?;
+            continue;
         }
         let path = s.backup.folder()?.join(name);
-        let j = list(s, Some(&k)).await?.pop().ok_or(MISSING)?;
         state(s, &j, "running").await?;
         let success = match j.target.as_str() {
             "cloud" => {
@@ -464,17 +725,121 @@ pub async fn verify(s: &App, actor: &str, path: PathBuf, key: [u8; 32]) -> Resul
         if state(&app, &j, "running").await.is_err() {
             return;
         }
-        let ok = if let Ok(dir) = archive::stage(path, key, &ctx).await {
-            let mut stages = app.backup.stages.lock().unwrap();
-            stages.clear();
-            stages.insert(j.id.clone(), (j.created_by.clone(), dir, Instant::now()));
-            true
-        } else {
-            false
+        let (ok, code) = match archive::stage_checked(path, key, &ctx, EDITION).await {
+            Ok((dir, unstamped)) => {
+                let mut stages = app.backup.stages.lock().unwrap();
+                stages.clear();
+                stages.insert(j.id.clone(), (j.created_by.clone(), dir, Instant::now()));
+                (true, unstamped.then_some(EDITION_UNKNOWN))
+            }
+            Err(e) if e.to_string() == archive::OTHER_EDITION => (false, Some(OTHER_EDITION)),
+            Err(_) => (false, None),
         };
-        let _ = state(&app, &j, if ok { "verified" } else { "failed" }).await;
+        if state(&app, &j, if ok { "verified" } else { "failed" })
+            .await
+            .is_ok()
+        {
+            if let Some(code) = code {
+                let _ = mark(&app, &j, code).await;
+            }
+        }
     });
     Ok(job)
+}
+/// Restore check result code: the archive was written by the other edition (Standard against
+/// Review) and is refused.
+pub const OTHER_EDITION: &str = "OTHER_EDITION";
+/// Restore check warning on a verified job: the archive predates edition stamps (0.1.7 or
+/// older), so its edition is not known. The restore is allowed.
+pub const EDITION_UNKNOWN: &str = "EDITION_UNKNOWN";
+/// Sets the job's result code and audits it.
+async fn mark(s: &App, job: &Job, code: &str) -> Result<()> {
+    let mut tx = s.db.begin_with("BEGIN IMMEDIATE").await?;
+    sqlx::query("UPDATE backup_logs SET error_code=?1,updated_at=?2 WHERE id=?3")
+        .bind(code)
+        .bind(now())
+        .bind(&job.id)
+        .execute(&mut *tx)
+        .await?;
+    audit::log(
+        &mut tx,
+        &job.created_by,
+        "administration",
+        &job.id,
+        "STATUS_CHANGE",
+        Some(code),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+/// Leftover recovery copies in the data folder, newest first.
+pub fn leftovers(s: &App) -> Result<Vec<inventory::Leftover>> {
+    Ok(inventory::leftovers(&s.backup.config()?.root))
+}
+/// Full recovery inventory (counts, sizes, ages, media verification). Reads only.
+pub async fn inventory(s: &App) -> Result<inventory::Inventory> {
+    let ctx = s.backup.config()?;
+    inventory::inventory(
+        &ctx.root,
+        &s.backup.folder()?,
+        &ctx.db_key,
+        &s.db,
+        std::time::SystemTime::now(),
+    )
+    .await
+    .map_err(|_| INTERNAL)
+}
+/// Removes the named leftover copies after a Super Admin confirmed them. Every name must be a
+/// current leftover that may go (the newest pre-migration copy always stays); otherwise nothing
+/// is removed. Each removal is audited with its name and size.
+pub async fn cleanup(s: &App, actor: &str, names: &[String]) -> Result<Vec<inventory::Leftover>> {
+    let root = s.backup.config()?.root.clone();
+    let _lock = s.backup.serial.lock().await;
+    let current = inventory::leftovers(&root);
+    let mut chosen = vec![];
+    for name in names {
+        let item = current.iter().find(|l| &l.name == name).ok_or(MISSING)?;
+        if item.keep {
+            return Err(Error(409, "KEEP_NEWEST_COPY"));
+        }
+        if !chosen.iter().any(|c: &inventory::Leftover| &c.name == name) {
+            chosen.push(item.clone());
+        }
+    }
+    if chosen.is_empty() {
+        return Err(INVALID);
+    }
+    let mut removed = vec![];
+    for item in chosen {
+        let path = root.join(&item.name);
+        let done = tokio::task::spawn_blocking(move || inventory::remove(&path))
+            .await
+            .map_err(|_| INTERNAL)?;
+        let mut tx = s.db.begin_with("BEGIN IMMEDIATE").await?;
+        audit::log(
+            &mut tx,
+            actor,
+            "administration",
+            &id(),
+            "STATUS_CHANGE",
+            Some(&format!(
+                "{} leftover recovery copy {} ({} bytes)",
+                if done.is_ok() {
+                    "Removed"
+                } else {
+                    "Could not remove"
+                },
+                item.name,
+                item.bytes
+            )),
+        )
+        .await?;
+        tx.commit().await?;
+        done.map_err(|_| INTERNAL)?;
+        removed.push(item);
+    }
+    Ok(removed)
 }
 pub async fn apply(s: &App, actor: &str, key: &str) -> Result<Job> {
     let j = list(s, Some(key)).await?.pop().ok_or(MISSING)?;
@@ -689,6 +1054,34 @@ pub async fn recover_with(ctx: &Config, fs: &dyn JournalFs) -> Fallible<()> {
 mod tests {
     use super::*;
     use crate::core::storage::LocalFsStorage;
+    #[test]
+    fn skipped_cloud_cleanup_is_noted_once_per_change() {
+        let skipped = |unknown| r2::Pruned {
+            removed: vec![],
+            unknown,
+        };
+        let mut last = 0;
+        let note = cloud_prune_note(&skipped(2), &mut last).unwrap();
+        assert!(
+            note.contains("2 cloud backups have no copy on this computer"),
+            "{note}"
+        );
+        // The same state at the next hourly check adds no second line.
+        assert_eq!(cloud_prune_note(&skipped(2), &mut last), None);
+        assert!(cloud_prune_note(&skipped(1), &mut last)
+            .unwrap()
+            .contains("1 cloud backup has no copy"));
+        // Back to normal: removals are noted, a quiet run is not.
+        let removed = r2::Pruned {
+            removed: vec!["a".repeat(64)],
+            unknown: 0,
+        };
+        assert!(cloud_prune_note(&removed, &mut last)
+            .unwrap()
+            .contains("removed 1 unused attachment"));
+        assert_eq!(cloud_prune_note(&skipped(0), &mut last), None);
+        assert_eq!(last, 0);
+    }
     #[tokio::test]
     async fn committed_restore_is_finalized_on_restart() {
         let dir = tempfile::tempdir().unwrap();
@@ -820,6 +1213,21 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(missing.kind(), io::ErrorKind::NotFound);
+    }
+    /// A change to clinic records after the last daily, as an audited edit would leave.
+    async fn touch(app: &App) {
+        let mut tx = app.db.begin().await.unwrap();
+        audit::log(
+            &mut tx,
+            crate::core::SYSTEM_ACTOR,
+            "registration",
+            &id(),
+            "UPDATE",
+            Some("synthetic edit"),
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
     }
     async fn bare_app(root: &Path, settings: Settings) -> (App, Config) {
         let db_key = hex::encode(rand::random::<[u8; 32]>());
@@ -964,6 +1372,7 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         // The closing snapshot is written and verified while the copy is still in flight.
+        touch(&app).await;
         daily(&app, true).await.unwrap();
         assert!(!copying.is_finished());
         let verified = |op: &'static str| {
@@ -980,12 +1389,21 @@ mod tests {
         };
         assert_eq!(verified("daily").await, 2);
         copying.await.unwrap().unwrap();
-        let jobs = list(&app, None).await.unwrap();
-        let cloud: Vec<_> = jobs.iter().filter(|j| j.target == "cloud").collect();
-        // The first copy finished; the closing snapshot's copy waits for the next run.
-        assert_eq!(cloud.len(), 2);
-        assert_eq!(cloud.iter().filter(|j| j.status == "verified").count(), 1);
-        assert_eq!(cloud.iter().filter(|j| j.status == "queued").count(), 1);
+        let cloud: Vec<(String, bool)> = sqlx::query_as(
+            "SELECT status,deleted_at IS NOT NULL FROM backup_logs WHERE target='cloud' ORDER BY created_at",
+        )
+        .fetch_all(&app.db)
+        .await
+        .unwrap();
+        // The first copy finished; the closing snapshot's copy waits for the next run. Retention
+        // keeps one daily per date, so the first copy was then removed from the cloud again.
+        assert_eq!(
+            cloud,
+            vec![
+                ("verified".to_string(), true),
+                ("queued".to_string(), false)
+            ]
+        );
         assert_eq!(fake.count("PUT"), 1);
     }
     #[test]
@@ -1090,6 +1508,7 @@ mod tests {
         assert_eq!(list(&app, None).await.unwrap()[0].retries, 1);
         // Several shutdown snapshots on the same date during a sustained outage.
         for _ in 0..3 {
+            touch(&app).await;
             daily(&app, true).await.unwrap();
         }
         assert_eq!(status(&app).await.unwrap().pending, 1);
@@ -1113,6 +1532,7 @@ mod tests {
         transfer(&app).await.unwrap();
         assert_eq!(*app.backup.retention_checked.lock().unwrap(), Some(checked));
         let network = app.backup.network.lock().await;
+        touch(&app).await;
         daily(&app, true).await.unwrap();
         assert!(app.backup.retention_checked.lock().unwrap().is_none());
         drop(network);
@@ -1124,5 +1544,497 @@ mod tests {
             .find(|p| p.is_file())
             .unwrap();
         archive::stage(p, config.recovery, &config).await.unwrap();
+    }
+    async fn admin(app: &App) -> String {
+        sqlx::query_scalar("SELECT id FROM users WHERE username='demo'")
+            .fetch_one(&app.db)
+            .await
+            .unwrap()
+    }
+    async fn verified_dailies(app: &App) -> i64 {
+        sqlx::query_scalar(
+            "SELECT count(*) FROM backup_logs WHERE operation='daily' AND target='local' AND status='verified'",
+        )
+        .fetch_one(&app.db)
+        .await
+        .unwrap()
+    }
+    #[tokio::test]
+    async fn closing_skips_the_backup_only_when_nothing_changed_since_the_daily() {
+        let dir = tempfile::tempdir().unwrap();
+        let (app, _) = bare_app(dir.path(), Settings::default()).await;
+        // No daily yet: closing always writes one.
+        assert!(!unchanged_since_daily(&app).await.unwrap());
+        daily(&app, true).await.unwrap();
+        assert_eq!(verified_dailies(&app).await, 1);
+        // The daily's own job rows, a sign-in and retention bookkeeping are not changes.
+        let mut tx = app.db.begin().await.unwrap();
+        audit::log(&mut tx, &admin(&app).await, "auth", &id(), "CREATE", None)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        assert!(unchanged_since_daily(&app).await.unwrap());
+        daily(&app, true).await.unwrap();
+        daily(&app, true).await.unwrap();
+        assert_eq!(verified_dailies(&app).await, 1);
+        // An edit after the daily started makes the next close back up again.
+        touch(&app).await;
+        assert!(!unchanged_since_daily(&app).await.unwrap());
+        daily(&app, true).await.unwrap();
+        assert_eq!(verified_dailies(&app).await, 2);
+        daily(&app, true).await.unwrap();
+        assert_eq!(verified_dailies(&app).await, 2);
+        // A failed newer daily does not count; the newest verified one decides.
+        sqlx::query("INSERT INTO backup_logs(id,created_at,updated_at,created_by,target,operation,status,retries) VALUES(?1,?2,?2,?3,'local','daily','failed',0)")
+            .bind(id()).bind(now()).bind(admin(&app).await).execute(&app.db).await.unwrap();
+        assert!(unchanged_since_daily(&app).await.unwrap());
+    }
+    #[tokio::test]
+    async fn a_queued_copy_with_a_bad_name_fails_alone_and_the_queue_moves_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let sync = dir.path().join("sync");
+        let settings = Settings {
+            sync: Some(sync.clone()),
+            ..Default::default()
+        };
+        let (app, _) = bare_app(dir.path(), settings).await;
+        let a = admin(&app).await;
+        // Queued first, so it is reached before the healthy copy.
+        let bad = enqueue(&app, &a, "sync_folder", "daily", Some("../escape.thalas"))
+            .await
+            .unwrap();
+        daily(&app, false).await.unwrap();
+        transfer(&app).await.unwrap();
+        let jobs = list(&app, None).await.unwrap();
+        let rejected = jobs.iter().find(|j| j.id == bad.id).unwrap();
+        assert_eq!(
+            (rejected.status.as_str(), rejected.error_code.as_deref()),
+            ("failed", Some("INVALID_NAME"))
+        );
+        let copied = jobs
+            .iter()
+            .filter(|j| j.target == "sync_folder" && j.id != bad.id)
+            .collect::<Vec<_>>();
+        assert_eq!(copied.len(), 1);
+        assert_eq!(copied[0].status, "verified");
+        let audited: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM audit_logs WHERE record_id=? AND reason LIKE 'Copy refused%'",
+        )
+        .bind(&bad.id)
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+        assert_eq!(audited, 1);
+        assert!(!dir.path().join("escape.thalas").exists());
+        for name in [
+            "../x.thalas",
+            "a/b.thalas",
+            "c:x.thalas",
+            ".thalas",
+            ".hidden.thalas",
+            "x.db",
+        ] {
+            assert!(!valid_archive_name(name), "{name}");
+        }
+        assert!(valid_archive_name("daily-20260101T000000-x.thalas"));
+    }
+    fn backdate(path: &Path) {
+        let old = std::time::SystemTime::now() - Duration::from_secs(2 * 3600);
+        fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+    }
+    #[tokio::test]
+    async fn retention_removes_expired_copies_everywhere_and_unused_objects_only() {
+        use r2::fake::{reply, Fake};
+        let dir = tempfile::tempdir().unwrap();
+        let sync = dir.path().join("sync");
+        let remote = r2::Remote {
+            account: "0123456789abcdef0123456789abcdef".into(),
+            bucket: "clinic-backups".into(),
+            access: "synthetic-access-id".into(),
+            secret: "synthetic-secret-value".into(),
+        };
+        let settings = Settings {
+            sync: Some(sync.clone()),
+            remote: Some(remote.clone()),
+            ..Default::default()
+        };
+        let (mut app, config) = bare_app(dir.path(), settings).await;
+        let fake = Fake::new();
+        Arc::get_mut(&mut app.backup).unwrap().cloud = r2::Link(fake.clone());
+        let a = admin(&app).await;
+        let folder = app.backup.folder().unwrap();
+        fs::create_dir_all(&folder).unwrap();
+        let key = config.recovery;
+        // Two dailies on one date: the older one expires. Object "only" is named by it alone.
+        let old = "daily-20250101T000000000000-a.thalas";
+        let new = "daily-20250101T000000000001-b.thalas";
+        archive::transfer_fixture(&folder.join(old), &key, &[b"only", b"shared"]);
+        archive::transfer_fixture(&folder.join(new), &key, &[b"shared"]);
+        for (name, target) in [(old, "cloud"), (old, "sync_folder")] {
+            let job = enqueue(&app, &a, target, "daily", Some(name))
+                .await
+                .unwrap();
+            sqlx::query("UPDATE backup_logs SET status='verified' WHERE id=?")
+                .bind(&job.id)
+                .execute(&app.db)
+                .await
+                .unwrap();
+        }
+        r2::sync(&folder.join(old), &key, &sync).unwrap();
+        r2::sync(&folder.join(new), &key, &sync).unwrap();
+        remote
+            .upload(&folder.join(old), &key, &Default::default(), &*fake)
+            .await
+            .unwrap();
+        let objects = |d: &Path| {
+            let mut v: Vec<String> = fs::read_dir(d.join("objects"))
+                .unwrap()
+                .flatten()
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect();
+            v.sort();
+            v
+        };
+        for d in [&folder, &sync] {
+            for o in objects(d) {
+                backdate(&d.join("objects").join(o));
+            }
+        }
+        assert_eq!(objects(&folder).len(), 2);
+        // The cloud refuses the removal: nothing is removed locally yet.
+        let refuse: r2::fake::Rule = Box::new(|req, _| {
+            (req.method() == reqwest::Method::DELETE).then(|| reply(500, None, b"busy"))
+        });
+        fake.rule(refuse);
+        rotate_daily(&app, folder.clone(), key, &a).await.unwrap();
+        assert!(folder.join(old).exists());
+        assert!(fake
+            .store
+            .objects
+            .lock()
+            .unwrap()
+            .contains_key(&format!("/clinic-backups/thalas/{old}")));
+        // The sync copy went; its job leaves the list and is not removed again.
+        assert!(!sync.join(old).exists());
+        assert_eq!(objects(&folder).len(), 2);
+        fake.clear();
+        rotate_daily(&app, folder.clone(), key, &a).await.unwrap();
+        assert!(!folder.join(old).exists() && folder.join(new).exists());
+        assert!(!fake
+            .store
+            .objects
+            .lock()
+            .unwrap()
+            .contains_key(&format!("/clinic-backups/thalas/{old}")));
+        assert!(sync.join(new).exists());
+        // Only the object the remaining archive still names is kept, here and in the sync folder.
+        assert_eq!(
+            objects(&folder),
+            archive::dependencies(&folder.join(new), &key)
+                .unwrap()
+                .iter()
+                .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(objects(&sync), objects(&folder));
+        // The cloud keeps no attachment object once no archive there names it.
+        assert!(!fake
+            .store
+            .objects
+            .lock()
+            .unwrap()
+            .keys()
+            .any(|k| k.contains("/thalas/objects/")));
+        let copies: Vec<String> = sqlx::query_scalar(
+            "SELECT target FROM backup_logs WHERE manifest_key=? AND deleted_at IS NOT NULL ORDER BY target",
+        )
+        .bind(old)
+        .fetch_all(&app.db)
+        .await
+        .unwrap();
+        assert_eq!(copies, vec!["cloud".to_string(), "sync_folder".to_string()]);
+        let reasons: Vec<String> = sqlx::query_scalar(
+            "SELECT reason FROM audit_logs WHERE reason LIKE 'Expired daily removed%' OR reason LIKE 'Backup retention%' ORDER BY reason",
+        )
+        .fetch_all(&app.db)
+        .await
+        .unwrap();
+        assert_eq!(reasons.len(), 5, "{reasons:?}");
+        assert!(reasons.iter().any(|r| r.ends_with("from the cloud copy")));
+        // A new object (an archive may still be in the making) and a damaged archive stop pruning.
+        archive::transfer_fixture(
+            &folder.join("daily-20250102T000000000000-c.thalas"),
+            &key,
+            &[b"fresh"],
+        );
+        fs::remove_file(folder.join("daily-20250102T000000000000-c.thalas")).unwrap();
+        assert!(
+            archive::prune_objects(&folder, &key, std::time::SystemTime::now())
+                .unwrap()
+                .is_empty()
+        );
+        fs::write(
+            folder.join("daily-20250103T000000000000-d.thalas"),
+            b"damaged",
+        )
+        .unwrap();
+        for o in objects(&folder) {
+            backdate(&folder.join("objects").join(o));
+        }
+        assert!(
+            archive::prune_objects(&folder, &key, std::time::SystemTime::now())
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(objects(&folder).len(), 2);
+    }
+    #[tokio::test]
+    async fn identical_attachments_are_read_once_per_archive() {
+        use crate::core::storage::StorageService;
+        let dir = tempfile::tempdir().unwrap();
+        let (app, config) = bare_app(dir.path(), Settings::default()).await;
+        let a = admin(&app).await;
+        let owner = uuid::Uuid::parse_str(&a).unwrap();
+        let staff = id();
+        sqlx::query("INSERT INTO staff(id,created_at,updated_at,created_by,staff_code,name,cnic,phone,address,designation,joined_on,status,base_paisa) VALUES(?1,'t','t',?2,'STF-0001','Synthetic','00000-0000000-0','0300','Synthetic','Nurse','2026-01-01','active',0)").bind(&staff).bind(&a).execute(&app.db).await.unwrap();
+        let store =
+            crate::core::storage::LocalFsStorage::new(dir.path().join("media"), &config.db_key)
+                .unwrap();
+        let mut ids = vec![];
+        for _ in 0..2 {
+            let o = store.stage(owner, "application/pdf", b"%PDF-same").unwrap();
+            store.commit(owner, &o).unwrap();
+            sqlx::query("INSERT INTO media(id,created_at,updated_at,created_by,relative_key,sha256,mime,bytes,purpose,staff_id) VALUES(?1,?2,?2,?3,?4,?5,?6,?7,'identity',?8)")
+                .bind(o.id.to_string()).bind(now()).bind(&a).bind(format!("{owner}/{}.media", o.id)).bind(&o.sha256).bind(&o.mime).bind(o.bytes as i64).bind(&staff)
+                .execute(&app.db).await.unwrap();
+            ids.push(o.id);
+        }
+        // The second file is gone, but its content was already read and verified for the first.
+        ids.sort();
+        fs::remove_file(
+            dir.path()
+                .join("media")
+                .join(owner.to_string())
+                .join(format!("{}.media", ids[1])),
+        )
+        .unwrap();
+        daily(&app, false).await.unwrap();
+        assert_eq!(verified_dailies(&app).await, 1);
+        let archive = fs::read_dir(app.backup.folder().unwrap())
+            .unwrap()
+            .flatten()
+            .find(|e| e.file_name().to_string_lossy().ends_with(".thalas"))
+            .unwrap()
+            .path();
+        assert_eq!(
+            archive::dependencies(&archive, &config.recovery)
+                .unwrap()
+                .len(),
+            1
+        );
+        // Restoring brings both records back from the one object.
+        let staged = archive::stage(archive, config.recovery, &config)
+            .await
+            .unwrap();
+        assert_eq!(
+            fs::read_dir(staged.path().join("media").join(owner.to_string()))
+                .unwrap()
+                .count(),
+            2
+        );
+    }
+    #[tokio::test]
+    async fn a_missing_attachment_is_reported_and_everything_else_is_still_backed_up() {
+        use crate::core::storage::StorageService;
+        let dir = tempfile::tempdir().unwrap();
+        let (app, config) = bare_app(dir.path(), Settings::default()).await;
+        let a = admin(&app).await;
+        let owner = uuid::Uuid::parse_str(&a).unwrap();
+        let staff = id();
+        sqlx::query("INSERT INTO staff(id,created_at,updated_at,created_by,staff_code,name,cnic,phone,address,designation,joined_on,status,base_paisa) VALUES(?1,'t','t',?2,'STF-0001','Synthetic','00000-0000000-0','0300','Synthetic','Nurse','2026-01-01','active',0)").bind(&staff).bind(&a).execute(&app.db).await.unwrap();
+        let store =
+            crate::core::storage::LocalFsStorage::new(dir.path().join("media"), &config.db_key)
+                .unwrap();
+        let mut ids = vec![];
+        for body in [&b"%PDF-kept"[..], b"%PDF-lost"] {
+            let o = store.stage(owner, "application/pdf", body).unwrap();
+            store.commit(owner, &o).unwrap();
+            sqlx::query("INSERT INTO media(id,created_at,updated_at,created_by,relative_key,sha256,mime,bytes,purpose,staff_id) VALUES(?1,?2,?2,?3,?4,?5,?6,?7,'identity',?8)")
+                .bind(o.id.to_string()).bind(now()).bind(&a).bind(format!("{owner}/{}.media", o.id)).bind(&o.sha256).bind(&o.mime).bind(o.bytes as i64).bind(&staff)
+                .execute(&app.db).await.unwrap();
+            ids.push(o.id.to_string());
+        }
+        let lost = dir
+            .path()
+            .join("media")
+            .join(owner.to_string())
+            .join(format!("{}.media", ids[1]));
+        let saved = fs::read(&lost).unwrap();
+        fs::remove_file(&lost).unwrap();
+        assert_eq!(status(&app).await.unwrap().media_problems, 0);
+        // The daily still succeeds and is verified; the lost file is reported, not fatal.
+        daily(&app, false).await.unwrap();
+        assert_eq!(verified_dailies(&app).await, 1);
+        let st = status(&app).await.unwrap();
+        assert_eq!(st.media_problems, 1);
+        assert!(st.media_checked_at.is_some());
+        let (reason, changes): (String, String) = sqlx::query_as(
+            "SELECT reason,changes_json FROM audit_logs WHERE record_id=? ORDER BY created_at DESC,rowid DESC LIMIT 1",
+        )
+        .bind(db::MEDIA_CHECK_RECORD)
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+        assert!(reason.contains("1 attachments are missing"), "{reason}");
+        assert!(changes.contains(&ids[1]) && !changes.contains(&ids[0]));
+        // A record of a missing attachment is not a change to clinic records.
+        assert!(unchanged_since_daily(&app).await.unwrap());
+        let archive = fs::read_dir(app.backup.folder().unwrap())
+            .unwrap()
+            .flatten()
+            .find(|e| e.file_name().to_string_lossy().ends_with(".thalas"))
+            .unwrap()
+            .path();
+        assert_eq!(
+            archive::dependencies(&archive, &config.recovery)
+                .unwrap()
+                .len(),
+            1
+        );
+        // The archive restores: both records come back, the kept file with them.
+        let staged = archive::stage(archive, config.recovery, &config)
+            .await
+            .unwrap();
+        let files: Vec<String> = fs::read_dir(staged.path().join("media").join(owner.to_string()))
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(files, vec![format!("{}.media", ids[0])]);
+        let rows = db::inspect(&staged.path().join("clinic.db"), &config.db_key)
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 2);
+        // Once the file is back, the next backup holds both and clears the warning.
+        fs::write(&lost, saved).unwrap();
+        let job = enqueue(&app, &a, "local", "manual", None).await.unwrap();
+        snapshot(&app, &job, app.backup.folder().unwrap(), "local")
+            .await
+            .unwrap();
+        assert_eq!(status(&app).await.unwrap().media_problems, 0);
+    }
+    #[tokio::test]
+    async fn archives_carry_their_edition_and_another_edition_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let (app, config) = bare_app(dir.path(), Settings::default()).await;
+        daily(&app, false).await.unwrap();
+        let archive = fs::read_dir(app.backup.folder().unwrap())
+            .unwrap()
+            .flatten()
+            .find(|e| e.file_name().to_string_lossy().ends_with(".thalas"))
+            .unwrap()
+            .path();
+        let other = if EDITION == "review" {
+            "standard"
+        } else {
+            "review"
+        };
+        let err = archive::stage_checked(archive.clone(), config.recovery, &config, other)
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(err.to_string(), archive::OTHER_EDITION);
+        let (_, unstamped) = archive::stage_checked(archive, config.recovery, &config, EDITION)
+            .await
+            .unwrap();
+        assert!(!unstamped);
+        assert!(archive::edition_check(None, EDITION).unwrap());
+        assert!(!archive::edition_check(Some(EDITION), EDITION).unwrap());
+        assert!(archive::edition_check(Some(other), EDITION).is_err());
+    }
+    #[tokio::test]
+    async fn leftover_copies_list_and_clean_up_keeping_the_newest_pre_migration_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let (app, _) = bare_app(root, Settings::default()).await;
+        let a = admin(&app).await;
+        fs::write(root.join("pre-migration-20250101T000000Z-a.db"), b"older").unwrap();
+        fs::write(root.join("pre-migration-20260101T000000Z-b.db"), b"newest").unwrap();
+        fs::create_dir_all(root.join("before-restore-x/media")).unwrap();
+        fs::write(root.join("before-restore-x/clinic.db"), b"12345").unwrap();
+        fs::create_dir(root.join("rejected-y")).unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        fs::write(outside.path().join("keep.txt"), b"outside").unwrap();
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(outside.path(), root.join("rejected-link")).unwrap();
+            std::os::unix::fs::symlink(outside.path(), root.join("before-restore-x/media/link"))
+                .unwrap();
+        }
+        let list = leftovers(&app).unwrap();
+        let names: Vec<(&str, &str, bool)> = list
+            .iter()
+            .map(|l| (l.name.as_str(), l.kind.as_str(), l.keep))
+            .collect();
+        assert_eq!(names.len(), 4, "{names:?}");
+        assert!(names.contains(&("pre-migration-20260101T000000Z-b.db", "pre_migration", true)));
+        assert!(names.contains(&(
+            "pre-migration-20250101T000000Z-a.db",
+            "pre_migration",
+            false
+        )));
+        assert!(names.contains(&("before-restore-x", "before_restore", false)));
+        assert!(names.contains(&("rejected-y", "rejected", false)));
+        assert_eq!(
+            list.iter()
+                .find(|l| l.name == "before-restore-x")
+                .unwrap()
+                .bytes,
+            5
+        );
+        // The newest pre-migration copy, an unknown name or a link are refused, and nothing goes.
+        for (name, code) in [
+            ("pre-migration-20260101T000000Z-b.db", "KEEP_NEWEST_COPY"),
+            ("rejected-link", "NOT_FOUND"),
+            ("clinic.db", "NOT_FOUND"),
+        ] {
+            let e = cleanup(&app, &a, &["rejected-y".into(), name.into()])
+                .await
+                .err()
+                .unwrap();
+            assert_eq!(e.1, code, "{name}");
+        }
+        assert_eq!(leftovers(&app).unwrap().len(), 4);
+        let removed = cleanup(
+            &app,
+            &a,
+            &[
+                "pre-migration-20250101T000000Z-a.db".into(),
+                "before-restore-x".into(),
+                "rejected-y".into(),
+            ],
+        )
+        .await
+        .unwrap();
+        assert_eq!(removed.len(), 3);
+        let left = leftovers(&app).unwrap();
+        assert_eq!(left.len(), 1);
+        assert!(left[0].keep);
+        // Links are removed as links; what they point to stays.
+        assert!(outside.path().join("keep.txt").exists());
+        let audited: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM audit_logs WHERE created_by=? AND reason LIKE 'Removed leftover recovery copy%'",
+        )
+        .bind(&a)
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+        assert_eq!(audited, 3);
+        assert!(cleanup(&app, &a, &[]).await.is_err());
     }
 }

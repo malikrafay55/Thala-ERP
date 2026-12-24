@@ -70,6 +70,7 @@ POST /auth/login public Login → Session
 GET /auth/me A → Session without token
 POST /auth/logout A → {revoked:true}
 POST /auth/password A {current_password,new_password} → {revoked:true}
+POST /auth/recover public Recover {username,recovery_key,new_password} → {reset:true,revoked:true}
 R(/users, S, User)   all methods S, password changes via reset only
 POST /users/{id}/reset-password S {new_password} → User
 PUT /users/{id}/permissions S Record<Module,Level> → effective matrix
@@ -233,7 +234,7 @@ New routes
 | POST /blood-donations/{id}/replace | blood_donors.F | DonationReplace {donor_id, reason} | BloodDonation: the new row. The old row is soft-deleted with replaced_by; both donors' last_donation_date are recomputed; demand is released where needed |
 | POST /payroll-runs/{id}/undo | Super Admin | PayrollUndo {reason} | PayrollRun (soft-deleted). The payroll voucher is voided by an appended void voucher; the original stays. A second undo is refused |
 | GET /attendance/summary?month=YYYY-MM | hr.V | none | AttendanceSummary {month, locked, lock_message?, weekly_off_day, rows: StaffAttendanceSummary[] {staff_id, name, staff_code, from, to, present, absent, paid_leave, half_days, public_holidays, weekly_off, unmarked_working_days}} |
-| GET /patients/{id}/print?copy=donor_safe\|full&from&to | patients.V | none | Print read model {copy, hidden: string[], ...}. donor_safe removes the hidden fields on the server and retains hepatitis B, hepatitis C and HIV results (D6). The copy identifies the child. |
+| GET /patients/{id}/print?copy=donor_safe\|full&from&to | patients.V | none | Print read model {copy, hidden: string[], ...}. donor_safe removes the hidden fields on the server. The copy identifies the child. 0.1.8 narrows the donor copy to the clinical minimum (see v0.1.8 additions). |
 | POST /media/{id}/save | source module V | none | Saved file name (backend save dialog) |
 | GET /clinic-settings | A | none | ClinicSettings {weekly_off?, slip_reminder?, hb_reference_g_dl?, hb_check_low_g_dl?, hb_check_high_g_dl?} |
 | PUT /clinic-settings | Super Admin | ClinicSettingsInput {settings, reason} | ClinicSettings (audited) |
@@ -266,3 +267,71 @@ GET /audit-logs reads one page (numeric offset, newest first) before it builds t
 Schema: migrations 010 to 016 ship in 0.1.7 and are locked with 001 to 009 in `released_sql_is_immutable` (SHA-384 of the exact CRLF bytes). Any further schema change goes in 017 and up. A clinic upgrading from 0.1.6 gets one checked pre-migration copy of its database before 010 runs.
 
 ATTENDANCE_LOCKED now carries a worded message naming the month, for example "Salary for December 2026 is approved. Undo it to change attendance." When error.message differs from error.code, the client shows the message as given.
+
+### v0.1.8 additions
+
+New routes
+
+| Method and path | Grant | Input | Result |
+| --- | --- | --- | --- |
+| POST /auth/recover | public (no session) | Recover {username, recovery_key, new_password} | {reset: true, revoked: true}. A Super Admin who forgot their password sets a new one with the clinic recovery key from the printed recovery sheet (64 hexadecimal characters; spaces and dashes are ignored). Every session of that account is signed out. Audited (UPDATE on success, STATUS_CHANGE on a wrong key). Allowed in emergency mode |
+| POST /auth/lock | any session, locked or not | none | {locked: true}. Locks the caller's session on the server: every other request with it answers 401 LOCKED until unlock or sign out. Locking twice is fine. Audited ("Screen locked"). Allowed in emergency mode |
+| POST /auth/unlock | the locked session | Reauth {password} | {locked: false}. The account's password unlocks the session (401 UNAUTHENTICATED when wrong; 429 RATE_LIMITED after 12 tries for one account in a minute). Audited ("Screen unlocked"). Allowed in emergency mode |
+| GET /backup/leftovers | Super Admin | none | Leftover[] {name, kind: pre_migration \| before_restore \| rejected, bytes, modified_at, keep}, newest first. keep is true for the newest pre-migration copy. Links are never listed |
+| POST /backup/leftovers/cleanup | Super Admin | LeftoverCleanup {names: string[], 1 to 200} | CleanupResult {removed: Leftover[], remaining: Leftover[]}. Every name must be a listed leftover (404 NOT_FOUND otherwise) and not the kept copy (409 KEEP_NEWEST_COPY); otherwise nothing is removed. Each removal is audited with its name and size |
+| GET /backup/inventory | Super Admin | none | Inventory: counts, sizes and ages of restore evidence, interrupted restores, staging leftovers, pre-migration copies, orphan and unlinked media, live media verification (referenced, verified, missing, damaged, legacy_plaintext), browser profiles and links not followed. Reads only; can take a while on a large media folder |
+| POST /backup/inventory/acknowledge | Super Admin | none | Acknowledged {audit_id}: an audit row records the inventory counts. Removes nothing |
+
+While a session is locked, GET /auth/me, POST /auth/refresh and every module route answer 401 LOCKED; POST /auth/logout still signs it out. Locks live in memory: a restart signs every session out anyway.
+
+Errors for POST /auth/recover: 401 UNAUTHENTICATED for a wrong key, an unknown username, or an account that is not an active Super Admin (the answer does not say which); 429 RATE_LIMITED after 5 tries for one username in a minute (60 tries in a minute in all, shared with sign-in); 400 INVALID_INPUT when the new password is not 12 to 128 characters; 503 NOT_CONFIGURED when backups were never set up, so no recovery key exists yet.
+
+Changed behaviour and fields
+
+- Blood donors are 18 to 60 years old, in whole years, on the day they are registered (or their date of birth is changed) and on every donation day. Outside that range: 422 DONOR_AGE.
+- A donation within 90 days of another live donation of the same donor, or of a transfusion that donor gave for with no donation linked, is refused with 409 DONOR_COOLDOWN. BloodDonationInput gains optional historical (boolean) and reason (string, up to 500 characters): an old donation dated before today, sent with historical=true and a reason, is accepted and the reason is written to the audit log. historical=true without a reason is 400 INVALID_INPUT. The same check applies to the last donation date given when a donor is registered or edited, and so does the 18 to 60 age rule (422 DONOR_AGE on that date). A second live donation of one donor on one day is 409 DONATION_SAME_DAY, also when a donation is moved to that donor with POST /blood-donations/{id}/replace (a move within 90 days of another donation is kept and the audit note says so).
+- Migration 017 turns the one-donation-per-donor-per-day rule into a partial unique index over live rows (one_live_donation), so a donation moved away (soft deleted with replaced_by) no longer blocks its first donor on that date; moving it back works.
+- Deferring or archiving a donor releases every open booking that holds the donor, blood arranged included, to pending with no donor, audited with "Donor deferred" or "Donor archived". Logging a donation keeps a blood arranged booking.
+- GET /demand/{group}/donors accepts compatible=true: ready donors of other blood groups the child may receive (ABO and Rh red cell compatibility) are listed after donors of the child's own group. POST /demand/{id}/arrangement accepts a compatible donor of another group only with a non-empty reason (422 GROUP_NOTE_REQUIRED without it); the audit row names both groups and the reason.
+- Demand bags: a last transfusion recorded in ml counts ceil(ml / 300) bags (estimated stays true).
+- Donor copy (copy=donor_safe): the clinical minimum only. Kept: photo, name, registration number, village, diagnosis, transfusions, checkups, medicines and lab results other than viral screening. hidden lists, and the server removes: CNIC, B-Form, Phone, Street address, Father CNIC, Secondary phone, Household income, Verification notes, Hepatitis B, hepatitis C and HIV results, Viral screening lab results, Warnings, Clinical notes, Transfusion reaction notes, Lab report notes, Mother's name and work, Father's work, Brothers and sisters, Support changes, Financial aid, Documents and activity. The saved PDF name uses the registration number, not the child's name (REG-2026-0001_Complete_File_Donor_Copy_2026-12-22). Viral screening lab results: a lab category whose name, or every one of whose readings, names viral screening, hepatitis, HBsAg, HBV, HCV or HIV (also with an "Anti-" prefix) is left out of categories, metrics, reports and orders; screening readings recorded in another category are removed from their report, and a report left with no readings is left out.
+- Emergency mode also refuses GET /patients/{id}/print (403 EMERGENCY_MODE). GET /media/{id} stays viewable.
+- Zakat to a family that is not marked Zakat eligible: POST /aid with fund=zakat and POST /issues with funding=zakat are refused with 409 ZAKAT_NOT_ELIGIBLE unless AidInput.zakat_reason or IssueInput.zakat_reason (up to 500 characters) says why; the reason is written to the audit log. CSV entry goes through the same routes, so the rule holds there too.
+- A child marked deceased or transferred: open transfusion bookings are cancelled (reason "Child moved, stopped or died: ...") and scheduled checkups are closed, each audited. The profile shows no next due date or next checkup for a child who is not active.
+- Overdue pledges count every money donation from the first day of the pledge's first month through the end of the checked month (today for the current month), summed in SQL, so a catch-up payment clears earlier months.
+- Payroll draft (POST /payroll-runs) includes a resigned staff member who has attendance marks in that month.
+- New staff codes are one more than the highest STF number ever given, archived staff included, so a code is never reused.
+- Marking attendance on a day whose mark was removed brings that mark back live with the new status. Month reads of attendance use a date range on work_date (index ix_staff_attendance_work_date).
+- GET /blood-donors filters (district_id, tehsil_id, village_id, blood_group, status, eligible_today) and searches (q: name, any case, or phone digits; up to 100 characters) in SQL, newest first (created_at descending, id), with limit 1 to 100 (default 25) and a signed seek cursor bound to the filters (400 INVALID_CURSOR for a cursor from other filters). This is the endpoint for the donor picker: `?q=...&limit=25`.
+- GET /blood-donations?donor_id= (optional from, to) reads one donor's live donations in SQL a page at a time, newest first (donated_on, then created_at descending, then id), with limit and a signed seek cursor.
+- GET /families takes only q (father's name, family code or CNIC; up to 100 characters), limit (1 to 100, default 25) and cursor (signed, family_code descending then id). Other parameters are 400 INVALID_INPUT. This is the endpoint for the family picker.
+- GET /audit-logs?q= finds the records whose readable label holds the text first, then reads the matching entries newest first a page at a time and labels only that page. A search of several words (or one a fallback label could hold: "Record", "Sign-in session", "Support session", "Number sequence") first keeps the entries in which every word is in the actor, the reason or the record label (or, for a fallback word, the entries that get that label), then matches the whole text on those, newest first, until the page is full. The results are the same as matching the whole text against every entry; words the label "Record" holds narrow nothing.
+- GET /patients/{id} keeps the 100 most recent entries of transfusions, consultations, reports, orders, issues, assistance, documents and activity, and adds counts {recent: 100, transfusions, consultations, reports, orders, issues, assistance, documents, activity} with the full numbers. A profile tab shows the rest from the paged lists (GET /transfusions, /consultations, /lab-reports, /lab-orders, /issues, /aid with patient_id), GET /patients/{id}/timeline and GET /patients/{id}/documents. counts is null everywhere else; prints and GET /patients/{id}/print keep the whole history.
+- GET /staff reads the documents of the returned page in one query.
+- BackupStatus gains media_problems (attachments found missing or damaged by the check before the last upgrade) and media_checked_at. A missing or damaged attachment no longer stops an upgrade: the copy taken first must still pass the database integrity and foreign key checks, and the attachment count is written to the audit log (record attachment-check, by the system actor). Every backup (daily, manual, safety) does the same: an attachment whose file is missing or damaged is left out of the archive and listed in its manifest (`missing`, media ids), the archive is still written and verified with everything else, and an attachment-check audit row records the count and up to 100 media ids, so media_problems shows the newest backup's count. A clean backup after such a warning records the all-clear. A restore brings those records back without a file, as they were. Those audit rows do not count as a change for the close-time backup check.
+- Closing Thalas writes a close-time backup only when clinic records changed after the newest verified daily started (sign-ins and the backups' own bookkeeping do not count).
+- Archives record their edition. A restore check of an archive from the other edition fails with job error_code OTHER_EDITION; an archive from 0.1.7 or older (no edition recorded) passes with error_code EDITION_UNKNOWN on the verified job as a warning.
+- Daily retention also removes expired dailies from the cloud copy and the sync folder (when that fails, the local file stays for the next pass) and removes attachment copies (objects/) that no remaining archive in that folder names, here and in the sync folder. Attachment copies in the cloud (thalas/objects/) are pruned the same way: the bucket is listed, every archive there is read from its local copy, and an object no archive names and older than one hour is removed. When an archive in the bucket has no readable local copy, nothing is removed; a cloud that cannot be reached is tried again at the next retention check. Removals are audited ("from the cloud copy").
+- A queued cloud or sync copy whose archive name is not valid fails with job error_code INVALID_NAME (audited); the rest of the queue continues.
+- Uploads that no record used within 24 hours are soft deleted at startup, their files removed and each one audited ("Unused upload removed").
+- Only one native file dialog opens at a time (POST /backup/select, POST /reports/{key}/save, POST /media/{id}/save); a second answers 409 DIALOG_OPEN.
+- Licence request code (GET /license/activation): new codes hash the Windows machine GUID with the board serial number and leave out the disk numbered 0. Licences issued for 0.1.7 request codes keep working, and after one start with a complete hardware read a failed read or a different disk 0 on the same computer keeps the licence active. The hardware read before the window opens is limited to 10 seconds; a failed or slow read is retried in the background (three attempts) and the licence is checked again then. On the first 0.1.8 start, when the read fails and no complete read has been remembered yet, a saved licence whose signature verifies and whose last status was active or renewal notice stays in use (GET /license reason says the hardware could not be read yet) until the next complete read confirms or ends it.
+- Adding an account, expense category, medicine or lab category under the name of a retired one brings the retired record back (same id, history kept), audited as RESTORE. Adding an account or expense category under a retired name with different settings (another account kind, classification or Zakat setting) is refused with 409 RETIRED_DIFFERENT and the retired record is left as it was.
+
+New error codes
+
+| Code | Status | When |
+| --- | --- | --- |
+| DONOR_AGE | 422 | The donor is younger than 18 or older than 60 at registration or on the donation day |
+| DONOR_COOLDOWN | 409 | A donation within 90 days of another donation of the same donor, without historical=true and a reason on an old donation |
+| DONATION_SAME_DAY | 409 | The donor already has a live donation on that day |
+| GROUP_NOTE_REQUIRED | 422 | Committing a compatible donor of another blood group without a reason |
+| ZAKAT_NOT_ELIGIBLE | 409 | Zakat aid or Zakat medicine for a family that is not Zakat eligible, without a reason |
+| LOCKED | 401 | The session was locked with POST /auth/lock; unlock with the password or sign out |
+| DIALOG_OPEN | 409 | Another native file dialog is already open |
+| KEEP_NEWEST_COPY | 409 | A leftover cleanup named the newest pre-migration copy |
+| RETIRED_DIFFERENT | 409 | An account or expense category was added under a retired name with different settings |
+
+Backup job error codes added: OTHER_EDITION (restore check refused), EDITION_UNKNOWN (warning on a verified restore check), INVALID_NAME (queued copy refused).
+
+Schema: migration 017 (017_blood_donation_live_unique.sql) ships in 0.1.8 and is locked with 001 to 016 in `released_sql_is_immutable`. It rebuilds blood_donations with every row copied and checked, and adds indexes for the attendance month and the transfusion list order. Further schema changes go in 018 and up.

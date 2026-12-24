@@ -1,10 +1,10 @@
 use super::models::*;
 use crate::core::{error::*, *};
 pub async fn accounts(tx: &mut Tx<'_>, key: Option<&str>) -> Result<Vec<LedgerAccount>> {
-    Ok(sqlx::query_as(&format!(
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT m.* FROM accounts m WHERE m.deleted_at IS NULL AND {}  ORDER BY m.name,m.id",
         only("m.id", 1, key)
-    ))
+    )))
     .bind(key)
     .fetch_all(&mut **tx)
     .await?)
@@ -41,7 +41,7 @@ pub async fn expense_categories(
     tx: &mut Tx<'_>,
     key: Option<&str>,
 ) -> Result<Vec<ExpenseCategory>> {
-    Ok(sqlx::query_as(&format!("SELECT m.* FROM expense_categories m WHERE m.deleted_at IS NULL AND {}  ORDER BY m.name,m.id", only("m.id", 1, key))).bind(key).fetch_all(&mut **tx).await?)
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT m.* FROM expense_categories m WHERE m.deleted_at IS NULL AND {}  ORDER BY m.name,m.id", only("m.id", 1, key)))).bind(key).fetch_all(&mut **tx).await?)
 }
 pub async fn insert_expense_categories(
     tx: &mut Tx<'_>,
@@ -119,12 +119,37 @@ fn ledger_sql(key: Option<&str>) -> String {
         .replace("{entry}", &only("e.id", 1, key))
 }
 pub async fn ledger(tx: &mut Tx<'_>, key: Option<&str>) -> Result<Vec<Voucher>> {
-    Ok(
-        sqlx::query_as(&format!("{} ORDER BY 6 DESC,2 DESC,1", ledger_sql(key)))
-            .bind(key)
-            .fetch_all(&mut **tx)
-            .await?,
-    )
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "{} ORDER BY 6 DESC,2 DESC,1",
+        ledger_sql(key)
+    )))
+    .bind(key)
+    .fetch_all(&mut **tx)
+    .await?)
+}
+/// Posted vouchers of `month` (YYYY-MM) that count as income or spending: no transfers,
+/// no voided vouchers and no non-cash entries, optionally of one account, category or fund.
+/// Filtered in SQL, oldest first (posted_on, created_at, id descending).
+pub async fn financial(tx: &mut Tx<'_>, month: &str, f: &http::Filters) -> Result<Vec<Voucher>> {
+    let vouchers = LEDGER
+        .split(" UNION ALL ")
+        .next()
+        .unwrap_or_default()
+        .replace(
+            "{voucher}",
+            "v.posted_on BETWEEN ?1||'-01' AND ?1||'-31' AND z.reason IS NULL AND v.kind<>'noncash'
+             AND v.kind NOT LIKE 'transfer%' AND (?2 IS NULL OR v.account_id=?2)
+             AND (?3 IS NULL OR v.category_id=?3) AND (?4 IS NULL OR v.fund=?4)",
+        );
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "{vouchers} ORDER BY 6,2,1 DESC"
+    )))
+    .bind(month)
+    .bind(&f.account_id)
+    .bind(&f.category_id)
+    .bind(&f.fund)
+    .fetch_all(&mut **tx)
+    .await?)
 }
 pub async fn ledger_page(
     tx: &mut Tx<'_>,
@@ -144,7 +169,7 @@ pub async fn ledger_page(
         ORDER BY {stamp} DESC,id LIMIT ?9",
         ledger_sql(None)
     );
-    Ok(sqlx::query_as(&sql)
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(sql.to_owned()))
         .bind(Option::<&str>::None)
         .bind(&f.account_id)
         .bind(&f.category_id)
@@ -230,4 +255,36 @@ pub async fn reverse_transfer(
     reason: &str,
 ) -> Result<VoucherVoid> {
     Ok(sqlx::query_as("INSERT INTO transfer_voids(id,created_at,updated_at,created_by,voucher_id,reason) SELECT ?1,?2,?2,?3,transfer_id,?4 FROM transfer_entries WHERE id=?5 RETURNING *").bind(id()).bind(now()).bind(actor).bind(reason).bind(key).fetch_one(&mut **tx).await?)
+}
+/// A retired account with this exact name and kind is brought back instead of a second account
+/// (AG 1.4): its history stays on it. Returns its id.
+pub async fn revive_accounts(tx: &mut Tx<'_>, v: &LedgerAccountInput) -> Result<Option<String>> {
+    Ok(sqlx::query_scalar("UPDATE accounts SET deleted_at=NULL,updated_at=? WHERE name=? AND kind=? AND deleted_at IS NOT NULL RETURNING id")
+        .bind(now()).bind(&v.name).bind(&v.kind).fetch_optional(&mut **tx).await?)
+}
+/// A retired category with this exact name and the same settings is brought back (AG 1.4).
+pub async fn revive_expense_categories(
+    tx: &mut Tx<'_>,
+    v: &ExpenseCategoryInput,
+) -> Result<Option<String>> {
+    Ok(sqlx::query_scalar("UPDATE expense_categories SET deleted_at=NULL,updated_at=? WHERE name=? AND classification=? AND zakat_allowed=? AND deleted_at IS NOT NULL RETURNING id")
+        .bind(now()).bind(&v.name).bind(&v.classification).bind(v.zakat_allowed).fetch_optional(&mut **tx).await?)
+}
+/// Whether a retired account holds `name` (accounts.name is unique across retired rows too).
+pub async fn retired_account_named(tx: &mut Tx<'_>, name: &str) -> Result<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM accounts WHERE name=? AND deleted_at IS NOT NULL)",
+    )
+    .bind(name)
+    .fetch_one(&mut **tx)
+    .await?)
+}
+/// Whether a retired expense category holds `name` (the name is unique across retired rows too).
+pub async fn retired_expense_category_named(tx: &mut Tx<'_>, name: &str) -> Result<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM expense_categories WHERE name=? AND deleted_at IS NOT NULL)",
+    )
+    .bind(name)
+    .fetch_one(&mut **tx)
+    .await?)
 }

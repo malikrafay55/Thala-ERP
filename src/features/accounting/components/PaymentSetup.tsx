@@ -1,3 +1,4 @@
+import { NativeSelect } from "@/shared/ui/native-select";
 import { useMemo, useState } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Lock } from "lucide-react";
@@ -20,8 +21,7 @@ import {
 } from "../../../shared/ui/tooltip";
 import { field, val } from "../../../shared/ui/Care";
 import { Select } from "../../../shared/ui/Operations";
-import { post } from "../../../shared/ui/Finance";
-import { request } from "../../../shared/api/client";
+import { addRecord, request, revivedNote } from "../../../shared/api/client";
 import { useList } from "../../../shared/hooks/useList";
 
 type Action = {
@@ -283,7 +283,20 @@ export function PaymentSetup({ edit }: { edit: boolean }) {
                     { ...value, reason },
                     old.updated_at,
                   );
-                else await post(path, f, value);
+                else {
+                  const added = await addRecord<{ id: string }>(
+                    path,
+                    value,
+                    val(f, "submission_id"),
+                  );
+                  if (added.revived) {
+                    toast.success(revivedNote(value.name));
+                    open(undefined);
+                    accounts.refresh();
+                    categories.refresh();
+                    return;
+                  }
+                }
               }
               toast.success("Saved");
               open(undefined);
@@ -362,7 +375,7 @@ function CategoryPolicy({
       ) : (
         <label>
           Type
-          <select
+          <NativeSelect
             name="classification"
             value={kind}
             onChange={(e) => {
@@ -372,10 +385,10 @@ function CategoryPolicy({
           >
             <option value="administrative">Running costs</option>
             <option value="patient">Patient care</option>
-          </select>
+          </NativeSelect>
         </label>
       )}
-      <label className="check">
+      <label className="flex items-center gap-2 text-sm font-medium accent-primary">
         <input
           name="allowed"
           type="checkbox"
@@ -386,7 +399,9 @@ function CategoryPolicy({
         Allow Zakat for eligible patient care
       </label>
       {admin && (
-        <small className="hint">Zakat cannot pay for running costs.</small>
+        <small className="mt-1 block text-caption text-muted-foreground">
+          Zakat cannot pay for running costs.
+        </small>
       )}
     </>
   );

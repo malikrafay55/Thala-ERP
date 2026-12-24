@@ -35,6 +35,11 @@ pub fn age(dob: NaiveDate, on: NaiveDate) -> i32 {
         - i32::from(on.day() < dob.day())
 }
 pub async fn profile(s: &App, h: &HeaderMap, uid: &str) -> Result<Profile> {
+    read(s, h, uid, -1).await.map(|x| x.0)
+}
+/// The child's file with each history list read newest first and cut to `limit` rows in SQL (a
+/// negative limit reads them all), plus the full counts when cut.
+async fn read(s: &App, h: &HeaderMap, uid: &str, limit: i64) -> Result<(Profile, Option<Cut>)> {
     let (mut tx, a) = access(s, h).await?;
     let p = patient(&mut tx, uid).await?;
     let f = if rbac::check(&a.grants, "registration", false).is_ok() {
@@ -97,7 +102,7 @@ pub async fn profile(s: &App, h: &HeaderMap, uid: &str) -> Result<Profile> {
     let mut ids: Vec<String> = vec![];
     let (mut next_due, mut last_hb, mut next_checkup) = (None, None, None);
     let transfusions = if can("transfusions") {
-        let rows = blood::transfusions(&mut tx, &a, Some(uid), None).await?;
+        let rows = blood::transfusions_latest(&mut tx, &a, Some(uid), None, limit).await?;
         for x in &rows {
             ids.extend(x.media_ids.iter().cloned());
             if let Some(day) = &x.performed_on {
@@ -135,7 +140,7 @@ pub async fn profile(s: &App, h: &HeaderMap, uid: &str) -> Result<Profile> {
         None
     };
     let consultations = if can("consultations") {
-        let rows = visit::doctor_consultations(&mut tx, &a, Some(uid), None).await?;
+        let rows = visit::doctor_consultations_latest(&mut tx, &a, Some(uid), None, limit).await?;
         for x in &rows {
             ids.extend(x.media_ids.iter().cloned());
             if x.status == "scheduled" {
@@ -155,8 +160,8 @@ pub async fn profile(s: &App, h: &HeaderMap, uid: &str) -> Result<Profile> {
     let (reports, orders) = if can("labs") {
         categories = lab::lab_test_types(&mut tx, &a, None).await?;
         metrics = lab::historical_metrics(&mut tx, &a).await?;
-        let reports = lab::lab_reports(&mut tx, &a, Some(uid), None).await?;
-        let orders = lab::lab_orders(&mut tx, &a, Some(uid), None).await?;
+        let reports = lab::lab_reports_latest(&mut tx, &a, Some(uid), None, limit).await?;
+        let orders = lab::lab_orders_latest(&mut tx, &a, Some(uid), None, limit).await?;
         for x in &reports {
             ids.extend(x.media_ids.iter().cloned());
             event(
@@ -182,7 +187,9 @@ pub async fn profile(s: &App, h: &HeaderMap, uid: &str) -> Result<Profile> {
         (None, None)
     };
     let issues = if can("medicines") {
-        let rows = crate::modules::medicines::service::issues(&mut tx, &a, None, Some(uid)).await?;
+        let rows =
+            crate::modules::medicines::service::issues_latest(&mut tx, &a, None, Some(uid), limit)
+                .await?;
         for x in &rows {
             event(
                 &x.issued_on,
@@ -201,7 +208,8 @@ pub async fn profile(s: &App, h: &HeaderMap, uid: &str) -> Result<Profile> {
         None
     };
     let assistance = if can("aid") {
-        let rows = crate::modules::aid::service::aid(&mut tx, &a, None, Some(uid)).await?;
+        let rows =
+            crate::modules::aid::service::aid_latest(&mut tx, &a, None, Some(uid), limit).await?;
         for x in &rows {
             ids.extend(x.media_ids.iter().cloned());
             event(&x.paid_on, format!("Assistance: {}", x.kind), &x.created_by)
@@ -210,6 +218,28 @@ pub async fn profile(s: &App, h: &HeaderMap, uid: &str) -> Result<Profile> {
     } else {
         None
     };
+    // A cut list may miss an old pending booking or an older Hb, so read those from all rows.
+    let totals = if limit >= 0 {
+        let t = totals(&mut tx, uid).await?;
+        if transfusions.is_some() {
+            (next_due, last_hb) = (t.next_due.clone(), t.last_hb);
+        }
+        if consultations.is_some() {
+            next_checkup = t.next_checkup.clone();
+        }
+        Some(Cut {
+            totals: t,
+            timeline: existing as i64,
+            registration_files: documents.len() as i64,
+        })
+    } else {
+        None
+    };
+    if p.lifecycle_status != "active" {
+        // A child who moved away, completed BMT or died has no next transfusion or checkup.
+        next_due = None;
+        next_checkup = None;
+    }
     for key in ids {
         documents.push(reg::clinical_doc(&mut tx, &key).await?)
     }
@@ -224,7 +254,7 @@ pub async fn profile(s: &App, h: &HeaderMap, uid: &str) -> Result<Profile> {
         e.actor = names[&e.actor].clone();
     }
     activity.sort_by(|a, b| b.date.cmp(&a.date));
-    Ok(Profile {
+    let p = Profile {
         issues,
         assistance,
         transfusions,
@@ -248,14 +278,102 @@ pub async fn profile(s: &App, h: &HeaderMap, uid: &str) -> Result<Profile> {
         support,
         age_months,
         warnings,
-    })
+        counts: None,
+    };
+    Ok((p, totals))
+}
+/// Keeps the `n` entries with the latest `date` (ties: the earlier position), in their order.
+fn recent<T>(rows: &mut Vec<T>, n: usize, date: impl Fn(&T) -> String) -> i32 {
+    let total = rows.len();
+    if total > n {
+        let mut order: Vec<(String, usize)> =
+            rows.iter().enumerate().map(|(i, r)| (date(r), i)).collect();
+        order.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        let keep: std::collections::HashSet<usize> =
+            order.into_iter().take(n).map(|x| x.1).collect();
+        let mut i = 0;
+        rows.retain(|_| {
+            i += 1;
+            keep.contains(&(i - 1))
+        });
+    }
+    total as i32
+}
+/// The child's file for the profile screen: everything [`profile`] reads, with each history list
+/// cut to the most recent [`PROFILE_RECENT`] entries and the full counts in `counts`. Prints,
+/// the timeline and the document list keep using the complete [`profile`].
+pub async fn summary(s: &App, h: &HeaderMap, uid: &str) -> Result<Profile> {
+    let n = PROFILE_RECENT;
+    let (mut p, cut) = read(s, h, uid, n as i64).await?;
+    let Cut {
+        totals: t,
+        timeline,
+        registration_files,
+    } = cut.ok_or(INTERNAL)?;
+    // A list the account cannot see counts nothing, as in the full file.
+    let (mut files, mut events) = (registration_files, timeline);
+    let mut seen = |shown: bool, total: i64, f: i64, e: i64| {
+        if shown {
+            files += f;
+            events += e;
+            total as i32
+        } else {
+            0
+        }
+    };
+    let transfusions = seen(
+        p.transfusions.is_some(),
+        t.transfusions,
+        t.transfusion_files,
+        t.transfusion_events,
+    );
+    let consultations = seen(
+        p.consultations.is_some(),
+        t.consultations,
+        t.consultation_files,
+        t.consultations,
+    );
+    let reports = seen(p.reports.is_some(), t.reports, t.report_files, t.reports);
+    let orders = seen(p.orders.is_some(), t.orders, 0, t.orders);
+    let issues = seen(p.issues.is_some(), t.issues, 0, t.issues);
+    let assistance = seen(
+        p.assistance.is_some(),
+        t.assistance,
+        t.assistance_files,
+        t.assistance,
+    );
+    // Documents and the timeline are built from the cut lists, so they already hold the most
+    // recent entries; only the totals need every row.
+    recent(&mut p.documents, n, |x| x.created_at.clone());
+    recent(&mut p.activity, n, |x| x.date.clone());
+    p.counts = Some(ProfileCounts {
+        recent: n as i32,
+        transfusions,
+        consultations,
+        reports,
+        orders,
+        issues,
+        assistance,
+        documents: files as i32,
+        activity: events as i32,
+    });
+    Ok(p)
+}
+/// What [`summary`] needs besides the cut lists: the full totals and the parts of the document
+/// list and timeline that do not come from the history lists.
+struct Cut {
+    totals: Totals,
+    timeline: i64,
+    registration_files: i64,
 }
 
-/// Fields left out of the donor-safe copy of the complete patient file, in plain words. Photo,
-/// name, village, diagnosis, transfusions and lab results stay. CNIC, B-Form, phone, street
-/// address, father CNIC, secondary phone, household income, verification notes, identity
-/// documents are hidden. D6 keeps hepatitis B, hepatitis C and HIV results on donor copies.
-pub const DONOR_SAFE_HIDDEN: [&str; 9] = [
+/// Fields left out of the donor-safe copy of the complete patient file, in plain words. The copy
+/// is shared with sponsors outside the clinic, so it keeps the clinical minimum only: photo, name,
+/// registration number, village, diagnosis, transfusions, checkups, medicines and lab results.
+/// Owner decision 2026-12-24 (replaces D6): hepatitis B, hepatitis C and HIV results and the
+/// warnings block are hidden too, and so are notes, the mother's name, the father's work, brothers
+/// and sisters, support changes, financial aid, all documents and the activity timeline.
+pub const DONOR_SAFE_HIDDEN: [&str; 20] = [
     "CNIC",
     "B-Form",
     "Phone",
@@ -264,22 +382,138 @@ pub const DONOR_SAFE_HIDDEN: [&str; 9] = [
     "Secondary phone",
     "Household income",
     "Verification notes",
-    "Identity and B-Form documents",
+    "Hepatitis B, hepatitis C and HIV results",
+    "Viral screening lab results",
+    "Warnings",
+    "Clinical notes",
+    "Transfusion reaction notes",
+    "Lab report notes",
+    "Mother's name and work",
+    "Father's work",
+    "Brothers and sisters",
+    "Support changes",
+    "Financial aid",
+    "Documents and activity",
 ];
-/// Removes the D6 fields server-side so no screen or print can show them on a donor-safe copy.
+/// Whether a lab category or reading name is viral screening (hepatitis B, hepatitis C or HIV).
+/// Migration 008 seeds the category as "Viral Screening" with a random id, and clinics name their
+/// own readings, so the rule reads the name: any word that, after an "anti" prefix, starts with
+/// a screening marker. Include short forms such as Hep B and punctuation in H.I.V.
+/// Match at word boundaries so Archive does not look like HIV.
+pub fn is_viral_screening(name: &str) -> bool {
+    const MARKS: [&str; 6] = ["hbsag", "hbv", "hcv", "hiv", "hepatitis", "viral"];
+    let lower = name.to_lowercase();
+    let words: Vec<_> = lower
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    words.iter().enumerate().any(|(i, _)| {
+        let joined = words[i..words.len().min(i + 5)].concat();
+        let key = joined.strip_prefix("anti").unwrap_or(&joined);
+        [
+            "hepb",
+            "hepc",
+            "hbsag",
+            "hbv",
+            "hcv",
+            "hiv",
+            "humanimmunodeficiencyvirus",
+        ]
+        .iter()
+        .any(|m| key.starts_with(m))
+    }) || lower
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .any(|w| {
+            let w = w.strip_prefix("anti").unwrap_or(w);
+            MARKS.iter().any(|m| w.starts_with(m))
+        })
+}
+/// Drops viral screening categories, readings, reports and orders from a donor-safe copy. A
+/// category counts as screening by its own name or when every reading it has is a screening
+/// reading. A report in another category loses its screening readings, and is dropped when none
+/// are left.
+fn drop_viral_screening(p: &mut Profile) {
+    use std::collections::HashSet;
+    let marked: HashSet<String> = p
+        .metrics
+        .iter()
+        .filter(|m| is_viral_screening(&m.name))
+        .map(|m| m.id.clone())
+        .collect();
+    let categories: HashSet<String> = p
+        .categories
+        .iter()
+        .filter(|c| {
+            is_viral_screening(&c.name) || {
+                let mut own = p.metrics.iter().filter(|m| m.test_type_id == c.id);
+                let mut any = false;
+                own.all(|m| {
+                    any = true;
+                    marked.contains(&m.id)
+                }) && any
+            }
+        })
+        .map(|c| c.id.clone())
+        .collect();
+    p.categories.retain(|c| !categories.contains(&c.id));
+    p.metrics
+        .retain(|m| !marked.contains(&m.id) && !categories.contains(&m.test_type_id));
+    let visible: HashSet<_> = p.metrics.iter().map(|m| m.id.clone()).collect();
+    if let Some(rows) = &mut p.reports {
+        rows.retain_mut(|r| {
+            if categories.contains(&r.test_type_id) {
+                return false;
+            }
+            let had = r.values.len();
+            // Unknown or retired readings without a visible definition cannot be classified.
+            r.values.retain(|v| visible.contains(&v.metric_id));
+            had == 0 || !r.values.is_empty()
+        });
+    }
+    if let Some(rows) = &mut p.orders {
+        rows.retain(|o| !categories.contains(&o.test_type_id));
+    }
+}
+/// Removes the hidden fields server-side so no screen or print can show them on a donor-safe copy.
 pub fn donor_safe(o: &mut Output) {
     let p = &mut o.sections;
     p.patient.b_form = None;
     p.patient.phone = String::new();
     p.patient.secondary_phone = None;
     p.patient.address = String::new();
+    p.patient.hep_b = None;
+    p.patient.hep_c = None;
+    p.patient.hiv = None;
+    p.patient.clinical_notes = None;
+    p.patient.extra_data = None;
+    p.warnings.clear();
+    drop_viral_screening(p);
     if let Some(f) = &mut p.family {
         f.father_cnic = None;
         f.income_paisa = 0;
         f.verification_notes = None;
+        f.mother_name = None;
+        f.mother_occupation = None;
+        f.occupation = None;
+        f.work_details = None;
     }
-    p.documents
-        .retain(|d| !matches!(d.purpose.as_str(), "identity" | "b_form"));
+    for t in p.transfusions.iter_mut().flatten() {
+        t.reaction_notes = None;
+        t.mismatch_reason = None;
+    }
+    for r in p.reports.iter_mut().flatten() {
+        r.notes = None;
+    }
+    if let Some(s) = &mut p.support {
+        s.notes = None;
+        s.actor = None;
+    }
+    p.siblings.clear();
+    p.history.clear();
+    p.assistance = None;
+    p.documents.clear();
+    p.activity.clear();
     o.father_cnic = None;
     o.copy = "donor_safe".into();
     o.hidden = DONOR_SAFE_HIDDEN.iter().map(|x| x.to_string()).collect();
@@ -410,4 +644,52 @@ pub async fn output(s: &App, h: &HeaderMap, template: &str, req: PrintRequest) -
         donor_safe(&mut out);
     }
     Ok(out)
+}
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn viral_screening_names_are_recognised_and_others_are_not() {
+        for name in [
+            "Viral Screening",
+            "HBsAg",
+            "HBs Ag",
+            "Hep B",
+            "Hep-C (rapid)",
+            "Serum H.I.V.",
+            "Anti H.C.V.",
+            "Human immunodeficiency virus",
+            "Anti-HCV",
+            "HCV RNA",
+            "HIV 1/2",
+            "Anti-HIV",
+            "HIV-1 antibody",
+            "Hepatitis B surface antigen",
+            "hbv dna",
+        ] {
+            assert!(super::is_viral_screening(name), "{name}");
+        }
+        for name in [
+            "CBC",
+            "Hb",
+            "HbA2",
+            "HbF",
+            "Serum Ferritin",
+            "Hb Electrophoresis",
+            "Archive panel",
+            "Calcium & Endocrine",
+        ] {
+            assert!(!super::is_viral_screening(name), "{name}");
+        }
+    }
+    #[test]
+    fn recent_keeps_the_latest_entries_in_their_order_and_counts_all() {
+        let mut rows = vec![
+            "2024-03", "2026-01", "2023-01", "2025-06", "2026-01", "2022-09",
+        ];
+        assert_eq!(super::recent(&mut rows, 3, |x| x.to_string()), 6);
+        assert_eq!(rows, vec!["2026-01", "2025-06", "2026-01"]);
+        let mut few = vec!["b", "a"];
+        assert_eq!(super::recent(&mut few, 3, |x| x.to_string()), 2);
+        assert_eq!(few, vec!["b", "a"]);
+    }
 }
