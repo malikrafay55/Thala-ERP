@@ -1,0 +1,84 @@
+name: Installed Review update rehearsal
+on:
+  push:
+    branches: [codex/installed-018-verified]
+permissions:
+  contents: read
+jobs:
+  upgrade:
+    runs-on: windows-2025
+    timeout-minutes: 110
+    env:
+      OPENSSL_SRC_PERL: C:\Strawberry\perl\bin\perl.exe
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - name: Prepare clean runner and temporary signing identity
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$true
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') {throw 'GitHub-hosted runners only'}
+          $base='82552a14b26040638e2b6ea921fad1c524581191'
+          $candidate='5c6931d0745769113eb61b3695b465de24dda687'
+          git diff --exit-code $candidate HEAD -- . ':(exclude).github/workflows/installed-018.yml' ':(exclude)scripts/installed-018.mjs'
+          if ((git rev-parse v0.1.7) -ne $base) {throw 'Wrong baseline'}
+          if (Test-Path "$env:LOCALAPPDATA/org.thalas.review") {throw 'Unexpected profile'}
+          rustup toolchain install 1.97.1 --profile minimal
+          "RUSTUP_TOOLCHAIN=1.97.1" >> $env:GITHUB_ENV
+          "CARGO_TARGET_DIR=$env:RUNNER_TEMP\build" >> $env:GITHUB_ENV
+          git worktree add --detach "$env:RUNNER_TEMP/previous" $base
+          node scripts/installed-018.mjs prepare
+          npm ci
+          $key="$env:RUNNER_TEMP/rehearsal.key"
+          $pass=[guid]::NewGuid().ToString()
+          Write-Output "::add-mask::$pass"
+          "REHEARSAL_PASSWORD=$pass" >> $env:GITHUB_ENV
+          node node_modules/@tauri-apps/cli/tauri.js signer generate --ci --write-keys $key --password $pass *> $null
+          $overlay=@{plugins=@{updater=@{pubkey=(Get-Content -Raw "$key.pub").Trim();endpoints=@('http://127.0.0.1:18641/latest.json');dangerousInsecureTransportProtocol=$true;requireSignedVersion=$true}}} | ConvertTo-Json -Depth 6
+          foreach ($dir in $pwd.Path,"$env:RUNNER_TEMP/previous") {
+            $overlay | Set-Content -Encoding utf8NoBOM "$dir/src-tauri/test-feed.json"
+          }
+      - name: Build and install 0.1.7 Review
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$true
+          Set-Location "$env:RUNNER_TEMP/previous"
+          npm ci
+          npm.cmd run tauri -- build --ci --features review --config src-tauri/tauri.review.conf.json --config src-tauri/tauri.unsigned.conf.json --config src-tauri/test-feed.json --bundles nsis
+          $setup="$env:CARGO_TARGET_DIR/release/bundle/nsis/Thalas Review_0.1.7_x64-setup.exe"
+          $proc=Start-Process -FilePath $setup -ArgumentList '/S' -Wait -PassThru -WindowStyle Hidden
+          if ($proc.ExitCode) { throw "Installer failed $($proc.ExitCode)" }
+          $exe=Get-ChildItem "$env:LOCALAPPDATA/Thalas Review" -File -Filter 'thalas.exe'
+          if (!$exe -or $exe.VersionInfo.ProductVersion -notlike '0.1.7*') {throw 'Installed baseline missing'}
+          "TEST_EXE=$($exe.FullName)" >> $env:GITHUB_ENV
+      - name: Build candidate and run disposable native smoke test
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$true
+          npm.cmd run tauri -- build --ci --features review --config src-tauri/tauri.review.conf.json --config src-tauri/tauri.unsigned.conf.json --config src-tauri/test-feed.json --bundles nsis
+          $setup="$env:CARGO_TARGET_DIR/release/bundle/nsis/Thalas Review_0.1.8_x64-setup.exe"
+          $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD=$env:REHEARSAL_PASSWORD
+          node node_modules/@tauri-apps/cli/tauri.js signer sign -f "$env:RUNNER_TEMP/rehearsal.key" --app-version 0.1.8 $setup *> $null
+          "TEST_INSTALLER=$setup" >> $env:GITHUB_ENV
+      - name: Check native Review smoke
+        id: smoke
+        continue-on-error: true
+        run: |
+          $proc=Start-Process "$env:CARGO_TARGET_DIR/release/thalas.exe" -ArgumentList '--smoke-test' -PassThru -WindowStyle Hidden
+          if (!$proc.WaitForExit(120000) -or $proc.ExitCode) { throw 'Native smoke failed' }
+      - name: Exercise installed WebView2 update and verify persisted state
+        timeout-minutes: 12
+        run: |
+          node scripts/installed-018.mjs
+          if ($LASTEXITCODE) {exit $LASTEXITCODE}
+          if ((Get-Item $env:TEST_EXE).VersionInfo.ProductVersion -notlike '0.1.8*') {throw 'Wrong installed version'}
+          node scripts/installed-018.mjs compare
+          if ($LASTEXITCODE) {exit $LASTEXITCODE}
+      - name: Require native smoke success
+        if: steps.smoke.outcome != 'success'
+        run: throw 'Native smoke test failed'
