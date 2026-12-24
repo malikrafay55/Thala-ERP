@@ -462,6 +462,15 @@ export async function exerciseM8({ page, browser }) {
     .getByRole("heading", { name: "Reset a forgotten password" })
     .waitFor();
   await shot("login-recover", other);
+  // The whole recover card fits 1366x768 with both buttons in view, no scrolling.
+  for (const name of ["Set new password", "Back to sign in"]) {
+    const box = await other.getByRole("button", { name }).boundingBox();
+    assert(
+      box && box.y >= 0 && box.y + box.height <= SIZES[0].height,
+      name + " button outside the 768 px window: " + JSON.stringify(box),
+    );
+  }
+  console.log("PASS recover card fits 1366x768 with both buttons in view");
   await other.locator('[name="username"]').fill("m8-no-access");
   await other.locator('[name="recovery_key"]').fill("not a key");
   await other.locator('[name="new_password"]').fill(PASSWORD + "x");

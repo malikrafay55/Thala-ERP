@@ -181,7 +181,7 @@ export function Login({
   const recoverForm = (
     <form
       key="recover"
-      className="grid gap-5"
+      className="grid gap-4"
       aria-labelledby="login-title"
       onSubmit={async (e) => {
         e.preventDefault();
@@ -306,9 +306,10 @@ export function Login({
   const lead =
     view === "recover"
       ? "For a Super Admin who forgot their password. You need the recovery key printed from Settings, Backups and licence."
-      : setup
-        ? "Create the first Super Admin account on this computer."
-        : "Use your own username and password for this computer.";
+      : (setup
+          ? "Create the first Super Admin account on this computer."
+          : "Use your own username and password for this computer.") +
+        " Thalas and Thalas Review each keep their own accounts, so an account made in one does not sign in to the other.";
 
   return (
     <main className="grid min-h-dvh bg-background text-foreground md:grid-cols-[minmax(0,44%)_1fr]">
@@ -352,8 +353,8 @@ export function Login({
           computer
         </span>
       </aside>
-      <section className="grid place-items-center px-6 py-12">
-        <div className="w-full max-w-sm rounded-lg border bg-card p-6 text-card-foreground shadow-sm sm:p-8">
+      <section className="flex px-6 py-6 md:h-dvh md:overflow-y-auto">
+        <div className="m-auto w-full max-w-sm rounded-lg border bg-card p-6 text-card-foreground shadow-sm sm:p-8">
           <div className="mb-6 md:hidden">
             <Brand />
           </div>
@@ -373,11 +374,7 @@ export function Login({
           >
             {heading}
           </h1>
-          <p className="mt-2 text-body text-muted-foreground">{lead}</p>
-          <p className="mt-2 mb-6 text-caption text-muted-foreground">
-            Thalas and Thalas Review each keep their own accounts and records.
-            An account made in one does not sign in to the other.
-          </p>
+          <p className="mt-2 mb-6 text-body text-muted-foreground">{lead}</p>
           {view === "recover" ? recoverForm : signIn}
         </div>
       </section>
