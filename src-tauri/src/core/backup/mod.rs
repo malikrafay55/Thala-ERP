@@ -655,9 +655,19 @@ pub fn valid_archive_name(name: &str) -> bool {
 }
 pub async fn transfer(s: &App) -> Result<()> {
     let _lock = s.backup.network.lock().await;
-    let rows:Vec<(String,String)>=sqlx::query_as("SELECT id,manifest_key FROM backup_logs WHERE target IN ('cloud','sync_folder') AND status='queued' AND (next_attempt IS NULL OR next_attempt<=?) ORDER BY created_at LIMIT 10").bind(now()).fetch_all(&s.db).await?;
     let settings = s.backup.settings.lock().unwrap().clone();
     let recovery = s.backup.config()?.recovery;
+    // Run pending retention first so close-time snapshots supersede older queued dailies
+    // before uploading them.
+    if s.backup.retention_checked.lock().unwrap().is_none() {
+        if let Ok(_serial) = s.backup.serial.try_lock() {
+            let folder = s.backup.folder()?;
+            if folder.is_dir() {
+                rotate_daily(s, folder, recovery, crate::core::SYSTEM_ACTOR).await?;
+            }
+        }
+    }
+    let rows:Vec<(String,String)>=sqlx::query_as("SELECT id,manifest_key FROM backup_logs WHERE target IN ('cloud','sync_folder') AND status='queued' AND (next_attempt IS NULL OR next_attempt<=?) ORDER BY created_at LIMIT 10").bind(now()).fetch_all(&s.db).await?;
     // Keep polling queued jobs. Scan the archive on startup, after a transfer
     // or snapshot, and hourly while idle. A skipped or failed scan stays due.
     if !rows.is_empty() {
@@ -1509,10 +1519,13 @@ mod tests {
         assert_eq!(status(&app).await.unwrap().pending, 1);
         assert_eq!(list(&app, None).await.unwrap()[0].retries, 1);
         // Several shutdown snapshots on the same date during a sustained outage.
+        // Shutdown skips retention so closing never waits on network or disk pruning;
+        // the next transfer pass supersedes the older queued copies before retrying.
         for _ in 0..3 {
             touch(&app).await;
             daily(&app, true).await.unwrap();
         }
+        transfer(&app).await.unwrap();
         assert_eq!(status(&app).await.unwrap().pending, 1);
         let retired: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM backup_logs WHERE error_code='SUPERSEDED_BY_RETENTION'",
