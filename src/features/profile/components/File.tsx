@@ -148,14 +148,26 @@ export function File({
   const [shown, setShown] = useState<HistoryKey[]>([]);
   const [full, setFull] = useState<Partial<Profile>>({});
   const [fullError, setFullError] = useState("");
+  const fullRef = useRef(full);
+  fullRef.current = full;
+  const baseRef = useRef(base);
   const p = useMemo(() => ({ ...base, ...full }) as Profile, [base, full]);
   useEffect(() => {
     let live = true;
-    setFull({});
-    for (const key of shown)
+    const baseChanged = baseRef.current !== base;
+    baseRef.current = base;
+    const existing = baseChanged ? {} : fullRef.current;
+    if (baseChanged) setFull({});
+    for (const key of shown) {
+      if (!baseChanged && key in existing) continue;
       history(base.patient.id, key)
         .then((rows) => live && setFull((f) => ({ ...f, [key]: rows })))
-        .catch((e) => live && setFullError((e as Error).message));
+        .catch((e) => {
+          if (!live) return;
+          setFullError((e as Error).message);
+          setShown((s) => s.filter((k) => k !== key));
+        });
+    }
     return () => {
       live = false;
     };
