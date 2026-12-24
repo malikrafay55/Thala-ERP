@@ -16,6 +16,7 @@ public static class QaSave {
     [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr window,Callback callback,IntPtr param);
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h,StringBuilder value,int max);
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr h,int msg,IntPtr wp,StringBuilder value);
+    [DllImport("user32.dll",EntryPoint="SendMessageW")] static extern IntPtr SendControl(IntPtr h,int msg,IntPtr wp,IntPtr lp);
     [DllImport("user32.dll")] static extern IntPtr GetDlgItem(IntPtr window,int id);
     [DllImport("user32.dll")] static extern bool PostMessage(IntPtr window,int msg,IntPtr wp,IntPtr lp);
     [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr window);
@@ -34,7 +35,15 @@ public static class QaSave {
             // Quotes force the exact name even when Explorer hides known extensions.
             var requested = (char)34 + destination + (char)34;
             if(text.ToString()!=requested && text.ToString()!=destination && !System.Text.RegularExpressions.Regex.IsMatch(text.ToString(),@"^Children_by_Area_\d{4}-\d\d-\d\d(\.csv)?$"))return true;
-            SendMessage(child,12,IntPtr.Zero,new StringBuilder(requested));
+            // WM_SETTEXT can leave the shell's selected name unchanged even
+            // though the edit box echoes the new text. Focus this dialog's
+            // filename field and send the edit notifications a user produces.
+            SendControl(window,0x0028,child,(IntPtr)1); // WM_NEXTDLGCTL
+            System.Threading.Thread.Sleep(150);
+            SendControl(child,0x00B1,IntPtr.Zero,(IntPtr)(-1)); // EM_SETSEL
+            foreach(char c in requested)
+                SendControl(child,0x0102,(IntPtr)(int)c,IntPtr.Zero); // WM_CHAR
+            System.Threading.Thread.Sleep(650);
             SendMessage(child,13,(IntPtr)1024,text);
             // Send the Save command directly to this dialog. BM_CLICK can be ignored
             // by an inactive window on a non-interactive Windows runner.
