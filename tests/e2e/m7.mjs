@@ -296,6 +296,36 @@ async function run({ page, browser, out, kept }) {
         ],
       });
   }
+  // A viral screening report: on the complete file, never on the donor copy.
+  const viral =
+    types.find((t) => t.name === "Viral Screening") ??
+    (await call("POST", "/lab-test-types", { name: "Viral Screening" }));
+  const hbsag = await call("POST", "/lab-metrics", {
+    test_type_id: viral.id,
+    name: "HBsAg",
+    unit: "index",
+  });
+  await call("POST", "/lab-reports", {
+    patient_id: child.id,
+    test_type_id: viral.id,
+    test_date: karachiDay(-20),
+    lab_name: "Synthetic Print Lab",
+    notes: null,
+    order_id: null,
+    extra_data: null,
+    media_ids: [
+      await upload("lab_report", "report", "Viral.png", await scan("Viral")),
+    ],
+    values: [
+      {
+        metric_id: hbsag.id,
+        value: 0.42,
+        reference_low: null,
+        reference_high: null,
+        reference_source: null,
+      },
+    ],
+  });
   await call("POST", "/consultations", {
     patient_id: child.id,
     scheduled_on: karachiDay(-40),
@@ -471,6 +501,7 @@ async function run({ page, browser, out, kept }) {
   for (const v of [CHILD.bform, CHILD.phone, "Mohalla Printwala"])
     assert(full.includes(v), "full copy shows " + v);
   assert.match(full, /Positive/, "full copy shows screening results");
+  assert.match(full, /HBsAg/, "full copy shows the viral screening report");
   await shot("complete-file");
   await dialog.getByRole("checkbox", { name: /^Donor copy/ }).click();
   await dialog.locator('.paper.doc[data-copy="donor_safe"]').waitFor();
@@ -492,6 +523,11 @@ async function run({ page, browser, out, kept }) {
     assert(!safe.includes(part), "donor-safe copy shows the street address");
   assert.doesNotMatch(safe, /Positive/, "donor copy hides screening results");
   assert.doesNotMatch(safe, /Negative/, "donor copy hides screening results");
+  assert.doesNotMatch(
+    safe,
+    /HBsAg|Viral Screening/,
+    "donor copy hides the viral screening report",
+  );
   assert.doesNotMatch(safe, /Monthly income|33,000/, "household income");
   assert.doesNotMatch(safe, /Verified at a home visit/, "verification notes");
   // Clinical minimum: no screening rows, family details or document index.
@@ -501,7 +537,7 @@ async function run({ page, browser, out, kept }) {
   assert(safe.includes(CHILD.name) && safe.includes(child.reg_no));
   await shot("complete-file-donor-safe");
   console.log(
-    "PASS donor copy PDF omits screening results, B-Form, CNIC, phone, street address and income; paper stays white in dark mode",
+    "PASS donor copy PDF omits screening results and the viral screening report, B-Form, CNIC, phone, street address and income; paper stays white in dark mode",
   );
   // The date range filters the history.
   await dialog.getByRole("checkbox", { name: /^Donor copy/ }).click();

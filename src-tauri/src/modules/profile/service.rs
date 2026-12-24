@@ -323,7 +323,7 @@ pub async fn summary(s: &App, h: &HeaderMap, uid: &str) -> Result<Profile> {
 /// Owner decision 2026-12-24 (replaces D6): hepatitis B, hepatitis C and HIV results and the
 /// warnings block are hidden too, and so are notes, the mother's name, the father's work, brothers
 /// and sisters, support changes, financial aid, all documents and the activity timeline.
-pub const DONOR_SAFE_HIDDEN: [&str; 19] = [
+pub const DONOR_SAFE_HIDDEN: [&str; 20] = [
     "CNIC",
     "B-Form",
     "Phone",
@@ -333,6 +333,7 @@ pub const DONOR_SAFE_HIDDEN: [&str; 19] = [
     "Household income",
     "Verification notes",
     "Hepatitis B, hepatitis C and HIV results",
+    "Viral screening lab results",
     "Warnings",
     "Clinical notes",
     "Transfusion reaction notes",
@@ -344,6 +345,68 @@ pub const DONOR_SAFE_HIDDEN: [&str; 19] = [
     "Financial aid",
     "Documents and activity",
 ];
+/// Whether a lab category or reading name is viral screening (hepatitis B, hepatitis C or HIV).
+/// Migration 008 seeds the category as "Viral Screening" with a random id, and clinics name their
+/// own readings, so the rule reads the name: any word that, after an "anti" prefix, starts with
+/// hbsag, hbv, hcv, hiv, hepatitis or viral, or "HBs Ag" written apart. Owner decision 2026-12-24: screening results stay off
+/// the donor copy.
+pub fn is_viral_screening(name: &str) -> bool {
+    const MARKS: [&str; 6] = ["hbsag", "hbv", "hcv", "hiv", "hepatitis", "viral"];
+    let lower = name.to_lowercase();
+    let compact: String = lower.chars().filter(char::is_ascii_alphanumeric).collect();
+    compact.contains("hbsag")
+        || lower
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .any(|w| {
+                let w = w.strip_prefix("anti").unwrap_or(w);
+                MARKS.iter().any(|m| w.starts_with(m))
+            })
+}
+/// Drops viral screening categories, readings, reports and orders from a donor-safe copy. A
+/// category counts as screening by its own name or when every reading it has is a screening
+/// reading. A report in another category loses its screening readings, and is dropped when none
+/// are left.
+fn drop_viral_screening(p: &mut Profile) {
+    use std::collections::HashSet;
+    let marked: HashSet<String> = p
+        .metrics
+        .iter()
+        .filter(|m| is_viral_screening(&m.name))
+        .map(|m| m.id.clone())
+        .collect();
+    let categories: HashSet<String> = p
+        .categories
+        .iter()
+        .filter(|c| {
+            is_viral_screening(&c.name) || {
+                let mut own = p.metrics.iter().filter(|m| m.test_type_id == c.id);
+                let mut any = false;
+                own.all(|m| {
+                    any = true;
+                    marked.contains(&m.id)
+                }) && any
+            }
+        })
+        .map(|c| c.id.clone())
+        .collect();
+    p.categories.retain(|c| !categories.contains(&c.id));
+    p.metrics
+        .retain(|m| !marked.contains(&m.id) && !categories.contains(&m.test_type_id));
+    if let Some(rows) = &mut p.reports {
+        rows.retain_mut(|r| {
+            if categories.contains(&r.test_type_id) {
+                return false;
+            }
+            let had = r.values.len();
+            r.values.retain(|v| !marked.contains(&v.metric_id));
+            had == 0 || !r.values.is_empty()
+        });
+    }
+    if let Some(rows) = &mut p.orders {
+        rows.retain(|o| !categories.contains(&o.test_type_id));
+    }
+}
 /// Removes the hidden fields server-side so no screen or print can show them on a donor-safe copy.
 pub fn donor_safe(o: &mut Output) {
     let p = &mut o.sections;
@@ -357,6 +420,7 @@ pub fn donor_safe(o: &mut Output) {
     p.patient.clinical_notes = None;
     p.patient.extra_data = None;
     p.warnings.clear();
+    drop_viral_screening(p);
     if let Some(f) = &mut p.family {
         f.father_cnic = None;
         f.income_paisa = 0;
@@ -515,6 +579,35 @@ pub async fn output(s: &App, h: &HeaderMap, template: &str, req: PrintRequest) -
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn viral_screening_names_are_recognised_and_others_are_not() {
+        for name in [
+            "Viral Screening",
+            "HBsAg",
+            "HBs Ag",
+            "Anti-HCV",
+            "HCV RNA",
+            "HIV 1/2",
+            "Anti-HIV",
+            "HIV-1 antibody",
+            "Hepatitis B surface antigen",
+            "hbv dna",
+        ] {
+            assert!(super::is_viral_screening(name), "{name}");
+        }
+        for name in [
+            "CBC",
+            "Hb",
+            "HbA2",
+            "HbF",
+            "Serum Ferritin",
+            "Hb Electrophoresis",
+            "Archive panel",
+            "Calcium & Endocrine",
+        ] {
+            assert!(!super::is_viral_screening(name), "{name}");
+        }
+    }
     #[test]
     fn recent_keeps_the_latest_entries_in_their_order_and_counts_all() {
         let mut rows = vec![

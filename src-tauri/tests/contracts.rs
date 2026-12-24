@@ -5204,8 +5204,69 @@ async fn donor_copy_keeps_the_clinical_minimum_only() {
     let family = c.get(&format!("patients/{p}"), 200).await["patient"]["family_id"].clone();
     c.post("patients", json!({"patient":{"full_name":"Synthetic Brother","dob":"2016-05-01","gender":"male","blood_group":"A+","address":"Synthetic","village_id":village,"phone":"0300-0000000","lifecycle_status":"active","status_date":"2025-01-01","diagnosis":"Synthetic"},"family":{"id":family},"support":{"effective_on":"2025-01-01","reason":"Initial","free_medicines":true,"free_lab_tests":false,"blood_transfusion_support":true,"financial_assistance":false},"media_ids":[]}), 201).await;
     c.post("transfusions", json!({"patient_id":p,"performed_on":day(-3),"facility":"Demo","transfused_group":"A+","pre_hb":8,"quantity":1,"unit":"units","reaction":"mild","reaction_notes":"Synthetic rash note"}), 201).await;
+    // A viral screening report with an open order, and a custom HBsAg reading recorded beside an
+    // ordinary reading in another category.
+    let types = c.get("lab-test-types", 200).await;
+    let viral = match types
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "Viral Screening")
+    {
+        Some(t) => t["id"].clone(),
+        None => c
+            .post("lab-test-types", json!({"name":"Viral Screening"}), 201)
+            .await["id"]
+            .clone(),
+    };
+    let blood = c
+        .post(
+            "lab-test-types",
+            json!({"name":"Synthetic blood panel"}),
+            201,
+        )
+        .await["id"]
+        .clone();
+    let hcv = c
+        .post(
+            "lab-metrics",
+            json!({"test_type_id":viral,"name":"Anti-HCV","unit":"index"}),
+            201,
+        )
+        .await["id"]
+        .clone();
+    let hbsag = c
+        .post(
+            "lab-metrics",
+            json!({"test_type_id":blood,"name":"HBsAg (rapid)","unit":"index"}),
+            201,
+        )
+        .await["id"]
+        .clone();
+    let ferritin = c
+        .post(
+            "lab-metrics",
+            json!({"test_type_id":blood,"name":"Synthetic ferritin","unit":"ng/mL"}),
+            201,
+        )
+        .await["id"]
+        .clone();
+    c.post(
+        "lab-orders",
+        json!({"patient_id":p,"test_type_id":viral,"due_on":day(5)}),
+        201,
+    )
+    .await;
+    let media = c.upload("lab_report", "report").await;
+    c.post("lab-reports", json!({"patient_id":p,"test_type_id":viral,"test_date":day(-2),"lab_name":"Synthetic viral lab","media_ids":[media],"values":[{"metric_id":hcv,"value":41.53}]}), 201).await;
+    let media = c.upload("lab_report", "report").await;
+    c.post("lab-reports", json!({"patient_id":p,"test_type_id":blood,"test_date":day(-1),"lab_name":"Synthetic mixed lab","media_ids":[media],"values":[{"metric_id":hbsag,"value":37.25},{"metric_id":ferritin,"value":812}]}), 201).await;
     let full = c.get(&format!("patients/{p}/print"), 200).await;
     assert_eq!(full["copy"], "full");
+    let full_text = full.to_string();
+    for shown in ["Synthetic viral lab", "Anti-HCV", "HBsAg (rapid)", "37.25"] {
+        assert!(full_text.contains(shown), "full copy keeps {shown}");
+    }
     let phone = full["sections"]["patient"]["phone"]
         .as_str()
         .unwrap()
@@ -5286,8 +5347,37 @@ async fn donor_copy_keeps_the_clinical_minimum_only() {
     ] {
         assert!(!text.contains(secret), "{secret} leaked");
     }
+    // Viral screening: no screening category, reading, report or order is left on the copy.
+    for gone in [
+        "Synthetic viral lab",
+        "Viral Screening",
+        "Anti-HCV",
+        "HBsAg (rapid)",
+        "41.53",
+        "37.25",
+    ] {
+        assert!(!text.contains(gone), "{gone} leaked");
+    }
+    for list in ["reports", "orders"] {
+        assert!(sections[list]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["test_type_id"] != viral));
+    }
+    // The ordinary reading in the mixed report stays, without the HBsAg value.
+    let mixed = sections["reports"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["lab_name"] == "Synthetic mixed lab")
+        .expect("mixed report kept");
+    assert_eq!(mixed["values"].as_array().unwrap().len(), 1);
+    assert_eq!(mixed["values"][0]["metric_id"], ferritin);
+    assert!(text.contains("Synthetic ferritin"));
     let hidden = safe["hidden"].as_array().unwrap();
     for name in [
+        "Viral screening lab results",
         "Hepatitis B, hepatitis C and HIV results",
         "Brothers and sisters",
         "Financial aid",
