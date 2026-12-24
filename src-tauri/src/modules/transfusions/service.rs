@@ -12,8 +12,18 @@ pub async fn transfusions(
     patient: Option<&str>,
     key: Option<&str>,
 ) -> Result<Vec<Transfusion>> {
+    transfusions_latest(tx, a, patient, key, -1).await
+}
+/// The newest `limit` rows of [`transfusions`] read in SQL (the profile summary); negative reads all.
+pub async fn transfusions_latest(
+    tx: &mut Tx<'_>,
+    a: &auth::Actor,
+    patient: Option<&str>,
+    key: Option<&str>,
+    limit: i64,
+) -> Result<Vec<Transfusion>> {
     rbac::check(&a.grants, MODULE, false)?;
-    let rows = repo::transfusions(tx, key, patient).await?;
+    let rows = repo::transfusions_latest(tx, key, patient, limit).await?;
     hydrate(tx, a, rows).await
 }
 pub async fn clinical_page(

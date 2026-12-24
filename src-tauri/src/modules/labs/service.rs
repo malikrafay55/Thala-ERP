@@ -100,8 +100,18 @@ pub async fn lab_orders(
     patient: Option<&str>,
     key: Option<&str>,
 ) -> Result<Vec<LabOrder>> {
+    lab_orders_latest(tx, a, patient, key, -1).await
+}
+/// The newest `limit` rows of [`lab_orders`] read in SQL (the profile summary); negative reads all.
+pub async fn lab_orders_latest(
+    tx: &mut Tx<'_>,
+    a: &auth::Actor,
+    patient: Option<&str>,
+    key: Option<&str>,
+    limit: i64,
+) -> Result<Vec<LabOrder>> {
     rbac::check(&a.grants, MODULE, false)?;
-    let rows = repo::lab_orders(tx, key, patient).await?;
+    let rows = repo::lab_orders_latest(tx, key, patient, limit).await?;
 
     Ok(rows)
 }
@@ -134,8 +144,18 @@ pub async fn lab_reports(
     patient: Option<&str>,
     key: Option<&str>,
 ) -> Result<Vec<LabReport>> {
+    lab_reports_latest(tx, a, patient, key, -1).await
+}
+/// The newest `limit` rows of [`lab_reports`] read in SQL (the profile summary); negative reads all.
+pub async fn lab_reports_latest(
+    tx: &mut Tx<'_>,
+    a: &auth::Actor,
+    patient: Option<&str>,
+    key: Option<&str>,
+    limit: i64,
+) -> Result<Vec<LabReport>> {
     rbac::check(&a.grants, MODULE, false)?;
-    let rows = repo::lab_reports(tx, key, patient).await?;
+    let rows = repo::lab_reports_latest(tx, key, patient, limit).await?;
     hydrate(tx, a, rows).await
 }
 pub async fn clinical_page(

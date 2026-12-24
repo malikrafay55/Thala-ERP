@@ -119,8 +119,18 @@ pub async fn issues(
     key: Option<&str>,
     patient: Option<&str>,
 ) -> Result<Vec<Issue>> {
+    issues_latest(tx, a, key, patient, -1).await
+}
+/// The newest `limit` rows of [`issues`] read in SQL (the profile summary); negative reads all.
+pub async fn issues_latest(
+    tx: &mut Tx<'_>,
+    a: &auth::Actor,
+    key: Option<&str>,
+    patient: Option<&str>,
+    limit: i64,
+) -> Result<Vec<Issue>> {
     rbac::check(&a.grants, MODULE, false)?;
-    let rows = repo::issues(tx, key, patient).await?;
+    let rows = repo::issues_latest(tx, key, patient, limit).await?;
     Ok(rows)
 }
 pub async fn one_issues(tx: &mut Tx<'_>, a: &auth::Actor, key: &str) -> Result<Issue> {

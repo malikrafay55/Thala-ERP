@@ -11,8 +11,18 @@ pub async fn aid(
     key: Option<&str>,
     patient: Option<&str>,
 ) -> Result<Vec<Aid>> {
+    aid_latest(tx, a, key, patient, -1).await
+}
+/// The newest `limit` rows of [`aid`] read in SQL (the profile summary); negative reads all.
+pub async fn aid_latest(
+    tx: &mut Tx<'_>,
+    a: &auth::Actor,
+    key: Option<&str>,
+    patient: Option<&str>,
+    limit: i64,
+) -> Result<Vec<Aid>> {
     rbac::check(&a.grants, MODULE, false)?;
-    let rows = repo::aid(tx, key, patient).await?;
+    let rows = repo::aid_latest(tx, key, patient, limit).await?;
     hydrate(tx, a, rows).await
 }
 pub async fn page(

@@ -685,6 +685,68 @@ async fn clinical_supersession() {
 }
 
 #[tokio::test]
+async fn profile_summary_cuts_lists_in_sql_and_keeps_full_totals() {
+    let (c, _dir, p, db) = Client::fixture().await;
+    let url = format!("patients/{p}");
+    // An old checkup still scheduled, a done transfusion with a slip, then 101 newer checkups.
+    let old = c.post("consultations", json!({"patient_id":p,"scheduled_on":"2020-01-06","status":"scheduled","doctor":"Demo","facility":"Centre","purpose":"Test"}), 201).await;
+    let slip = c.upload("slip", "transfusion").await;
+    c.post("transfusions", json!({"patient_id":p,"performed_on":"2020-01-05","facility":"Demo","transfused_group":"A+","pre_hb":7.5,"quantity":1,"unit":"units","reaction":"none","next_due_on":"2020-02-01","media_ids":[slip]}), 201).await;
+    for i in 0..101 {
+        sqlx::query("CREATE TEMP TABLE copy AS SELECT * FROM doctor_consultations WHERE id=?")
+            .bind(key(&old))
+            .execute(&db)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE copy SET id=?1,status='completed',scheduled_on=?2,completed_on=?2")
+            .bind(format!("00000000-0000-4000-8000-{i:012}"))
+            .bind(format!("2025-{:02}-{:02}", 1 + i / 28, 1 + i % 28))
+            .execute(&db)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO doctor_consultations SELECT * FROM copy")
+            .execute(&db)
+            .await
+            .unwrap();
+        sqlx::query("DROP TABLE copy").execute(&db).await.unwrap();
+    }
+    let profile = c.get(&url, 200).await;
+    let counts = &profile["counts"];
+    let visits = profile["consultations"].as_array().unwrap();
+    assert_eq!(
+        (visits.len(), counts["consultations"].as_i64()),
+        (100, Some(102))
+    );
+    // The newest 100, newest first; the old scheduled checkup is past the cut.
+    assert_eq!(visits[0]["completed_on"], "2025-04-17");
+    assert!(visits.iter().all(|v| v["status"] == "completed"));
+    // Values that read every row stay right even when the list is cut.
+    assert_eq!(profile["next_checkup"], "2020-01-06");
+    assert_eq!(profile["last_hb"], 7.5);
+    // The done transfusion books the next one.
+    assert_eq!(counts["transfusions"], 2);
+    assert_eq!(profile["next_due"], "2020-02-01");
+    // Totals match what the full timeline and document lists hold.
+    let timeline = c.get(&format!("{url}/timeline"), 200).await;
+    let documents = c.get(&format!("{url}/documents"), 200).await;
+    assert_eq!(
+        counts["activity"].as_u64(),
+        Some(timeline.as_array().unwrap().len() as u64)
+    );
+    assert_eq!(
+        counts["documents"].as_u64(),
+        Some(documents.as_array().unwrap().len() as u64)
+    );
+    assert!(timeline.as_array().unwrap().len() > 100);
+    assert_eq!(profile["activity"].as_array().unwrap().len(), 100);
+    assert!(documents
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|d| d["id"] == slip));
+}
+
+#[tokio::test]
 async fn clinical_transfusions() {
     let (c, _dir, p, db) = Client::fixture().await;
     let url = format!("patients/{p}");

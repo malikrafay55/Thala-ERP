@@ -33,7 +33,16 @@ pub async fn transfusions(
     key: Option<&str>,
     patient: Option<&str>,
 ) -> Result<Vec<Transfusion>> {
-    Ok(sqlx::query_as(&format!("SELECT * FROM transfusions WHERE deleted_at IS NULL AND {} AND {} ORDER BY coalesce(performed_on,due_on) DESC,created_at DESC,id", only("id", 1, key), only("patient_id", 2, patient))).bind(key).bind(patient).fetch_all(&mut **tx).await?)
+    transfusions_latest(tx, key, patient, -1).await
+}
+/// The newest `limit` rows in the same order as [`transfusions`]; a negative limit reads them all.
+pub async fn transfusions_latest(
+    tx: &mut Tx<'_>,
+    key: Option<&str>,
+    patient: Option<&str>,
+    limit: i64,
+) -> Result<Vec<Transfusion>> {
+    Ok(sqlx::query_as(&format!("SELECT * FROM transfusions WHERE deleted_at IS NULL AND {} AND {} ORDER BY coalesce(performed_on,due_on) DESC,created_at DESC,id LIMIT ?3", only("id", 1, key), only("patient_id", 2, patient))).bind(key).bind(patient).bind(limit).fetch_all(&mut **tx).await?)
 }
 pub async fn save_transfusion(
     tx: &mut Tx<'_>,

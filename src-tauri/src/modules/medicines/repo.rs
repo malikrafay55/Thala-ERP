@@ -47,12 +47,14 @@ pub async fn insert_stock_batches(
     sqlx::query("INSERT INTO medicine_stock_batches(id,created_at,updated_at,created_by,medicine_id,batch_no,expires_on,received_on,source,received,remaining) VALUES(?1,?2,?2,?3,?4,?5,?6,?7,?8,?9,?9)").bind(key).bind(now()).bind(actor).bind(&v.medicine_id).bind(&v.batch_no).bind(&v.expires_on).bind(&v.received_on).bind(&v.source).bind(v.received).execute(&mut **tx).await?;
     Ok(())
 }
-pub async fn issues(
+/// The newest `limit` rows in the order the screens list them; a negative limit reads them all.
+pub async fn issues_latest(
     tx: &mut Tx<'_>,
     key: Option<&str>,
     patient: Option<&str>,
+    limit: i64,
 ) -> Result<Vec<Issue>> {
-    Ok(sqlx::query_as(&format!("SELECT m.*,b.medicine_id,b.batch_no,d.name,d.strength,d.unit,u.username issuer FROM medicine_issuances m JOIN medicine_stock_batches b ON b.id=m.batch_id JOIN medicines d ON d.id=b.medicine_id JOIN users u ON u.id=m.issued_by WHERE m.deleted_at IS NULL AND {} AND {} ORDER BY m.issued_on DESC,m.created_at DESC,m.id", only("m.id", 1, key), only("m.patient_id", 2, patient))).bind(key).bind(patient).fetch_all(&mut **tx).await?)
+    Ok(sqlx::query_as(&format!("SELECT m.*,b.medicine_id,b.batch_no,d.name,d.strength,d.unit,u.username issuer FROM medicine_issuances m JOIN medicine_stock_batches b ON b.id=m.batch_id JOIN medicines d ON d.id=b.medicine_id JOIN users u ON u.id=m.issued_by WHERE m.deleted_at IS NULL AND {} AND {} ORDER BY m.issued_on DESC,m.created_at DESC,m.id LIMIT ?3", only("m.id", 1, key), only("m.patient_id", 2, patient))).bind(key).bind(patient).bind(limit).fetch_all(&mut **tx).await?)
 }
 pub async fn insert_issues(tx: &mut Tx<'_>, key: &str, actor: &str, v: &IssueInput) -> Result<()> {
     sqlx::query("INSERT INTO medicine_issuances(id,created_at,updated_at,created_by,patient_id,batch_id,issued_on,dosage,quantity,duration_days,funding,issued_by) VALUES(?1,?2,?2,?3,?4,?5,?6,?7,?8,?9,?10,?3)").bind(key).bind(now()).bind(actor).bind(&v.patient_id).bind(&v.batch_id).bind(&v.issued_on).bind(&v.dosage).bind(v.quantity).bind(v.duration_days).bind(&v.funding).execute(&mut **tx).await?;

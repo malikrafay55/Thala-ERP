@@ -67,7 +67,16 @@ pub async fn lab_orders(
     key: Option<&str>,
     patient: Option<&str>,
 ) -> Result<Vec<LabOrder>> {
-    Ok(sqlx::query_as(&format!("SELECT * FROM lab_orders WHERE deleted_at IS NULL AND {} AND {} ORDER BY due_on DESC,created_at DESC,id", only("id", 1, key), only("patient_id", 2, patient))).bind(key).bind(patient).fetch_all(&mut **tx).await?)
+    lab_orders_latest(tx, key, patient, -1).await
+}
+/// The newest `limit` rows in the same order as [`lab_orders`]; a negative limit reads them all.
+pub async fn lab_orders_latest(
+    tx: &mut Tx<'_>,
+    key: Option<&str>,
+    patient: Option<&str>,
+    limit: i64,
+) -> Result<Vec<LabOrder>> {
+    Ok(sqlx::query_as(&format!("SELECT * FROM lab_orders WHERE deleted_at IS NULL AND {} AND {} ORDER BY due_on DESC,created_at DESC,id LIMIT ?3", only("id", 1, key), only("patient_id", 2, patient))).bind(key).bind(patient).bind(limit).fetch_all(&mut **tx).await?)
 }
 pub async fn save_lab_order(
     tx: &mut Tx<'_>,
@@ -110,7 +119,16 @@ pub async fn lab_reports(
     key: Option<&str>,
     patient: Option<&str>,
 ) -> Result<Vec<LabReport>> {
-    Ok(sqlx::query_as(&format!("SELECT * FROM lab_reports WHERE deleted_at IS NULL AND {} AND {} ORDER BY test_date DESC,created_at DESC,id", only("id", 1, key), only("patient_id", 2, patient))).bind(key).bind(patient).fetch_all(&mut **tx).await?)
+    lab_reports_latest(tx, key, patient, -1).await
+}
+/// The newest `limit` rows in the same order as [`lab_reports`]; a negative limit reads them all.
+pub async fn lab_reports_latest(
+    tx: &mut Tx<'_>,
+    key: Option<&str>,
+    patient: Option<&str>,
+    limit: i64,
+) -> Result<Vec<LabReport>> {
+    Ok(sqlx::query_as(&format!("SELECT * FROM lab_reports WHERE deleted_at IS NULL AND {} AND {} ORDER BY test_date DESC,created_at DESC,id LIMIT ?3", only("id", 1, key), only("patient_id", 2, patient))).bind(key).bind(patient).bind(limit).fetch_all(&mut **tx).await?)
 }
 pub async fn save_lab_report(
     tx: &mut Tx<'_>,

@@ -35,6 +35,11 @@ pub fn age(dob: NaiveDate, on: NaiveDate) -> i32 {
         - i32::from(on.day() < dob.day())
 }
 pub async fn profile(s: &App, h: &HeaderMap, uid: &str) -> Result<Profile> {
+    read(s, h, uid, -1).await.map(|x| x.0)
+}
+/// The child's file with each history list read newest first and cut to `limit` rows in SQL (a
+/// negative limit reads them all), plus the full counts when cut.
+async fn read(s: &App, h: &HeaderMap, uid: &str, limit: i64) -> Result<(Profile, Option<Cut>)> {
     let (mut tx, a) = access(s, h).await?;
     let p = patient(&mut tx, uid).await?;
     let f = if rbac::check(&a.grants, "registration", false).is_ok() {
@@ -97,7 +102,7 @@ pub async fn profile(s: &App, h: &HeaderMap, uid: &str) -> Result<Profile> {
     let mut ids: Vec<String> = vec![];
     let (mut next_due, mut last_hb, mut next_checkup) = (None, None, None);
     let transfusions = if can("transfusions") {
-        let rows = blood::transfusions(&mut tx, &a, Some(uid), None).await?;
+        let rows = blood::transfusions_latest(&mut tx, &a, Some(uid), None, limit).await?;
         for x in &rows {
             ids.extend(x.media_ids.iter().cloned());
             if let Some(day) = &x.performed_on {
@@ -135,7 +140,7 @@ pub async fn profile(s: &App, h: &HeaderMap, uid: &str) -> Result<Profile> {
         None
     };
     let consultations = if can("consultations") {
-        let rows = visit::doctor_consultations(&mut tx, &a, Some(uid), None).await?;
+        let rows = visit::doctor_consultations_latest(&mut tx, &a, Some(uid), None, limit).await?;
         for x in &rows {
             ids.extend(x.media_ids.iter().cloned());
             if x.status == "scheduled" {
@@ -155,8 +160,8 @@ pub async fn profile(s: &App, h: &HeaderMap, uid: &str) -> Result<Profile> {
     let (reports, orders) = if can("labs") {
         categories = lab::lab_test_types(&mut tx, &a, None).await?;
         metrics = lab::historical_metrics(&mut tx, &a).await?;
-        let reports = lab::lab_reports(&mut tx, &a, Some(uid), None).await?;
-        let orders = lab::lab_orders(&mut tx, &a, Some(uid), None).await?;
+        let reports = lab::lab_reports_latest(&mut tx, &a, Some(uid), None, limit).await?;
+        let orders = lab::lab_orders_latest(&mut tx, &a, Some(uid), None, limit).await?;
         for x in &reports {
             ids.extend(x.media_ids.iter().cloned());
             event(
@@ -182,7 +187,9 @@ pub async fn profile(s: &App, h: &HeaderMap, uid: &str) -> Result<Profile> {
         (None, None)
     };
     let issues = if can("medicines") {
-        let rows = crate::modules::medicines::service::issues(&mut tx, &a, None, Some(uid)).await?;
+        let rows =
+            crate::modules::medicines::service::issues_latest(&mut tx, &a, None, Some(uid), limit)
+                .await?;
         for x in &rows {
             event(
                 &x.issued_on,
@@ -201,12 +208,30 @@ pub async fn profile(s: &App, h: &HeaderMap, uid: &str) -> Result<Profile> {
         None
     };
     let assistance = if can("aid") {
-        let rows = crate::modules::aid::service::aid(&mut tx, &a, None, Some(uid)).await?;
+        let rows =
+            crate::modules::aid::service::aid_latest(&mut tx, &a, None, Some(uid), limit).await?;
         for x in &rows {
             ids.extend(x.media_ids.iter().cloned());
             event(&x.paid_on, format!("Assistance: {}", x.kind), &x.created_by)
         }
         Some(rows)
+    } else {
+        None
+    };
+    // A cut list may miss an old pending booking or an older Hb, so read those from all rows.
+    let totals = if limit >= 0 {
+        let t = totals(&mut tx, uid).await?;
+        if transfusions.is_some() {
+            (next_due, last_hb) = (t.next_due.clone(), t.last_hb);
+        }
+        if consultations.is_some() {
+            next_checkup = t.next_checkup.clone();
+        }
+        Some(Cut {
+            totals: t,
+            timeline: existing as i64,
+            registration_files: documents.len() as i64,
+        })
     } else {
         None
     };
@@ -229,7 +254,7 @@ pub async fn profile(s: &App, h: &HeaderMap, uid: &str) -> Result<Profile> {
         e.actor = names[&e.actor].clone();
     }
     activity.sort_by(|a, b| b.date.cmp(&a.date));
-    Ok(Profile {
+    let p = Profile {
         issues,
         assistance,
         transfusions,
@@ -254,7 +279,8 @@ pub async fn profile(s: &App, h: &HeaderMap, uid: &str) -> Result<Profile> {
         age_months,
         warnings,
         counts: None,
-    })
+    };
+    Ok((p, totals))
 }
 /// Keeps the `n` entries with the latest `date` (ties: the earlier position), in their order.
 fn recent<T>(rows: &mut Vec<T>, n: usize, date: impl Fn(&T) -> String) -> i32 {
@@ -277,44 +303,68 @@ fn recent<T>(rows: &mut Vec<T>, n: usize, date: impl Fn(&T) -> String) -> i32 {
 /// cut to the most recent [`PROFILE_RECENT`] entries and the full counts in `counts`. Prints,
 /// the timeline and the document list keep using the complete [`profile`].
 pub async fn summary(s: &App, h: &HeaderMap, uid: &str) -> Result<Profile> {
-    let mut p = profile(s, h, uid).await?;
     let n = PROFILE_RECENT;
-    let counts = ProfileCounts {
-        recent: n as i32,
-        transfusions: p.transfusions.as_mut().map_or(0, |r| {
-            recent(r, n, |x| {
-                x.performed_on
-                    .clone()
-                    .or(x.due_on.clone())
-                    .unwrap_or_default()
-            })
-        }),
-        consultations: p.consultations.as_mut().map_or(0, |r| {
-            recent(r, n, |x| {
-                x.completed_on.clone().unwrap_or(x.scheduled_on.clone())
-            })
-        }),
-        reports: p
-            .reports
-            .as_mut()
-            .map_or(0, |r| recent(r, n, |x| x.test_date.clone())),
-        orders: p
-            .orders
-            .as_mut()
-            .map_or(0, |r| recent(r, n, |x| x.due_on.clone())),
-        issues: p
-            .issues
-            .as_mut()
-            .map_or(0, |r| recent(r, n, |x| x.issued_on.clone())),
-        assistance: p
-            .assistance
-            .as_mut()
-            .map_or(0, |r| recent(r, n, |x| x.paid_on.clone())),
-        documents: recent(&mut p.documents, n, |x| x.created_at.clone()),
-        activity: recent(&mut p.activity, n, |x| x.date.clone()),
+    let (mut p, cut) = read(s, h, uid, n as i64).await?;
+    let Cut {
+        totals: t,
+        timeline,
+        registration_files,
+    } = cut.ok_or(INTERNAL)?;
+    // A list the account cannot see counts nothing, as in the full file.
+    let (mut files, mut events) = (registration_files, timeline);
+    let mut seen = |shown: bool, total: i64, f: i64, e: i64| {
+        if shown {
+            files += f;
+            events += e;
+            total as i32
+        } else {
+            0
+        }
     };
-    p.counts = Some(counts);
+    let transfusions = seen(
+        p.transfusions.is_some(),
+        t.transfusions,
+        t.transfusion_files,
+        t.transfusion_events,
+    );
+    let consultations = seen(
+        p.consultations.is_some(),
+        t.consultations,
+        t.consultation_files,
+        t.consultations,
+    );
+    let reports = seen(p.reports.is_some(), t.reports, t.report_files, t.reports);
+    let orders = seen(p.orders.is_some(), t.orders, 0, t.orders);
+    let issues = seen(p.issues.is_some(), t.issues, 0, t.issues);
+    let assistance = seen(
+        p.assistance.is_some(),
+        t.assistance,
+        t.assistance_files,
+        t.assistance,
+    );
+    // Documents and the timeline are built from the cut lists, so they already hold the most
+    // recent entries; only the totals need every row.
+    recent(&mut p.documents, n, |x| x.created_at.clone());
+    recent(&mut p.activity, n, |x| x.date.clone());
+    p.counts = Some(ProfileCounts {
+        recent: n as i32,
+        transfusions,
+        consultations,
+        reports,
+        orders,
+        issues,
+        assistance,
+        documents: files as i32,
+        activity: events as i32,
+    });
     Ok(p)
+}
+/// What [`summary`] needs besides the cut lists: the full totals and the parts of the document
+/// list and timeline that do not come from the history lists.
+struct Cut {
+    totals: Totals,
+    timeline: i64,
+    registration_files: i64,
 }
 
 /// Fields left out of the donor-safe copy of the complete patient file, in plain words. The copy

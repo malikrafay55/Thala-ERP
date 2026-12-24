@@ -21,7 +21,16 @@ pub async fn doctor_consultations(
     key: Option<&str>,
     patient: Option<&str>,
 ) -> Result<Vec<Consultation>> {
-    Ok(sqlx::query_as(&format!("SELECT * FROM doctor_consultations WHERE deleted_at IS NULL AND {} AND {} ORDER BY coalesce(completed_on,scheduled_on) DESC,created_at DESC,id", only("id", 1, key), only("patient_id", 2, patient))).bind(key).bind(patient).fetch_all(&mut **tx).await?)
+    doctor_consultations_latest(tx, key, patient, -1).await
+}
+/// The newest `limit` rows in the same order as [`doctor_consultations`]; a negative limit reads them all.
+pub async fn doctor_consultations_latest(
+    tx: &mut Tx<'_>,
+    key: Option<&str>,
+    patient: Option<&str>,
+    limit: i64,
+) -> Result<Vec<Consultation>> {
+    Ok(sqlx::query_as(&format!("SELECT * FROM doctor_consultations WHERE deleted_at IS NULL AND {} AND {} ORDER BY coalesce(completed_on,scheduled_on) DESC,created_at DESC,id LIMIT ?3", only("id", 1, key), only("patient_id", 2, patient))).bind(key).bind(patient).bind(limit).fetch_all(&mut **tx).await?)
 }
 pub async fn save_doctor_consultation(
     tx: &mut Tx<'_>,
