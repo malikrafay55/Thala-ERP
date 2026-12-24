@@ -72,8 +72,12 @@ pub struct Hardware {
 }
 /// PowerShell query for [`Hardware`]. It prints OK and one labelled base64 line per value, or
 /// ERR when either query fails or times out, so a partial answer is never mistaken for a
-/// complete one.
-pub const HARDWARE_QUERY: &str = "$ErrorActionPreference='Stop';try{$b=@((Get-CimInstance Win32_BaseBoard -OperationTimeoutSec 15).SerialNumber);$d=@((Get-CimInstance Win32_DiskDrive -Filter 'Index=0' -OperationTimeoutSec 15).SerialNumber);'OK';foreach($x in $b){if($null -ne $x){'B'+[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$x))}};foreach($x in $d){if($null -ne $x){'D'+[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$x))}}}catch{'ERR'}";
+/// complete one. `WAIT` is replaced by the timeout of each query in seconds ([`hardware_query`]).
+pub const HARDWARE_QUERY: &str = "$ErrorActionPreference='Stop';try{$b=@((Get-CimInstance Win32_BaseBoard -OperationTimeoutSec WAIT).SerialNumber);$d=@((Get-CimInstance Win32_DiskDrive -Filter 'Index=0' -OperationTimeoutSec WAIT).SerialNumber);'OK';foreach($x in $b){if($null -ne $x){'B'+[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$x))}};foreach($x in $d){if($null -ne $x){'D'+[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$x))}}}catch{'ERR'}";
+/// [`HARDWARE_QUERY`] with each of its two queries limited to `seconds`.
+pub fn hardware_query(seconds: u32) -> String {
+    HARDWARE_QUERY.replace("WAIT", &seconds.to_string())
+}
 impl Hardware {
     /// Reads the output of [`HARDWARE_QUERY`]. None unless the query reported a complete read.
     pub fn parse(stdout: &[u8]) -> Option<Self> {
@@ -195,12 +199,15 @@ impl Identity {
 struct State {
     disk: Disk,
     grant: Option<Grant>,
+    /// The grant was accepted without a machine match because the hardware read failed and no
+    /// last known good id exists yet (see [`Policy::grant_for`]).
+    provisional: bool,
     start: Instant,
     base: i64,
     rollback: bool,
 }
 pub struct Policy {
-    identity: Identity,
+    identity: Mutex<Identity>,
     public: Vec<u8>,
     worker: Vec<u8>,
     path: Option<PathBuf>,
@@ -228,9 +235,13 @@ fn signed<T: serde::de::DeserializeOwned>(raw: &Signed, key: &[u8]) -> Result<T>
     serde_json::from_str(&raw.payload).map_err(|_| INVALID)
 }
 fn check(raw: &Signed, key: &[u8], id: &Identity, known: Option<&Known>) -> Result<Grant> {
+    verified(raw, key, |machine_id| id.matches(known, machine_id))
+}
+/// A signed grant whose fields are well formed and whose machine id passes `machine`.
+fn verified(raw: &Signed, key: &[u8], machine: impl Fn(&str) -> bool) -> Result<Grant> {
     let g: Grant = signed(raw, key)?;
     let bytes = STANDARD.decode(&g.logo).map_err(|_| INVALID)?;
-    if !id.matches(known, &g.machine_id)
+    if !machine(&g.machine_id)
         || g.license_id.trim().is_empty()
         || g.organization.trim().is_empty()
         || g.organization.len() > 160
@@ -249,31 +260,93 @@ fn check(raw: &Signed, key: &[u8], id: &Identity, known: Option<&Known>) -> Resu
     }
     Ok(g)
 }
-/// This computer's licence identity: its Windows machine GUID and, on Windows, the board and
-/// disk serial numbers (read with retries and a longer timeout).
+/// How long a hardware read may take, and how often it is tried.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ReadBudget {
+    /// Attempts before the read counts as failed.
+    pub attempts: u32,
+    /// Timeout of each of the two Windows queries, in seconds.
+    pub query_secs: u32,
+    /// Hard limit for one attempt, PowerShell start-up included; the process is stopped then.
+    pub attempt_limit: std::time::Duration,
+    /// Pause between attempts.
+    pub pause: std::time::Duration,
+}
+/// The read before the window opens: one attempt, stopped after 10 seconds in all, so a slow
+/// hardware query never holds the start for long. A failed read here is retried in the
+/// background with [`BACKGROUND_READ`] once the window is open.
+pub const STARTUP_READ: ReadBudget = ReadBudget {
+    attempts: 1,
+    query_secs: 4,
+    attempt_limit: std::time::Duration::from_secs(10),
+    pause: std::time::Duration::ZERO,
+};
+/// The background read after start: three attempts with the longer query timeout.
+pub const BACKGROUND_READ: ReadBudget = ReadBudget {
+    attempts: 3,
+    query_secs: 15,
+    attempt_limit: std::time::Duration::from_secs(45),
+    pause: std::time::Duration::from_secs(2),
+};
+/// This computer's licence identity for the start: its Windows machine GUID and, on Windows, the
+/// board and disk serial numbers, read within [`STARTUP_READ`].
 pub fn machine() -> Result<Identity> {
+    machine_within(STARTUP_READ)
+}
+/// The same identity read within `budget` (the background read uses [`BACKGROUND_READ`]).
+pub fn machine_within(budget: ReadBudget) -> Result<Identity> {
     let guid = machine_uid::get().map_err(|_| INTERNAL)?;
     if guid.trim().is_empty() {
         return Err(INTERNAL);
     }
-    Ok(Identity::from_parts(&guid, read_hardware().as_ref()))
+    Ok(Identity::from_parts(&guid, read_hardware(budget).as_ref()))
 }
-/// Attempts at the hardware query before the read counts as failed.
-pub const HARDWARE_ATTEMPTS: u32 = 3;
+/// Runs `command` with its output captured and stops it when it is still running after `limit`.
+/// None when it could not start or was stopped.
+pub fn output_within(
+    command: &mut std::process::Command,
+    limit: std::time::Duration,
+) -> Option<std::process::Output> {
+    use std::process::Stdio;
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let deadline = Instant::now() + limit;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => return child.wait_with_output().ok(),
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(25))
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+}
 #[cfg(windows)]
-fn read_hardware() -> Option<Hardware> {
+fn read_hardware(budget: ReadBudget) -> Option<Hardware> {
     use std::os::windows::process::CommandExt;
     let exe = std::path::PathBuf::from(std::env::var_os("SystemRoot")?)
         .join("System32/WindowsPowerShell/v1.0/powershell.exe");
-    for attempt in 0..HARDWARE_ATTEMPTS {
+    let query = hardware_query(budget.query_secs);
+    for attempt in 0..budget.attempts {
         if attempt > 0 {
-            std::thread::sleep(std::time::Duration::from_secs(2));
+            std::thread::sleep(budget.pause);
         }
-        let Ok(out) = std::process::Command::new(&exe)
-            .creation_flags(0x08000000)
-            .args(["-NoProfile", "-NonInteractive", "-Command", HARDWARE_QUERY])
-            .output()
-        else {
+        let mut command = std::process::Command::new(&exe);
+        command.creation_flags(0x08000000).args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            query.as_str(),
+        ]);
+        let Some(out) = output_within(&mut command, budget.attempt_limit) else {
             continue;
         };
         if out.status.success() {
@@ -285,7 +358,7 @@ fn read_hardware() -> Option<Hardware> {
     None
 }
 #[cfg(not(windows))]
-fn read_hardware() -> Option<Hardware> {
+fn read_hardware(_: ReadBudget) -> Option<Hardware> {
     // Other systems have no board query; the GUID alone is the complete identity there.
     Some(Hardware::default())
 }
@@ -403,21 +476,10 @@ impl Policy {
             })
             .unwrap_or_default();
         let mut disk = disk;
-        let grant = disk
-            .grant
-            .as_ref()
-            .and_then(|raw| check(raw, &public, &identity, disk.known.as_ref()).ok());
-        // Saved with the next checkpoint, so a later start whose hardware read fails still knows
-        // this computer.
-        if let Some(known) = grant
-            .as_ref()
-            .and_then(|g| identity.remember(&g.machine_id))
-        {
-            disk.known = Some(known);
-        }
+        let (grant, provisional) = Self::grant_for(&mut disk, &public, &identity);
         let base = clock().max(disk.high);
         Self {
-            identity,
+            identity: Mutex::new(identity),
             public,
             worker,
             path,
@@ -426,6 +488,7 @@ impl Policy {
             state: Mutex::new(State {
                 disk,
                 grant,
+                provisional,
                 start: Instant::now(),
                 base,
                 rollback: false,
@@ -434,8 +497,59 @@ impl Policy {
             clock,
         }
     }
+    /// The saved grant as it applies to `identity`, and whether it was accepted provisionally.
+    ///
+    /// - A grant whose machine id matches is used, and with a complete read its id is kept as
+    ///   the last known good id (saved with the next checkpoint) for starts whose read fails.
+    /// - Owner decision 2026-12-24: when the hardware read failed and there is no last known
+    ///   good id yet (the first 0.1.8 start of a 0.1.7 licence bound to the board and disk
+    ///   serials), a grant whose signature and fields verify and whose saved status is active or
+    ///   renewal notice is still used, provisionally, so the clinic does not drop to emergency
+    ///   mode. The validation file it comes from is sealed with this installation's key. The
+    ///   next complete read either confirms it or, when it is for another computer, ends it.
+    fn grant_for(disk: &mut Disk, public: &[u8], identity: &Identity) -> (Option<Grant>, bool) {
+        let Some(raw) = disk.grant.as_ref() else {
+            return (None, false);
+        };
+        if let Ok(g) = check(raw, public, identity, disk.known.as_ref()) {
+            if let Some(known) = identity.remember(&g.machine_id) {
+                disk.known = Some(known);
+            }
+            return (Some(g), false);
+        }
+        let standing = matches!(disk.status.as_str(), "active" | "renewal_notice");
+        if !identity.complete && disk.known.is_none() && standing {
+            if let Ok(g) = verified(raw, public, |_| true) {
+                return (Some(g), true);
+            }
+        }
+        (None, false)
+    }
+    /// Uses a newer hardware read, such as the background read after a start whose read failed
+    /// or ran out of time. An incomplete read changes nothing. A complete read re-checks the
+    /// saved licence against it, keeps the last known good id and saves the state.
+    pub fn reidentify(&self, identity: Identity) -> Result<()> {
+        if !identity.complete {
+            return Ok(());
+        }
+        let mut st = self.state.lock().map_err(|_| INTERNAL)?;
+        let mut disk = st.disk.clone();
+        let (grant, provisional) = Self::grant_for(&mut disk, &self.public, &identity);
+        *self.identity.lock().map_err(|_| INTERNAL)? = identity;
+        st.tick((self.clock)());
+        disk.high = st.disk.high;
+        self.save(&disk)?;
+        st.disk = disk;
+        st.grant = grant;
+        st.provisional = provisional;
+        Ok(())
+    }
+    /// Whether the hardware read behind the current identity completed.
+    pub fn hardware_read(&self) -> bool {
+        self.identity.lock().map(|i| i.complete).unwrap_or(false)
+    }
     pub fn activation(&self) -> String {
-        self.identity.primary.clone()
+        self.identity.lock().unwrap().primary.clone()
     }
     fn save(&self, d: &Disk) -> Result<()> {
         if let Some(root) = &self.path {
@@ -465,7 +579,8 @@ impl Policy {
     pub fn import(&self, bytes: &[u8]) -> Result<()> {
         let raw: Signed = serde_json::from_slice(bytes).map_err(|_| INVALID)?;
         let mut st = self.state.lock().unwrap();
-        let g = check(&raw, &self.public, &self.identity, st.disk.known.as_ref())?;
+        let identity = self.identity.lock().map_err(|_| INTERNAL)?.clone();
+        let g = check(&raw, &self.public, &identity, st.disk.known.as_ref())?;
         let wall = (self.clock)();
         let now = st.tick(wall);
         let trusted_reset = st.rollback && g.issued_at.abs_diff(wall) <= 300;
@@ -483,8 +598,7 @@ impl Policy {
             high: if trusted_reset { wall } else { now },
             verified: g.issued_at,
             status: "active".into(),
-            known: self
-                .identity
+            known: identity
                 .remember(&g.machine_id)
                 .or_else(|| st.disk.known.clone()),
         };
@@ -496,6 +610,7 @@ impl Policy {
         }
         st.disk = new;
         st.grant = Some(g);
+        st.provisional = false;
         Ok(())
     }
     pub fn summary(&self) -> License {
@@ -544,6 +659,11 @@ impl Policy {
             )
         } else if now >= renewal {
             ("renewal_notice", "the renewal date was reached")
+        } else if st.provisional {
+            (
+                "active",
+                "the license is active; this computer's hardware could not be read yet, so the saved license is used until a complete read",
+            )
         } else {
             ("active", "the license is active")
         };
@@ -1107,5 +1227,192 @@ mod tests {
         plain.as_object_mut().unwrap().remove("known");
         let back: Disk = serde_json::from_value(plain).unwrap();
         assert!(back.known.is_none());
+    }
+    #[test]
+    fn the_first_0_1_8_start_with_a_failed_read_keeps_a_0_1_7_licence_until_a_complete_read() {
+        let rig = Rig::new();
+        let t = rig.time.now();
+        let guid = "synthetic-guid";
+        let hw = |board: &str| Hardware {
+            baseboard: vec![board.into()],
+            disk0: vec!["DISK-1".into()],
+        };
+        let at = |id: Identity| {
+            Policy::build(
+                Some(rig.dir.path().into()),
+                id,
+                rig.license.public_key().as_ref().to_vec(),
+                rig.server.public_key().as_ref().to_vec(),
+                b"synthetic-secret",
+                false,
+                rig.time.clock(),
+            )
+        };
+        // A 0.1.7 licence bound to the GUID, board and disk serials, saved the way 0.1.7 saved
+        // it: active, with no last known good id.
+        let legacy = sha(&[b"thalas-v1", guid.as_bytes(), b"BOARD-1\r\nDISK-1\r\n"]);
+        let old = Identity {
+            primary: legacy.clone(),
+            accepted: vec![legacy.clone()],
+            complete: false,
+            anchor: "0.1.7".into(),
+        };
+        at(old).import(&rig.grant(&legacy, t - DAY)).unwrap();
+        // First 0.1.8 start, hardware read failed: the licence is used, not emergency mode.
+        let first = at(Identity::from_parts(guid, None));
+        let (summary, reason) = first.status();
+        assert_eq!(summary.mode, "active");
+        assert!(summary.activated);
+        assert!(reason.contains("could not be read"), "{reason}");
+        assert!(!first.hardware_read());
+        // A restart with the read still failing keeps it too, and nothing was remembered yet.
+        first.checkpoint().unwrap();
+        assert_eq!(
+            at(Identity::from_parts(guid, None)).summary().mode,
+            "active"
+        );
+        assert!(first.state.lock().unwrap().disk.known.is_none());
+        // The background read completes on the same hardware: confirmed and remembered.
+        first
+            .reidentify(Identity::from_parts(guid, Some(&hw("BOARD-1"))))
+            .unwrap();
+        assert!(first.hardware_read());
+        assert_eq!(first.status().1, "the license is active");
+        assert!(first.state.lock().unwrap().disk.known.is_some());
+        // From now on a failed read uses the last known good id.
+        let later = at(Identity::from_parts(guid, None));
+        assert_eq!(later.status().1, "the license is active");
+        // An incomplete background read changes nothing.
+        later
+            .reidentify(Identity::from_parts("other-guid", None))
+            .unwrap();
+        assert_eq!(later.summary().mode, "active");
+        // A complete read on another board ends the licence on this computer.
+        later
+            .reidentify(Identity::from_parts(guid, Some(&hw("BOARD-2"))))
+            .unwrap();
+        assert_eq!(later.summary().mode, "emergency");
+    }
+    #[test]
+    fn a_failed_read_never_brings_back_a_suspended_forged_or_foreign_licence() {
+        let guid = "synthetic-guid";
+        let legacy = sha(&[b"thalas-v1", guid.as_bytes(), b"BOARD-1\r\nDISK-1\r\n"]);
+        let old = Identity {
+            primary: legacy.clone(),
+            accepted: vec![legacy.clone()],
+            complete: false,
+            anchor: "0.1.7".into(),
+        };
+        let at = |rig: &Rig, id: Identity, key: Vec<u8>| {
+            Policy::build(
+                Some(rig.dir.path().into()),
+                id,
+                key,
+                rig.server.public_key().as_ref().to_vec(),
+                b"synthetic-secret",
+                false,
+                rig.time.clock(),
+            )
+        };
+        // Suspended by the provider: a failed read does not make it usable.
+        let rig = Rig::new();
+        let t = rig.time.now();
+        let key = rig.license.public_key().as_ref().to_vec();
+        let p = at(&rig, old.clone(), key.clone());
+        p.import(&rig.grant(&legacy, t - DAY)).unwrap();
+        p.apply(&rig.reply(&legacy, "suspended", t), "n").unwrap();
+        assert_eq!(
+            at(&rig, Identity::from_parts(guid, None), key.clone())
+                .summary()
+                .mode,
+            "emergency"
+        );
+        // Signed with another key: refused.
+        let rig = Rig::new();
+        let t = rig.time.now();
+        at(
+            &rig,
+            old.clone(),
+            rig.license.public_key().as_ref().to_vec(),
+        )
+        .import(&rig.grant(&legacy, t - DAY))
+        .unwrap();
+        let other = signer().public_key().as_ref().to_vec();
+        assert_eq!(
+            at(&rig, Identity::from_parts(guid, None), other)
+                .summary()
+                .mode,
+            "emergency"
+        );
+        // A complete read that does not match is never treated as provisional.
+        assert_eq!(
+            at(
+                &rig,
+                Identity::from_parts(guid, Some(&Hardware::default())),
+                rig.license.public_key().as_ref().to_vec()
+            )
+            .summary()
+            .mode,
+            "emergency"
+        );
+        // With a last known good id from another computer, a failed read is not provisional.
+        let rig = Rig::new();
+        let t = rig.time.now();
+        let key = rig.license.public_key().as_ref().to_vec();
+        let full = Identity::from_parts(
+            "other-guid",
+            Some(&Hardware {
+                baseboard: vec!["BOARD-9".into()],
+                disk0: vec![],
+            }),
+        );
+        let id = full.primary.clone();
+        at(&rig, full, key.clone())
+            .import(&rig.grant(&id, t - DAY))
+            .unwrap();
+        assert_eq!(
+            at(&rig, Identity::from_parts(guid, None), key)
+                .summary()
+                .mode,
+            "emergency"
+        );
+    }
+    #[test]
+    fn the_hardware_read_before_the_window_is_capped_at_ten_seconds() {
+        let worst = |b: ReadBudget| b.attempt_limit * b.attempts + b.pause * (b.attempts - 1);
+        assert!(worst(STARTUP_READ) <= std::time::Duration::from_secs(10));
+        // Both queries together fit inside one attempt.
+        assert!(
+            std::time::Duration::from_secs(2 * STARTUP_READ.query_secs as u64)
+                < STARTUP_READ.attempt_limit
+        );
+        let q = hardware_query(STARTUP_READ.query_secs);
+        assert_eq!(q.matches("-OperationTimeoutSec 4)").count(), 2);
+        assert!(!q.contains("WAIT"));
+        assert_eq!(
+            hardware_query(15)
+                .matches("-OperationTimeoutSec 15)")
+                .count(),
+            2
+        );
+    }
+    #[cfg(unix)]
+    #[test]
+    fn a_command_that_runs_past_its_limit_is_stopped() {
+        use std::process::Command;
+        let started = Instant::now();
+        let slow = output_within(
+            Command::new("sleep").arg("20"),
+            std::time::Duration::from_millis(300),
+        );
+        assert!(slow.is_none());
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        let quick = output_within(
+            Command::new("sh").args(["-c", "echo OK"]),
+            std::time::Duration::from_secs(10),
+        )
+        .unwrap();
+        assert!(quick.status.success());
+        assert_eq!(quick.stdout, b"OK\n");
     }
 }
