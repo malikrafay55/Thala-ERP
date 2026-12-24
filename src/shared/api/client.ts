@@ -51,6 +51,8 @@ const messages: Record<string, string> = {
   UNAUTHENTICATED: "Check your username and password.",
   INVALID_INPUT: "Check the required fields.",
   CONFLICT: "This name is already used or the record has linked entries.",
+  RETIRED_DIFFERENT:
+    "A retired record has this name with different settings. Use another name, or add it with its old settings to bring it back and then edit it.",
   STALE_VERSION: "This entry changed. Refresh and try again.",
   RATE_LIMITED: "Too many attempts. Wait a minute before trying again.",
   BUSY: "The clinic database is busy. Nothing was saved. Wait a moment and try again.",

@@ -6,6 +6,10 @@ use crate::{
 use axum::http::HeaderMap;
 const MODULE: &str = "accounting";
 /// Audit reason when adding a name that a retired record holds brings that record back.
+/// Adding under the name of a retired account or expense category with other settings (another
+/// account kind, classification or Zakat setting). The retired record keeps its history and its
+/// settings; staff rename the new one or change the retired one after bringing it back.
+pub const RETIRED_DIFFERENT: Error = Error(409, "RETIRED_DIFFERENT");
 pub const REVIVED: &str = "Added again under the same name: the retired record was brought back";
 pub async fn accounts(
     tx: &mut Tx<'_>,
@@ -34,6 +38,9 @@ pub async fn create_accounts(
         Some(old) => {
             audit::log(&mut tx, &a.id, MODULE, &old, "RESTORE", Some(REVIVED)).await?;
             old
+        }
+        None if repo::retired_account_named(&mut tx, &v.name).await? => {
+            return Err(RETIRED_DIFFERENT)
         }
         None => {
             repo::insert_accounts(&mut tx, &key, &a.id, &v).await?;
@@ -108,6 +115,9 @@ pub async fn create_expense_categories(
         Some(old) => {
             audit::log(&mut tx, &a.id, MODULE, &old, "RESTORE", Some(REVIVED)).await?;
             old
+        }
+        None if repo::retired_expense_category_named(&mut tx, &v.name).await? => {
+            return Err(RETIRED_DIFFERENT)
         }
         None => {
             repo::insert_expense_categories(&mut tx, &key, &a.id, &v).await?;

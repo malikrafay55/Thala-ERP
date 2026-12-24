@@ -316,7 +316,7 @@ Changed behaviour and fields
 - Uploads that no record used within 24 hours are soft deleted at startup, their files removed and each one audited ("Unused upload removed").
 - Only one native file dialog opens at a time (POST /backup/select, POST /reports/{key}/save, POST /media/{id}/save); a second answers 409 DIALOG_OPEN.
 - Licence request code (GET /license/activation): new codes hash the Windows machine GUID with the board serial number and leave out the disk numbered 0. Licences issued for 0.1.7 request codes keep working, and after one start with a complete hardware read a failed read or a different disk 0 on the same computer keeps the licence active.
-- Adding an account, expense category, medicine or lab category under the name of a retired one brings the retired record back (same id, history kept), audited as RESTORE. Different settings under a retired name (for example another account kind) stay 409 CONFLICT.
+- Adding an account, expense category, medicine or lab category under the name of a retired one brings the retired record back (same id, history kept), audited as RESTORE. Adding an account or expense category under a retired name with different settings (another account kind, classification or Zakat setting) is refused with 409 RETIRED_DIFFERENT and the retired record is left as it was.
 
 New error codes
 
@@ -330,6 +330,7 @@ New error codes
 | LOCKED | 401 | The session was locked with POST /auth/lock; unlock with the password or sign out |
 | DIALOG_OPEN | 409 | Another native file dialog is already open |
 | KEEP_NEWEST_COPY | 409 | A leftover cleanup named the newest pre-migration copy |
+| RETIRED_DIFFERENT | 409 | An account or expense category was added under a retired name with different settings |
 
 Backup job error codes added: OTHER_EDITION (restore check refused), EDITION_UNKNOWN (warning on a verified restore check), INVALID_NAME (queued copy refused).
 

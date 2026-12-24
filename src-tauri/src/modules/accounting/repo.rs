@@ -267,3 +267,21 @@ pub async fn revive_expense_categories(
     Ok(sqlx::query_scalar("UPDATE expense_categories SET deleted_at=NULL,updated_at=? WHERE name=? AND classification=? AND zakat_allowed=? AND deleted_at IS NOT NULL RETURNING id")
         .bind(now()).bind(&v.name).bind(&v.classification).bind(v.zakat_allowed).fetch_optional(&mut **tx).await?)
 }
+/// Whether a retired account holds `name` (accounts.name is unique across retired rows too).
+pub async fn retired_account_named(tx: &mut Tx<'_>, name: &str) -> Result<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM accounts WHERE name=? AND deleted_at IS NOT NULL)",
+    )
+    .bind(name)
+    .fetch_one(&mut **tx)
+    .await?)
+}
+/// Whether a retired expense category holds `name` (the name is unique across retired rows too).
+pub async fn retired_expense_category_named(tx: &mut Tx<'_>, name: &str) -> Result<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM expense_categories WHERE name=? AND deleted_at IS NOT NULL)",
+    )
+    .bind(name)
+    .fetch_one(&mut **tx)
+    .await?)
+}

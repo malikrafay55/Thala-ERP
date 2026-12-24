@@ -7099,12 +7099,65 @@ async fn retired_catalog_names_come_back_on_add_with_their_history() {
         )
         .await;
     retire(format!("accounts/{}", key(&first)), rev(&first).to_string()).await;
-    c.post(
-        "accounts",
-        json!({"name":"Synthetic till","kind":"bank"}),
-        409,
+    assert_eq!(
+        c.refused(
+            "POST",
+            "accounts",
+            json!({"name":"Synthetic till","kind":"bank"}),
+            "",
+            409
+        )
+        .await,
+        "RETIRED_DIFFERENT"
+    );
+    // The same for an expense category with another classification or Zakat setting.
+    let first = c
+        .post(
+            "expense-categories",
+            json!({"name":"Synthetic fuel","classification":"patient","zakat_allowed":true}),
+            201,
+        )
+        .await;
+    retire(
+        format!("expense-categories/{}", key(&first)),
+        rev(&first).to_string(),
     )
     .await;
+    for other in [
+        json!({"name":"Synthetic fuel","classification":"patient","zakat_allowed":false}),
+        json!({"name":"Synthetic fuel","classification":"administrative","zakat_allowed":false}),
+    ] {
+        assert_eq!(
+            c.refused("POST", "expense-categories", other, "", 409)
+                .await,
+            "RETIRED_DIFFERENT"
+        );
+    }
+    // The retired category kept its settings, and a live name stays the plain conflict.
+    let kept: (String, i64) = sqlx::query_as(
+        "SELECT classification,zakat_allowed FROM expense_categories WHERE name='Synthetic fuel'",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(kept, ("patient".into(), 1));
+    c.post(
+        "accounts",
+        json!({"name":"Synthetic live till","kind":"bank"}),
+        201,
+    )
+    .await;
+    assert_eq!(
+        c.refused(
+            "POST",
+            "accounts",
+            json!({"name":"Synthetic live till","kind":"cash_in_hand"}),
+            "",
+            409
+        )
+        .await,
+        "CONFLICT"
+    );
 }
 
 #[tokio::test]
