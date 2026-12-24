@@ -46,7 +46,8 @@ const Donors = lazy(async () => ({
   default: (await import("./features/blood_donors")).Donors,
 }));
 const Inventory = lazy(async () => ({
-  default: (await import("./features/medicines")).Inventory,
+  default: (await import("./features/medicines/components/Inventory"))
+    .Inventory,
 }));
 const Ledger = lazy(async () => ({
   default: (await import("./features/accounting")).Ledger,

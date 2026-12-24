@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronLeft, MoreHorizontal } from "lucide-react";
 import { toast } from "sonner";
-import { Medicines } from "../../medicines";
+import { Medicines } from "../../medicines/components/Medicines";
 import { Assistance } from "../../aid";
 import { Labs } from "../../labs";
 import { Visits } from "../../consultations";
