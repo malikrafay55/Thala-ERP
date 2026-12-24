@@ -29,20 +29,27 @@ pub async fn probe(path: &Path, key: &str) -> Result<()> {
     result?;
     Ok(())
 }
-pub async fn open(path: &Path, key: &str) -> Result<SqlitePool> {
-    let existing = path.try_exists()?;
+/// The clinic pool: up to four connections, each checked for the key, WAL, foreign keys and the
+/// busy timeout as it opens.
+async fn connect(path: &Path, key: &str) -> Result<SqlitePool> {
     let pool=SqlitePoolOptions::new().max_connections(4).after_connect(|conn,_|Box::pin(async move{
 let _:String=sqlx::query_scalar("PRAGMA cipher_version").fetch_one(&mut *conn).await?;
 let state:(String,i64,i64)=sqlx::query_as("SELECT journal_mode,foreign_keys,timeout FROM pragma_journal_mode,pragma_foreign_keys,pragma_busy_timeout").fetch_one(conn).await?;
 if state!=("wal".into(),1,5000){return Err(sqlx::Error::Protocol("unsafe database settings".into()))} Ok(())
 })).connect_with(options(path,key)?.create_if_missing(true).journal_mode(SqliteJournalMode::Wal)).await?;
-    match upgrade(&pool, path, key, existing).await {
-        Ok(()) => Ok(pool),
-        Err(e) => {
-            close(pool).await;
-            Err(e)
-        }
-    }
+    Ok(pool)
+}
+pub async fn open(path: &Path, key: &str) -> Result<SqlitePool> {
+    let existing = path.try_exists()?;
+    let pool = connect(path, key).await?;
+    let upgraded = upgrade(&pool, path, key, existing).await;
+    close(pool).await;
+    upgraded?;
+    // The screens get a fresh pool. The connection that ran the upgrade checks stayed several
+    // times slower for large reads for the rest of the session (on a large clinic: dashboard
+    // 2.0 s against 0.6 s, audit search 4.5 s against 1.1 s, every other request), and a new
+    // pool has no such connection.
+    connect(path, key).await
 }
 async fn upgrade(pool: &SqlitePool, path: &Path, key: &str, existing: bool) -> Result<()> {
     if existing {
