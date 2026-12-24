@@ -20,6 +20,8 @@ pub struct Profile {
     pub editable: Vec<String>,
     pub donor_access: bool,
     pub patient: Patient,
+    /// Latest live photo id of this child when the caller can view registration documents.
+    pub photo_id: Option<String>,
     pub documents: Vec<Document>,
     pub history: Vec<Support>,
     pub activity: Vec<Activity>,

@@ -103,6 +103,14 @@ function supportWords(s: Profile["support"]) {
   return text ? text.charAt(0).toUpperCase() + text.slice(1) + "." : "";
 }
 
+/** History tabs whose rows can carry attachment thumbnails backed by `p.documents`. */
+const WITH_DOCS = new Set<HistoryKey>([
+  "transfusions",
+  "consultations",
+  "reports",
+  "assistance",
+]);
+
 type Tab = "overview" | "visits" | "medicines" | "support" | "documents";
 type Adding = "labs" | "consultations" | "medicines" | "aid" | undefined;
 
@@ -170,7 +178,12 @@ export function File({
           disabled={loading}
           onClick={() => {
             setFullError("");
-            setShown((s) => [...new Set([...s, ...keys])]);
+            const needDocs =
+              keys.some((k) => WITH_DOCS.has(k)) &&
+              base.documents.length < counts.documents &&
+              !("documents" in full);
+            const next = needDocs ? [...keys, "documents" as HistoryKey] : keys;
+            setShown((s) => [...new Set([...s, ...next])]);
           }}
         >
           {loading ? "Loading…" : `Show all ${total} ${words}`}
@@ -233,6 +246,7 @@ export function File({
         .sort((a, b) => b.created_at.localeCompare(a.created_at))[0],
     [p.documents],
   );
+  const photoId = p.photo_id ?? photo?.id;
   const done = useMemo(
     () =>
       (p.transfusions ?? [])
@@ -258,7 +272,7 @@ export function File({
     const v = report?.values.find((x) => x.metric_id === hb.id);
     return report && v ? { value: v.value, date: report.test_date } : undefined;
   }, [p.metrics, p.categories, p.reports]);
-  const photoUrl = useMedia(photo?.id)?.url;
+  const photoUrl = useMedia(photoId)?.url;
   const chart = done
     .filter((t) => t.pre_hb != null)
     .slice(0, 7)
@@ -365,10 +379,12 @@ export function File({
           <div className="flex flex-col items-center gap-1.5">
             <PersonAvatar
               name={c.full_name}
-              mediaId={photo?.id}
+              mediaId={photoId}
               size="xl"
               alt={
-                photo ? c.full_name + ", photo" : c.full_name + ", no photo yet"
+                photoId
+                  ? c.full_name + ", photo"
+                  : c.full_name + ", no photo yet"
               }
             />
             {canChild && (
@@ -377,7 +393,7 @@ export function File({
                 className="h-auto p-0 text-caption"
                 onClick={() => setPhotoOpen(true)}
               >
-                {photo ? "Change photo" : "Add photo"}
+                {photoId ? "Change photo" : "Add photo"}
               </Button>
             )}
           </div>

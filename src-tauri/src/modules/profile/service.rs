@@ -254,6 +254,15 @@ async fn read(s: &App, h: &HeaderMap, uid: &str, limit: i64) -> Result<(Profile,
         e.actor = names[&e.actor].clone();
     }
     activity.sort_by(|a, b| b.date.cmp(&a.date));
+    let photo_id = if f.is_some() {
+        documents
+            .iter()
+            .filter(|d| d.purpose == "photo")
+            .max_by(|a, b| a.created_at.cmp(&b.created_at).then(a.id.cmp(&b.id)))
+            .map(|d| d.id.clone())
+    } else {
+        None
+    };
     let p = Profile {
         issues,
         assistance,
@@ -269,6 +278,7 @@ async fn read(s: &App, h: &HeaderMap, uid: &str, limit: i64) -> Result<(Profile,
         editable,
         donor_access: can("blood_donors"),
         activity,
+        photo_id,
         documents,
         history,
         area,
@@ -343,8 +353,17 @@ pub async fn summary(s: &App, h: &HeaderMap, uid: &str) -> Result<Profile> {
         t.assistance,
     );
     // Documents and the timeline are built from the cut lists, so they already hold the most
-    // recent entries; only the totals need every row.
+    // recent entries; only the totals need every row. Always keep the child's latest photo out
+    // of the document cap so long histories never drop the profile avatar.
+    let latest_photo = p
+        .photo_id
+        .as_deref()
+        .and_then(|pid| p.documents.iter().position(|d| d.id == pid))
+        .map(|pos| p.documents.remove(pos));
     recent(&mut p.documents, n, |x| x.created_at.clone());
+    if let Some(photo) = latest_photo {
+        p.documents.push(photo);
+    }
     recent(&mut p.activity, n, |x| x.date.clone());
     p.counts = Some(ProfileCounts {
         recent: n as i32,

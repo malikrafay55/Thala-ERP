@@ -7779,10 +7779,34 @@ async fn the_profile_summary_carries_counts_and_prints_keep_everything() {
             .bind(id()).bind(format!("2026-03-01T00:00:{:02}.{n:06}Z", n % 60)).bind(&actor).bind(&p).bind(on)
             .execute(&db).await.unwrap();
     }
+    // An old registration photo stays on the profile even with more than 100 newer attachments.
+    let photo_id = id();
+    sqlx::query("INSERT INTO media(id,created_at,updated_at,created_by,relative_key,sha256,mime,bytes,purpose,patient_id) VALUES(?1,'2015-01-02T00:00:00.000000Z','2015-01-02T00:00:00.000000Z',?2,?3,?4,'image/png',8,'photo',?5)")
+        .bind(&photo_id).bind(&actor).bind(format!("{actor}/{photo_id}.media")).bind("aa".repeat(32)).bind(&p)
+        .execute(&db).await.unwrap();
+    for n in 0..105 {
+        let doc = id();
+        sqlx::query("INSERT INTO media(id,created_at,updated_at,created_by,relative_key,sha256,mime,bytes,purpose,patient_id) VALUES(?1,?2,?2,?3,?4,?5,'application/pdf',8,'identity',?6)")
+            .bind(&doc).bind(format!("2026-04-01T00:00:{:02}.{n:06}Z", n % 60)).bind(&actor).bind(format!("{actor}/{doc}.media")).bind("bb".repeat(32)).bind(&p)
+            .execute(&db).await.unwrap();
+    }
     let profile = c.get(&format!("patients/{p}"), 200).await;
     let counts = &profile["counts"];
     assert_eq!(counts["recent"], 100);
     assert_eq!(counts["transfusions"], 130);
+    assert_eq!(counts["documents"], 106);
+    assert_eq!(profile["photo_id"], json!(photo_id));
+    let docs = profile["documents"].as_array().unwrap();
+    assert!(
+        docs.iter().any(|d| d["id"] == photo_id),
+        "latest photo must stay out of the 100 document cap"
+    );
+    // An account without registration access never sees photo_id.
+    let restricted = c
+        .restricted(&[("profile", "view"), ("registration", "none")])
+        .await;
+    let limited = restricted.get(&format!("patients/{p}"), 200).await;
+    assert!(limited["photo_id"].is_null());
     let kept = profile["transfusions"].as_array().unwrap();
     assert_eq!(kept.len(), 100);
     // The oldest visits are the ones left out.
