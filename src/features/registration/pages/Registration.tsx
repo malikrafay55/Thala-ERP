@@ -1,3 +1,5 @@
+import { Input } from "@/shared/ui/input";
+import { NativeSelect } from "@/shared/ui/native-select";
 import { privateSession } from "../../../shared/api/privateSession";
 import type {
   Document as Doc,
@@ -100,7 +102,7 @@ function Pick({
   onChange?: (v: string) => void;
 }) {
   return (
-    <select
+    <NativeSelect
       name={name}
       required={required}
       defaultValue={value ?? ""}
@@ -116,7 +118,7 @@ function Pick({
           {text}
         </option>
       ))}
-    </select>
+    </NativeSelect>
   );
 }
 
@@ -452,7 +454,7 @@ export function Registration({
         key={generation}
         ref={ref}
         noValidate
-        className="legacy"
+        className="[&_label]:text-sm [&_label]:font-medium"
         onChange={(e) => {
           dirty.current = true;
           later();
@@ -517,7 +519,7 @@ export function Registration({
           className="grid gap-x-6 gap-y-5 sm:grid-cols-2"
         >
           <F label="Child's full name">
-            <input
+            <Input
               name="full_name"
               dir="auto"
               required
@@ -606,23 +608,23 @@ export function Registration({
             </p>
           )}
           <F label="Home address" wide>
-            <input name="address" dir="auto" required maxLength={300} />
+            <Input name="address" dir="auto" required maxLength={300} />
           </F>
           <F
             label="Phone to call"
             hint="We call this number when a transfusion is due."
           >
-            <input name="phone" type="tel" required />
+            <Input name="phone" type="tel" required />
           </F>
           <F label="Second phone" optional>
-            <input name="secondary_phone" type="tel" />
+            <Input name="secondary_phone" type="tel" />
           </F>
           <F
             label="B-Form number"
             optional
             hint="13 digits, from the NADRA B-Form."
           >
-            <input name="b_form" maxLength={40} />
+            <Input name="b_form" maxLength={40} />
           </F>
         </div>
 
@@ -702,7 +704,7 @@ export function Registration({
             {!f && (
               <>
                 <F label="Father's name">
-                  <input
+                  <Input
                     name="father_name"
                     dir="auto"
                     required
@@ -717,19 +719,19 @@ export function Registration({
                   />
                 </F>
                 <F label="Father's CNIC" optional hint="13 digits.">
-                  <input name="father_cnic" maxLength={15} />
+                  <Input name="father_cnic" maxLength={15} />
                 </F>
                 <F label="Father's work" optional>
-                  <input name="occupation" dir="auto" maxLength={120} />
+                  <Input name="occupation" dir="auto" maxLength={120} />
                 </F>
                 <F label="Where he works" optional>
-                  <input name="work_details" dir="auto" maxLength={200} />
+                  <Input name="work_details" dir="auto" maxLength={200} />
                 </F>
                 <F label="Mother's name" optional>
-                  <input name="mother_name" dir="auto" maxLength={120} />
+                  <Input name="mother_name" dir="auto" maxLength={120} />
                 </F>
                 <F label="Mother's work" optional>
-                  <input name="mother_occupation" dir="auto" maxLength={120} />
+                  <Input name="mother_occupation" dir="auto" maxLength={120} />
                 </F>
               </>
             )}
@@ -740,7 +742,7 @@ export function Registration({
                 Household
               </legend>
               <F label="Monthly family income (Rs)">
-                <input
+                <Input
                   name="income_pkr"
                   type="number"
                   required
@@ -752,13 +754,13 @@ export function Registration({
                 <Pick name="housing" items={housing} placeholder="Choose" />
               </F>
               <F label="People in the household">
-                <input name="members" type="number" required min={1} />
+                <Input name="members" type="number" required min={1} />
               </F>
               <F label="People earning">
-                <input name="earners" type="number" required min={0} />
+                <Input name="earners" type="number" required min={0} />
               </F>
               <F label="Children with thalassemia">
-                <input
+                <Input
                   name="affected_children"
                   type="number"
                   required
@@ -769,7 +771,7 @@ export function Registration({
                 <Pick name="tier" items={tiers} placeholder="Choose" />
               </F>
               <F label="Notes from the home visit" optional wide>
-                <input name="verification_notes" dir="auto" maxLength={300} />
+                <Input name="verification_notes" dir="auto" maxLength={300} />
               </F>
             </fieldset>
           )}
@@ -797,7 +799,7 @@ export function Registration({
               />
             </F>
             <F label="Hospital where diagnosed" optional>
-              <input name="diagnosis_center" dir="auto" maxLength={150} />
+              <Input name="diagnosis_center" dir="auto" maxLength={150} />
             </F>
             <F label="Spleen removed">
               <Pick name="splenectomy" items={splenectomy} value="unknown" />
@@ -807,10 +809,10 @@ export function Registration({
               optional
               hint="Medicines or foods the child reacts to. Write None if the parent says there are none."
             >
-              <input name="allergies" dir="auto" maxLength={200} />
+              <Input name="allergies" dir="auto" maxLength={200} />
             </F>
             <F label="Treatment before coming here" optional>
-              <input name="previous_treatments" dir="auto" maxLength={300} />
+              <Input name="previous_treatments" dir="auto" maxLength={300} />
             </F>
             <F label="Hepatitis B">
               <Pick name="hep_b" items={screening} value="unknown" />
@@ -822,7 +824,7 @@ export function Registration({
               <Pick name="hiv" items={screening} value="unknown" />
             </F>
             <F label="Clinical notes" optional wide>
-              <input name="clinical_notes" dir="auto" maxLength={500} />
+              <Input name="clinical_notes" dir="auto" maxLength={500} />
             </F>
           </div>
           <fieldset className="m-0 grid gap-x-6 gap-y-4 border-0 p-0 sm:grid-cols-2">
@@ -853,7 +855,7 @@ export function Registration({
                   : "Tick Financial assistance to set a stipend."
               }
             >
-              <input
+              <Input
                 name="monthly_stipend_pkr"
                 type="number"
                 min={0}
@@ -870,7 +872,7 @@ export function Registration({
               />
             </F>
             <F label="Reason">
-              <input
+              <Input
                 name="reason"
                 required
                 maxLength={200}
@@ -878,7 +880,7 @@ export function Registration({
               />
             </F>
             <F label="Support notes" optional>
-              <input name="notes" dir="auto" maxLength={300} />
+              <Input name="notes" dir="auto" maxLength={300} />
             </F>
           </fieldset>
           <div className="grid gap-2">
@@ -894,7 +896,7 @@ export function Registration({
             </p>
             <label className="max-w-xs">
               What are these files
-              <select
+              <NativeSelect
                 value={paper}
                 onChange={(e) => setPaper(e.target.value)}
                 data-paper-purpose
@@ -904,7 +906,7 @@ export function Registration({
                     {l}
                   </option>
                 ))}
-              </select>
+              </NativeSelect>
             </label>
             <FileDrop
               key={generation}

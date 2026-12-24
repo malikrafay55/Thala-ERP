@@ -869,14 +869,14 @@ export function Giving({
               </>
             )}
             {dropsPledge && (
-              <p className="hint">
+              <p className="mt-1 block text-caption text-muted-foreground">
                 Only monthly donors carry a pledge. Saving as{" "}
                 {word(DONOR_TYPES, kind).toLowerCase()} ends the current monthly
                 pledge; past donations stay on record.
               </p>
             )}
             {locations && (
-              <fieldset className="optional-area">
+              <fieldset className="mt-4 rounded-lg border p-4 [&_legend]:px-1 [&_legend]:text-sm [&_legend]:font-semibold">
                 <legend>AJK location (optional, for local donors)</legend>
                 <LocationCascader
                   value={place}

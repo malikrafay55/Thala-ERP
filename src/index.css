@@ -1,9 +1,8 @@
 @import "tailwindcss";
 @import "tw-animate-css";
-/* Screens that keep their 0.1.6 layout until their milestone rebuilds them. */
-@import "./legacy.css";
 /* Every A4 document: patient file, slips, receipts, payroll and reports. */
 @import "./shared/print/print.css";
+@import "./features/locations/area-map.css";
 
 @custom-variant dark (&:is(.dark *));
 
@@ -70,13 +69,15 @@
 /* Theme tokens. Light values also apply inside .paper, so print previews stay
    white paper with dark text in dark mode. Contrast pairs: see docs/UI_TOKENS.md. */
 @theme inline {
-  --font-sans: "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-sans:
+    var(--ui-font, "Segoe UI"), "Segoe UI", "Nirmala UI", "Urdu Typesetting",
+    Arial, sans-serif;
   /* Five-step type scale: caption, body, lead, title, display. */
-  --text-caption: 13px;
-  --text-body: 15px;
-  --text-lead: 17px;
-  --text-title: 20px;
-  --text-display: 26px;
+  --text-caption: calc(13rem / 15);
+  --text-body: calc(15rem / 15);
+  --text-lead: calc(17rem / 15);
+  --text-title: calc(20rem / 15);
+  --text-display: calc(26rem / 15);
   --color-danger: var(--danger-text);
   --color-warn: var(--warn-text);
   --color-ok: var(--ok-text);
@@ -274,15 +275,11 @@
     @apply border-border outline-ring/50;
   }
   :root {
-    /* 15px root keeps the 0.1.6 screens at their size until they move. */
-    font-size: 15px;
-  }
-  html {
+    font-size: var(--ui-size, 15px);
+    font-weight: var(--ui-weight, 400);
     font-family:
-      "Segoe UI",
-      system-ui,
-      -apple-system,
-      sans-serif;
+      var(--ui-font, "Segoe UI"), "Segoe UI", "Nirmala UI", "Urdu Typesetting",
+      Arial, sans-serif;
   }
   body {
     @apply bg-background text-foreground antialiased;
@@ -320,8 +317,7 @@
 }
 
 /* Form fields shared by sheets and screens: a plain sentence under a field that needs
-   attention, and the typed date box. Unlayered so the 0.1.6 field styles inside .legacy
-   do not win over them. */
+   attention, and the typed date box. */
 .field-error {
   display: block;
   margin-top: 4px;
@@ -336,6 +332,10 @@ textarea[aria-invalid="true"] {
   border-color: var(--danger-border);
   box-shadow: 0 0 0 1px var(--danger-border);
 }
+.date-field-input::placeholder {
+  color: var(--muted-foreground);
+  opacity: 1;
+}
 .date-field-input {
   display: block;
   width: 100%;
@@ -348,9 +348,31 @@ textarea[aria-invalid="true"] {
   color: var(--foreground);
   padding: 0 2.5rem 0 12px;
   font-size: 0.96rem;
-  font-weight: 400;
+  font-weight: var(--ui-weight, 400);
 }
-.legacy .date-field-input {
-  margin: 0;
-  padding-right: 2.5rem;
+
+@font-face {
+  font-family: "Google Sans Flex";
+  src: url("/fonts/google-sans-flex/GoogleSansFlex.ttf") format("truetype");
+  font-weight: 1 1000;
+  font-display: swap;
+}
+:root[data-font="Google Sans Flex"] {
+  --ui-font: "Google Sans Flex";
+}
+:root[data-size="Small"] {
+  --ui-size: 14px;
+}
+:root[data-size="Large"] {
+  --ui-size: 17px;
+}
+:root[data-weight="Medium"] {
+  --ui-weight: 500;
+  --font-weight-normal: 500;
+}
+:root[data-weight="Bold"] {
+  --ui-weight: 700;
+  --font-weight-normal: 700;
+  --font-weight-medium: 700;
+  --font-weight-semibold: 700;
 }

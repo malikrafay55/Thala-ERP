@@ -228,7 +228,8 @@ async function run({ page, browser, button, credentials, out }) {
       extra_data: null,
     },
     family: {
-      father_name: "محمد عبدالرحمن Synthetic Father With A Long Name",
+      father_name:
+        "Ù…Ø­Ù…Ø¯ Ø¹Ø¨Ø¯Ø§Ù„Ø±Ø­Ù…Ù† Synthetic Father With A Long Name",
       father_cnic: "12345-1234567-1",
       father_alive: true,
       occupation: "Synthetic labourer",
@@ -298,6 +299,130 @@ async function run({ page, browser, button, credentials, out }) {
   const cash = (await api("GET", "/payment-accounts"))[0];
   await api("POST", "/payroll-runs", { month, account_id: cash.id });
   const name = /Muhammad Abdul Rehman/;
+
+  await page.setViewportSize(WIDE);
+  const appearance = async () => {
+    await go("Clinic settings");
+    await page.getByRole("button", { name: "Appearance", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Appearance" });
+    await dialog.waitFor();
+    return dialog;
+  };
+  let prefs = await appearance();
+  const selectPref = (label, value) =>
+    prefs.getByLabel(label, { exact: true }).selectOption({ label: value });
+  assert.equal(
+    await prefs.getByLabel("Font", { exact: true }).inputValue(),
+    "Segoe UI",
+  );
+  await selectPref("Text size", "Large");
+  await selectPref("Weight", "Bold");
+  await selectPref("Font", "Google Sans Flex");
+  await prefs.getByRole("button", { name: "Done" }).click();
+  await page.reload();
+  await page.locator("main h1, main h2").first().waitFor();
+  const style = await page.evaluate(async () => {
+    await document.fonts.ready;
+    const body = getComputedStyle(document.body);
+    return [
+      body.fontFamily.split(",")[0].replaceAll('"', ""),
+      body.fontWeight,
+      body.fontSize,
+      [...document.fonts].some(
+        (f) => f.family.includes("Google Sans Flex") && f.status === "loaded",
+      ),
+    ];
+  });
+  assert.deepEqual(style, ["Google Sans Flex", "700", "17px", true]);
+  if (process.platform === "win32") {
+    const client = await page.context().newCDPSession(page);
+    await client.send("DOM.enable");
+    await client.send("CSS.enable");
+    await page.evaluate(() => {
+      const node = document.createElement("span");
+      node.lang = "ur";
+      node.dir = "rtl";
+      node.id = "urdu-sample";
+      node.textContent = "\u0627\u0631\u062f\u0648";
+      document.body.append(node);
+    });
+    const { root } = await client.send("DOM.getDocument");
+    const { nodeId } = await client.send("DOM.querySelector", {
+      nodeId: root.nodeId,
+      selector: "#urdu-sample",
+    });
+    const { fonts } = await client.send("CSS.getPlatformFontsForNode", {
+      nodeId,
+    });
+    assert(
+      fonts.some(
+        (f) =>
+          f.glyphCount > 0 &&
+          !f.isCustomFont &&
+          f.familyName &&
+          !/LastResort/i.test(f.familyName),
+      ),
+    );
+    console.log(
+      "PASS Urdu fallback",
+      fonts.map((f) => f.familyName).join(", "),
+    );
+    await page.locator("#urdu-sample").evaluate((node) => node.remove());
+    await client.detach();
+  }
+  for (const screen of [
+    "Today's list",
+    "Patient list",
+    "Register child",
+    "Attendance",
+    "Clinic settings",
+  ]) {
+    await go(screen);
+    await page.locator("main h1,main h2").first().waitFor();
+    await page.waitForLoadState("networkidle");
+    assert.equal(await overflow(), "", screen + " large bold");
+    const cut = await page
+      .locator(
+        "[data-nav-group]:visible span, [data-nav-screen]:visible, main label:visible, main button:visible",
+      )
+      .evaluateAll((els) =>
+        els
+          .filter(
+            (e) =>
+              e.clientWidth > 0 &&
+              e.scrollWidth > e.clientWidth + 2 &&
+              getComputedStyle(e).overflowX === "hidden" &&
+              !e.classList.contains("truncate"),
+          )
+          .map((e) => e.tagName + ":" + e.className),
+      );
+    assert.deepEqual(cut, [], screen + " clipped controls");
+    if (process.env.M2_SHOTS) {
+      const dir = join(process.env.M2_SHOTS, "large-bold");
+      await mkdir(dir, { recursive: true });
+      await page.screenshot({ path: join(dir, screen + ".png") });
+    }
+  }
+  prefs = await appearance();
+  assert.equal(
+    await prefs.getByLabel("Weight", { exact: true }).inputValue(),
+    "Bold",
+  );
+  await selectPref("Weight", "Medium");
+  await selectPref("Text size", "Small");
+  assert.deepEqual(
+    await page.evaluate(() => [
+      getComputedStyle(document.body).fontWeight,
+      getComputedStyle(document.body).fontSize,
+    ]),
+    ["500", "14px"],
+  );
+  await prefs.getByRole("button", { name: "Use defaults" }).click();
+  await prefs.getByRole("button", { name: "Done" }).click();
+  await prefs.waitFor({ state: "hidden" });
+  console.log(
+    "PASS saved appearance, offline variable font, large bold tables, sidebar and forms at 1366x768",
+  );
 
   for (const viewport of [WIDE, NARROW]) {
     await page.setViewportSize(viewport);
@@ -452,6 +577,10 @@ async function run({ page, browser, button, credentials, out }) {
     );
     await page.keyboard.press("Escape");
     await preview.waitFor({ state: "hidden" });
+    await page
+      .getByRole("button", { name: "More", exact: true })
+      .and(page.locator(":focus"))
+      .waitFor();
     assert.match(await focused(), /^More$/);
     console.log(
       "PASS " +
@@ -821,7 +950,6 @@ async function run({ page, browser, button, credentials, out }) {
   await exerciseM3b({ page, browser, api, raw, village });
 
   await exerciseSettings({ page, api });
-
   // Shell screenshots of every screen in both themes for review, plus the
   // overlays and the sidebar at short heights (only when asked for).
   if (process.env.M2_SHOTS) {

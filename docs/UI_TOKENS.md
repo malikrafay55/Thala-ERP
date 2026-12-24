@@ -44,6 +44,10 @@ Five steps: `text-caption` 13 px, `text-body` 15 px, `text-lead` 17 px, `text-ti
 
 Every text pair is 4.5 or more. Borders are not text: card on page 1.1 (light) and 1.1 (dark), input border on card 1.8 and 1.6; the border line carries the separation.
 
-## Screens still on the 0.1.6 layout
+## Appearance
 
-Their styles live in `src/legacy.css`, scoped to `.legacy` (the content area, the sign-in screen and their portals) and recoloured onto the tokens above. Each milestone that rebuilds a screen deletes its rules there.
+The shared controls in src/shared/ui use the tokens in src/index.css. Only the map needs a separate screen stylesheet for its geometry, labels and responsive directory. A4 documents keep their paper styles in src/shared/print/print.css.
+
+The default is Segoe UI, regular, 15 px. Settings offers small (14 px) and large (17 px), medium and bold, and an offline variable font. The app stores these preferences per account on this computer. Urdu text falls back to Windows fonts.
+
+[Google Sans Flex v6.000](https://github.com/googlefonts/googlesans-flex/releases/tag/v6.000) is bundled unmodified in public/fonts/google-sans-flex with [OFL.txt](https://github.com/googlefonts/googlesans-flex/blob/5d9c9bc687190eefd49a8b0c268ef881be0843f7/OFL.txt).

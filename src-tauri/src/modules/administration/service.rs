@@ -214,12 +214,7 @@ pub async fn recover(s: &App, v: Recover) -> Result<()> {
             .zip(recovery.iter())
             .fold(0u8, |acc, (a, b)| acc | (a ^ b))
             == 0;
-    let account: Option<(String, String)> = sqlx::query_as(
-        "SELECT id,password_hash FROM users WHERE username=? AND active=1 AND deleted_at IS NULL AND role='super_admin'",
-    )
-    .bind(&n)
-    .fetch_optional(&s.db)
-    .await?;
+    let account = repo::recovery_account(&s.db, &n).await?;
     // The new password is hashed in every case, so the answer takes as long whatever was wrong.
     let hash = auth::hash(v.new_password).await?;
     let Some((uid, prior)) = account else {
@@ -239,18 +234,7 @@ pub async fn recover(s: &App, v: Recover) -> Result<()> {
         tx.commit().await?;
         return Err(AUTH);
     }
-    if sqlx::query(
-        "UPDATE users SET password_hash=?1,updated_at=?2 WHERE id=?3 AND password_hash=?4",
-    )
-    .bind(hash)
-    .bind(now())
-    .bind(&uid)
-    .bind(prior)
-    .execute(&mut *tx)
-    .await?
-    .rows_affected()
-        != 1
-    {
+    if !repo::reset_password(&mut tx, &n, &uid, &prior, &hash).await? {
         return Err(CONFLICT);
     }
     log(
@@ -400,6 +384,7 @@ async fn note(s: &App, a: &auth::Actor, k: &str, action: &str, reason: &str) -> 
 /// Locks the caller's session (lock screen). Every request with it then answers 401 LOCKED
 /// until [`unlock`] or sign out. Locking twice is fine.
 pub async fn lock(s: &App, h: &HeaderMap) -> Result<()> {
+    let _transition = s.screen_transition.lock().await;
     let mut tx = s.db.begin_with("BEGIN IMMEDIATE").await?;
     let a = auth::actor_even_locked(&mut tx, h, s).await?;
     if s.locked.lock().map_err(|_| INTERNAL)?.insert(a.sid.clone()) {
@@ -430,10 +415,11 @@ pub async fn unlock(s: &App, h: &HeaderMap, v: Reauth) -> Result<()> {
         UNLOCK_PER_MINUTE,
     )?;
     auth::verify(v.password, repo::password(&s.db, &a.id).await?).await?;
+    let _transition = s.screen_transition.lock().await;
     let mut tx = s.db.begin_with("BEGIN IMMEDIATE").await?;
     // The session may have been signed out while the password was checked.
     let a = auth::actor_even_locked(&mut tx, h, s).await?;
-    if s.locked.lock().map_err(|_| INTERNAL)?.remove(&a.sid) {
+    if s.locked.lock().map_err(|_| INTERNAL)?.contains(&a.sid) {
         log(
             &mut tx,
             &a.id,
@@ -445,6 +431,8 @@ pub async fn unlock(s: &App, h: &HeaderMap, v: Reauth) -> Result<()> {
         .await?;
     }
     tx.commit().await?;
+    // Fail closed if either the audit write or its commit fails.
+    s.locked.lock().map_err(|_| INTERNAL)?.remove(&a.sid);
     Ok(())
 }
 pub async fn leftovers(s: &App, h: &HeaderMap) -> Result<Vec<backup::inventory::Leftover>> {

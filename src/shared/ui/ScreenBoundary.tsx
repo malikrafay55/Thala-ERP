@@ -16,7 +16,10 @@ export class ScreenBoundary extends Component<
   render() {
     if (!this.state.failed) return this.props.children;
     return (
-      <section className="panel p-6" role="alert">
+      <section
+        className="overflow-hidden rounded-xl border bg-card shadow-xs p-6"
+        role="alert"
+      >
         <h1>This screen could not be displayed</h1>
         <p>
           Your other work is kept. Try the screen again, or open another screen

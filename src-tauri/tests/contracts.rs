@@ -5305,6 +5305,14 @@ async fn donor_copy_keeps_the_clinical_minimum_only() {
         )
         .await["id"]
         .clone();
+    let short = c
+        .post(
+            "lab-metrics",
+            json!({"test_type_id":blood,"name":"Hep C (rapid)","unit":"index"}),
+            201,
+        )
+        .await["id"]
+        .clone();
     let ferritin = c
         .post(
             "lab-metrics",
@@ -5322,11 +5330,18 @@ async fn donor_copy_keeps_the_clinical_minimum_only() {
     let media = c.upload("lab_report", "report").await;
     c.post("lab-reports", json!({"patient_id":p,"test_type_id":viral,"test_date":day(-2),"lab_name":"Synthetic viral lab","media_ids":[media],"values":[{"metric_id":hcv,"value":41.53}]}), 201).await;
     let media = c.upload("lab_report", "report").await;
-    c.post("lab-reports", json!({"patient_id":p,"test_type_id":blood,"test_date":day(-1),"lab_name":"Synthetic mixed lab","media_ids":[media],"values":[{"metric_id":hbsag,"value":37.25},{"metric_id":ferritin,"value":812}]}), 201).await;
+    c.post("lab-reports", json!({"patient_id":p,"test_type_id":blood,"test_date":day(-1),"lab_name":"Synthetic mixed lab","media_ids":[media],"values":[{"metric_id":hbsag,"value":37.25},{"metric_id":short,"value":42.87},{"metric_id":ferritin,"value":812}]}), 201).await;
     let full = c.get(&format!("patients/{p}/print"), 200).await;
     assert_eq!(full["copy"], "full");
     let full_text = full.to_string();
-    for shown in ["Synthetic viral lab", "Anti-HCV", "HBsAg (rapid)", "37.25"] {
+    for shown in [
+        "Synthetic viral lab",
+        "Anti-HCV",
+        "HBsAg (rapid)",
+        "37.25",
+        "Hep C (rapid)",
+        "42.87",
+    ] {
         assert!(full_text.contains(shown), "full copy keeps {shown}");
     }
     let phone = full["sections"]["patient"]["phone"]
@@ -5415,6 +5430,8 @@ async fn donor_copy_keeps_the_clinical_minimum_only() {
         "Viral Screening",
         "Anti-HCV",
         "HBsAg (rapid)",
+        "Hep C (rapid)",
+        "42.87",
         "41.53",
         "37.25",
     ] {
@@ -7469,6 +7486,17 @@ async fn a_locked_session_is_refused_until_unlocked_or_signed_out() {
         token: second["token"].as_str().unwrap().into(),
     };
     other.get("auth/me", 200).await;
+    sqlx::query("CREATE TRIGGER refuse_unlock BEFORE INSERT ON audit_logs WHEN NEW.reason='Screen unlocked' BEGIN SELECT RAISE(ABORT,'synthetic audit failure'); END").execute(&db).await.unwrap();
+    c.post("auth/unlock", json!({"password":"synthetic-example"}), 500)
+        .await;
+    sqlx::query("DROP TRIGGER refuse_unlock")
+        .execute(&db)
+        .await
+        .unwrap();
+    assert_eq!(
+        c.refused("GET", "auth/me", Value::Null, "", 401).await,
+        "LOCKED"
+    );
     // A wrong password keeps it locked.
     assert_eq!(
         c.refused(
@@ -7516,11 +7544,11 @@ async fn a_locked_session_is_refused_until_unlocked_or_signed_out() {
         audited,
         ["Screen locked", "Screen unlocked", "Screen locked"]
     );
-    // Unlock attempts are rate limited like sign-in: twelve a minute per account (two were used).
+    // Unlock attempts are rate limited like sign-in: twelve a minute per account (three were used, including the failed audit).
     c.token = other.token.clone();
     c.post("auth/lock", json!({}), 200).await;
     let wrong = json!({"password":"wrong-password"});
-    for _ in 0..10 {
+    for _ in 0..9 {
         c.refused("POST", "auth/unlock", wrong.clone(), "", 401)
             .await;
     }

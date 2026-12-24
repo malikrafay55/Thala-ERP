@@ -577,7 +577,15 @@ async function pickCombo(scope, label, text) {
   const box = scope.getByRole("combobox", { name: label });
   await box.click();
   await box.fill(text);
-  await scope.getByRole("option").filter({ hasText: text }).first().click();
+  await box
+    .page()
+    .locator(
+      `[role="listbox"][id="${await box.getAttribute("aria-controls")}"]`,
+    )
+    .getByRole("option")
+    .filter({ hasText: text })
+    .first()
+    .click();
 }
 
 /** Review shots of every M3b state, light and dark, at 1366x768. */

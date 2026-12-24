@@ -398,20 +398,36 @@ pub const DONOR_SAFE_HIDDEN: [&str; 20] = [
 /// Whether a lab category or reading name is viral screening (hepatitis B, hepatitis C or HIV).
 /// Migration 008 seeds the category as "Viral Screening" with a random id, and clinics name their
 /// own readings, so the rule reads the name: any word that, after an "anti" prefix, starts with
-/// hbsag, hbv, hcv, hiv, hepatitis or viral, or "HBs Ag" written apart. Owner decision 2026-12-24: screening results stay off
-/// the donor copy.
+/// a screening marker. Include short forms such as Hep B and punctuation in H.I.V.
+/// Match at word boundaries so Archive does not look like HIV.
 pub fn is_viral_screening(name: &str) -> bool {
     const MARKS: [&str; 6] = ["hbsag", "hbv", "hcv", "hiv", "hepatitis", "viral"];
     let lower = name.to_lowercase();
-    let compact: String = lower.chars().filter(char::is_ascii_alphanumeric).collect();
-    compact.contains("hbsag")
-        || lower
-            .split(|c: char| !c.is_ascii_alphanumeric())
-            .filter(|w| !w.is_empty())
-            .any(|w| {
-                let w = w.strip_prefix("anti").unwrap_or(w);
-                MARKS.iter().any(|m| w.starts_with(m))
-            })
+    let words: Vec<_> = lower
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    words.iter().enumerate().any(|(i, _)| {
+        let joined = words[i..words.len().min(i + 5)].concat();
+        let key = joined.strip_prefix("anti").unwrap_or(&joined);
+        [
+            "hepb",
+            "hepc",
+            "hbsag",
+            "hbv",
+            "hcv",
+            "hiv",
+            "humanimmunodeficiencyvirus",
+        ]
+        .iter()
+        .any(|m| key.starts_with(m))
+    }) || lower
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .any(|w| {
+            let w = w.strip_prefix("anti").unwrap_or(w);
+            MARKS.iter().any(|m| w.starts_with(m))
+        })
 }
 /// Drops viral screening categories, readings, reports and orders from a donor-safe copy. A
 /// category counts as screening by its own name or when every reading it has is a screening
@@ -443,13 +459,15 @@ fn drop_viral_screening(p: &mut Profile) {
     p.categories.retain(|c| !categories.contains(&c.id));
     p.metrics
         .retain(|m| !marked.contains(&m.id) && !categories.contains(&m.test_type_id));
+    let visible: HashSet<_> = p.metrics.iter().map(|m| m.id.clone()).collect();
     if let Some(rows) = &mut p.reports {
         rows.retain_mut(|r| {
             if categories.contains(&r.test_type_id) {
                 return false;
             }
             let had = r.values.len();
-            r.values.retain(|v| !marked.contains(&v.metric_id));
+            // Unknown or retired readings without a visible definition cannot be classified.
+            r.values.retain(|v| visible.contains(&v.metric_id));
             had == 0 || !r.values.is_empty()
         });
     }
@@ -635,6 +653,11 @@ mod tests {
             "Viral Screening",
             "HBsAg",
             "HBs Ag",
+            "Hep B",
+            "Hep-C (rapid)",
+            "Serum H.I.V.",
+            "Anti H.C.V.",
+            "Human immunodeficiency virus",
             "Anti-HCV",
             "HCV RNA",
             "HIV 1/2",

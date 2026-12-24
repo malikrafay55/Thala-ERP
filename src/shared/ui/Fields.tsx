@@ -1,3 +1,5 @@
+import { Input } from "@/shared/ui/input";
+import { NativeSelect } from "@/shared/ui/native-select";
 import { useState } from "react";
 import type { Choice } from "./vocab";
 import { countries, diagnoses } from "./vocab";
@@ -26,7 +28,7 @@ export function Field({
   return (
     <label className={className}>
       {label}
-      <input
+      <Input
         dir={type === "text" ? "auto" : undefined}
         name={name}
         type={type}
@@ -34,7 +36,11 @@ export function Field({
         defaultValue={value ?? ""}
         {...rest}
       />
-      {hint && <small className="hint">{hint}</small>}
+      {hint && (
+        <small className="mt-1 block text-caption text-muted-foreground">
+          {hint}
+        </small>
+      )}
     </label>
   );
 }
@@ -62,7 +68,7 @@ export function ChoiceField({
   return (
     <label className={className}>
       {label}
-      <select
+      <NativeSelect
         name={name}
         required={required}
         defaultValue={value ?? ""}
@@ -76,7 +82,7 @@ export function ChoiceField({
             {text}
           </option>
         ))}
-      </select>
+      </NativeSelect>
     </label>
   );
 }
@@ -130,7 +136,7 @@ export function CountryField({ value }: { value?: string | null }) {
     <>
       <label>
         Country
-        <select
+        <NativeSelect
           name="country_choice"
           value={choice}
           onChange={(e) => setChoice(e.target.value)}
@@ -141,7 +147,7 @@ export function CountryField({ value }: { value?: string | null }) {
               {c}
             </option>
           ))}
-        </select>
+        </NativeSelect>
       </label>
       {choice === "Other" && (
         <Field

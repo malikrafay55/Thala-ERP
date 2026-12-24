@@ -1,3 +1,4 @@
+import { NativeSelect } from "@/shared/ui/native-select";
 import { useEffect, useState } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { MoreHorizontal, Package, Search } from "lucide-react";
@@ -389,13 +390,17 @@ export function Inventory({
             <>
               <label>
                 Item
-                <select name="medicine_id" defaultValue={current?.id} required>
+                <NativeSelect
+                  name="medicine_id"
+                  defaultValue={current?.id}
+                  required
+                >
                   {rows?.map((m) => (
                     <option key={m.id} value={m.id}>
                       {label(m)}
                     </option>
                   ))}
-                </select>
+                </NativeSelect>
               </label>
               {field("batch_no", "Batch number")}
               {whole("received", "Units received")}
@@ -403,10 +408,10 @@ export function Inventory({
               {field("expires_on", "Expiry date", "date")}
               <label>
                 Source
-                <select name="source">
+                <NativeSelect name="source">
                   <option value="purchased">Purchased</option>
                   <option value="in_kind">Donated in-kind</option>
-                </select>
+                </NativeSelect>
               </label>
             </>
           ) : (
@@ -423,7 +428,7 @@ export function Inventory({
                             "Dispensing unit",
                           ][i]
                         }
-                        <input
+                        <Input
                           required
                           name={k}
                           readOnly={!!current?.batches.length}

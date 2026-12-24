@@ -172,7 +172,6 @@ export function FileDrop({
           ref={input}
           type="file"
           className="sr-only"
-          // Inline so the 0.1.6 field styles inside .legacy cannot widen it.
           style={HIDDEN}
           tabIndex={-1}
           aria-label={label}

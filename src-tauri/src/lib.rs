@@ -27,6 +27,7 @@ pub struct App {
     guard_attempts: Arc<Mutex<Vec<(String, std::time::Instant)>>>,
     /// Sessions locked from the lock screen (POST /auth/lock). Kept in memory: a restart signs
     /// every session out anyway, because the token signing key lives only as long as the process.
+    pub screen_transition: Arc<tokio::sync::Mutex<()>>,
     pub locked: Arc<Mutex<std::collections::HashSet<String>>>,
     pub storage: Arc<dyn StorageService>,
 }
@@ -42,6 +43,7 @@ impl App {
             key: rand::random(),
             attempts: Default::default(),
             guard_attempts: Default::default(),
+            screen_transition: Default::default(),
             locked: Default::default(),
             storage: Arc::new(storage),
         }

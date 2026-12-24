@@ -1,3 +1,5 @@
+import { Input } from "@/shared/ui/input";
+import { NativeSelect } from "@/shared/ui/native-select";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type {
   BloodDonor,
@@ -231,7 +233,7 @@ export function RecordVisit({
             <div className="grid gap-2">
               <label>
                 Which visit is this
-                <select
+                <NativeSelect
                   name="booking"
                   value={link}
                   onChange={(e) => {
@@ -245,7 +247,7 @@ export function RecordVisit({
                     </option>
                   ))}
                   <option value={NOT_BOOKED}>Not a booked visit</option>
-                </select>
+                </NativeSelect>
               </label>
               <div className="flex flex-wrap gap-x-4 gap-y-1">
                 <Button
@@ -299,7 +301,7 @@ export function RecordVisit({
         <div className="grid grid-cols-2 gap-3">
           <label>
             Group given
-            <select
+            <NativeSelect
               name="group"
               required
               value={group}
@@ -308,11 +310,11 @@ export function RecordVisit({
               {GROUPS.map((x) => (
                 <option key={x}>{x}</option>
               ))}
-            </select>
+            </NativeSelect>
           </label>
           <label>
             Hb before transfusion
-            <input
+            <Input
               ref={hbBox}
               name="pre_hb"
               type="number"
@@ -338,10 +340,10 @@ export function RecordVisit({
           {field("quantity", "Amount given", "number")}
           <label>
             Measured in
-            <select name="unit" defaultValue="units">
+            <NativeSelect name="unit" defaultValue="units">
               <option value="units">Units</option>
               <option value="ml">ml</option>
-            </select>
+            </NativeSelect>
           </label>
         </div>
         {p.donor_access && (
@@ -368,14 +370,14 @@ export function RecordVisit({
         )}
         <label>
           Reaction
-          <select name="reaction" defaultValue="none">
+          <NativeSelect name="reaction" defaultValue="none">
             {reactions.map(([v, text]) => (
               <option key={v} value={v}>
                 {text}
               </option>
             ))}
             <option value="">Not recorded</option>
-          </select>
+          </NativeSelect>
         </label>
         {field("reaction_notes", "Notes (optional)", "text", true)}
         {keepsBooking ? (

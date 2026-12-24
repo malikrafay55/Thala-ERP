@@ -1,4 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { Input } from "@/shared/ui/input";
+import { NativeSelect } from "@/shared/ui/native-select";
+import {
+  Dialog as Modal,
+  DialogContent,
+  DialogTitle,
+  DialogFooter,
+} from "@/shared/ui/dialog";
+import { useState } from "react";
 import type {
   AreaSummary,
   Location,
@@ -28,44 +36,43 @@ function Dialog({
   action: string;
   danger?: boolean;
 }) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    ref.current?.showModal();
-  }, []);
   return (
-    <dialog
-      ref={ref}
-      className="panel dialog"
-      aria-label={title}
-      onCancel={(e) => {
-        e.preventDefault();
-        if (!busy) close();
+    <Modal
+      open
+      onOpenChange={(open) => {
+        if (!open && !busy) close();
       }}
     >
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          submit();
-        }}
+      <DialogContent
+        aria-describedby={undefined}
+        showCloseButton={false}
+        className="max-h-[90dvh] overflow-y-auto [&_form]:grid [&_form]:gap-5 [&_label]:grid [&_label]:gap-2 [&_p]:text-muted-foreground"
       >
-        <h2>{title}</h2>
-        {children}
-        {error && <p role="alert">{error}</p>}
-        <footer>
-          <Button
-            type="button"
-            variant="outline"
-            disabled={busy}
-            onClick={close}
-          >
-            Cancel
-          </Button>
-          <Button variant={danger ? "danger" : "default"} disabled={busy}>
-            {busy ? "Saving…" : action}
-          </Button>
-        </footer>
-      </form>
-    </dialog>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            submit();
+          }}
+        >
+          <DialogTitle>{title}</DialogTitle>
+          {children}
+          {error && <p role="alert">{error}</p>}
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={busy}
+              onClick={close}
+            >
+              Cancel
+            </Button>
+            <Button variant={danger ? "danger" : "default"} disabled={busy}>
+              {busy ? "Saving…" : action}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Modal>
   );
 }
 
@@ -126,7 +133,7 @@ export function VillageDialog({
     >
       <label>
         Village name
-        <input
+        <Input
           autoFocus
           required
           maxLength={120}
@@ -136,7 +143,7 @@ export function VillageDialog({
       </label>
       <label>
         Union Council / Post Office / Mohalla
-        <input
+        <Input
           maxLength={120}
           value={sub}
           required={sameName.length > 0}
@@ -147,7 +154,7 @@ export function VillageDialog({
         />
       </label>
       {sameName.length > 0 && (
-        <p className="caution">
+        <p className="text-warn">
           {tehsil.name} already has{" "}
           {sameName
             .map((v) => (v.sub_area ? `${v.name} (${v.sub_area})` : v.name))
@@ -215,7 +222,7 @@ export function MergeDialog({
       </p>
       <label>
         Keep this village
-        <select
+        <NativeSelect
           required
           value={target}
           onChange={(e) => setTarget(e.target.value)}
@@ -228,11 +235,11 @@ export function MergeDialog({
               {label(v)}
             </option>
           ))}
-        </select>
+        </NativeSelect>
       </label>
       <label>
         Reason (required)
-        <input
+        <Input
           required
           maxLength={300}
           value={reason}

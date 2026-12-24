@@ -1,3 +1,4 @@
+import { Table as EmbeddedTable } from "@/shared/ui/table";
 import { useEffect, useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { toast } from "sonner";
@@ -390,7 +391,8 @@ export function AttendanceGrid({
         data-unsaved={dirty ? "true" : undefined}
         tabIndex={0}
       >
-        <table
+        <EmbeddedTable
+          embedded
           className="w-full border-collapse text-sm"
           aria-busy={!summary.data || !marks.data || undefined}
         >
@@ -419,7 +421,7 @@ export function AttendanceGrid({
                     >
                       {day}
                     </span>
-                    <span className="block text-[11px]">{LETTER[wd]}</span>
+                    <span className="block text-[0.75rem]">{LETTER[wd]}</span>
                   </>
                 );
                 return (
@@ -428,7 +430,7 @@ export function AttendanceGrid({
                     scope="col"
                     data-date={d}
                     className={cn(
-                      "w-[21px] min-w-[21px] px-0 py-1 text-center leading-tight font-normal text-muted-foreground",
+                      "w-[1.5rem] min-w-[1.5rem] px-0 py-1 text-center leading-tight font-normal text-muted-foreground",
                       off && "bg-off-surface",
                     )}
                     title={`${DAY_NAME[wd]} ${formatDate(d)}`}
@@ -531,7 +533,7 @@ export function AttendanceGrid({
                           aria-label={`${x.name}, ${when}: ${c?.word ?? "Not marked"}`}
                           title={`${x.name}, ${when}: ${c?.word ?? "Not marked"}${!can && d > now ? ", not yet" : ""}${changed ? ", not saved" : ""}`}
                           className={cn(
-                            "h-9 w-full text-[11px] tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset enabled:hover:bg-accent disabled:cursor-not-allowed",
+                            "h-9 w-full text-[0.75rem] tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset enabled:hover:bg-accent disabled:cursor-not-allowed",
                             !v &&
                               can &&
                               !off &&
@@ -564,7 +566,7 @@ export function AttendanceGrid({
                               key={k.code}
                               className={cn(
                                 "w-5",
-                                t[k.key] === 0 && "text-muted-foreground/60",
+                                t[k.key] === 0 && "text-muted-foreground",
                               )}
                             >
                               {t[k.key]}
@@ -578,7 +580,7 @@ export function AttendanceGrid({
               );
             })}
           </tbody>
-        </table>
+        </EmbeddedTable>
       </div>
       {staff.data && !people.length && (
         <p className="text-muted-foreground">

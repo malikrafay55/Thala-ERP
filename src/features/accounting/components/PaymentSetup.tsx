@@ -1,3 +1,4 @@
+import { NativeSelect } from "@/shared/ui/native-select";
 import { useMemo, useState } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Lock } from "lucide-react";
@@ -374,7 +375,7 @@ function CategoryPolicy({
       ) : (
         <label>
           Type
-          <select
+          <NativeSelect
             name="classification"
             value={kind}
             onChange={(e) => {
@@ -384,10 +385,10 @@ function CategoryPolicy({
           >
             <option value="administrative">Running costs</option>
             <option value="patient">Patient care</option>
-          </select>
+          </NativeSelect>
         </label>
       )}
-      <label className="check">
+      <label className="flex items-center gap-2 text-sm font-medium accent-primary">
         <input
           name="allowed"
           type="checkbox"
@@ -398,7 +399,9 @@ function CategoryPolicy({
         Allow Zakat for eligible patient care
       </label>
       {admin && (
-        <small className="hint">Zakat cannot pay for running costs.</small>
+        <small className="mt-1 block text-caption text-muted-foreground">
+          Zakat cannot pay for running costs.
+        </small>
       )}
     </>
   );

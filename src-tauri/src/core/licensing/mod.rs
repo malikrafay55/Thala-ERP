@@ -1096,6 +1096,25 @@ mod tests {
         p.apply(&rig.reply("pc", "active", t + 60), "n").unwrap();
         assert_eq!(rig.start("pc").summary().mode, "active");
     }
+    // Exercise both readers on the same disposable Windows VM. Never collect
+    // a workstation's serial numbers in local tests or put values in failure output.
+    #[cfg(windows)]
+    #[test]
+    fn hosted_windows_017_hardware_compatibility() {
+        if std::env::var("RUNNER_ENVIRONMENT").as_deref() != Ok("github-hosted") {
+            return;
+        }
+        let mut old = std::process::Command::new("powershell.exe");
+        old.args(["-NoProfile","-NonInteractive","-Command","(Get-CimInstance Win32_BaseBoard -OperationTimeoutSec 3).SerialNumber; (Get-CimInstance Win32_DiskDrive -Filter 'Index=0' -OperationTimeoutSec 3).SerialNumber"]);
+        let legacy =
+            output_within(&mut old, std::time::Duration::from_secs(20)).expect("0.1.7 reader");
+        assert!(legacy.status.success(), "0.1.7 hardware read failed");
+        let hw = read_hardware(BACKGROUND_READ).expect("0.1.8 hardware read failed");
+        let identity = Identity::from_parts("synthetic", Some(&hw));
+        assert!(identity
+            .accepted
+            .contains(&sha(&[b"thalas-v1", b"synthetic", &legacy.stdout])));
+    }
     fn sha(parts: &[&[u8]]) -> String {
         id_hash(parts)
     }

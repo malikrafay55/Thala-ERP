@@ -1,3 +1,4 @@
+import { Textarea } from "@/shared/ui/textarea";
 import { useMemo, useState } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { HeartHandshake, MoreHorizontal, Search, UserPlus } from "lucide-react";
@@ -711,14 +712,14 @@ export function Donors({
               {offerOld && historical && (
                 <label>
                   Why this old donation is entered now
-                  <textarea
+                  <Textarea
                     name="old_reason"
                     required
                     maxLength={500}
                     rows={3}
                     dir="auto"
                   />
-                  <small className="hint">
+                  <small className="mt-1 block text-caption text-muted-foreground">
                     Only for a donation given before today. The reason is kept
                     in the audit log.
                   </small>

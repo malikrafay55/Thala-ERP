@@ -1,3 +1,4 @@
+import { Textarea } from "@/shared/ui/textarea";
 import type { Profile } from "../api/generated";
 
 /**
@@ -22,14 +23,14 @@ export function FundWarning({
   return (
     <label>
       Reason for giving Zakat{known ? "" : " (if the family is not eligible)"}
-      <textarea
+      <Textarea
         name={name}
         required={known}
         maxLength={500}
         rows={2}
         dir="auto"
       />
-      <small className="hint text-warn">
+      <small className="mt-1 block text-caption text-muted-foreground text-warn">
         {known
           ? "This family is not marked Zakat eligible. Write why Zakat is given; the reason is kept in the audit log."
           : "Zakat eligibility is not shown to your account. If the family is not eligible, write why Zakat is given."}

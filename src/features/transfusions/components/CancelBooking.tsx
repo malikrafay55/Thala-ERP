@@ -1,3 +1,5 @@
+import { Textarea } from "@/shared/ui/textarea";
+import { NativeSelect } from "@/shared/ui/native-select";
 import { useEffect, useId, useState } from "react";
 import type { CancelReason, Transfusion } from "../../../shared/api/generated";
 import { ConfirmDialog } from "../../../shared/ui/ConfirmDialog";
@@ -77,7 +79,7 @@ export function CancelBookingDialog({
           <label htmlFor={id + "-reason"} className="text-sm font-medium">
             Why is it cancelled
           </label>
-          <select
+          <NativeSelect
             id={id + "-reason"}
             name="cancel_reason"
             className={selectClass}
@@ -95,7 +97,7 @@ export function CancelBookingDialog({
                 {r.label}
               </option>
             ))}
-          </select>
+          </NativeSelect>
         </div>
         <div className="grid gap-1.5">
           <label htmlFor={id + "-note"} className="text-sm font-medium">
@@ -110,7 +112,7 @@ export function CancelBookingDialog({
               </>
             )}
           </label>
-          <textarea
+          <Textarea
             id={id + "-note"}
             name="cancel_note"
             className={textareaClass}

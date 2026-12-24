@@ -258,3 +258,51 @@ pub async fn extend_session(tx: &mut Tx<'_>, sid: &str, expiry: &str, updated: &
         .bind(expiry).bind(updated).bind(sid).execute(&mut **tx).await?;
     Ok(())
 }
+
+pub async fn recovery_account(
+    db: &sqlx::SqlitePool,
+    name: &str,
+) -> Result<Option<(String, String)>> {
+    Ok(sqlx::query_as("SELECT id,password_hash FROM users WHERE username=? AND active=1 AND deleted_at IS NULL AND role='super_admin'").bind(name).fetch_optional(db).await?)
+}
+// Hashing runs outside the write transaction. Recheck every eligibility condition here.
+pub async fn reset_password(
+    tx: &mut Tx<'_>,
+    name: &str,
+    id: &str,
+    prior: &str,
+    hash: &str,
+) -> Result<bool> {
+    Ok(sqlx::query("UPDATE users SET password_hash=?1,updated_at=?2 WHERE id=?3 AND password_hash=?4 AND username=?5 AND active=1 AND role='super_admin' AND deleted_at IS NULL")
+ .bind(hash).bind(crate::core::now()).bind(id).bind(prior).bind(name).execute(&mut **tx).await?.rows_affected()==1)
+}
+
+#[cfg(test)]
+mod recovery_tests {
+    use super::*;
+    #[tokio::test]
+    async fn reset_rechecks_account_after_hashing() {
+        let db = crate::core::db::memory().await.unwrap();
+        let id = uuid::Uuid::new_v4().to_string();
+        sqlx::query("INSERT INTO users(id,created_at,updated_at,created_by,username,password_hash,role,active) VALUES(?1,?2,?2,?1,'example','prior','super_admin',1)").bind(&id).bind(crate::core::now()).execute(&db).await.unwrap();
+        let (_, prior) = recovery_account(&db, "example").await.unwrap().unwrap();
+        for change in [
+            "active=0",
+            "role='manager'",
+            "deleted_at=updated_at",
+            "username='renamed'",
+            "password_hash='changed'",
+        ] {
+            let mut tx = db.begin().await.unwrap();
+            sqlx::query(&format!("UPDATE users SET {change} WHERE id=?"))
+                .bind(&id)
+                .execute(&mut *tx)
+                .await
+                .unwrap();
+            assert!(!reset_password(&mut tx, "example", &id, &prior, "new")
+                .await
+                .unwrap());
+            tx.rollback().await.unwrap();
+        }
+    }
+}

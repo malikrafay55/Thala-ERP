@@ -1,3 +1,5 @@
+import { Input } from "@/shared/ui/input";
+import { Popover, PopoverAnchor, PopoverContent } from "@/shared/ui/popover";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { ChevronDown, Plus } from "lucide-react";
 
@@ -102,56 +104,80 @@ export function Combobox({
     }
   }
   return (
-    <label className="combo">
-      {label}
-      <span className="combo-field">
-        <input
-          ref={input}
-          role="combobox"
-          aria-expanded={open}
-          aria-controls={list}
-          aria-autocomplete="list"
-          aria-activedescendant={open && rows ? `${id}-${active}` : undefined}
-          autoComplete="off"
-          value={text}
-          disabled={disabled}
-          placeholder={disabled ? disabledText : placeholder}
-          onFocus={() => {
-            setOpen(true);
-            setActive(0);
-          }}
-          onBlur={() => setTimeout(close, 120)}
-          onChange={(e) => {
-            setText(e.target.value);
-            onText?.(e.target.value);
-            setTyping(true);
-            setOpen(true);
-            setActive(0);
-            if (value) change("");
-          }}
-          onKeyDown={(e) => {
-            if (e.key === "ArrowDown") {
-              e.preventDefault();
-              setOpen(true);
-              setActive((a) => Math.min(a + 1, Math.max(rows - 1, 0)));
-            } else if (e.key === "ArrowUp") {
-              e.preventDefault();
-              setActive((a) => Math.max(a - 1, 0));
-            } else if (e.key === "Enter" && open && rows) {
-              e.preventDefault();
-              if (active < shown.length) pick(shown[active]);
-              else make();
-            } else if (e.key === "Escape") {
-              setOpen(false);
-              setTyping(false);
-              setText(selected?.label ?? "");
-            }
-          }}
-        />
-        <ChevronDown size={16} aria-hidden />
-      </span>
-      {open && !disabled && (
-        <ul className="combo-list" role="listbox" id={list}>
+    <Popover open={open && !disabled} onOpenChange={setOpen}>
+      <label className="grid min-w-0 gap-1 text-sm font-medium">
+        {label}
+        <PopoverAnchor asChild>
+          <span className="relative block">
+            <Input
+              className="pr-9"
+              ref={input}
+              role="combobox"
+              aria-expanded={open}
+              aria-controls={list}
+              aria-autocomplete="list"
+              aria-activedescendant={
+                open && rows ? `${id}-${active}` : undefined
+              }
+              autoComplete="off"
+              value={text}
+              disabled={disabled}
+              placeholder={disabled ? disabledText : placeholder}
+              onFocus={() => {
+                setOpen(true);
+                setActive(0);
+              }}
+              onBlur={close}
+              onChange={(e) => {
+                setText(e.target.value);
+                onText?.(e.target.value);
+                setTyping(true);
+                setOpen(true);
+                setActive(0);
+                if (value) change("");
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "ArrowDown") {
+                  e.preventDefault();
+                  setOpen(true);
+                  setActive((a) => Math.min(a + 1, Math.max(rows - 1, 0)));
+                } else if (e.key === "ArrowUp") {
+                  e.preventDefault();
+                  setActive((a) => Math.max(a - 1, 0));
+                } else if (e.key === "Enter" && open && rows) {
+                  e.preventDefault();
+                  if (active < shown.length) pick(shown[active]);
+                  else make();
+                } else if (e.key === "Escape") {
+                  setOpen(false);
+                  setTyping(false);
+                  setText(selected?.label ?? "");
+                }
+              }}
+            />
+            <ChevronDown
+              className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground"
+              size={16}
+              aria-hidden
+            />
+          </span>
+        </PopoverAnchor>
+      </label>
+      <PopoverContent
+        role="presentation"
+        align="start"
+        className="w-[var(--radix-popover-trigger-width)] p-1"
+        onOpenAutoFocus={(e) => e.preventDefault()}
+        onCloseAutoFocus={(e) => e.preventDefault()}
+        onInteractOutside={(e) => {
+          if (e.target === input.current) e.preventDefault();
+        }}
+      >
+        <ul
+          className="max-h-[min(16rem,var(--radix-popover-content-available-height))] overflow-y-auto text-sm [&_li]:flex [&_li]:cursor-pointer [&_li]:flex-wrap [&_li]:items-center [&_li]:gap-2 [&_li]:rounded-sm [&_li]:px-2 [&_li]:py-2 [&_.active]:bg-accent [&_.active]:text-accent-foreground [&_small]:text-muted-foreground"
+          role="listbox"
+          id={list}
+        >
           {shown.map((o, i) => (
             <li
               key={o.value}
@@ -174,7 +200,9 @@ export function Combobox({
               id={`${id}-${shown.length}`}
               role="option"
               aria-selected={false}
-              className={"create " + (active === shown.length ? "active" : "")}
+              className={
+                "text-primary " + (active === shown.length ? "active" : "")
+              }
               onMouseDown={(e) => {
                 e.preventDefault();
                 make();
@@ -185,9 +213,9 @@ export function Combobox({
               <span>{createText(query, exact)}</span>
             </li>
           )}
-          {!rows && <li className="combo-empty">{empty}</li>}
+          {!rows && <li className="text-muted-foreground">{empty}</li>}
         </ul>
-      )}
-    </label>
+      </PopoverContent>
+    </Popover>
   );
 }

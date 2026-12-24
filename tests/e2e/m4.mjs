@@ -410,7 +410,11 @@ export async function exerciseM4({ page, base, bearer }) {
   await pick.click();
   await pick.fill("Bilal");
   await searched;
-  await change
+  await pick
+    .page()
+    .locator(
+      `[role="listbox"][id="${await pick.getAttribute("aria-controls")}"]`,
+    )
     .getByRole("option")
     .filter({ hasText: "Bilal M4 Actual" })
     .first()

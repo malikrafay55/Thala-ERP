@@ -1,3 +1,4 @@
+import { NativeSelect as FormSelect } from "@/shared/ui/native-select";
 import { useEffect, useMemo, useState } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
@@ -798,7 +799,7 @@ function NativeSelect({
   return (
     <label>
       {label}
-      <select name={name} required defaultValue="">
+      <FormSelect name={name} required defaultValue="">
         {placeholder ? (
           <option value="" disabled>
             {placeholder}
@@ -809,7 +810,7 @@ function NativeSelect({
             {t}
           </option>
         ))}
-      </select>
+      </FormSelect>
     </label>
   );
 }

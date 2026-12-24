@@ -1,3 +1,5 @@
+import { Input } from "@/shared/ui/input";
+import { Table as EmbeddedTable } from "@/shared/ui/table";
 import {
   type CSSProperties,
   useEffect,
@@ -314,7 +316,7 @@ export function AreaMap({
   });
 
   return (
-    <>
+    <div className="area-map [&_h2]:text-title [&_h2]:font-semibold [&_p]:text-muted-foreground [&_p]:leading-relaxed">
       {d && (
         <button
           type="button"
@@ -328,7 +330,7 @@ export function AreaMap({
           {t ? "Back to " + d.name : "Back to all districts"}
         </button>
       )}
-      <div className="page-head">
+      <div className="mb-5 [&_h1]:text-display [&_h1]:font-semibold [&_h1]:tracking-tight">
         <div>
           <h1>AJK area map</h1>
           <p>
@@ -400,7 +402,10 @@ export function AreaMap({
       {!data && !error && <p>Loading map…</p>}
       {data && (
         <div className={"map-layout level-" + level}>
-          <div className="panel map-canvas" ref={box}>
+          <div
+            className="panel overflow-hidden rounded-xl border bg-card shadow-xs map-canvas"
+            ref={box}
+          >
             <svg
               viewBox={viewBox}
               role="group"
@@ -552,9 +557,9 @@ export function AreaMap({
 
           <aside className="map-side">
             {level < 3 ? (
-              <section className="panel">
+              <section className="panel overflow-hidden rounded-xl border bg-card shadow-xs">
                 <h2>{level === 1 ? "Districts" : `Tehsils of ${d?.name}`}</h2>
-                <p className="muted">
+                <p className="text-muted-foreground">
                   Ranked by {m.unit}. Select one to open it.
                 </p>
                 <ol className="bars">
@@ -594,14 +599,14 @@ export function AreaMap({
                   ))}
                 </ol>
                 {unmapped.length > 0 && (
-                  <p className="muted">
+                  <p className="text-muted-foreground">
                     Not drawn on the map:{" "}
                     {unmapped.map((x) => x.name).join(", ")}.
                   </p>
                 )}
               </section>
             ) : (
-              <section className="panel village-directory">
+              <section className="panel overflow-hidden rounded-xl border bg-card shadow-xs village-directory">
                 <header>
                   <h2>Villages in {t?.name}</h2>
                   {write && (
@@ -616,7 +621,7 @@ export function AreaMap({
                 </header>
                 <label>
                   Search villages
-                  <input
+                  <Input
                     type="search"
                     value={villageQuery}
                     onChange={(e) => setVillageQuery(e.target.value)}
@@ -624,7 +629,7 @@ export function AreaMap({
                   />
                 </label>
                 {!shownVillages.length && (
-                  <p className="muted">
+                  <p className="text-muted-foreground">
                     {villages.length
                       ? "No villages match."
                       : "No villages recorded in this tehsil yet."}
@@ -730,9 +735,9 @@ export function AreaMap({
               </section>
             )}
             {out && (
-              <section className="panel outside">
+              <section className="panel overflow-hidden rounded-xl border bg-card shadow-xs outside">
                 <h2>Outside AJK and overseas</h2>
-                <dl className="facts">
+                <dl className="my-3 grid grid-cols-[repeat(auto-fit,minmax(130px,1fr))] gap-3 [&_dt]:text-caption [&_dt]:text-muted-foreground [&_dd]:font-semibold">
                   <div>
                     <dt>Children</dt>
                     <dd>{fmt(out.active_children)}</dd>
@@ -751,7 +756,10 @@ export function AreaMap({
                   </div>
                 </dl>
                 {!!out.by_country?.length && (
-                  <table className="data compact">
+                  <EmbeddedTable
+                    embedded
+                    className="text-left [&_td]:border-t [&_td]:p-2 [&_th]:p-2"
+                  >
                     <thead>
                       <tr>
                         <th scope="col">Country</th>
@@ -768,7 +776,7 @@ export function AreaMap({
                         </tr>
                       ))}
                     </tbody>
-                  </table>
+                  </EmbeddedTable>
                 )}
               </section>
             )}
@@ -809,6 +817,6 @@ export function AreaMap({
           }}
         />
       )}
-    </>
+    </div>
   );
 }

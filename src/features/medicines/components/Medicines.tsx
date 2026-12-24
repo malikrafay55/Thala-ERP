@@ -1,3 +1,4 @@
+import { NativeSelect } from "@/shared/ui/native-select";
 import { FundWarning } from "../../../shared/ui/FundWarning";
 import { useState } from "react";
 import { Button } from "../../../shared/ui/button";
@@ -16,7 +17,10 @@ export function IssueLog({ p }: { p: Profile }) {
   return (
     <>
       {p.issues?.map((r) => (
-        <div className="event" key={r.id}>
+        <div
+          className="my-3 border-l-[3px] border-l-primary/30 px-3 py-1 text-sm wrap-anywhere"
+          key={r.id}
+        >
           <strong>
             {r.issued_on}: {r.name} {r.strength}
           </strong>
@@ -70,7 +74,7 @@ function Line({
       ) : (
         <label>
           Catalog item
-          <select
+          <NativeSelect
             required
             value={med}
             onChange={(e) => {
@@ -83,7 +87,7 @@ function Line({
                 {label(x)}
               </option>
             ))}
-          </select>
+          </NativeSelect>
         </label>
       )}
       {item && !options.some((x) => x.id === item.batch_id) && (
@@ -93,7 +97,7 @@ function Line({
       )}
       <label>
         Batch
-        <select
+        <NativeSelect
           required
           name={"batch" + i}
           value={batch?.id ?? ""}
@@ -106,14 +110,14 @@ function Line({
               {x.expires_on}
             </option>
           ))}
-        </select>
+        </NativeSelect>
       </label>
       {field("dosage" + i, "Dosage as recorded", "text", false, item?.dosage)}
       {whole("quantity" + i, "Quantity", item?.quantity, 1, batch?.remaining)}
       {whole("duration" + i, "Duration (days)", item?.duration_days)}
       <label>
         Funding
-        <select
+        <NativeSelect
           key={batch?.id}
           name={"funding" + i}
           value={donated ? "in_kind" : fund}
@@ -127,7 +131,7 @@ function Line({
               <option value="zakat">Zakat</option>
             </>
           )}
-        </select>
+        </NativeSelect>
       </label>
       {!donated && (
         <FundWarning profile={profile} fund={fund} name={"zakat_reason" + i} />

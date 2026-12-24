@@ -1,3 +1,4 @@
+import { NativeSelect } from "@/shared/ui/native-select";
 import { Gallery } from "../../../shared/ui/Gallery";
 import { useState } from "react";
 import { checkupStatus, labelOf } from "../../../shared/ui/vocab";
@@ -29,7 +30,10 @@ export function VisitLog({
   return (
     <>
       {p.consultations?.map((r) => (
-        <div key={r.id} className="event">
+        <div
+          key={r.id}
+          className="my-3 border-l-[3px] border-l-primary/30 px-3 py-1 text-sm wrap-anywhere"
+        >
           <strong>
             {r.scheduled_on}: {labelOf(checkupStatus, r.status)} with {r.doctor}
             , {r.facility}
@@ -213,7 +217,7 @@ export function Visits({
         >
           <label>
             Checkup status
-            <select
+            <NativeSelect
               name="status"
               value={status}
               onChange={(e) => choose(e.target.value)}
@@ -228,7 +232,7 @@ export function Visits({
                   {labelOf(checkupStatus, x)}
                 </option>
               ))}
-            </select>
+            </NativeSelect>
           </label>
           {(!row || status === "rescheduled") && (
             <label>

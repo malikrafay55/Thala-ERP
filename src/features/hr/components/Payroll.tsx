@@ -405,7 +405,7 @@ export function Payroll({
             {formatMonth(run.month)} is then locked until the approval is
             undone.
           </p>
-          <label className="check">
+          <label className="flex items-center gap-2 text-sm font-medium accent-primary">
             <input type="checkbox" required /> I have checked these salaries
           </label>
         </FormSheet>

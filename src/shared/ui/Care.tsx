@@ -1,3 +1,4 @@
+import { Input } from "@/shared/ui/input";
 import type { Profile } from "../api/generated";
 import { DateField } from "./DateField";
 export type Props = {
@@ -33,7 +34,7 @@ export function field(
   return (
     <label>
       {label}
-      <input
+      <Input
         name={name}
         type={type}
         dir={type === "text" ? "auto" : undefined}

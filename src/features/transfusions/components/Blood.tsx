@@ -4,7 +4,10 @@ export function BloodLog({ p }: { p: Profile }) {
   return (
     <>
       {p.transfusions?.map((r) => (
-        <div className="event" key={r.id}>
+        <div
+          className="my-3 border-l-[3px] border-l-primary/30 px-3 py-1 text-sm wrap-anywhere"
+          key={r.id}
+        >
           <strong>
             {r.performed_on ?? "Due " + r.due_on}
             {r.facility ? " at " + r.facility + ": " : ": "}

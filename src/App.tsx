@@ -87,16 +87,6 @@ const CsvDesk = lazy(async () => ({
 const CsvDeskOff = lazy(async () => ({
   default: (await import("./shared/ui/CsvDesk")).CsvDeskOff,
 }));
-/** Money and staff screens on the new layout (not the 0.1.6 legacy styles). */
-const MONEY_SCREENS = new Set([
-  "cash_book",
-  "payment_setup",
-  "financial_donors",
-  "staff",
-  "attendance",
-  "payroll",
-]);
-
 type Place = {
   screen?: Screen;
   /** Open patient profile on the Patients screen. */
@@ -121,15 +111,6 @@ import { privateSession } from "./shared/api/privateSession";
 import type { Region } from "./shared/ui/Operations";
 import { ScreenBoundary } from "./shared/ui/ScreenBoundary";
 import { leaveThen } from "./shared/ui/leave";
-/** Settings screens drawn with the new components (outside the 0.1.6 layout styles). */
-const SHADCN_SETTINGS: Screen[] = [
-  "users",
-  "backups",
-  "audit",
-  "deleted",
-  "clinic",
-  "lab_tests",
-];
 const workspace =
   "thalas:" +
   (window.__CLINIC__?.review ? "review:" : "clinic:") +
@@ -165,16 +146,6 @@ function retire(token: string) {
     .then((r) => r.arrayBuffer())
     .catch(() => {});
 }
-/** Screens drawn on the shared tokens only, outside the 0.1.6 layout styles. */
-const MODERN: Screen[] = [
-  "today",
-  "dashboard",
-  "data",
-  "alerts",
-  "blood_donors",
-  "demand",
-  "medicines",
-];
 export default function App() {
   const [checking, checkBoot] = useState(!!privateSession.getItem(workspace)),
     // A lock survives a reload: the password is needed again before any
@@ -786,7 +757,12 @@ export default function App() {
           inert={locked}
         >
           <Shell
-            key={session.mode + JSON.stringify(session.permissions)}
+            userId={session.user.id}
+            key={
+              session.user.id +
+              session.mode +
+              JSON.stringify(session.permissions)
+            }
             brand={<Brand />}
             username={session.user.username}
             role={session.user.role}
@@ -797,14 +773,6 @@ export default function App() {
             back={back}
             search={can(p, "profile")}
             strips={strips}
-            legacy={
-              !!screen &&
-              screen !== "patients" &&
-              screen !== "register" &&
-              !(screen && MODERN.includes(screen)) &&
-              !MONEY_SCREENS.has(screen ?? "") &&
-              !(screen && SHADCN_SETTINGS.includes(screen))
-            }
             lock={() => {
               lockByHand(true);
               lockScreen();

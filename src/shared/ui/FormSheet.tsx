@@ -284,7 +284,7 @@ export function FormSheet({
             {notice && <div className="border-b px-5 py-3">{notice}</div>}
             <div
               data-sheet-body
-              className="legacy min-h-0 flex-1 overflow-y-auto px-5 pt-2 pb-6"
+              className="[&_label]:text-sm [&_label]:font-medium min-h-0 flex-1 overflow-y-auto px-5 pt-2 pb-6"
             >
               <fieldset
                 disabled={busy}

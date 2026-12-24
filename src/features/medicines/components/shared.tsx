@@ -1,3 +1,4 @@
+import { Input } from "@/shared/ui/input";
 import { useEffect, useState } from "react";
 import type { Medicine, Stock } from "../../../shared/api/generated";
 import { inventory } from "../api";
@@ -27,7 +28,7 @@ export function whole(
   return (
     <label>
       {title}
-      <input
+      <Input
         name={name}
         defaultValue={value}
         required

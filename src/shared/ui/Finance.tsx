@@ -1,3 +1,4 @@
+import { Input } from "@/shared/ui/input";
 import { decimalPkr, toPaisa } from "../api/money";
 import { useMedia } from "./Attachments";
 import { val } from "./Care";
@@ -10,7 +11,7 @@ export function amount(name: string, label: string, n?: number) {
   return (
     <label>
       {label} (PKR)
-      <input
+      <Input
         required
         name={name}
         type="number"

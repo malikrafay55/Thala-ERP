@@ -1,3 +1,4 @@
+import { Table as EmbeddedTable } from "@/shared/ui/table";
 import { useState } from "react";
 import { Button } from "../../../shared/ui/button";
 import { FormSheet } from "../../../shared/ui/FormSheet";
@@ -79,7 +80,7 @@ export function Grid({
   const cell = "px-2 py-2 text-right tabular-nums";
   return (
     <div className="overflow-x-auto rounded-lg border">
-      <table className="w-full min-w-[760px] text-sm">
+      <EmbeddedTable embedded className="w-full min-w-[760px] text-sm">
         <caption className="sr-only">Blood demand by blood group</caption>
         <thead className="bg-muted/50 text-muted-foreground">
           <tr className="border-b">
@@ -162,7 +163,7 @@ export function Grid({
             </tr>
           </tfoot>
         )}
-      </table>
+      </EmbeddedTable>
     </div>
   );
 }

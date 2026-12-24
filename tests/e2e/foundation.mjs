@@ -292,7 +292,11 @@ try {
         const box = scope.getByRole("combobox", { name: label });
         await box.click();
         await box.fill(text);
-        await scope
+        await box
+          .page()
+          .locator(
+            `[role="listbox"][id="${await box.getAttribute("aria-controls")}"]`,
+          )
           .getByRole("option")
           .filter({ hasText: text })
           .first()
