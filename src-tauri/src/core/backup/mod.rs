@@ -58,6 +58,9 @@ pub struct Runtime {
     pub cloud: r2::Link,
     sealed: Arc<archive::Sealed>,
     retention_checked: Mutex<Option<Instant>>,
+    /// How many cloud backups held up the last cloud attachment cleanup, so the audit log
+    /// says so once per change instead of at every check.
+    cloud_prune_skipped: Mutex<usize>,
     pub network: tokio::sync::Mutex<()>,
     picks: Mutex<HashMap<String, (String, String, PathBuf, Instant)>>,
     stages: Mutex<HashMap<String, (String, tempfile::TempDir, Instant)>>,
@@ -573,11 +576,12 @@ async fn rotate_daily(s: &App, folder: PathBuf, key: [u8; 32], actor: &str) -> R
     if let Some(remote) = &settings.remote {
         let local = s.backup.folder()?;
         // A cloud that cannot be reached now is tried again at the next retention check.
-        if let Ok(removed) = remote
+        if let Ok(pruned) = remote
             .prune_objects(&local, &key, &*s.backup.cloud.0, chrono::Utc::now())
             .await
         {
-            if !removed.is_empty() {
+            let note = cloud_prune_note(&pruned, &mut s.backup.cloud_prune_skipped.lock().unwrap());
+            if let Some(note) = note {
                 let mut tx = s.db.begin_with("BEGIN IMMEDIATE").await?;
                 audit::log(
                     &mut tx,
@@ -585,10 +589,7 @@ async fn rotate_daily(s: &App, folder: PathBuf, key: [u8; 32], actor: &str) -> R
                     "administration",
                     &id(),
                     "STATUS_CHANGE",
-                    Some(&format!(
-                        "Backup retention removed {} unused attachment copies from the cloud copy",
-                        removed.len()
-                    )),
+                    Some(&note),
                 )
                 .await?;
                 tx.commit().await?;
@@ -597,6 +598,28 @@ async fn rotate_daily(s: &App, folder: PathBuf, key: [u8; 32], actor: &str) -> R
     }
     *s.backup.retention_checked.lock().unwrap() = Some(Instant::now());
     Ok(())
+}
+/// The audit line for one cloud attachment cleanup, if any. A skipped cleanup is noted once
+/// each time the number of cloud backups without a local copy changes; `last` keeps that number.
+fn cloud_prune_note(pruned: &r2::Pruned, last: &mut usize) -> Option<String> {
+    let changed = pruned.unknown != *last;
+    *last = pruned.unknown;
+    if pruned.unknown > 0 {
+        return changed.then(|| {
+            format!(
+                "Unused attachment copies in the cloud were kept: {} cloud {} no copy on this computer, so the attachments {} are not known",
+                pruned.unknown,
+                if pruned.unknown == 1 { "backup has" } else { "backups have" },
+                if pruned.unknown == 1 { "it needs" } else { "they need" },
+            )
+        });
+    }
+    (!pruned.removed.is_empty()).then(|| {
+        format!(
+            "Backup retention removed {} unused attachment copies from the cloud copy",
+            pruned.removed.len()
+        )
+    })
 }
 /// Marks a queued copy job failed with `code` and audits it, so one bad entry never holds up
 /// the rest of the queue.
@@ -1031,6 +1054,34 @@ pub async fn recover_with(ctx: &Config, fs: &dyn JournalFs) -> Fallible<()> {
 mod tests {
     use super::*;
     use crate::core::storage::LocalFsStorage;
+    #[test]
+    fn skipped_cloud_cleanup_is_noted_once_per_change() {
+        let skipped = |unknown| r2::Pruned {
+            removed: vec![],
+            unknown,
+        };
+        let mut last = 0;
+        let note = cloud_prune_note(&skipped(2), &mut last).unwrap();
+        assert!(
+            note.contains("2 cloud backups have no copy on this computer"),
+            "{note}"
+        );
+        // The same state at the next hourly check adds no second line.
+        assert_eq!(cloud_prune_note(&skipped(2), &mut last), None);
+        assert!(cloud_prune_note(&skipped(1), &mut last)
+            .unwrap()
+            .contains("1 cloud backup has no copy"));
+        // Back to normal: removals are noted, a quiet run is not.
+        let removed = r2::Pruned {
+            removed: vec!["a".repeat(64)],
+            unknown: 0,
+        };
+        assert!(cloud_prune_note(&removed, &mut last)
+            .unwrap()
+            .contains("removed 1 unused attachment"));
+        assert_eq!(cloud_prune_note(&skipped(0), &mut last), None);
+        assert_eq!(last, 0);
+    }
     #[tokio::test]
     async fn committed_restore_is_finalized_on_restart() {
         let dir = tempfile::tempdir().unwrap();

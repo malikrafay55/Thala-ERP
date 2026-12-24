@@ -5,6 +5,15 @@ use rusty_s3::{
 };
 use serde::{Deserialize, Serialize};
 use std::{path::Path, time::Duration};
+/// What one cloud attachment cleanup did.
+#[derive(Debug, Default, PartialEq)]
+pub struct Pruned {
+    /// Attachment object names removed from the cloud.
+    pub removed: Vec<String>,
+    /// Backups in the cloud with no readable local copy. While any exist nothing is removed,
+    /// because the attachments they need are unknown.
+    pub unknown: usize,
+}
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Remote {
     pub account: String,
@@ -201,8 +210,8 @@ impl Remote {
     /// Removes attachment objects under `thalas/objects/` that no archive in the bucket names,
     /// like retention does in the backup and sync folders. Each archive in the bucket is read from
     /// its local copy in `folder`; when one has no readable local copy its references are unknown,
-    /// so nothing is removed. Objects changed within [`OBJECT_GRACE`] are kept, so an upload in
-    /// progress is never taken. Returns the object names removed.
+    /// so nothing is removed and [`Pruned::unknown`] counts those archives. Objects changed within
+    /// [`OBJECT_GRACE`] are kept, so an upload in progress is never taken.
     ///
     /// [`OBJECT_GRACE`]: crate::core::backup::archive::OBJECT_GRACE
     pub async fn prune_objects(
@@ -211,7 +220,7 @@ impl Remote {
         key: &[u8],
         transport: &dyn Transport,
         now: chrono::DateTime<chrono::Utc>,
-    ) -> Fallible<Vec<String>> {
+    ) -> Fallible<Pruned> {
         use crate::core::backup::archive::OBJECT_GRACE;
         if !self.valid() {
             return Err("configuration".into());
@@ -219,6 +228,7 @@ impl Remote {
         let listed = self.list(transport).await?;
         let mut keep = std::collections::HashSet::new();
         let mut candidates = vec![];
+        let mut unknown = 0;
         for (object, modified) in listed {
             let Some(rest) = object.strip_prefix("thalas/") else {
                 continue;
@@ -228,17 +238,24 @@ impl Remote {
                     candidates.push((name.to_owned(), modified));
                 }
             } else if rest.ends_with(".thalas") {
-                if !crate::core::backup::valid_archive_name(rest) {
-                    return Ok(vec![]);
-                }
-                let Ok(deps) = dependencies(&folder.join(rest), key) else {
-                    return Ok(vec![]);
+                let deps = crate::core::backup::valid_archive_name(rest)
+                    .then(|| dependencies(&folder.join(rest), key).ok())
+                    .flatten();
+                let Some(deps) = deps else {
+                    unknown += 1;
+                    continue;
                 };
                 keep.extend(
                     deps.iter()
                         .filter_map(|p| p.file_name()?.to_str().map(str::to_owned)),
                 );
             }
+        }
+        if unknown > 0 {
+            return Ok(Pruned {
+                removed: vec![],
+                unknown,
+            });
         }
         let grace = chrono::Duration::from_std(OBJECT_GRACE).map_err(|_| "grace")?;
         let bucket = self.bucket()?;
@@ -263,7 +280,10 @@ impl Remote {
                 return Err("remote delete".into());
             }
         }
-        Ok(removed)
+        Ok(Pruned {
+            removed,
+            unknown: 0,
+        })
     }
     /// Copies the archive and its objects, then reads each copy back. Errors
     /// name the failing step only, never a URL, key or credential.
@@ -650,8 +670,14 @@ mod transfer_tests {
         put("objects/not-an-object", None);
         let now = chrono::Utc::now();
         // Only the old object that no archive names goes; the fresh one may belong to an upload.
-        let removed = r.prune_objects(&folder, &c.key, &*fake, now).await.unwrap();
-        assert_eq!(removed, vec!["a".repeat(64)]);
+        let pruned = r.prune_objects(&folder, &c.key, &*fake, now).await.unwrap();
+        assert_eq!(
+            pruned,
+            Pruned {
+                removed: vec!["a".repeat(64)],
+                unknown: 0
+            }
+        );
         let left = |fake: &Fake| {
             let mut v: Vec<String> = fake.store.objects.lock().unwrap().keys().cloned().collect();
             v.sort();
@@ -662,11 +688,13 @@ mod transfer_tests {
         // An archive in the cloud with no readable local copy: its references are unknown.
         put(&stale, None);
         put("daily-20261222T000000-other.thalas", None);
-        assert!(r
-            .prune_objects(&folder, &c.key, &*fake, now)
-            .await
-            .unwrap()
-            .is_empty());
+        assert_eq!(
+            r.prune_objects(&folder, &c.key, &*fake, now).await.unwrap(),
+            Pruned {
+                removed: vec![],
+                unknown: 1
+            }
+        );
         assert!(left(&fake).iter().any(|k| k.ends_with(&stale)));
         // A listing the cloud refuses removes nothing.
         fake.rule(Box::new(|req, _| {
