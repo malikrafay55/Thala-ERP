@@ -46,7 +46,7 @@ jobs:
       - name: Known vulnerabilities in Rust crates
         # The tool is pinned and built from its own lock file; the advisory list is read fresh.
         run: |
-          cargo install cargo-audit --version 0.21.2 --locked
+          cargo install cargo-audit --version 0.23.0 --locked
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cargo audit --file Cargo.lock
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
