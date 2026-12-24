@@ -99,9 +99,9 @@ async fn me(State(s): State<App>, h: HeaderMap) -> Result<Json<Envelope<CurrentA
 async fn logout(State(s): State<App>, h: HeaderMap) -> Result<Json<Envelope<Value>>> {
     let mut tx = s.db.begin_with("BEGIN IMMEDIATE").await?;
     let a = auth::actor_even_locked(&mut tx, &h, &s).await?;
-    service::revoke(&mut tx, &a.id, &a.id, Some(&a.sid)).await?;
+    let revoked = service::revoke(&mut tx, &a.id, &a.id, Some(&a.sid)).await?;
     tx.commit().await?;
-    s.locked.lock().map_err(|_| INTERNAL)?.remove(&a.sid);
+    service::drop_locked(&s, &revoked)?;
     Ok(ok(json!({"revoked":true})))
 }
 async fn password(

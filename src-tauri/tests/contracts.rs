@@ -7647,6 +7647,62 @@ async fn a_locked_session_is_refused_until_unlocked_or_signed_out() {
     );
 }
 
+#[tokio::test]
+async fn locked_sessions_are_pruned_on_revocation_and_expiry() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = db::memory().await.unwrap();
+    let app = App::new(
+        db.clone(),
+        LocalFsStorage::new(dir.path().into(), &"ef".repeat(32)).unwrap(),
+    );
+    let mut c = Client {
+        setup: app.setup.clone(),
+        router: thalas::router(app.clone(), "localhost".into(), "http://localhost:5173"),
+        token: String::new(),
+    };
+    let seed = json!({"username":"pruneadmin","password":"synthetic-example","role":"super_admin"});
+    c.post("setup", seed, 201).await;
+    let login = json!({"username":"pruneadmin","password":"synthetic-example"});
+    let s1 = c.post("auth/login", login.clone(), 200).await;
+    c.token = s1["token"].as_str().unwrap().into();
+    c.post("auth/lock", json!({}), 200).await;
+    assert_eq!(app.locked.lock().unwrap().len(), 1);
+    // Revoking via password change removes the locked session.
+    let s2 = c.post("auth/login", login, 200).await;
+    c.token = s2["token"].as_str().unwrap().into();
+    c.post(
+        "auth/password",
+        json!({"current_password":"synthetic-example","new_password":"synthetic-example-2"}),
+        200,
+    )
+    .await;
+    assert_eq!(app.locked.lock().unwrap().len(), 0);
+    // Expiring a locked session and calling any auth route removes it immediately.
+    let login2 = json!({"username":"pruneadmin","password":"synthetic-example-2"});
+    let s3 = c.post("auth/login", login2.clone(), 200).await;
+    c.token = s3["token"].as_str().unwrap().into();
+    c.post("auth/lock", json!({}), 200).await;
+    assert_eq!(app.locked.lock().unwrap().len(), 1);
+    sqlx::query("UPDATE sessions SET expires_at='2020-01-01T00:00:00.000000Z'")
+        .execute(&db)
+        .await
+        .unwrap();
+    c.get("auth/me", 401).await;
+    assert_eq!(app.locked.lock().unwrap().len(), 0);
+    // An expired locked session that is never used again is pruned on the next lock.
+    let s4 = c.post("auth/login", login2.clone(), 200).await;
+    c.token = s4["token"].as_str().unwrap().into();
+    c.post("auth/lock", json!({}), 200).await;
+    sqlx::query("UPDATE sessions SET expires_at='2020-01-01T00:00:00.000000Z'")
+        .execute(&db)
+        .await
+        .unwrap();
+    let s5 = c.post("auth/login", login2, 200).await;
+    c.token = s5["token"].as_str().unwrap().into();
+    c.post("auth/lock", json!({}), 200).await;
+    assert_eq!(app.locked.lock().unwrap().len(), 1);
+}
+
 impl Client {
     /// Every page of a list, following next_cursor; also checks no row repeats.
     async fn every_page(&self, path: &str) -> Vec<Value> {

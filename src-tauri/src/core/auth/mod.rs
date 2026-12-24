@@ -99,7 +99,18 @@ pub async fn actor_even_locked(
     let c = decode::<Claims>(token, &DecodingKey::from_secret(&app.key), &v)
         .map_err(|_| AUTH)?
         .claims;
-    let role:String=sqlx::query_scalar("SELECT role FROM users u JOIN sessions s ON s.user_id=u.id WHERE u.active=1 AND u.deleted_at IS NULL AND s.id=? AND u.id=? AND s.revoked_at IS NULL AND s.expires_at>?").bind(&c.sid).bind(&c.sub).bind(super::now()).fetch_optional(&mut **tx).await?.ok_or(AUTH)?;
+    let role: Option<String> = sqlx::query_scalar("SELECT role FROM users u JOIN sessions s ON s.user_id=u.id WHERE u.active=1 AND u.deleted_at IS NULL AND s.id=? AND u.id=? AND s.revoked_at IS NULL AND s.expires_at>?")
+        .bind(&c.sid)
+        .bind(&c.sub)
+        .bind(super::now())
+        .fetch_optional(&mut **tx)
+        .await?;
+    let Some(role) = role else {
+        if let Ok(mut locked) = app.locked.lock() {
+            locked.remove(&c.sid);
+        }
+        return Err(AUTH);
+    };
     let admin = role == "super_admin";
     let grants = rbac::read(tx, &c.sub, admin).await?;
     Ok(Actor {
@@ -108,6 +119,35 @@ pub async fn actor_even_locked(
         admin,
         grants: app.policy.effective(grants),
     })
+}
+/// Removes any locked session ids that have been revoked, expired, or belong to an inactive user.
+pub async fn prune_locked(tx: &mut Tx<'_>, app: &crate::App) -> Result<()> {
+    let ids: Vec<String> = app
+        .locked
+        .lock()
+        .map_err(|_| INTERNAL)?
+        .iter()
+        .cloned()
+        .collect();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let live: std::collections::HashSet<String> = sqlx::query_scalar(
+        "SELECT s.id FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.id IN (SELECT value FROM json_each(?1)) AND s.revoked_at IS NULL AND s.expires_at>?2 AND u.active=1 AND u.deleted_at IS NULL",
+    )
+    .bind(serde_json::to_string(&ids).map_err(|_| INTERNAL)?)
+    .bind(super::now())
+    .fetch_all(&mut **tx)
+    .await?
+    .into_iter()
+    .collect();
+    let mut locked = app.locked.lock().map_err(|_| INTERNAL)?;
+    for id in ids {
+        if !live.contains(&id) {
+            locked.remove(&id);
+        }
+    }
+    Ok(())
 }
 pub async fn access<'a>(
     s: &'a crate::App,
