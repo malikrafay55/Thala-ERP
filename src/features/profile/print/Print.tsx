@@ -572,24 +572,42 @@ function PatientFile({
         <Section title="Checkups and growth">
           {p.consultations.length ? (
             <DocTable
-              columns={[
-                { label: "Date", width: "13%", nowrap: true },
-                { label: "Doctor and clinic", width: "20%" },
-                { label: "Status", width: "12%", nowrap: true },
-                { label: "Weight", width: "9%", num: true },
-                { label: "Height", width: "8%", num: true },
-                { label: "Follow-up", width: "13%", nowrap: true },
-                { label: "Purpose and instructions", width: "25%" },
-              ]}
-              rows={p.consultations.map((x) => [
-                formatDate(x.completed_on ?? x.scheduled_on),
-                joinParts([x.doctor, x.facility]),
-                say(checkupStatus, x.status),
-                x.weight_kg != null ? x.weight_kg + " kg" : "",
-                x.height_cm != null ? x.height_cm + " cm" : "",
-                formatDate(x.follow_up_on),
-                joinParts([x.purpose, x.instructions, x.treatment]),
-              ])}
+              columns={
+                safe
+                  ? [
+                      { label: "Date", width: "16%", nowrap: true },
+                      { label: "Doctor and clinic", width: "26%" },
+                      { label: "Status", width: "16%", nowrap: true },
+                      { label: "Weight", width: "12%", num: true },
+                      { label: "Height", width: "12%", num: true },
+                      { label: "Follow-up", width: "18%", nowrap: true },
+                    ]
+                  : [
+                      { label: "Date", width: "13%", nowrap: true },
+                      { label: "Doctor and clinic", width: "20%" },
+                      { label: "Status", width: "12%", nowrap: true },
+                      { label: "Weight", width: "9%", num: true },
+                      { label: "Height", width: "8%", num: true },
+                      { label: "Follow-up", width: "13%", nowrap: true },
+                      { label: "Purpose and instructions", width: "25%" },
+                    ]
+              }
+              rows={p.consultations.map((x) => {
+                const base = [
+                  formatDate(x.completed_on ?? x.scheduled_on),
+                  joinParts([x.doctor, x.facility]),
+                  say(checkupStatus, x.status),
+                  x.weight_kg != null ? x.weight_kg + " kg" : "",
+                  x.height_cm != null ? x.height_cm + " cm" : "",
+                  formatDate(x.follow_up_on),
+                ];
+                return safe
+                  ? base
+                  : [
+                      ...base,
+                      joinParts([x.purpose, x.instructions, x.treatment]),
+                    ];
+              })}
             />
           ) : (
             <p className="doc-empty">No checkups in this period.</p>

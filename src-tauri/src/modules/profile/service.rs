@@ -392,7 +392,7 @@ struct Cut {
 /// Owner decision 2026-12-24 (replaces D6): hepatitis B, hepatitis C and HIV results and the
 /// warnings block are hidden too, and so are notes, the mother's name, the father's work, brothers
 /// and sisters, support changes, financial aid, all documents and the activity timeline.
-pub const DONOR_SAFE_HIDDEN: [&str; 20] = [
+pub const DONOR_SAFE_HIDDEN: [&str; 23] = [
     "CNIC",
     "B-Form",
     "Phone",
@@ -404,7 +404,10 @@ pub const DONOR_SAFE_HIDDEN: [&str; 20] = [
     "Hepatitis B, hepatitis C and HIV results",
     "Viral screening lab results",
     "Warnings",
+    "Previous treatments",
+    "Status note",
     "Clinical notes",
+    "Consultation notes",
     "Transfusion reaction notes",
     "Lab report notes",
     "Mother's name and work",
@@ -417,10 +420,22 @@ pub const DONOR_SAFE_HIDDEN: [&str; 20] = [
 /// Whether a lab category or reading name is viral screening (hepatitis B, hepatitis C or HIV).
 /// Migration 008 seeds the category as "Viral Screening" with a random id, and clinics name their
 /// own readings, so the rule reads the name: any word that, after an "anti" prefix, starts with
-/// a screening marker. Include short forms such as Hep B and punctuation in H.I.V.
-/// Match at word boundaries so Archive does not look like HIV.
+/// a screening marker. Include short forms such as Hep B, serology markers (HBsAb, Anti-HBs,
+/// HBeAg, HBcAb, HBeAb) and punctuation in H.I.V.
+/// Match at word boundaries so Archive does not look like HIV and HbS (sickle Hb) stays kept.
 pub fn is_viral_screening(name: &str) -> bool {
-    const MARKS: [&str; 6] = ["hbsag", "hbv", "hcv", "hiv", "hepatitis", "viral"];
+    const MARKS: [&str; 10] = [
+        "hbsag",
+        "hbsab",
+        "hbeag",
+        "hbcab",
+        "hbeab",
+        "hbv",
+        "hcv",
+        "hiv",
+        "hepatitis",
+        "viral",
+    ];
     let lower = name.to_lowercase();
     let words: Vec<_> = lower
         .split(|c: char| !c.is_ascii_alphanumeric())
@@ -429,17 +444,24 @@ pub fn is_viral_screening(name: &str) -> bool {
     words.iter().enumerate().any(|(i, _)| {
         let joined = words[i..words.len().min(i + 5)].concat();
         let key = joined.strip_prefix("anti").unwrap_or(&joined);
-        [
-            "hepb",
-            "hepc",
-            "hbsag",
-            "hbv",
-            "hcv",
-            "hiv",
-            "humanimmunodeficiencyvirus",
-        ]
-        .iter()
-        .any(|m| key.starts_with(m))
+        ["antihbs", "antihbc", "antihbe"]
+            .iter()
+            .any(|m| joined.starts_with(m))
+            || [
+                "hepb",
+                "hepc",
+                "hbsag",
+                "hbsab",
+                "hbeag",
+                "hbcab",
+                "hbeab",
+                "hbv",
+                "hcv",
+                "hiv",
+                "humanimmunodeficiencyvirus",
+            ]
+            .iter()
+            .any(|m| key.starts_with(m))
     }) || lower
         .split(|c: char| !c.is_ascii_alphanumeric())
         .filter(|w| !w.is_empty())
@@ -504,6 +526,8 @@ pub fn donor_safe(o: &mut Output) {
     p.patient.hep_b = None;
     p.patient.hep_c = None;
     p.patient.hiv = None;
+    p.patient.previous_treatments = None;
+    p.patient.status_note = None;
     p.patient.clinical_notes = None;
     p.patient.extra_data = None;
     p.warnings.clear();
@@ -520,6 +544,11 @@ pub fn donor_safe(o: &mut Output) {
     for t in p.transfusions.iter_mut().flatten() {
         t.reaction_notes = None;
         t.mismatch_reason = None;
+    }
+    for c in p.consultations.iter_mut().flatten() {
+        c.purpose = String::new();
+        c.instructions = None;
+        c.treatment = None;
     }
     for r in p.reports.iter_mut().flatten() {
         r.notes = None;
@@ -672,6 +701,16 @@ mod tests {
             "Viral Screening",
             "HBsAg",
             "HBs Ag",
+            "HBsAb",
+            "HBs Ab",
+            "Anti-HBs",
+            "Anti HBs",
+            "HBeAg",
+            "HBe Ag",
+            "HBcAb",
+            "Anti-HBc",
+            "HBeAb",
+            "Anti-HBe",
             "Hep B",
             "Hep-C (rapid)",
             "Serum H.I.V.",
@@ -690,6 +729,7 @@ mod tests {
         for name in [
             "CBC",
             "Hb",
+            "HbS",
             "HbA2",
             "HbF",
             "Serum Ferritin",

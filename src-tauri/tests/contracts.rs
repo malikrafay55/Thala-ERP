@@ -5259,7 +5259,7 @@ async fn own_super_admin_role_stays_while_another_admin_exists() {
 #[tokio::test]
 async fn donor_copy_keeps_the_clinical_minimum_only() {
     let (c, _dir, p, db) = Client::fixture().await;
-    sqlx::query("UPDATE patients SET b_form='1234567890123',secondary_phone='0311-1111111',hep_b='positive',hep_c='negative',hiv='positive',clinical_notes='Synthetic clinical remark',extra_data='{\"synthetic\":\"extra\"}' WHERE id=?").bind(&p).execute(&db).await.unwrap();
+    sqlx::query("UPDATE patients SET b_form='1234567890123',secondary_phone='0311-1111111',hep_b='positive',hep_c='negative',hiv='positive',previous_treatments='Synthetic prior interferon',status_note='Synthetic status remark',clinical_notes='Synthetic clinical remark',extra_data='{\"synthetic\":\"extra\"}' WHERE id=?").bind(&p).execute(&db).await.unwrap();
     sqlx::query("UPDATE families SET verification_notes='Synthetic note',mother_name='Synthetic Mother',mother_occupation='Synthetic tailoring',occupation='Synthetic driver',work_details='Synthetic Transport Company'")
         .execute(&db)
         .await
@@ -5269,6 +5269,7 @@ async fn donor_copy_keeps_the_clinical_minimum_only() {
     let family = c.get(&format!("patients/{p}"), 200).await["patient"]["family_id"].clone();
     c.post("patients", json!({"patient":{"full_name":"Synthetic Brother","dob":"2016-05-01","gender":"male","blood_group":"A+","address":"Synthetic","village_id":village,"phone":"0300-0000000","lifecycle_status":"active","status_date":"2025-01-01","diagnosis":"Synthetic"},"family":{"id":family},"support":{"effective_on":"2025-01-01","reason":"Initial","free_medicines":true,"free_lab_tests":false,"blood_transfusion_support":true,"financial_assistance":false},"media_ids":[]}), 201).await;
     c.post("transfusions", json!({"patient_id":p,"performed_on":day(-3),"facility":"Demo","transfused_group":"A+","pre_hb":8,"quantity":1,"unit":"units","reaction":"mild","reaction_notes":"Synthetic rash note"}), 201).await;
+    c.post("consultations", json!({"patient_id":p,"scheduled_on":day(-2),"completed_on":day(-2),"status":"completed","doctor":"Dr. Synthetic","facility":"Demo OPD","purpose":"Synthetic viral follow-up","weight_kg":18.5,"height_cm":112.0,"instructions":"Synthetic home advice","treatment":"Synthetic private plan"}), 201).await;
     // A viral screening report with an open order, and a custom HBsAg reading recorded beside an
     // ordinary reading in another category.
     let types = c.get("lab-test-types", 200).await;
@@ -5316,6 +5317,22 @@ async fn donor_copy_keeps_the_clinical_minimum_only() {
         )
         .await["id"]
         .clone();
+    let hbsab = c
+        .post(
+            "lab-metrics",
+            json!({"test_type_id":blood,"name":"Anti-HBs","unit":"mIU/mL"}),
+            201,
+        )
+        .await["id"]
+        .clone();
+    let hbeag = c
+        .post(
+            "lab-metrics",
+            json!({"test_type_id":blood,"name":"HBeAg","unit":"index"}),
+            201,
+        )
+        .await["id"]
+        .clone();
     let ferritin = c
         .post(
             "lab-metrics",
@@ -5333,7 +5350,7 @@ async fn donor_copy_keeps_the_clinical_minimum_only() {
     let media = c.upload("lab_report", "report").await;
     c.post("lab-reports", json!({"patient_id":p,"test_type_id":viral,"test_date":day(-2),"lab_name":"Synthetic viral lab","media_ids":[media],"values":[{"metric_id":hcv,"value":41.53}]}), 201).await;
     let media = c.upload("lab_report", "report").await;
-    c.post("lab-reports", json!({"patient_id":p,"test_type_id":blood,"test_date":day(-1),"lab_name":"Synthetic mixed lab","media_ids":[media],"values":[{"metric_id":hbsag,"value":37.25},{"metric_id":short,"value":42.87},{"metric_id":ferritin,"value":812}]}), 201).await;
+    c.post("lab-reports", json!({"patient_id":p,"test_type_id":blood,"test_date":day(-1),"lab_name":"Synthetic mixed lab","media_ids":[media],"values":[{"metric_id":hbsag,"value":37.25},{"metric_id":short,"value":42.87},{"metric_id":hbsab,"value":51.12},{"metric_id":hbeag,"value":63.44},{"metric_id":ferritin,"value":812}]}), 201).await;
     let full = c.get(&format!("patients/{p}/print"), 200).await;
     assert_eq!(full["copy"], "full");
     let full_text = full.to_string();
@@ -5377,6 +5394,8 @@ async fn donor_copy_keeps_the_clinical_minimum_only() {
         "hep_b",
         "hep_c",
         "hiv",
+        "previous_treatments",
+        "status_note",
         "clinical_notes",
         "extra_data",
     ] {
@@ -5407,6 +5426,14 @@ async fn donor_copy_keeps_the_clinical_minimum_only() {
     assert!(visits
         .iter()
         .all(|t| t["reaction_notes"].is_null() && t["mismatch_reason"].is_null()));
+    let checkups = sections["consultations"].as_array().unwrap();
+    assert_eq!(checkups.len(), 1);
+    assert_eq!(checkups[0]["status"], "completed");
+    assert_eq!(checkups[0]["weight_kg"], 18.5);
+    assert_eq!(checkups[0]["height_cm"], 112.0);
+    assert_eq!(checkups[0]["purpose"], "");
+    assert!(checkups[0]["instructions"].is_null());
+    assert!(checkups[0]["treatment"].is_null());
     assert!(sections["support"]["notes"].is_null());
     let text = safe.to_string();
     for secret in [
@@ -5420,7 +5447,12 @@ async fn donor_copy_keeps_the_clinical_minimum_only() {
         "Synthetic driver",
         "Synthetic Transport Company",
         "Synthetic Brother",
+        "Synthetic prior interferon",
+        "Synthetic status remark",
         "Synthetic clinical remark",
+        "Synthetic viral follow-up",
+        "Synthetic home advice",
+        "Synthetic private plan",
         "Synthetic rash note",
         "synthetic\\\":\\\"extra",
         "positive",
@@ -5432,11 +5464,15 @@ async fn donor_copy_keeps_the_clinical_minimum_only() {
         "Synthetic viral lab",
         "Viral Screening",
         "Anti-HCV",
+        "Anti-HBs",
+        "HBeAg",
         "HBsAg (rapid)",
         "Hep C (rapid)",
         "42.87",
         "41.53",
         "37.25",
+        "51.12",
+        "63.44",
     ] {
         assert!(!text.contains(gone), "{gone} leaked");
     }
