@@ -186,6 +186,10 @@ pub async fn create(s: &App, h: &HeaderMap, mut v: BloodDonorInput) -> Result<Bl
         return Ok(original);
     }
     donor_age(&v.dob, &reg::today().to_string())?;
+    // The last donation typed at registration is a donation too: 18 to 60 on that day.
+    if let Some(on) = &v.last_donation_date {
+        donor_age(&v.dob, on)?;
+    }
     repo::save(&mut tx, &a.id, &key, &v).await?;
     if let Some(on) = &v.last_donation_date {
         prior_donation(&mut tx, &a.id, &key, on, None).await?;
@@ -246,8 +250,9 @@ pub async fn edit(
         (None, Some(_)) => return Err(INVALID),
         (None, None) => None,
     };
-    if newer.is_some() {
+    if let Some(on) = &newer {
         may_donate(&old)?;
+        donor_age(&v.dob, on)?;
     }
     audit::change(&mut tx, &a.id, MODULE, key, &reason, &old).await?;
     repo::save(&mut tx, &a.id, key, &v).await?;

@@ -6436,8 +6436,42 @@ async fn donor_age_cooldown_same_day_and_replacement_round_trip() {
             "DONOR_AGE"
         );
     }
+    // The last donation typed at registration is checked on its own day: 18 now, 17 then.
+    let mut with_last = body(&years_ago(18));
+    with_last["last_donation_date"] = json!(day(-200));
+    assert_eq!(
+        c.refused("POST", "blood-donors", with_last.clone(), "", 422)
+            .await,
+        "DONOR_AGE"
+    );
+    with_last["dob"] = json!(years_ago(19));
+    let older = c.post("blood-donors", with_last, 201).await;
+    assert_eq!(older["last_donation_date"], json!(day(-200)));
     let young = c.post("blood-donors", body(&years_ago(18)), 201).await;
     c.post("blood-donors", body(&years_ago(60)), 201).await;
+    // And on edit: a newer last donation date from before the donor turned 18 is refused.
+    assert_eq!(
+        c.refused(
+            "PATCH",
+            &format!("blood-donors/{}", key(&young)),
+            json!({"last_donation_date":day(-100),"reason":"Synthetic paper record"}),
+            rev(&young),
+            422
+        )
+        .await,
+        "DONOR_AGE"
+    );
+    assert_eq!(
+        count(
+            &db,
+            &format!(
+                "SELECT count(*) FROM blood_donations WHERE donor_id='{}'",
+                key(&young)
+            )
+        )
+        .await,
+        0
+    );
     // On the donation day too: an 18-year-old was 17 a year ago.
     assert_eq!(
         c.refused(
