@@ -123,20 +123,26 @@ export function Payroll({
           ["deduction", "Deduction", (x: PayrollItem) => x.deduction_paisa],
           ["advance", "Advance", (x: PayrollItem) => x.advance_paisa],
         ] as const
-      ).map(([key, header, get]): ColumnDef<PayrollItem, unknown> => ({
-        id: key,
-        accessorFn: get,
-        header,
-        meta: { numeric: true, className: "whitespace-nowrap w-32" },
-        cell: ({ getValue }) => {
-          const n = getValue<number>();
-          return (
-            <span className={n === 0 ? "text-muted-foreground" : undefined}>
-              {figure(n)}
-            </span>
-          );
-        },
-      })),
+      )
+        // An adjustment column that is 0 for everyone this month is left out.
+        .filter(
+          ([key, , get]) =>
+            key === "base" || (items.data ?? []).some((x) => get(x) !== 0),
+        )
+        .map(([key, header, get]): ColumnDef<PayrollItem, unknown> => ({
+          id: key,
+          accessorFn: get,
+          header,
+          meta: { numeric: true, className: "whitespace-nowrap w-32" },
+          cell: ({ getValue }) => {
+            const n = getValue<number>();
+            return (
+              <span className={n === 0 ? "text-muted-foreground" : undefined}>
+                {figure(n)}
+              </span>
+            );
+          },
+        })),
       {
         id: "net",
         accessorFn: (x) => x.net_paisa,
@@ -186,9 +192,20 @@ export function Payroll({
         ),
       },
     ],
-    [superAdmin, run?.status, draft, print.available],
+    [superAdmin, run?.status, draft, print.available, items.data],
   );
 
+  const hiddenAdjustments = items.data?.length
+    ? (
+        [
+          ["Allowance", (x: PayrollItem) => x.allowance_paisa],
+          ["Deduction", (x: PayrollItem) => x.deduction_paisa],
+          ["Advance", (x: PayrollItem) => x.advance_paisa],
+        ] as const
+      )
+        .filter(([, get]) => items.data!.every((x) => get(x) === 0))
+        .map(([w], i) => (i ? w.toLowerCase() : w))
+    : [];
   const loadError = runs.error || accounts.error || items.error || print.error;
   return (
     <div className="grid max-w-5xl gap-4">
@@ -243,6 +260,15 @@ export function Payroll({
               </span>
               .
             </p>
+            {draft && (
+              <Button
+                className="ml-auto"
+                disabled={!items.data?.length}
+                onClick={() => open("approve")}
+              >
+                Approve salaries
+              </Button>
+            )}
           </div>
           <DataTable
             label={"Salaries for " + formatMonth(run.month)}
@@ -256,14 +282,6 @@ export function Payroll({
             noResults="This draft has no staff. Staff who are active or on leave are copied in."
           />
           <div className="flex flex-wrap items-center gap-2">
-            {draft && (
-              <Button
-                disabled={!items.data?.length}
-                onClick={() => open("approve")}
-              >
-                Approve salaries
-              </Button>
-            )}
             {print.available && (
               <Button
                 variant="outline"
@@ -286,6 +304,8 @@ export function Payroll({
           </div>
           <p className="text-sm text-muted-foreground">
             Amounts in PKR.
+            {hiddenAdjustments.length > 0 &&
+              ` ${hiddenAdjustments.length > 1 ? hiddenAdjustments.slice(0, -1).join(", ") + " and " + hiddenAdjustments.at(-1) : hiddenAdjustments[0]} ${hiddenAdjustments.length === 1 ? "is" : "are"} 0 for everyone this month, so ${hiddenAdjustments.length === 1 ? "it is" : "they are"} not shown.`}
             {run.status === "approved" &&
               " Attendance for this month is locked while the salary is approved."}
           </p>
