@@ -389,17 +389,18 @@ export default function App() {
       go({ screen: s });
     });
   // Home carries its date as its title; a one-word trail above it would only repeat the sidebar.
-  const trail: Crumb[] = found && screen !== "home"
-    ? found.item.label === found.group.name
-      ? [{ label: found.item.label, go: () => navigate(found.item.id) }]
-      : [
-          { label: found.group.name },
-          {
-            label: found.item.label,
-            go: () => navigate(found.item.id),
-          },
-        ]
-    : [];
+  const trail: Crumb[] =
+    found && screen !== "home"
+      ? found.item.label === found.group.name
+        ? [{ label: found.item.label, go: () => navigate(found.item.id) }]
+        : [
+            { label: found.group.name },
+            {
+              label: found.item.label,
+              go: () => navigate(found.item.id),
+            },
+          ]
+      : [];
   let back: Crumb | undefined;
   if (screen === "patients" && place.patient) {
     // The profile carries its own "Patients" link above its header (prototype 12, 62).

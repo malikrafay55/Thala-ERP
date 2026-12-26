@@ -223,20 +223,26 @@ export function GroupBars({
                   className={cn("absolute inset-y-0 left-0 rounded", tone)}
                   style={{
                     width:
-                      (r.gross_bags ? (arranged / r.gross_bags) * 100 : 0) + "%",
+                      (r.gross_bags ? (arranged / r.gross_bags) * 100 : 0) +
+                      "%",
                   }}
                 />
               </div>
               <span className="text-caption text-muted-foreground">
                 {r.gross_bags
-                  ? arranged + " of " + plural(r.gross_bags, "bag", "bags") + " arranged"
+                  ? arranged +
+                    " of " +
+                    plural(r.gross_bags, "bag", "bags") +
+                    " arranged"
                   : "No bags needed in this window"}
               </span>
             </div>
             <span
               className={cn(
                 "text-sm max-md:hidden",
-                r.shortage ? "font-semibold text-danger" : "text-muted-foreground",
+                r.shortage
+                  ? "font-semibold text-danger"
+                  : "text-muted-foreground",
               )}
             >
               {r.shortage

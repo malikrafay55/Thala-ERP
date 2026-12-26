@@ -78,7 +78,11 @@ function useLive<T>(path: string) {
       .then((r) => live && set({ path, data: r.data }))
       .catch((e: Error) => {
         if (live && e.name !== "AbortError")
-          set((s) => ({ path, data: s?.path === path ? s.data : undefined, error: e.message }));
+          set((s) => ({
+            path,
+            data: s?.path === path ? s.data : undefined,
+            error: e.message,
+          }));
       });
     return () => {
       live = false;
@@ -137,7 +141,9 @@ export function Home({
   const month = useLive<MonthSoFar>("/home/month");
   const setup = useLive<SetupStep[]>("/home/setup");
   const day = today.data?.date ?? isoToday();
-  const balances = useLive<Balance[]>(moneyView ? "/balances?as_of=" + day : "");
+  const balances = useLive<Balance[]>(
+    moneyView ? "/balances?as_of=" + day : "",
+  );
   const overdue = useLive<Pledge[]>(givingView ? "/pledges/overdue" : "");
   const due = useLive<PledgeDue[]>(givingView ? "/pledges/due?days=14" : "");
   const payroll = useLive<PayrollRun[]>(
@@ -165,9 +171,12 @@ export function Home({
     // A doctor's list leaves the transfusion calls to reception.
     const mine = doctor
       ? all.filter((x) =>
-          ["lab_order", "consultation", "medicine_due", "lab_interval"].includes(
-            x.source.kind,
-          ),
+          [
+            "lab_order",
+            "consultation",
+            "medicine_due",
+            "lab_interval",
+          ].includes(x.source.kind),
         )
       : all;
     return mine.sort(byDue);
@@ -205,7 +214,12 @@ export function Home({
   async function act(r: QueueRow) {
     if (r.state === "not_here") {
       if (await step(r, "arrive"))
-        toast.success(r.name + " marked as arrived at " + clock(new Date().toISOString()) + ".");
+        toast.success(
+          r.name +
+            " marked as arrived at " +
+            clock(new Date().toISOString()) +
+            ".",
+        );
     } else if (r.state === "waiting") {
       if (await step(r, "start")) open(r.patient_id, true);
     } else if (r.state === "in_chair") open(r.patient_id, true);
@@ -220,7 +234,12 @@ export function Home({
       return void callParent(x);
     if (x.source.kind === "transfusion" && record && x.bucket !== "overdue")
       return open(x.patient_id!, true);
-    if (x.source.kind === "medicine_due" && x.medicine_id && stockView && profile)
+    if (
+      x.source.kind === "medicine_due" &&
+      x.medicine_id &&
+      stockView &&
+      profile
+    )
       return open(x.patient_id!);
     open(x.patient_id!);
   };
@@ -288,7 +307,10 @@ export function Home({
         tone: "warn",
         lead: plural(checkups.length, "checkup", "checkups") + " booked today",
         rest: "starting with " + checkups[0].name + ".",
-        action: link("alerts") && { label: "Open checkups", run: link("alerts")! },
+        action: link("alerts") && {
+          label: "Open checkups",
+          run: link("alerts")!,
+        },
       });
   }
 
@@ -346,7 +368,12 @@ export function Home({
     </section>
   );
   const bigNumber = (v: string, tone = "") => (
-    <b className={cn("block text-[40px] leading-none font-extrabold tracking-tight tabular-nums", tone)}>
+    <b
+      className={cn(
+        "block text-[40px] leading-none font-extrabold tracking-tight tabular-nums",
+        tone,
+      )}
+    >
       {v}
     </b>
   );
@@ -368,7 +395,9 @@ export function Home({
     const donor =
       r.assigned_donor_name && r.donor_arrived_at ? (
         <>
-          {" "}Donor <b className="text-foreground">{r.assigned_donor_name} is here</b>.
+          {" "}
+          Donor{" "}
+          <b className="text-foreground">{r.assigned_donor_name} is here</b>.
         </>
       ) : r.arrangement_status === "blood_arranged" ? (
         <> Blood is arranged.</>
@@ -393,7 +422,8 @@ export function Home({
         r.name + " is next",
         <>
           Here since {clock(r.arrived_at)}
-          {pick.why === "ready" && rows.filter((x) => x.state === "waiting")[0] === r
+          {pick.why === "ready" &&
+          rows.filter((x) => x.state === "waiting")[0] === r
             ? ", the longest wait."
             : "."}
           {donor}
@@ -465,11 +495,20 @@ export function Home({
   } else if (pick?.kind === "checkup") {
     const x = pick.row;
     const action = profile
-      ? { label: "Open " + (x.name ?? "").split(" ")[0] + "'s chart", run: () => open(x.patient_id!) }
+      ? {
+          label: "Open " + (x.name ?? "").split(" ")[0] + "'s chart",
+          run: () => open(x.patient_id!),
+        }
       : undefined;
     nextKey = action?.run;
     next = nextCard(
-      bigNumber(String(followRows.filter((f) => f.source.kind === "consultation" && f.bucket === "today").length)),
+      bigNumber(
+        String(
+          followRows.filter(
+            (f) => f.source.kind === "consultation" && f.bucket === "today",
+          ).length,
+        ),
+      ),
       "checkups today",
       x.name + " has a checkup today",
       <>{x.label}.</>,
@@ -486,21 +525,33 @@ export function Home({
       };
       nextKey = action?.run;
       next = nextCard(
-        <b className="block text-title leading-tight font-extrabold">Not approved</b>,
+        <b className="block text-title leading-tight font-extrabold">
+          Not approved
+        </b>,
         "salaries",
         formatMonth(unapproved.month).split(" ")[0] + " salaries need approval",
         <>
-          <b className="text-foreground">{rupees(unapproved.total_paisa)}</b> for{" "}
-          {plural(unapproved.staff_count, "staff member", "staff")}.
+          <b className="text-foreground">{rupees(unapproved.total_paisa)}</b>{" "}
+          for {plural(unapproved.staff_count, "staff member", "staff")}.
         </>,
         action,
-        link("attendance") && <Go onClick={link("attendance")}>Open attendance</Go>,
+        link("attendance") && (
+          <Go onClick={link("attendance")}>Open attendance</Go>
+        ),
         "Also for you today",
         latePledges.slice(0, 2).map((x) => ({
           tone: "danger" as const,
           lead: "Pledge overdue",
-          rest: "from " + x.name + ", " + rupees(x.due_paisa - x.paid_paisa) + " unpaid.",
-          action: link("financial_donors") && { label: "Open pledge", run: link("financial_donors")! },
+          rest:
+            "from " +
+            x.name +
+            ", " +
+            rupees(x.due_paisa - x.paid_paisa) +
+            " unpaid.",
+          action: link("financial_donors") && {
+            label: "Open pledge",
+            run: link("financial_donors")!,
+          },
         })),
       );
     } else {
@@ -515,8 +566,10 @@ export function Home({
         latePledges.length === 1 ? "pledge overdue" : "pledges overdue",
         "Pledge from " + x.name + " is overdue",
         <>
-          <b className="text-foreground">{rupees(x.due_paisa - x.paid_paisa)}</b> is
-          unpaid.
+          <b className="text-foreground">
+            {rupees(x.due_paisa - x.paid_paisa)}
+          </b>{" "}
+          is unpaid.
         </>,
         action,
         null,
@@ -533,13 +586,15 @@ export function Home({
   // Header --------------------------------------------------------------------------------------
   const c = today.data?.counts;
   const held = (balances.data ?? []).reduce((n, b) => n + b.balance_paisa, 0);
-  const accountsHeld = new Set((balances.data ?? []).map((b) => b.account)).size;
+  const accountsHeld = new Set((balances.data ?? []).map((b) => b.account))
+    .size;
   const checkupsToday = followRows.filter(
     (x) => x.source.kind === "consultation" && x.bucket === "today",
   ).length;
   let sentence: string;
   if (firstRun)
-    sentence = "Welcome. A few steps and the centre is ready for its first transfusion day.";
+    sentence =
+      "Welcome. A few steps and the centre is ready for its first transfusion day.";
   else if (c && c.booked === 0) sentence = "No transfusions are booked today.";
   else if (c && doctor)
     sentence =
@@ -547,7 +602,9 @@ export function Home({
       " booked today, " +
       plural(checkupsToday, "checkup", "checkups") +
       ". " +
-      (c.waiting === 1 ? "1 is here and waiting." : c.waiting + " are here and waiting.");
+      (c.waiting === 1
+        ? "1 is here and waiting."
+        : c.waiting + " are here and waiting.");
   else if (c)
     sentence =
       plural(c.booked, "child", "children") +
@@ -565,7 +622,13 @@ export function Home({
       (unapproved ? " Salaries need approval." : "");
   else sentence = "What needs doing today.";
 
-  const buttons: { label: string; key: string; icon: ReactNode; run: () => void; primary?: boolean }[] = [];
+  const buttons: {
+    label: string;
+    key: string;
+    icon: ReactNode;
+    run: () => void;
+    primary?: boolean;
+  }[] = [];
   const add = (
     ok: unknown,
     label: string,
@@ -577,15 +640,56 @@ export function Home({
     if (ok) buttons.push({ label, key, icon, run, primary });
   };
   if (accounts) {
-    add(write("donations") && link("financial_donors"), "Record donation", "D", <Plus aria-hidden />, () => go("financial_donors"));
-    add(write("accounting") && link("cash_book"), "New voucher", "V", <Plus aria-hidden />, () => go("cash_book"), true);
+    add(
+      write("donations") && link("financial_donors"),
+      "Record donation",
+      "D",
+      <Plus aria-hidden />,
+      () => go("financial_donors"),
+    );
+    add(
+      write("accounting") && link("cash_book"),
+      "New voucher",
+      "V",
+      <Plus aria-hidden />,
+      () => go("cash_book"),
+      true,
+    );
   } else if (doctor) {
-    add(write("labs") && profile, "Enter lab result", "L", <FlaskConical aria-hidden />, palette);
-    add(record && profile, "Record visit", "R", <Plus aria-hidden />, palette, true);
+    add(
+      write("labs") && profile,
+      "Enter lab result",
+      "L",
+      <FlaskConical aria-hidden />,
+      palette,
+    );
+    add(
+      record && profile,
+      "Record visit",
+      "R",
+      <Plus aria-hidden />,
+      palette,
+      true,
+    );
   } else {
-    add(register, "Register child", "C", <UserPlus aria-hidden />, () => register?.());
-    add(write("medicines") && !firstRun && !(record && !stockView), "Receive stock", "S", <Box aria-hidden />, () => stock(undefined, undefined, true));
-    add(record && profile, "Record visit", "R", <Plus aria-hidden />, palette, !firstRun);
+    add(register, "Register child", "C", <UserPlus aria-hidden />, () =>
+      register?.(),
+    );
+    add(
+      write("medicines") && !firstRun && !(record && !stockView),
+      "Receive stock",
+      "S",
+      <Box aria-hidden />,
+      () => stock(undefined, undefined, true),
+    );
+    add(
+      record && profile,
+      "Record visit",
+      "R",
+      <Plus aria-hidden />,
+      palette,
+      !firstRun,
+    );
   }
   const keys: Shortcuts = { N: nextKey };
   for (const b of buttons) keys[b.key] = b.run;
@@ -623,7 +727,11 @@ export function Home({
   );
   const queueCard = queueView ? (
     today.error ? (
-      <ErrorState title="Today's queue could not be loaded" message={today.error} retry={today.retry} />
+      <ErrorState
+        title="Today's queue could not be loaded"
+        message={today.error}
+        retry={today.retry}
+      />
     ) : firstRun || (today.data && today.data.counts.booked === 0) ? (
       <EmptyQueue
         first={firstRun}
@@ -651,7 +759,11 @@ export function Home({
   const bloodCard =
     demandView && !firstRun ? (
       demand.error ? (
-        <ErrorState title="Blood for the week could not be loaded" message={demand.error} retry={demand.retry} />
+        <ErrorState
+          title="Blood for the week could not be loaded"
+          message={demand.error}
+          retry={demand.retry}
+        />
       ) : (
         demand.data && (
           <BloodCard
@@ -666,7 +778,11 @@ export function Home({
   const followCard =
     alertsView && !firstRun ? (
       follow.error ? (
-        <ErrorState title="Follow-ups could not be loaded" message={follow.error} retry={follow.retry} />
+        <ErrorState
+          title="Follow-ups could not be loaded"
+          message={follow.error}
+          retry={follow.retry}
+        />
       ) : (
         follow.data && (
           <FollowCard
@@ -684,7 +800,11 @@ export function Home({
       <StockCard
         rows={stockRows}
         today={day}
-        receive={write("medicines") ? (x) => stock(x.medicine_id ?? undefined, undefined, true) : undefined}
+        receive={
+          write("medicines")
+            ? (x) => stock(x.medicine_id ?? undefined, undefined, true)
+            : undefined
+        }
         batch={(x) => stock(x.medicine_id ?? undefined, x.source.id)}
         all={link("medicines")}
       />
@@ -719,7 +839,9 @@ export function Home({
   // balances) beside the blood grid (or stock), then follow-ups beside stock.
   const lead = queueCard ?? balancesCard;
   const side = bloodCard ?? (lead ? stockCard : null);
-  const top = (firstRun ? [setupCard, queueCard] : [lead, side]).filter(Boolean);
+  const top = (firstRun ? [setupCard, queueCard] : [lead, side]).filter(
+    Boolean,
+  );
   const low = firstRun
     ? []
     : [followCard, side === stockCard ? null : stockCard].filter(Boolean);
@@ -727,7 +849,9 @@ export function Home({
     <div className="mx-auto grid max-w-[1240px] gap-4">
       <div className="flex flex-wrap items-center gap-4">
         <div className="min-w-0 flex-1 basis-[20rem]">
-          <h1 className="text-title leading-tight font-semibold">{longDay(day)}</h1>
+          <h1 className="text-title leading-tight font-semibold">
+            {longDay(day)}
+          </h1>
           <p className="mt-0.5 text-muted-foreground">{sentence}</p>
         </div>
         {buttons.length > 0 && (

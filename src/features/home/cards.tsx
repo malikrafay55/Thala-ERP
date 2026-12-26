@@ -160,7 +160,8 @@ export function QueueCard({
         colSpan={6}
         className="border-b bg-muted px-4 py-1 text-caption font-semibold text-muted-foreground"
       >
-        {name} <span className="font-normal">{n + (note ? ", " + note : "")}</span>
+        {name}{" "}
+        <span className="font-normal">{n + (note ? ", " + note : "")}</span>
       </td>
     </tr>
   );
@@ -237,7 +238,9 @@ export function QueueCard({
         </td>
         <td className={cn(td, "leading-snug")}>
           <span
-            className={cn(blood.tone === "danger" && "font-semibold text-danger")}
+            className={cn(
+              blood.tone === "danger" && "font-semibold text-danger",
+            )}
           >
             {blood.main}
           </span>
@@ -331,7 +334,9 @@ export function QueueCard({
             {chair.length > 0 && group("In the chair", chair.length)}
             {chair.map((r) => row(r))}
             {notHere.length > 0 && group("Not here yet", notHere.length)}
-            {shownNotHere.map((r) => row(r, !waiting.length && r === notHere[0]))}
+            {shownNotHere.map((r) =>
+              row(r, !waiting.length && r === notHere[0]),
+            )}
             {all && done.length > 0 && group("Done", done.length)}
             {all && done.map((r) => row(r))}
             {(more > 0 || (!all && done.length > 0)) && (
@@ -380,7 +385,10 @@ export function EmptyQueue({
       <div className="grid justify-items-start gap-1.5 px-6 pt-7 pb-8">
         <div className="mb-1 grid size-10 place-items-center rounded-[10px] bg-muted">
           {first ? (
-            <UserPlus className="size-[22px] text-muted-foreground" aria-hidden />
+            <UserPlus
+              className="size-[22px] text-muted-foreground"
+              aria-hidden
+            />
           ) : (
             <CircleCheck className="size-[22px] text-ok" aria-hidden />
           )}
@@ -454,9 +462,15 @@ export function BloodCard({
   const isOff = (iso: string) =>
     !!off &&
     off !== "none" &&
-    ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"][
-      new Date(iso + "T00:00:00Z").getUTCDay()
-    ] === off;
+    [
+      "sunday",
+      "monday",
+      "tuesday",
+      "wednesday",
+      "thursday",
+      "friday",
+      "saturday",
+    ][new Date(iso + "T00:00:00Z").getUTCDay()] === off;
   const need = shown.reduce(
       (n, r) => n + r.by_day.reduce((m, d) => m + d.bags, 0),
       0,
@@ -472,7 +486,8 @@ export function BloodCard({
       footer={open && <Go onClick={() => open()}>Open blood demand</Go>}
     >
       <p className="-mt-1 mx-4 mb-2 text-caption text-muted-foreground">
-        Bags needed each day by group. Today is {shortDay(today).replace(/ \w+$/, "")}.
+        Bags needed each day by group. Today is{" "}
+        {shortDay(today).replace(/ \w+$/, "")}.
       </p>
       {shown.length === 0 ? (
         <p className="mx-4 mb-3">No blood is needed in the next 7 days.</p>
@@ -490,7 +505,8 @@ export function BloodCard({
                 role="columnheader"
                 className={cn(
                   "pb-0.5 text-center text-caption leading-tight text-muted-foreground",
-                  d === today && "text-link shadow-[inset_0_-2px_0_var(--primary)]",
+                  d === today &&
+                    "text-link shadow-[inset_0_-2px_0_var(--primary)]",
                 )}
               >
                 <b
@@ -586,7 +602,9 @@ export function BloodCard({
                       {a} of {n}
                     </b>
                     <br />
-                    <span className="text-muted-foreground">{r.ready} ready</span>
+                    <span className="text-muted-foreground">
+                      {r.ready} ready
+                    </span>
                   </span>
                 </div>
               );
@@ -675,8 +693,14 @@ export function FollowCard({
                 <th className={th}>What is due</th>
                 <th className={cn(th, "pt-0.5 pb-0")}>
                   <StripAxis
-                    from={formatDate(addDaysIso(today, -21)).replace(/ \d{4}$/, "")}
-                    to={formatDate(addDaysIso(today, 14)).replace(/ \d{4}$/, "")}
+                    from={formatDate(addDaysIso(today, -21)).replace(
+                      / \d{4}$/,
+                      "",
+                    )}
+                    to={formatDate(addDaysIso(today, 14)).replace(
+                      / \d{4}$/,
+                      "",
+                    )}
                   />
                 </th>
                 <th className={th}>
@@ -699,7 +723,9 @@ export function FollowCard({
                         {x.name}
                       </Go>
                     </td>
-                    <td className={cn(td, "py-2 text-caption leading-snug", tone)}>
+                    <td
+                      className={cn(td, "py-2 text-caption leading-snug", tone)}
+                    >
                       {followText(x, today)}
                     </td>
                     <td className={cn(td, "py-2")}>
@@ -760,9 +786,7 @@ export function StockCard({
   return (
     <Card
       title="Stock to act on"
-      count={
-        low ? <b className="text-danger">{low} low</b> : undefined
-      }
+      count={low ? <b className="text-danger">{low} low</b> : undefined}
       footer={all && <Go onClick={all}>Open stock</Go>}
     >
       {items.length === 0 ? (
@@ -805,7 +829,10 @@ export function StockCard({
                   </span>
                 </div>
                 <div className="font-semibold">{x.name}</div>
-                <div className="relative h-2 rounded bg-off-surface" aria-hidden>
+                <div
+                  className="relative h-2 rounded bg-off-surface"
+                  aria-hidden
+                >
                   <span
                     className={cn(
                       "absolute inset-y-0 left-0 rounded",
@@ -821,7 +848,9 @@ export function StockCard({
                   )}
                 </div>
                 <div className="flex items-baseline justify-between gap-2.5 text-caption">
-                  <span className={tone === "danger" ? "text-danger" : "text-warn"}>
+                  <span
+                    className={tone === "danger" ? "text-danger" : "text-warn"}
+                  >
                     {isLow
                       ? left + " left, low at " + mark
                       : "Batch " +
@@ -881,7 +910,8 @@ export function MonthCard({
   const labels = weeks.map((w, i) =>
     i === weeks.length - 1
       ? "This wk"
-      : i === 0 || w.week_start.slice(5, 7) !== weeks[i - 1].week_start.slice(5, 7)
+      : i === 0 ||
+          w.week_start.slice(5, 7) !== weeks[i - 1].week_start.slice(5, 7)
         ? formatDate(w.week_start).replace(/ \d{4}$/, "")
         : String(Number(w.week_start.slice(8))),
   );
@@ -890,8 +920,16 @@ export function MonthCard({
     ? [
         ["Under 7", mix.under_7, "bg-danger"],
         ["7 to 8", mix.from_7_to_8, "bg-warn"],
-        ["8 to " + hb1(mix.guide_low).replace(/\.0$/, ""), mix.from_8_to_guide, "bg-warn"],
-        [hb1(mix.guide_low).replace(/\.0$/, "") + " and over", mix.guide_and_over, "bg-ok"],
+        [
+          "8 to " + hb1(mix.guide_low).replace(/\.0$/, ""),
+          mix.from_8_to_guide,
+          "bg-warn",
+        ],
+        [
+          hb1(mix.guide_low).replace(/\.0$/, "") + " and over",
+          mix.guide_and_over,
+          "bg-ok",
+        ],
       ]
     : [];
   const hmax = Math.max(1, ...hist.map((h) => h[1]));
@@ -935,7 +973,9 @@ export function MonthCard({
           <div className={col}>
             {spending ? (
               <>
-                <h3 className="mb-1.5 font-semibold">Spent this month by head</h3>
+                <h3 className="mb-1.5 font-semibold">
+                  Spent this month by head
+                </h3>
                 <p className="mb-2.5 text-caption text-muted-foreground">
                   {rupees(month.spent_paisa ?? 0)} so far this month.
                 </p>
@@ -957,7 +997,11 @@ export function MonthCard({
                   </h3>
                   <p className="mb-2.5 text-caption text-muted-foreground">
                     {month.active != null
-                      ? plural(month.active, "active child", "active children") + ". "
+                      ? plural(
+                          month.active,
+                          "active child",
+                          "active children",
+                        ) + ". "
                       : ""}
                     {guide.band
                       ? "Guide " + guide.low + " to " + guide.high + " g/dL."
@@ -979,11 +1023,17 @@ export function MonthCard({
               <h3 className="mb-1.5 font-semibold">Money</h3>
               <ul>
                 <Line
-                  l={"Held across " + plural(money.accounts, "account", "accounts")}
+                  l={
+                    "Held across " +
+                    plural(money.accounts, "account", "accounts")
+                  }
                   v={rupees(money.held)}
                 />
                 {month.donations_paisa != null && (
-                  <Line l="Donations this month" v={rupees(month.donations_paisa)} />
+                  <Line
+                    l="Donations this month"
+                    v={rupees(month.donations_paisa)}
+                  />
                 )}
                 {month.spent_paisa != null && (
                   <Line l="Spent this month" v={rupees(month.spent_paisa)} />
@@ -1002,9 +1052,14 @@ export function MonthCard({
             <>
               <h3 className="mb-1.5 font-semibold">Children</h3>
               <ul>
-                {month.active != null && <Line l="Active" v={String(month.active)} />}
+                {month.active != null && (
+                  <Line l="Active" v={String(month.active)} />
+                )}
                 {month.registered != null && (
-                  <Line l="Registered this month" v={String(month.registered)} />
+                  <Line
+                    l="Registered this month"
+                    v={String(month.registered)}
+                  />
                 )}
                 {month.checkups != null && (
                   <Line l="Checkups done" v={String(month.checkups)} />
@@ -1092,7 +1147,9 @@ export function BalancesCard({
   return (
     <Card
       title="Balances"
-      count={<span className="text-muted-foreground">{rupees(total)} in all</span>}
+      count={
+        <span className="text-muted-foreground">{rupees(total)} in all</span>
+      }
       side={open && <Go onClick={open}>Open cash book</Go>}
     >
       <div className="grid grid-cols-[170px_minmax(0,1fr)_110px] items-center gap-x-3.5 gap-y-3 px-4 pt-1.5 pb-4">
@@ -1100,11 +1157,16 @@ export function BalancesCard({
           <div key={name} className="contents">
             <span className="truncate">{name}</span>
             <span
-              className={cn("h-3.5 rounded-[3px]", v < 0 ? "bg-danger" : "bg-primary")}
+              className={cn(
+                "h-3.5 rounded-[3px]",
+                v < 0 ? "bg-danger" : "bg-primary",
+              )}
               style={{ width: (Math.abs(v) / max) * 100 + "%" }}
               aria-hidden
             />
-            <b className={cn("text-right tabular-nums", v < 0 && "text-danger")}>
+            <b
+              className={cn("text-right tabular-nums", v < 0 && "text-danger")}
+            >
               {rupees(v)}
             </b>
           </div>
@@ -1139,7 +1201,9 @@ export function BalancesCard({
                 <td
                   className={cn(
                     td,
-                    daysTo(p.due_on, today) <= 3 ? "text-warn" : "text-muted-foreground",
+                    daysTo(p.due_on, today) <= 3
+                      ? "text-warn"
+                      : "text-muted-foreground",
                   )}
                 >
                   {"Due " + shortDay(p.due_on)}
@@ -1156,46 +1220,46 @@ export function BalancesCard({
   );
 }
 
-const STEPS: Record<
-  string,
-  { title: string; detail: string; action: string }
-> = {
-  admin: {
-    title: "Create the main admin account",
-    detail: "The Super Admin signs in first and sets up the rest.",
-    action: "",
-  },
-  branding: {
-    title: "Enter the centre's name and logo",
-    detail: "Printed on slips, receipts and reports. They come with the licence.",
-    action: "Open licence",
-  },
-  backup: {
-    title: "Turn on daily backup",
-    detail: "Choose a USB drive or folder. Without it, a broken laptop loses every record.",
-    action: "Set up backup",
-  },
-  clinic: {
-    title: "Set the Hb guide and weekly off day",
-    detail: "Used for the red and amber Hb marks and the blood plan.",
-    action: "Open clinic settings",
-  },
-  staff: {
-    title: "Add staff accounts",
-    detail: "Reception, doctor and accounts each see their own Home.",
-    action: "Add staff",
-  },
-  medicines: {
-    title: "Add medicines and their low marks",
-    detail: "So Home can warn before chelation runs out.",
-    action: "Add medicines",
-  },
-  child: {
-    title: "Register the first child",
-    detail: "Or bring in the old register from a spreadsheet.",
-    action: "Register child",
-  },
-};
+const STEPS: Record<string, { title: string; detail: string; action: string }> =
+  {
+    admin: {
+      title: "Create the main admin account",
+      detail: "The Super Admin signs in first and sets up the rest.",
+      action: "",
+    },
+    branding: {
+      title: "Enter the centre's name and logo",
+      detail:
+        "Printed on slips, receipts and reports. They come with the licence.",
+      action: "Open licence",
+    },
+    backup: {
+      title: "Turn on daily backup",
+      detail:
+        "Choose a USB drive or folder. Without it, a broken laptop loses every record.",
+      action: "Set up backup",
+    },
+    clinic: {
+      title: "Set the Hb guide and weekly off day",
+      detail: "Used for the red and amber Hb marks and the blood plan.",
+      action: "Open clinic settings",
+    },
+    staff: {
+      title: "Add staff accounts",
+      detail: "Reception, doctor and accounts each see their own Home.",
+      action: "Add staff",
+    },
+    medicines: {
+      title: "Add medicines and their low marks",
+      detail: "So Home can warn before chelation runs out.",
+      action: "Add medicines",
+    },
+    child: {
+      title: "Register the first child",
+      detail: "Or bring in the old register from a spreadsheet.",
+      action: "Register child",
+    },
+  };
 /** The first-run checklist: each step with one action, the next open step tinted. */
 export function SetupCard({
   steps,
@@ -1229,7 +1293,11 @@ export function SetupCard({
       </div>
       <ol className="px-4 pb-1.5">
         {steps.map((s, i) => {
-          const info = STEPS[s.step] ?? { title: s.step, detail: "", action: "" };
+          const info = STEPS[s.step] ?? {
+            title: s.step,
+            detail: "",
+            action: "",
+          };
           const run = s.done ? undefined : act(s.step);
           const current = s.step === next;
           return (
@@ -1244,10 +1312,20 @@ export function SetupCard({
               <span
                 className={cn(
                   "row-span-2 grid size-7 place-items-center rounded-full border-[1.5px] text-caption font-semibold",
-                  s.done ? "border-primary bg-primary text-primary-foreground" : "border-input",
+                  s.done
+                    ? "border-primary bg-primary text-primary-foreground"
+                    : "border-input",
                 )}
               >
-                {s.done ? <Check className="size-3.5" strokeWidth={3} aria-label="Done" /> : i + 1}
+                {s.done ? (
+                  <Check
+                    className="size-3.5"
+                    strokeWidth={3}
+                    aria-label="Done"
+                  />
+                ) : (
+                  i + 1
+                )}
               </span>
               <span
                 className={cn(
@@ -1262,7 +1340,9 @@ export function SetupCard({
               </span>
               <span className="col-start-3 row-span-2 row-start-1">
                 {s.done ? (
-                  <span className="text-caption font-semibold text-ok">Done</span>
+                  <span className="text-caption font-semibold text-ok">
+                    Done
+                  </span>
                 ) : run && info.action ? (
                   current ? (
                     <Button size="sm" onClick={run}>
@@ -1292,7 +1372,13 @@ export type Blocker = {
   rest: string;
   action?: { label: string; run: () => void };
 };
-export function Blockers({ title, items }: { title: string; items: Blocker[] }) {
+export function Blockers({
+  title,
+  items,
+}: {
+  title: string;
+  items: Blocker[];
+}) {
   return (
     <div className="grid content-start border-l px-[18px] py-3 max-lg:border-t max-lg:border-l-0">
       <h3 className="mb-1 font-semibold">{title}</h3>
@@ -1323,7 +1409,9 @@ export function Blockers({ title, items }: { title: string; items: Blocker[] }) 
 
 /** The loading picture: real headings, grey blocks in the shape of what is coming. */
 export function HomeSkeleton() {
-  const sk = (c: string) => <Skeleton className={cn("motion-reduce:animate-none", c)} />;
+  const sk = (c: string) => (
+    <Skeleton className={cn("motion-reduce:animate-none", c)} />
+  );
   return (
     <div role="status" className="grid gap-4">
       <span className="sr-only">Loading Home</span>
@@ -1354,7 +1442,15 @@ export function HomeSkeleton() {
         </div>
       </section>
       <div className="grid grid-cols-[minmax(0,1fr)_352px] items-start gap-4 max-[1100px]:grid-cols-1">
-        <Card title="Today's queue" busy count={<span className="text-muted-foreground">Loading today's bookings</span>}>
+        <Card
+          title="Today's queue"
+          busy
+          count={
+            <span className="text-muted-foreground">
+              Loading today's bookings
+            </span>
+          }
+        >
           <div className="mx-4 mb-2.5">{sk("h-2 w-full")}</div>
           {Array.from({ length: 7 }, (_, i) => (
             <div

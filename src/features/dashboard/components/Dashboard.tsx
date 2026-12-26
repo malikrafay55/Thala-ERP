@@ -277,7 +277,7 @@ export function Dashboard({
   return (
     <div className="mx-auto grid max-w-6xl gap-8">
       <ScreenHeader
-        title="Dashboard"
+        title="Reports"
         description={"The centre at a glance on " + formatDate(today) + "."}
         actions={
           <Select value={month} onValueChange={setMonth}>
@@ -296,7 +296,7 @@ export function Dashboard({
       />
       {overview.error && (
         <ErrorState
-          title="The dashboard could not be loaded"
+          title="Reports could not be loaded"
           message={String(
             (overview.error.props as { children?: string }).children ?? "",
           )}

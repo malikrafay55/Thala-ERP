@@ -91,7 +91,8 @@ export function bloodLine(r: QueueRow): {
   sub: string;
   tone: "" | "danger" | "warn" | "muted";
 } {
-  if (r.performed_on) return { main: r.assigned_donor_name ?? "", sub: "Given", tone: "muted" };
+  if (r.performed_on)
+    return { main: r.assigned_donor_name ?? "", sub: "Given", tone: "muted" };
   if (r.arrangement_status === "pending")
     return { main: "Not arranged", sub: "", tone: "danger" };
   const who = r.assigned_donor_name ?? "Donor";
@@ -147,8 +148,7 @@ export function clinicalPick(
     .sort(
       (a, b) =>
         a.hb_recent[a.hb_recent.length - 1] -
-          b.hb_recent[b.hb_recent.length - 1] ||
-        rank(a.state) - rank(b.state),
+          b.hb_recent[b.hb_recent.length - 1] || rank(a.state) - rank(b.state),
     )[0];
   if (low) return { kind: "clinical", row: low };
   const checkup = follow.find(

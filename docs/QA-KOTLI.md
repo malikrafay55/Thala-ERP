@@ -17,7 +17,7 @@ Before starting, back up the existing Review database (Administration > Backups 
 
 ## 2. Navigation
 
-- [ ] The sidebar shows six destinations: Today (Alerts and reminders, Dashboard); Patients (Patient list, Register child); Blood bank (Blood demand, Blood donors, Area map); Stock; Money and staff (Cash book, Attendance, Salaries, Donors, Staff, Payment setup); Settings (Users and permissions, Backups and licence, Audit log, Deleted records, Data import and export). The open destination lists its screens under it. The collapse button turns the sidebar into an icon rail.
+- [ ] The sidebar shows seven destinations: Home; Patients (Patient list, Register child, Today's list, Alerts and reminders); Blood bank (Blood demand, Blood donors, Area map); Stock; Money and staff (Cash book, Attendance, Salaries, Donors, Staff, Payment setup); Reports; Settings (Users and permissions, Backups and licence, Audit log, Deleted records, Data import and export). The open destination lists its screens under it. The collapse button turns the sidebar into an icon rail.
 - [ ] After sign-in the app opens on Patients.
 - [ ] Each link opens its screen in one click. No top tab strip remains except inside a patient profile and the Alerts queues.
 - [ ] Clicking a sidebar item with the mouse leaves no heavy focus ring; pressing Tab shows a clear ring.

@@ -83,23 +83,20 @@ export function Spark({
           strokeLinejoin="round"
         />
       )}
-      {values.slice(0, -1).map((v, i) =>
-        v < SEVERE_HB ? (
-          <circle
-            key={i}
-            cx={x(i)}
-            cy={y(v)}
-            r={2}
-            fill="var(--danger-text)"
-          />
-        ) : null,
-      )}
-      <circle
-        cx={x(values.length - 1)}
-        cy={y(last)}
-        r={3.2}
-        fill={tone}
-      />
+      {values
+        .slice(0, -1)
+        .map((v, i) =>
+          v < SEVERE_HB ? (
+            <circle
+              key={i}
+              cx={x(i)}
+              cy={y(v)}
+              r={2}
+              fill="var(--danger-text)"
+            />
+          ) : null,
+        )}
+      <circle cx={x(values.length - 1)} cy={y(last)} r={3.2} fill={tone} />
     </svg>
   );
 }
@@ -251,7 +248,9 @@ export function Weeks({
               width={bw}
               height={Math.max(h, 1)}
               rx={3}
-              className={last ? "fill-primary" : "fill-off-surface stroke-input"}
+              className={
+                last ? "fill-primary" : "fill-off-surface stroke-input"
+              }
             />
             <text
               x={x + bw / 2}
