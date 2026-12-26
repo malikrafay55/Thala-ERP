@@ -51,16 +51,12 @@ export type Item = {
 /** One sidebar destination. A group with one screen opens it directly. */
 export type Group = { name: string; icon: LucideIcon; items: Item[] };
 
-/** Modules whose cards Home can show; an account with none of them has no Home. */
-const HOME_MODULES = [
-  "transfusions",
-  "alerts",
-  "demand",
-  "medicines",
-  "accounting",
-  "donations",
-  "registration",
-];
+/**
+ * Modules that give Home a card of its own: today's queue, blood for the week, follow-ups (and
+ * with them stock), or the money cards. An account with none of them, such as a stock-only or a
+ * registration-only clerk, has nothing to act on there and lands on its own screen instead.
+ */
+const HOME_MODULES = ["transfusions", "alerts", "demand", "accounting"];
 
 /**
  * The sidebar destinations and every screen under them, in the order staff use them. The six of
