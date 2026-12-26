@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { ArchiveDialog } from "../../../shared/components/ArchiveDialog";
 import { LocationCascader } from "../../../shared/components/LocationCascader";
 import { ChoiceField, Field } from "../../../shared/ui/Fields";
+import { DateField } from "../../../shared/ui/DateField";
 import { useEmergency } from "../../../shared/ui/License";
 import { bloodGroups, genders, type Choice } from "../../../shared/ui/vocab";
 import { Button } from "../../../shared/ui/button";
@@ -753,14 +754,15 @@ export function Donors({
                     required
                     value={row?.phone}
                   />
-                  <Field
-                    name="dob"
-                    label="Date of birth"
-                    type="date"
-                    required
-                    value={row?.dob}
-                    max={today()}
-                  />
+                  <label>
+                    Date of birth
+                    <DateField
+                      name="dob"
+                      required
+                      defaultValue={row?.dob}
+                      className="mt-1.5"
+                    />
+                  </label>
                   <ChoiceField
                     name="gender"
                     label="Gender"
@@ -787,14 +789,19 @@ export function Donors({
                       Location access is required to select a village.
                     </p>
                   )}
-                  <Field
-                    name="last_donation_date"
-                    label="Last donation date (optional)"
-                    type="date"
-                    value={row?.last_donation_date}
-                    max={today()}
-                    hint="The donor can give again 90 days after this date. A date within 90 days of another donation requires marking it as an old paper record."
-                  />
+                  <label>
+                    Last donation date (optional)
+                    <DateField
+                      name="last_donation_date"
+                      defaultValue={row?.last_donation_date}
+                      className="mt-1.5"
+                    />
+                    <small className="mt-1 block text-caption text-muted-foreground">
+                      The donor can give again 90 days after this date. A date
+                      within 90 days of another donation requires marking it as
+                      an old paper record.
+                    </small>
+                  </label>
                   {mode === "Edit donor" && offerOld && (
                     <label className="flex gap-2">
                       <input
