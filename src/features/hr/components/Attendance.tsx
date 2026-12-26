@@ -287,7 +287,7 @@ export function AttendanceGrid({
         : `${formatMonth(month)} attendance. You can view it; ask an administrator to make changes.`;
 
   return (
-    <div className="grid gap-4">
+    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4">
       <ScreenHeader
         title="Attendance"
         description={description}
@@ -728,7 +728,7 @@ export function MarkToday({
   if (!people.length) return null;
   const marked = people.filter((x) => value(x)).length;
   return (
-    <section aria-labelledby="mark-today" className="grid gap-2">
+    <section aria-labelledby="mark-today" className="grid min-w-0 gap-2">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 id="mark-today" className="text-lead font-semibold">
           Mark today, {formatDate(day)}
