@@ -38,7 +38,12 @@ import {
 import { field, today, val } from "../../../shared/ui/Care";
 import { ApiError, request } from "../../../shared/api/client";
 import { RemotePicker } from "../../../shared/components/RemotePicker";
-import { formatDate, joinParts, placeName } from "../../../shared/format";
+import {
+  formatDate,
+  joinParts,
+  phoneText,
+  placeName,
+} from "../../../shared/format";
 import {
   type Access,
   type Region,
@@ -62,7 +67,7 @@ const STATUS: Choice[] = [
   ["permanently_deferred", "Deferred permanently"],
 ];
 const deferred = (d: BloodDonor) => d.status !== "eligible";
-/** Why Log donation is off for this donor, in plain words. */
+/** Why there is no Log donation for this donor, in plain words. */
 const refusal = (d: BloodDonor) =>
   d.status === "permanently_deferred"
     ? "Deferred permanently. This donor cannot give blood."
@@ -72,7 +77,7 @@ const waiting = (d: BloodDonor) =>
   d.status === "eligible" &&
   !!d.next_eligible_date &&
   d.next_eligible_date > today();
-/** Why Log donation is off while the donor waits out the 90 days. */
+/** Why there is no Log donation while the donor waits out the 90 days. */
 const notYet = (d: BloodDonor) =>
   "Gave blood less than 90 days ago. Can give again from " +
   formatDate(d.next_eligible_date) +
@@ -350,7 +355,7 @@ export function Donors({
             <div className="min-w-0">
               <div className="font-semibold text-foreground">{d.name}</div>
               <div className="text-sm text-muted-foreground tabular-nums">
-                {d.phone}
+                {phoneText(d.phone)}
               </div>
               <div className="text-sm text-muted-foreground">
                 {genders.find(([v]) => v === d.gender.toLowerCase())?.[1] ??
@@ -406,6 +411,11 @@ export function Donors({
         cell: ({ row: { original: d } }) => (
           <div className="min-w-0 leading-tight">
             <CanGive d={d} />
+            {(deferred(d) || waiting(d)) && (
+              <span className="sr-only" data-refusal>
+                {deferred(d) ? refusal(d) : notYet(d)}
+              </span>
+            )}
             {deferred(d) && d.reason && (
               <div className="text-sm text-muted-foreground">{d.reason}</div>
             )}
@@ -423,30 +433,15 @@ export function Donors({
             onClick={(e) => e.stopPropagation()}
             onKeyDown={(e) => e.stopPropagation()}
           >
-            {write && (
-              <span
-                className="inline-flex"
-                title={
-                  deferred(d) ? refusal(d) : waiting(d) ? notYet(d) : undefined
-                }
+            {/* A donor who cannot give yet gets no button: Can give says why. */}
+            {write && !deferred(d) && !waiting(d) && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => start("Log donation", d)}
               >
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={deferred(d) || waiting(d)}
-                  aria-describedby={
-                    deferred(d) || waiting(d) ? "refusal-" + d.id : undefined
-                  }
-                  onClick={() => start("Log donation", d)}
-                >
-                  Log donation
-                </Button>
-                {(deferred(d) || waiting(d)) && (
-                  <span id={"refusal-" + d.id} className="sr-only">
-                    {deferred(d) ? refusal(d) : notYet(d)}
-                  </span>
-                )}
-              </span>
+                Log donation
+              </Button>
             )}
             <DropdownMenu>
               <DropdownMenuTrigger asChild>

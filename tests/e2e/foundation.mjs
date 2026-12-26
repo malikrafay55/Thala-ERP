@@ -516,8 +516,11 @@ try {
       await fill("reason", "Demo deferral");
       await click("Save record");
       await donorRow.getByText("Deferred", { exact: true }).waitFor();
-      // A deferred donor shows no "Now" and cannot have a donation logged.
-      assert(await button("Log donation").isDisabled());
+      // A deferred donor shows no "Now" and has no Log donation button.
+      assert.equal(
+        await donorRow.getByRole("button", { name: "Log donation" }).count(),
+        0,
+      );
       await donorMenu("Change status");
       await dialog.locator("[name=status]").selectOption("eligible");
       await fill("reason", "Manual clearance");

@@ -357,11 +357,9 @@ export async function exerciseM4({ page, base, bearer }) {
   const off = donorRow("Tariq M4 Deferred").getByRole("button", {
     name: "Log donation",
   });
-  assert(await off.isDisabled(), "Log donation off for a deferred donor");
+  assert.equal(await off.count(), 0, "no Log donation for a deferred donor");
   assert.match(
-    await off
-      .getAttribute("aria-describedby")
-      .then((id) => page.locator("#" + id).innerText()),
+    await donorRow("Tariq M4 Deferred").locator("[data-refusal]").textContent(),
     /cannot give blood/,
   );
   if (shots) await capture("donors");
@@ -444,11 +442,9 @@ export async function exerciseM4({ page, base, bearer }) {
   const soon = donorRow("Nadia M4 Recent").getByRole("button", {
     name: "Log donation",
   });
-  assert(await soon.isDisabled(), "Log donation off within 90 days");
+  assert.equal(await soon.count(), 0, "no Log donation within 90 days");
   assert.match(
-    await soon
-      .getAttribute("aria-describedby")
-      .then((id) => page.locator("#" + id).innerText()),
+    await donorRow("Nadia M4 Recent").locator("[data-refusal]").textContent(),
     /less than 90 days ago\. Can give again from/,
   );
   await donorRow("Nadia M4 Recent")

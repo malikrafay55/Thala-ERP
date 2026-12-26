@@ -76,6 +76,7 @@ import {
   formatDate,
   isoToday,
   joinParts,
+  phoneText,
   placeName,
   plural,
   units,
@@ -705,7 +706,7 @@ export function File({
               <Fact label="Village">{placeName(p.area)}</Fact>
               <Fact label="Phone">
                 <span className="tabular-nums">
-                  {c.phone || "Not recorded"}
+                  {c.phone ? phoneText(c.phone) : "Not recorded"}
                 </span>
               </Fact>
               {p.transfusions && (

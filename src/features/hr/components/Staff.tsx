@@ -20,7 +20,7 @@ import { field, today, val } from "../../../shared/ui/Care";
 import { amount, paisa, post } from "../../../shared/ui/Finance";
 import { request } from "../../../shared/api/client";
 import { useList } from "../../../shared/hooks/useList";
-import { formatDate } from "../../../shared/format";
+import { formatDate, phoneText } from "../../../shared/format";
 import { figure } from "../../../shared/format/figures";
 import type { Staff, StaffInput } from "../../../shared/api/generated";
 
@@ -32,7 +32,7 @@ export const STAFF_STATUS: [string, string][] = [
 export const statusWord = (s: string) =>
   STAFF_STATUS.find(([v]) => v === s)?.[1] ?? s;
 
-const phone = (p: string) => p.replace(/^(\d{4})(\d{7})$/, "$1-$2");
+const phone = phoneText;
 const cnic = (c: string) => c.replace(/^(\d{5})(\d{7})(\d)$/, "$1-$2-$3");
 
 /** Staff directory: everyone on the payroll with their photo. */
