@@ -315,9 +315,16 @@ export async function exerciseM5({ page, browser }) {
     .locator("main tbody tr")
     .filter({ has: page.getByText(target.name, { exact: true }) });
   await runRow.getByText(/Check pay for 1 half day/).waitFor();
+  // Adjustment columns that are 0 for everyone are left out, so find Net pay by its header.
+  const netIndex = await page
+    .locator("main thead th")
+    .evaluateAll((ths) =>
+      ths.findIndex((th) => th.textContent.trim() === "Net pay"),
+    );
+  assert(netIndex >= 0, "Net pay column shown");
   const align = await runRow
     .locator("td")
-    .nth(5)
+    .nth(netIndex)
     .evaluate((el) => getComputedStyle(el).textAlign);
   assert.equal(align, "right", "net pay right aligned");
   const me = await call("GET", "/auth/me");
