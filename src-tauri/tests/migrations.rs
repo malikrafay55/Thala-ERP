@@ -3,7 +3,8 @@ use thalas::core::db;
 #[test]
 fn released_sql_is_immutable() {
     // SHA-384 of the exact bytes (CRLF) of every released migration: 001-009 up to 0.1.6,
-    // 010-016 in 0.1.7 and 017 in 0.1.8. Released files never change; new SQL goes in 018 and up.
+    // 010-016 in 0.1.7, 017 in 0.1.8 and 018 in 0.1.10. Released files never change; new SQL goes in
+    // 019 and up.
     let hashes = [
         "af7fd891e6b2068233b78b6fee357a23b15646c917d3f05d5b200bc9fccd53af6e3427a98e378c588088f95862c20289",
         "54c0e4da59d0f8e48e2787b3c1db69885dd7e083ab5f1325c19c30f0e73db44922dc31ac11d7b4673c6e68fb642fc7b4",
@@ -23,6 +24,8 @@ fn released_sql_is_immutable() {
         "16e2152ac5e8971851b9aca997505d7a355b90fddd3a36b9c12810fd7c2038f8b3c755f7c8dc76c79be6abc0f00c5f00",
         // 017 in 0.1.8.
         "41f0e89e31f768c74513124c3aed4b60c0f880117b87df58c0a55e337db83de3eae4b43777153e2b9ccf11b94a493912",
+        // 018 in 0.1.10.
+        "b5d84eea8f15c997210b08f730e5e1e44944d3d4d68761a681ecc647f81eae31e5311132d9d2b9ad7035838b13bb7274",
     ];
     let released: Vec<_> = sqlx::migrate!()
         .iter()
