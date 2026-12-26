@@ -960,6 +960,47 @@ async function run({ page, browser, button, credentials, out }) {
     "PASS Ctrl+K: finds a child and opens the profile, Go to opens a screen, Escape returns focus",
   );
 
+  // "/" goes to the list search, Ctrl+Enter submits the open drawer, and both
+  // are listed under Keyboard shortcuts and help in the account menu.
+  await go("Patients");
+  await page.getByLabel("Filter patient list").waitFor();
+  await page.evaluate(() => document.activeElement?.blur?.());
+  await page.keyboard.press("/");
+  assert.equal(
+    await page.evaluate(() =>
+      document.activeElement?.getAttribute("aria-label"),
+    ),
+    "Filter patient list",
+  );
+  await page.keyboard.type("zz");
+  assert.equal(await page.getByLabel("Filter patient list").inputValue(), "zz");
+  await page.getByLabel("Filter patient list").fill("");
+  await go("Stock");
+  await page
+    .getByRole("button", { name: /^Add medicine/i })
+    .first()
+    .click();
+  const drawer = page.locator("[data-form-sheet]");
+  await drawer.waitFor();
+  await page.keyboard.press("Control+Enter");
+  await drawer.locator("[aria-invalid=true]").first().waitFor();
+  await page.keyboard.press("Escape");
+  await drawer.waitFor({ state: "hidden" });
+  await userMenu(page, "Keyboard shortcuts and help");
+  const help = page.getByRole("dialog", {
+    name: "Keyboard shortcuts and help",
+  });
+  for (const keys of ["Ctrl+K", "/", "Ctrl+Enter"])
+    await help.getByText(keys, { exact: true }).waitFor();
+  await help
+    .getByText(/Thalas and Thalas Review each keep their own accounts/)
+    .waitFor();
+  await page.keyboard.press("Escape");
+  await help.waitFor({ state: "hidden" });
+  console.log(
+    "PASS / focuses the list search, Ctrl+Enter submits a drawer, both listed in Keyboard shortcuts and help",
+  );
+
   const raw = (method, path, options = {}) =>
     page.request.fetch(base + path, {
       method,

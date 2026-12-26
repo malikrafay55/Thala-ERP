@@ -202,9 +202,11 @@ const themeItems: { value: ThemePref; label: string; icon: typeof Sun }[] = [
 ];
 
 import { Appearance, useAppearance } from "../appearance";
-import { Type } from "lucide-react";
+import { CircleHelp, Type } from "lucide-react";
+import { Help, listSearch, wantsListSearch } from "./Help";
 function UserMenu({
   appearance,
+  help,
   username,
   role,
   password,
@@ -212,6 +214,7 @@ function UserMenu({
   signOut,
 }: {
   appearance: () => void;
+  help: () => void;
   username: string;
   role: string;
   password: () => void;
@@ -290,6 +293,10 @@ function UserMenu({
           )}
           <DropdownMenuItem onSelect={then(appearance)}>
             <Type className="size-4" aria-hidden /> Appearance
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={then(help)}>
+            <CircleHelp className="size-4" aria-hidden /> Keyboard shortcuts and
+            help
           </DropdownMenuItem>
           <DropdownMenuItem onSelect={then(lock)}>
             <Lock className="size-4" aria-hidden />
@@ -495,11 +502,21 @@ export function Shell({
       ? trail.filter((c, i) => c.go || i === trail.length - 1)
       : [];
   const [show, setShow] = useState(false);
+  const [helping, setHelping] = useState(false);
   const [palette, setPalette] = useState(false);
   const enabled = groups.some((g) => g.items.some((i) => i.id === "alerts"));
   const summary = useAlerts(enabled, current);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (wantsListSearch(e)) {
+        const box = listSearch();
+        if (box) {
+          e.preventDefault();
+          box.focus();
+          box.select();
+        }
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setPalette((o) => !o);
@@ -521,6 +538,7 @@ export function Shell({
   return (
     <SidebarProvider>
       <Appearance open={show} onOpenChange={setShow} {...preferences} />
+      <Help open={helping} onOpenChange={setHelping} />
       <AppSidebar
         appearance={() => setShow(true)}
         brand={brand}
@@ -531,6 +549,7 @@ export function Shell({
         user={
           <UserMenu
             appearance={() => setShow(true)}
+            help={() => setHelping(true)}
             username={username}
             role={role}
             password={password}
