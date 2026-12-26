@@ -238,6 +238,8 @@ export function Ledger({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
     () => cashMonth(vouchers.data ?? [], start, first),
     [vouchers.data, start, first],
   );
+  // A brought-forward line of 0 says nothing, so it is left out.
+  const shown = lines.filter((l) => l.v || l.balance !== 0);
   // With every fund shown, the balance mixes General, Sadaqah and Zakat: each fund's own
   // balance is listed right under it.
   const perFund =
@@ -569,50 +571,63 @@ export function Ledger({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
         </p>
       )}
       <div className="grid gap-1">
-        <p className="text-body text-muted-foreground" data-cash-summary>
-          {vouchers.data && opening.data ? (
-            <>
-              Started {month === thisMonth ? "the month" : monthName} with{" "}
-              <span className="font-medium text-foreground">
-                {rupees(start)}
-              </span>
-              , received{" "}
-              <span className="font-medium text-foreground">
-                {rupees(received)}
-              </span>
-              , spent{" "}
-              <span className="font-medium text-foreground">
-                {rupees(spent)}
-              </span>
-              {movedIn + movedOut > 0 && (
-                <span data-cash-moved>
-                  , moved between accounts{" "}
-                  <span className="font-medium text-foreground">
-                    {rupees(movedIn)}
-                  </span>{" "}
-                  in and{" "}
-                  <span className="font-medium text-foreground">
-                    {rupees(movedOut)}
-                  </span>{" "}
-                  out
-                </span>
-              )}
-              , balance {month === thisMonth ? "now" : "at the end"}
-              {fundId === "" ? ", all funds together, " : " "}
-              <span
-                className={cn(
-                  "font-semibold text-foreground",
-                  end < 0 && "text-danger",
-                )}
-              >
-                {rupees(end)}
-              </span>
-              . Zakat is spent on eligible patient care only.
-            </>
-          ) : (
-            "Loading the month…"
-          )}
-        </p>
+        {vouchers.data && opening.data ? (
+          <>
+            <dl
+              className="flex flex-wrap items-baseline gap-x-8 gap-y-1 text-body"
+              data-cash-summary
+            >
+              {(
+                [
+                  ["Started with", start],
+                  ["Received", received],
+                  ["Spent", spent],
+                  ...(movedIn + movedOut > 0
+                    ? ([
+                        ["Moved in", movedIn],
+                        ["Moved out", movedOut],
+                      ] as const)
+                    : []),
+                  [
+                    month === thisMonth ? "Balance now" : "Balance at the end",
+                    end,
+                  ],
+                ] as const
+              ).map(([label, paisa], i, all) => {
+                const last = i === all.length - 1;
+                return (
+                  <div
+                    key={label}
+                    className="flex items-baseline gap-2"
+                    data-cash-moved={label.startsWith("Moved") || undefined}
+                  >
+                    <dt className="text-muted-foreground">{label}</dt>
+                    <dd
+                      className={cn(
+                        "tabular-nums text-foreground",
+                        last ? "font-semibold" : "font-medium",
+                        last && paisa < 0 && "text-danger",
+                      )}
+                    >
+                      {rupees(paisa)}
+                    </dd>
+                  </div>
+                );
+              })}
+            </dl>
+            <p className="text-sm text-muted-foreground">
+              {fundId === "" ? "All funds together. " : ""}
+              {movedIn + movedOut > 0
+                ? "Money moved between accounts is neither received nor spent. "
+                : ""}
+              Zakat is spent on eligible patient care only.
+            </p>
+          </>
+        ) : (
+          <p className="text-body text-muted-foreground" data-cash-summary>
+            Loading the month…
+          </p>
+        )}
         {perFund.length > 0 && closing.data && (
           <p className="text-body text-muted-foreground" data-fund-balances>
             By fund on {formatDate(closingDay)}:{" "}
@@ -655,7 +670,7 @@ export function Ledger({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
       <DataTable
         label={"Cash book, " + monthName}
         columns={columns}
-        data={vouchers.data && opening.data ? lines : undefined}
+        data={vouchers.data && opening.data ? shown : undefined}
         getRowId={(l) => l.id}
         loading={vouchers.loading || opening.loading}
         pageSize={50}

@@ -426,11 +426,40 @@ export async function exerciseM5({ page, browser }) {
   };
   const summaryText = () => page.locator("[data-cash-summary]").innerText();
   assert.equal(await lastBalance(), figure(await closing()));
-  assert(
-    (await summaryText()).includes(
-      "balance now, all funds together, PKR " + figure(await closing()),
-    ),
+  // Started with, Received, Spent and Balance now on one line.
+  const summaryLabels = await page
+    .locator("[data-cash-summary] dt")
+    .allInnerTexts();
+  assert.deepEqual(
+    summaryLabels.filter((t) => !t.startsWith("Moved")),
+    ["Started with", "Received", "Spent", "Balance now"],
     await summaryText(),
+  );
+  const tops = await page
+    .locator("[data-cash-summary] > div")
+    .evaluateAll((els) =>
+      els.map((e) => Math.round(e.getBoundingClientRect().top)),
+    );
+  assert.equal(new Set(tops).size, 1, "summary figures share one line");
+  assert.equal(
+    await page
+      .locator("[data-cash-summary] > div")
+      .filter({ hasText: "Balance now" })
+      .locator("dd")
+      .innerText(),
+    "PKR " + figure(await closing()),
+  );
+  await page.getByText(/^All funds together\./).waitFor();
+  // A brought-forward line is shown only when it is not 0.
+  const startedWith = await page
+    .locator("[data-cash-summary] > div")
+    .filter({ hasText: "Started with" })
+    .locator("dd")
+    .innerText();
+  assert.equal(
+    await page.getByText(/^Balance brought forward from/).count(),
+    startedWith === "PKR 0" ? 0 : 1,
+    "brought forward shown only when not 0",
   );
   // With every fund shown, each fund's own balance sits right under it.
   assert.match(
