@@ -1413,7 +1413,7 @@ export function HomeSkeleton() {
     <Skeleton className={cn("motion-reduce:animate-none", c)} />
   );
   return (
-    <div role="status" className="grid gap-4">
+    <div role="status" className="grid w-full max-w-[1240px] gap-4">
       <span className="sr-only">Loading Home</span>
       <div className="flex items-center gap-4">
         <div className="grid gap-2">
