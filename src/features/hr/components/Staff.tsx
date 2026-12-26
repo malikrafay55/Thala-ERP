@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { MoreHorizontal, Search, UserPlus } from "lucide-react";
-import { toast } from "sonner";
+import { recordToast } from "../../../shared/ui/recordToast";
 import { Button } from "../../../shared/ui/button";
 import { Input } from "../../../shared/ui/input";
 import {
@@ -223,15 +223,18 @@ export function Team({ write }: { write: boolean }) {
               // A new photo is linked and shown; without one the old photo stays.
               media_ids,
             };
-            if (old)
-              await request(
-                "/staff/" + old.id,
-                "PATCH",
-                { ...v, reason: val(f, "reason") },
-                old.updated_at,
-              );
-            else await post("/staff", f, v);
-            toast.success("Saved", { description: v.name + " is saved." });
+            const r = old
+              ? await request<Staff>(
+                  "/staff/" + old.id,
+                  "PATCH",
+                  { ...v, reason: val(f, "reason") },
+                  old.updated_at,
+                )
+              : await post<Staff>("/staff", f, v);
+            recordToast("Saved", v.name + " is saved.", {
+              label: "Change",
+              run: () => start(r.data),
+            });
             list.refresh();
             set(false);
           }}

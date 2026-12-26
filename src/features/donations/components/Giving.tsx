@@ -8,6 +8,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { toast } from "sonner";
+import { recordToast } from "../../../shared/ui/recordToast";
 import { Button } from "../../../shared/ui/button";
 import { Input } from "../../../shared/ui/input";
 import {
@@ -741,9 +742,22 @@ export function Giving({
               notes: val(f, "notes") || null,
               received_on: val(f, "received_on"),
             } satisfies DonationInput);
-            toast.success("Saved", {
-              description: `Receipt ${r.data.receipt_no.trim()}, ${rupees(r.data.amount_paisa)}.`,
-            });
+            const receipt = r.data.receipt_no.trim();
+            recordToast(
+              "Saved",
+              `Receipt ${receipt}, ${rupees(r.data.amount_paisa)}.`,
+              print.available
+                ? {
+                    label: "Open",
+                    run: () =>
+                      void print.open(
+                        "receipt",
+                        r.data.id,
+                        "Receipt " + receipt,
+                      ),
+                  }
+                : undefined,
+            );
             refresh();
           }}
         >

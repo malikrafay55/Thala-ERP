@@ -161,6 +161,15 @@ export async function finance({
   await uploadClinical();
   await saveRecord();
   await row("Synthetic staff").locator("img").waitFor();
+  // The saved toast offers Change, which opens the record again.
+  await page
+    .locator("[data-sonner-toast]")
+    .filter({ hasText: "Synthetic staff is saved." })
+    .getByRole("button", { name: "Change" })
+    .click();
+  await page.getByRole("dialog", { name: "Edit Synthetic staff" }).waitFor();
+  await page.keyboard.press("Escape");
+  await page.getByRole("dialog").waitFor({ state: "hidden" });
   await click("Attendance");
   const day = page
     .locator('button[aria-label^="Synthetic staff, "]:enabled')

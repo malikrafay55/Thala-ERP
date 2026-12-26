@@ -8,6 +8,7 @@ import {
   MoreHorizontal,
 } from "lucide-react";
 import { toast } from "sonner";
+import { recordToast } from "../../../shared/ui/recordToast";
 import { Button } from "../../../shared/ui/button";
 import { Input } from "../../../shared/ui/input";
 import { Label } from "../../../shared/ui/label";
@@ -701,9 +702,22 @@ export function Ledger({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
               amount_paisa: paisa(f, "amount"),
               media_ids,
             } satisfies VoucherInput);
-            toast.success("Saved", {
-              description: `${r.data.voucher_no.trim()}, ${rupees(r.data.amount_paisa)} to ${r.data.payee ?? ""}, is in the cash book.`,
-            });
+            const receipt = r.data.voucher_no.trim();
+            recordToast(
+              "Saved",
+              `${receipt}, ${rupees(r.data.amount_paisa)} to ${r.data.payee ?? ""}, is in the cash book.`,
+              print.available
+                ? {
+                    label: "Open",
+                    run: () =>
+                      void print.open(
+                        "voucher",
+                        r.data.id,
+                        "Receipt " + receipt,
+                      ),
+                  }
+                : undefined,
+            );
             setOpen("");
             refresh();
           }}
@@ -749,7 +763,7 @@ export function Ledger({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
               amount_pkr: val(f, "amount"),
               notes: val(f, "notes") || null,
             });
-            toast.success("Saved", { description: "The money is moved." });
+            recordToast("Saved", "The money is moved.");
             setOpen("");
             refresh();
           }}
