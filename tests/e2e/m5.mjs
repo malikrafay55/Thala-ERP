@@ -206,7 +206,9 @@ export async function exerciseM5({ page, browser }) {
   );
 
   // Mark today: one large choice per person; P, A, H and L choose and move
-  // down, arrows move between people; the month grid below follows.
+  // down, arrows move between people; the month grid below follows. Leaving and
+  // coming back opens the screen on this month again.
+  await go("Salaries");
   await go("Attendance");
   const now = await page.evaluate(() => {
     const d = new Date();
