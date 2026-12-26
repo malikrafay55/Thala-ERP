@@ -476,7 +476,11 @@ pub enum Step {
 /// a start before an arrival, an undo of an arrival after the start, and a donor arrival on a
 /// booking with no committed donor. A donor arrival needs edit on demand, the others on transfusions.
 pub async fn stage(s: &App, h: &HeaderMap, key: &str, step: Step, v: Stage) -> Result<Transfusion> {
-    let owner = if step == Step::Donor { "demand" } else { MODULE };
+    let owner = if step == Step::Donor {
+        "demand"
+    } else {
+        MODULE
+    };
     let (mut tx, a) = auth::access(s, h, owner, true).await?;
     rbac::check(&a.grants, MODULE, false)?;
     let old = repo::transfusions(&mut tx, Some(key), None)

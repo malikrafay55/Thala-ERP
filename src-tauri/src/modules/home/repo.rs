@@ -130,7 +130,8 @@ pub async fn count(tx: &mut Tx<'_>, sql: &'static str, from: &str, to: &str) -> 
 pub const ACTIVE: &str = "SELECT count(*) FROM patients WHERE deleted_at IS NULL AND lifecycle_status='active' AND ?1<=?2";
 pub const REGISTERED: &str = "SELECT count(*) FROM patients WHERE deleted_at IS NULL AND date(created_at,'+5 hours') BETWEEN ?1 AND ?2";
 pub const CHECKUPS: &str = "SELECT count(*) FROM doctor_consultations WHERE deleted_at IS NULL AND status='completed' AND coalesce(completed_on,scheduled_on) BETWEEN ?1 AND ?2";
-pub const LAB_TESTS: &str = "SELECT count(*) FROM lab_reports WHERE deleted_at IS NULL AND test_date BETWEEN ?1 AND ?2";
+pub const LAB_TESTS: &str =
+    "SELECT count(*) FROM lab_reports WHERE deleted_at IS NULL AND test_date BETWEEN ?1 AND ?2";
 /// Money in from donations and money spent, from `from` to `to`, leaving out voided vouchers.
 pub async fn money(tx: &mut Tx<'_>, from: &str, to: &str) -> Result<(i64, i64)> {
     Ok(sqlx::query_as("SELECT coalesce(sum(CASE WHEN v.kind='income' AND v.donation_id IS NOT NULL THEN v.amount_paisa END),0),

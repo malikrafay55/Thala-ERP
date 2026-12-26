@@ -98,7 +98,10 @@ pub async fn stage(
     value: Option<String>,
     revision: &str,
 ) -> Result<()> {
-    debug_assert!(matches!(column, "arrived_at" | "started_at" | "donor_arrived_at"));
+    debug_assert!(matches!(
+        column,
+        "arrived_at" | "started_at" | "donor_arrived_at"
+    ));
     let r = sqlx::query(sqlx::AssertSqlSafe(format!("UPDATE transfusions SET {column}=?1,updated_at=?2 WHERE id=?3 AND updated_at=?4 AND performed_on IS NULL AND cancelled_at IS NULL AND deleted_at IS NULL")))
         .bind(value).bind(now()).bind(key).bind(revision)
         .execute(&mut **tx).await?;

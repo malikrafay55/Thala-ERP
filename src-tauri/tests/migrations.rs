@@ -1088,3 +1088,90 @@ async fn upgrade_017_frees_replaced_donations_and_keeps_every_row() {
     assert!(month.contains("ix_staff_attendance_work_date"), "{month}");
     pool.close().await;
 }
+
+/// 018 on a 0.1.9 clinic (001-017) with clinic settings saved: every setting row is kept byte for
+/// byte, the three new keys are accepted, unknown keys are still refused, deletes are still
+/// refused, and an open booking takes an arrival and a start but never a start alone.
+#[tokio::test]
+async fn upgrade_018_keeps_clinic_settings_and_adds_visit_times() {
+    use sqlx::{migrate::Migrate, Connection};
+    let dir = tempfile::tempdir().unwrap();
+    let l = v016_clinic(dir.path(), false, false).await;
+    let mut c = v016_connection(&l.path, &l.key).await;
+    let all: Vec<_> = sqlx::migrate!().iter().cloned().collect();
+    for m in all.iter().skip(9).take(8) {
+        c.apply("_sqlx_migrations", m).await.unwrap();
+    }
+    assert_eq!(
+        c.list_applied_migrations("_sqlx_migrations")
+            .await
+            .unwrap()
+            .len(),
+        17
+    );
+    sqlx::query("INSERT INTO clinic_settings(key,value,updated_at,updated_by) VALUES('hb_reference_g_dl','9','t',?)")
+        .bind(&l.admin).execute(&mut c).await.unwrap();
+    const ROWS: &str = "SELECT key||'|'||value||'|'||updated_at||'|'||updated_by FROM clinic_settings ORDER BY key";
+    let before: Vec<String> = sqlx::query_scalar(ROWS).fetch_all(&mut c).await.unwrap();
+    assert_eq!(before.len(), 2);
+    c.close().await.unwrap();
+
+    let pool = db::open(&l.path, &l.key).await.unwrap();
+    let after: Vec<String> = sqlx::query_scalar(ROWS).fetch_all(&pool).await.unwrap();
+    assert_eq!(after, before);
+    for k in [
+        "hb_target_low_g_dl",
+        "hb_target_high_g_dl",
+        "ferritin_every_months",
+    ] {
+        sqlx::query(
+            "INSERT INTO clinic_settings(key,value,updated_at,updated_by) VALUES(?,'1','t',?)",
+        )
+        .bind(k)
+        .bind(&l.admin)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    assert!(sqlx::query(
+        "INSERT INTO clinic_settings(key,value,updated_at,updated_by) VALUES('pay_day','1','t',?)"
+    )
+    .bind(&l.admin)
+    .execute(&pool)
+    .await
+    .is_err());
+    assert!(sqlx::query("DELETE FROM clinic_settings")
+        .execute(&pool)
+        .await
+        .is_err());
+    let t: Option<String> = sqlx::query_scalar("SELECT id FROM transfusions WHERE performed_on IS NULL AND cancelled_at IS NULL AND deleted_at IS NULL LIMIT 1")
+        .fetch_optional(&pool).await.unwrap();
+    if let Some(t) = t {
+        assert!(
+            sqlx::query("UPDATE transfusions SET started_at='s' WHERE id=?")
+                .bind(&t)
+                .execute(&pool)
+                .await
+                .is_err()
+        );
+        sqlx::query("UPDATE transfusions SET arrived_at='a',started_at='s' WHERE id=?")
+            .bind(&t)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    for col in ["arrived_at", "started_at", "donor_arrived_at"] {
+        assert!(columns(&pool, "transfusions")
+            .await
+            .iter()
+            .any(|c| c == col));
+    }
+    assert_eq!(
+        sqlx::query_scalar::<_, String>("PRAGMA integrity_check")
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+        "ok"
+    );
+    pool.close().await;
+}

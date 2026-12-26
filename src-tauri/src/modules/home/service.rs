@@ -61,7 +61,10 @@ pub async fn today(s: &App, h: &HeaderMap) -> Result<HomeToday> {
     let identity = rbac::check(&a.grants, "registration", false).is_ok();
     let donors = rbac::check(&a.grants, "blood_donors", false).is_ok();
     let mut rows = repo::queue(&mut tx, &date).await?;
-    let ids = rows.iter().map(|r| r.patient_id.as_str()).collect::<Vec<_>>();
+    let ids = rows
+        .iter()
+        .map(|r| r.patient_id.as_str())
+        .collect::<Vec<_>>();
     let mut hb = repo::hb_recent(&mut tx, &ids, 6).await?;
     let mut counts = QueueCounts::default();
     for r in &mut rows {
@@ -132,7 +135,10 @@ pub async fn follow_up(s: &App, h: &HeaderMap) -> Result<FollowUp> {
                 .and_then(|v| v.last().copied());
         }
         if r.bucket == "low" {
-            r.days_cover = match (r.remaining, r.medicine_id.as_ref().and_then(|m| used.get(m))) {
+            r.days_cover = match (
+                r.remaining,
+                r.medicine_id.as_ref().and_then(|m| used.get(m)),
+            ) {
                 (Some(left), Some(&n)) if n > 0 => Some(left.max(0) * 30 / n),
                 _ => None,
             };
@@ -165,7 +171,12 @@ pub async fn follow_up(s: &App, h: &HeaderMap) -> Result<FollowUp> {
                 _ => "next_7",
             }
             .into(),
-            summary: format!("{} ({}): {label}, {}", c.name, c.reg_no, text::date(&due.to_string())),
+            summary: format!(
+                "{} ({}): {label}, {}",
+                c.name,
+                c.reg_no,
+                text::date(&due.to_string())
+            ),
             updated_at: c.updated_at.clone(),
             name: Some(c.name.clone()),
             reg_no: Some(c.reg_no.clone()),
@@ -197,7 +208,13 @@ pub async fn follow_up(s: &App, h: &HeaderMap) -> Result<FollowUp> {
             } else {
                 format!("{} {strength}", i.name)
             };
-            let mut r = row(c, "medicine_due", i.id, runs_out, format!("{name} runs out"));
+            let mut r = row(
+                c,
+                "medicine_due",
+                i.id,
+                runs_out,
+                format!("{name} runs out"),
+            );
             r.medicine_id = Some(i.medicine_id);
             r.updated_at = i.updated_at;
             rows.push(r);
@@ -245,7 +262,8 @@ pub async fn month(s: &App, h: &HeaderMap) -> Result<MonthSoFar> {
         let prev = first
             .checked_sub_months(chrono::Months::new(1))
             .ok_or(INVALID)?;
-        let prev_to = (prev + Duration::days(i64::from(today.day()) - 1)).min(first - Duration::days(1));
+        let prev_to =
+            (prev + Duration::days(i64::from(today.day()) - 1)).min(first - Duration::days(1));
         let monday = today - Duration::days(i64::from(today.weekday().num_days_from_monday()));
         let start = (monday - Duration::days(49)).min(prev);
         let visits = repo::visits(&mut tx, &start.to_string(), &to).await?;
@@ -342,7 +360,13 @@ pub async fn setup(s: &App, h: &HeaderMap) -> Result<Vec<SetupStep>> {
 mod tests {
     #[test]
     fn chelators_match_generic_and_brand_names_in_any_case() {
-        for n in ["Deferasirox", "DEFEROXAMINE", "Desferal", "Kelfer 500", "Jadenu"] {
+        for n in [
+            "Deferasirox",
+            "DEFEROXAMINE",
+            "Desferal",
+            "Kelfer 500",
+            "Jadenu",
+        ] {
             assert!(super::chelator(n), "{n}");
         }
         for n in ["Folic acid", "Paracetamol syrup", "Deferred"] {
