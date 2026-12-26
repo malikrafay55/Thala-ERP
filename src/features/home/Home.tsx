@@ -595,7 +595,30 @@ export function Home({
   if (firstRun)
     sentence =
       "Welcome. A few steps and the centre is ready for its first transfusion day.";
-  else if (c && c.booked === 0) sentence = "No transfusions are booked today.";
+  else if (accounts && balances.data) {
+    const needs = [
+      unapproved ? "Salaries" : "",
+      latePledges.length
+        ? latePledges.length === 1
+          ? "one pledge"
+          : latePledges.length + " pledges"
+        : "",
+    ].filter(Boolean);
+    sentence =
+      rupees(held) +
+      " held across " +
+      plural(accountsHeld, "account", "accounts") +
+      "." +
+      (needs.length
+        ? " " +
+          needs.join(" and ") +
+          (needs.length === 1 && needs[0] === "one pledge"
+            ? " needs"
+            : " need") +
+          " you this week."
+        : "");
+  } else if (c && c.booked === 0)
+    sentence = "No transfusions are booked today.";
   else if (c && doctor)
     sentence =
       plural(c.booked, "child", "children") +
@@ -837,7 +860,10 @@ export function Home({
 
   // First run: the checklist beside an empty queue. Otherwise the queue (or, without one, the
   // balances) beside the blood grid (or stock), then follow-ups beside stock.
-  const lead = queueCard ?? balancesCard;
+  // Accounts work the money rule: their Home leads with balances, not the clinic queue.
+  const lead = accounts
+    ? (balancesCard ?? queueCard)
+    : (queueCard ?? balancesCard);
   const side = bloodCard ?? (lead ? stockCard : null);
   const top = (firstRun ? [setupCard, queueCard] : [lead, side]).filter(
     Boolean,
@@ -876,7 +902,7 @@ export function Home({
           className={cn(
             "grid items-start gap-4",
             top.length > 1
-              ? "grid-cols-[minmax(0,1fr)_352px] max-[1100px]:grid-cols-1"
+              ? "grid-cols-[minmax(0,1fr)_368px] max-[1100px]:grid-cols-1"
               : "grid-cols-1",
           )}
         >
@@ -890,7 +916,7 @@ export function Home({
           className={cn(
             "grid items-start gap-4",
             low.length > 1
-              ? "grid-cols-[minmax(0,1fr)_352px] max-[1100px]:grid-cols-1"
+              ? "grid-cols-[minmax(0,1fr)_368px] max-[1100px]:grid-cols-1"
               : "grid-cols-1",
           )}
         >

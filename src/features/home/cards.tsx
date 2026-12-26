@@ -20,7 +20,7 @@ import type {
   QueueRow,
   SetupStep,
 } from "../../shared/api/generated";
-import { formatDate, formatMonth } from "../../shared/format/date";
+import { formatDate, formatMonth, isoToday } from "../../shared/format/date";
 import { rupees } from "../../shared/format/figures";
 import { plural } from "../../shared/format/text";
 import { Button } from "../../shared/ui/button";
@@ -122,8 +122,8 @@ export function Card({
 }
 
 const th =
-  "border-y px-2 py-1.5 text-left text-caption font-medium whitespace-nowrap text-muted-foreground first:pl-4 last:pr-4";
-const td = "border-b px-2 py-[7px] align-middle first:pl-4 last:pr-4";
+  "border-y px-1.5 py-1.5 text-left text-caption font-medium whitespace-nowrap text-muted-foreground first:pl-4 last:pr-4";
+const td = "border-b px-1.5 py-[7px] align-middle first:pl-4 last:pr-4";
 
 /** Today's queue: waiting, in the chair, not here yet and done, each with one action. */
 export function QueueCard({
@@ -216,8 +216,9 @@ export function QueueCard({
           >
             {r.name}
           </Go>
-          <small className="block text-caption whitespace-nowrap text-muted-foreground">
-            {r.reg_no + ", " + r.place.split(", ")[0]}
+          <small className="block text-caption text-muted-foreground">
+            <span className="whitespace-nowrap">{r.reg_no + ","}</span>{" "}
+            <span className="whitespace-nowrap">{r.place.split(", ")[0]}</span>
           </small>
         </td>
         <td className={cn(td, "font-bold")}>{groupName(r.blood_group)}</td>
@@ -364,6 +365,17 @@ export function QueueCard({
   );
 }
 
+/** "See Tuesday's list" within the coming week, "See the list for Mon 4 Jan" after it. */
+function listFor(iso: string) {
+  const d = new Date(iso + "T00:00:00Z");
+  const days = (d.getTime() - Date.parse(isoToday() + "T00:00:00Z")) / 86400000;
+  return days > 0 && days < 7
+    ? "See " +
+        d.toLocaleDateString("en-GB", { weekday: "long", timeZone: "UTC" }) +
+        "'s list"
+    : "See the list for " + shortDay(iso);
+}
+
 /** Nobody booked today, or no child registered yet. */
 export function EmptyQueue({
   first,
@@ -432,9 +444,7 @@ export function EmptyQueue({
                 </Button>
               )}
               {nextDay && list && (
-                <Go onClick={list}>
-                  {"See the list for " + shortDay(nextDay.date)}
-                </Go>
+                <Go onClick={list}>{listFor(nextDay.date)}</Go>
               )}
             </>
           )}
@@ -1441,7 +1451,7 @@ export function HomeSkeleton() {
           {sk("h-3.5 w-[75%]")}
         </div>
       </section>
-      <div className="grid grid-cols-[minmax(0,1fr)_352px] items-start gap-4 max-[1100px]:grid-cols-1">
+      <div className="grid grid-cols-[minmax(0,1fr)_368px] items-start gap-4 max-[1100px]:grid-cols-1">
         <Card
           title="Today's queue"
           busy
