@@ -55,7 +55,7 @@ export function ClinicSettings({ superAdmin }: { superAdmin: boolean }) {
     };
   }, [tick]);
   return (
-    <div className="mx-auto grid max-w-3xl gap-6">
+    <div className="grid max-w-3xl gap-6">
       <PageHeader
         title="Clinic settings"
         description="Choices that apply to the whole clinic. Each change is kept in the audit log with its reason."

@@ -196,7 +196,7 @@ export function Queues({
   }
 
   return (
-    <div className="mx-auto grid max-w-6xl gap-4">
+    <div className="grid gap-4">
       <PageHeader
         title="Alerts and reminders"
         description="Everything due within a week or already late, most urgent first."

@@ -333,7 +333,7 @@ export function PatientCare({
   }
   const filtered = !!q.trim() || !!status || !!place;
   return (
-    <div className="mx-auto grid max-w-6xl gap-4">
+    <div className="grid gap-4">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="min-w-0">
           <h1 className="text-display font-semibold tracking-tight text-foreground">

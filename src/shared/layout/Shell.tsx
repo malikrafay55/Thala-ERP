@@ -598,7 +598,7 @@ export function Shell({
         </header>
         <div className="app-strips">{strips}</div>
         <div className="contents">
-          <main className="workspace-main mx-auto w-full max-w-[1540px] min-w-0 flex-1 px-[4%] py-[clamp(24px,4vw,60px)] max-md:px-4 max-md:py-[26px]">
+          <main className="workspace-main w-full max-w-6xl min-w-0 flex-1 px-8 pt-6 pb-12 max-md:px-4 max-md:pt-4">
             {back && (
               <Button variant="outline" className="mb-4" onClick={back.go}>
                 <ChevronLeft aria-hidden />

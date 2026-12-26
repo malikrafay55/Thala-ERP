@@ -377,7 +377,7 @@ export function File({
   ) : null;
 
   return (
-    <div className="mx-auto max-w-6xl">
+    <div className="max-w-6xl">
       <Button
         variant="link"
         className="-ml-1 mb-3 h-auto gap-1 p-0 text-sm font-normal text-muted-foreground hover:text-foreground"

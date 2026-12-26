@@ -435,7 +435,7 @@ export function Giving({
   );
 
   return (
-    <div className="mx-auto grid max-w-6xl gap-4">
+    <div className="grid gap-4">
       {d ? (
         <>
           <div>

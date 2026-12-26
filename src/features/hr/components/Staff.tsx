@@ -160,7 +160,7 @@ export function Team({ write }: { write: boolean }) {
     [write],
   );
   return (
-    <div className="mx-auto grid max-w-6xl gap-4">
+    <div className="grid gap-4">
       <ScreenHeader
         title="Staff"
         description="Everyone who works at the centre, with their salary and contact details."

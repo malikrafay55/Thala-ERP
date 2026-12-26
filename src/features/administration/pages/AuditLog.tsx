@@ -134,7 +134,7 @@ export function AuditLog() {
   );
   const filtered = !!(area || action || query);
   return (
-    <div className="mx-auto grid max-w-6xl gap-5">
+    <div className="grid gap-5">
       <PageHeader
         title="Audit log"
         description="Every change made in Thalas, newest first: what happened, where, and who did it. Entries cannot be edited or removed."

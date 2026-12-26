@@ -126,7 +126,7 @@ export function DeletedRecords({ superAdmin }: { superAdmin: boolean }) {
     [busy, emergency, superAdmin],
   );
   return (
-    <div className="mx-auto grid max-w-6xl gap-5">
+    <div className="grid gap-5">
       <PageHeader
         title="Deleted records"
         description={

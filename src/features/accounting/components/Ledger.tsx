@@ -494,7 +494,7 @@ export function Ledger({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
     })) ?? [];
 
   return (
-    <div className="mx-auto grid max-w-6xl gap-4">
+    <div className="grid gap-4">
       <ScreenHeader
         title="Cash book"
         description="Every rupee in and out, with the balance after each entry."

@@ -287,7 +287,7 @@ export function AttendanceGrid({
         : `${formatMonth(month)} attendance. You can view it; ask an administrator to make changes.`;
 
   return (
-    <div className="mx-auto grid max-w-[1240px] gap-4">
+    <div className="grid gap-4">
       <ScreenHeader
         title="Attendance"
         description={description}

@@ -407,7 +407,7 @@ export function Registration({
   };
 
   return (
-    <div className="mx-auto max-w-3xl">
+    <div className="max-w-3xl">
       <div className="pb-5">
         <h1 className="text-2xl font-semibold tracking-tight">
           {sibling ? "Register a brother or sister" : "Register child"}

@@ -310,7 +310,7 @@ export function Inventory({
     },
   ];
   return (
-    <div className="mx-auto grid max-w-6xl gap-4">
+    <div className="grid gap-4">
       <PageHeader
         title="Medicine stock"
         description="Medicines and supplies on hand, batch by batch. Expired batches are never issued."

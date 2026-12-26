@@ -501,7 +501,7 @@ export function Donors({
 
   const filtered = !!(q || group || ready || area.district_id);
   return (
-    <div className="mx-auto grid max-w-6xl gap-4">
+    <div className="grid gap-4">
       <PageHeader
         title="Blood donors"
         description="Find a ready donor fast. A donor can give again 90 days after the last donation."
