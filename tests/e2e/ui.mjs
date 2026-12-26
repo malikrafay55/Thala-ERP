@@ -706,6 +706,20 @@ async function run({ page, browser, button, credentials, out }) {
   await go("Stock");
   await page.getByRole("alert").first().waitFor();
   await page.unroute("**/api/v1/medicines?**");
+  // A local server that does not answer at all: worded for staff, not the
+  // browser's "Failed to fetch".
+  await page.route("**/api/v1/medicines?**", (r) => r.abort("failed"));
+  await go("Patients");
+  await go("Stock");
+  await page
+    .getByText(
+      "Thalas could not reach its records on this computer. Try again. If it keeps happening, close and reopen Thalas.",
+    )
+    .first()
+    .waitFor();
+  assert.equal(await page.getByText("Failed to fetch").count(), 0);
+  await page.unroute("**/api/v1/medicines?**");
+  console.log("PASS an unreachable server shows the worded message");
   await page.route("**/api/v1/alerts?**", async (r) => {
     const body = await (await r.fetch()).json();
     body.data.push({

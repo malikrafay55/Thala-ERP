@@ -96,6 +96,10 @@ const locked = () =>
     "The screen is locked. Enter your password to continue.",
     "LOCKED",
   );
+/** Shown when the local server does not answer at all. */
+export const UNREACHABLE_MESSAGE =
+  "Thalas could not reach its records on this computer. Try again. If it keeps happening, close and reopen Thalas.";
+const unreachable = () => new ApiError(UNREACHABLE_MESSAGE, "UNREACHABLE");
 /** Current session token, for the desktop update command only. */
 export const bearer = () => token;
 export async function request<T>(
@@ -118,13 +122,21 @@ export async function request<T>(
   if (data && !(data instanceof FormData))
     headers["Content-Type"] = "application/json";
   if (revision) headers["If-Match"] = revision;
-  const r = await fetch(config.url + path, {
-    method,
-    headers,
-    body: data instanceof FormData ? data : JSON.stringify(data),
-    cache: "no-store",
-    signal,
-  });
+  let r: Response;
+  try {
+    r = await fetch(config.url + path, {
+      method,
+      headers,
+      body: data instanceof FormData ? data : JSON.stringify(data),
+      cache: "no-store",
+      signal,
+    });
+  } catch (e) {
+    // A rejected fetch is a TypeError ("Failed to fetch"): the local server did not
+    // answer. An abort keeps its own error so callers can tell it apart.
+    if (e instanceof TypeError) throw unreachable();
+    throw e;
+  }
   const body = await r.json().catch(() => null);
   if (body?.error?.code === "EMERGENCY_MODE")
     window.dispatchEvent(new Event("policy"));
