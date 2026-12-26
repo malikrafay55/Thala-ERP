@@ -977,7 +977,7 @@ async function run({ page, browser, button, credentials, out }) {
   await page.getByLabel("Filter patient list").fill("");
   await go("Stock");
   await page
-    .getByRole("button", { name: /^Add medicine/i })
+    .getByRole("button", { name: /^Add item$/ })
     .first()
     .click();
   const drawer = page.locator("[data-form-sheet]");
