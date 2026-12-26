@@ -59,6 +59,12 @@ const metrics: {
     read: (a) => a.upcoming_blood_demand_30d,
   },
 ];
+/** The map layer each village count belongs to. */
+const metricOf: Record<string, Metric> = {
+  patients: "children",
+  blood_donors: "donors",
+  financial_donors: "ngo",
+};
 // Theme tokens (--map-0 lightest count to --map-5 highest), so the map
 // follows dark mode.
 const shades = [0, 1, 2, 3, 4, 5].map((i) => "var(--map-" + i + ")");
@@ -72,6 +78,24 @@ const fmt = (n: number | null | undefined) =>
   n == null ? "" : n.toLocaleString("en-PK");
 const count = (n: number | null | undefined, one: string, many: string) =>
   `${fmt(n)} ${n === 1 ? one : many}`;
+/**
+ * The layers not chosen, as one muted line, leaving out zero and hidden counts
+ * (the chosen layer's count is already at the bar's end).
+ */
+function others(a: AreaSummary, chosen: Metric) {
+  const parts: string[] = [];
+  const add = (n: number | null | undefined, one: string, many: string) => {
+    if (n) parts.push(count(n, one, many));
+  };
+  if (chosen !== "children") add(a.active_children, "child", "children");
+  if (chosen !== "donors")
+    add(a.blood_donors_total, "blood donor", "blood donors");
+  if (a.blood_donors_total && a.blood_donors_eligible_today)
+    parts.push(fmt(a.blood_donors_eligible_today) + " can give today");
+  if (chosen !== "ngo")
+    add(a.financial_donors_count, "NGO donor", "NGO donors");
+  return parts.join(", ");
+}
 
 function scale(values: number[]) {
   const max = Math.max(0, ...values);
@@ -581,20 +605,9 @@ export function AreaMap({
                         </span>
                         <span className="bar-value">{fmt(m.read(a))}</span>
                       </button>
-                      <span className="bar-detail">
-                        {count(a.active_children, "child", "children")},{" "}
-                        {count(
-                          a.blood_donors_total,
-                          "blood donor",
-                          "blood donors",
-                        )}{" "}
-                        ({fmt(a.blood_donors_eligible_today)} can give today),{" "}
-                        {count(
-                          a.financial_donors_count,
-                          "NGO donor",
-                          "NGO donors",
-                        )}
-                      </span>
+                      {others(a, metric) && (
+                        <span className="bar-detail">{others(a, metric)}</span>
+                      )}
                     </li>
                   ))}
                 </ol>
@@ -674,7 +687,14 @@ export function AreaMap({
                             ],
                           ] as const
                         ).map(([label, n, screen, module, one, many]) => (
-                          <div key={label}>
+                          <div
+                            key={label}
+                            className={
+                              !n || metricOf[screen] !== metric
+                                ? "muted"
+                                : undefined
+                            }
+                          >
                             <dt>{label}</dt>
                             <dd>
                               {open && n != null && can(p, module) && t && d ? (
