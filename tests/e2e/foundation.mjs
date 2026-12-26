@@ -408,6 +408,15 @@ try {
       );
       await click("Discard draft");
       async function register(name, sibling) {
+        // Toasts left by earlier steps (the M5 CSV exports leave a stack of "Saved" toasts) can
+        // cover the form's pickers. Move the pointer off the toaster so they are not held open
+        // by hover, and wait until they have closed.
+        await page.mouse.move(0, 0);
+        await page.waitForFunction(
+          () => !document.querySelector("[data-sonner-toast]"),
+          null,
+          { timeout: 90_000 },
+        );
         await fill("full_name", name);
         await fill("dob", "2018-05-10");
         await page.locator('[name="gender"]').selectOption("female");
