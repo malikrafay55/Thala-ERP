@@ -6,6 +6,7 @@ import { Input } from "../../../shared/ui/input";
 import { Label } from "../../../shared/ui/label";
 import { PasswordInput } from "../../../shared/ui/PasswordInput";
 import { ApiError } from "../../../shared/api/client";
+import { cn } from "../../../shared/ui/utils";
 import { login, recover, setupNeeded } from "../api";
 import type { Session } from "../types";
 
@@ -283,17 +284,20 @@ export function Login({
           {error}
         </p>
       )}
-      <Button disabled={busy} className="mt-1 h-11 w-full">
-        {busy ? "Please wait…" : "Set new password"}
-      </Button>
-      <Button
-        type="button"
-        variant="outline"
-        className="h-11 w-full"
-        onClick={() => open("sign-in")}
-      >
-        Back to sign in
-      </Button>
+      {/* Side by side so the whole card fits a 768 px high window. */}
+      <div className="mt-1 grid grid-cols-2 gap-3">
+        <Button disabled={busy} className="h-11 w-full">
+          {busy ? "Please wait…" : "Set new password"}
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          className="h-11 w-full"
+          onClick={() => open("sign-in")}
+        >
+          Back to sign in
+        </Button>
+      </div>
     </form>
   );
 
@@ -311,8 +315,13 @@ export function Login({
         : "Use your own username and password for this computer.";
 
   return (
-    <main className="flex min-h-dvh flex-col items-center bg-background px-6 py-10 text-foreground">
-      <div className="my-auto grid w-full max-w-sm gap-6">
+    <main className="flex min-h-dvh flex-col items-center bg-background px-6 py-8 text-foreground">
+      <div
+        className={cn(
+          "my-auto grid w-full gap-6",
+          view === "recover" ? "max-w-md" : "max-w-sm",
+        )}
+      >
         <div className="flex justify-center">
           <Brand />
         </div>
