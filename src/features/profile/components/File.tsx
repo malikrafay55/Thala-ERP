@@ -31,7 +31,9 @@ import {
   ThumbButton,
   ageText,
   allergyState,
+  infectionWarnings,
 } from "./parts";
+import { cn } from "../../../shared/ui/utils";
 import { Button } from "../../../shared/ui/button";
 import {
   DropdownMenu,
@@ -216,6 +218,19 @@ export function File({
   const canRecord =
     !!initial.transfusions && initial.editable.includes("transfusions");
   const [tab, setTab] = useState<Tab>("overview");
+  // The full header scrolled out of view: a one-line bar stays at the top.
+  const head = useRef<HTMLElement>(null);
+  const [away, setAway] = useState(false);
+  useEffect(() => {
+    const el = head.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    const o = new IntersectionObserver(
+      ([e]) => setAway(!e.isIntersecting && e.boundingClientRect.top < 0),
+      { rootMargin: "-56px 0px 0px 0px" },
+    );
+    o.observe(el);
+    return () => o.disconnect();
+  }, []);
   const [adding, setAdding] = useState<Adding>();
   const [recording, setRecording] = useState(visit && canRecord);
   const [scheduling, setScheduling] = useState(false);
@@ -334,6 +349,9 @@ export function File({
   const father = p.family?.father_name;
   const support = supportWords(p.support);
   const allergy = allergyState(c.allergies);
+  // Off the Overview tab the header is one line: name, group, next transfusion and
+  // the actions. A recorded allergy or a positive test still shows in red.
+  const compact = tab !== "overview";
 
   const bookingLine = booking ? (
     <p className="mb-3 text-body">
@@ -388,20 +406,59 @@ export function File({
         Patients
       </Button>
 
-      <section className="border-b pb-5" aria-label="Child summary">
-        <div className="flex flex-wrap items-start gap-x-5 gap-y-4">
+      {!compact && away && (
+        <div
+          className="sticky top-14 z-10 -mx-2 flex flex-wrap items-baseline gap-x-3 border-b bg-background px-2 py-2"
+          data-sticky-summary
+        >
+          <span className="text-lead font-semibold">{c.full_name}</span>
+          <span className="text-muted-foreground tabular-nums">{c.reg_no}</span>
+          <span className="text-body">
+            Blood group {c.blood_group}
+            {p.transfusions && (
+              <>
+                <span className="text-muted-foreground">
+                  , next transfusion{" "}
+                </span>
+                <DueText
+                  date={p.next_due}
+                  compact
+                  stopped={c.lifecycle_status !== "active"}
+                />
+              </>
+            )}
+          </span>
+          {allergy.kind === "allergy" && (
+            <span className="font-semibold text-danger">
+              Allergy: {allergy.text}
+            </span>
+          )}
+        </div>
+      )}
+      <section
+        ref={head}
+        className={cn("border-b", compact ? "pb-3" : "pb-5")}
+        aria-label="Child summary"
+        data-compact={compact || undefined}
+      >
+        <div
+          className={cn(
+            "flex flex-wrap gap-x-5 gap-y-4",
+            compact ? "items-center gap-x-3" : "items-start",
+          )}
+        >
           <div className="flex flex-col items-center gap-1.5">
             <PersonAvatar
               name={c.full_name}
               mediaId={photoId}
-              size="xl"
+              size={compact ? "md" : "xl"}
               alt={
                 photoId
                   ? c.full_name + ", photo"
                   : c.full_name + ", no photo yet"
               }
             />
-            {canChild && (
+            {canChild && !compact && (
               <Button
                 variant="link"
                 className="h-auto p-0 text-caption"
@@ -412,17 +469,49 @@ export function File({
             )}
           </div>
           <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-start justify-between gap-4">
+            <div
+              className={cn(
+                "flex flex-wrap justify-between gap-4",
+                compact ? "items-center" : "items-start",
+              )}
+            >
               <div className="min-w-0">
                 <div className="flex flex-wrap items-baseline gap-x-3">
-                  <h1 className="text-2xl font-semibold tracking-tight">
+                  <h1
+                    className={cn(
+                      "font-semibold tracking-tight",
+                      compact ? "text-xl" : "text-2xl",
+                    )}
+                  >
                     {c.full_name}
                   </h1>
                   <span className="text-muted-foreground tabular-nums">
                     {c.reg_no}
                   </span>
+                  {compact && (
+                    <span className="text-body">
+                      Blood group {c.blood_group}
+                      {p.transfusions && (
+                        <>
+                          <span className="text-muted-foreground">
+                            , next transfusion{" "}
+                          </span>
+                          <DueText
+                            date={p.next_due}
+                            compact
+                            stopped={c.lifecycle_status !== "active"}
+                          />
+                        </>
+                      )}
+                    </span>
+                  )}
                 </div>
-                <p className="mt-0.5 text-body text-muted-foreground">
+                <p
+                  className={cn(
+                    "mt-0.5 text-body text-muted-foreground",
+                    compact && "hidden",
+                  )}
+                >
                   {joinParts([
                     SEX[c.gender] ?? "Child",
                     father ? "father " + father : "",
@@ -605,7 +694,10 @@ export function File({
               </div>
             </div>
             <div
-              className="mt-3 grid grid-cols-2 gap-x-8 gap-y-3 sm:grid-cols-3 lg:grid-cols-4 lg:gap-x-10"
+              className={cn(
+                "mt-3 grid grid-cols-2 gap-x-8 gap-y-3 sm:grid-cols-3 lg:grid-cols-4 lg:gap-x-10",
+                compact && "hidden",
+              )}
               data-facts
             >
               <Fact label="Age">{ageText(p.age_months)}</Fact>
@@ -668,16 +760,22 @@ export function File({
               )}
             </div>
             <AllergyNotice
-              className="mt-4"
+              className={cn(
+                compact ? "mt-2" : "mt-4",
+                compact &&
+                  allergy.kind !== "allergy" &&
+                  !infectionWarnings(p.warnings).length &&
+                  "hidden",
+              )}
               allergies={c.allergies}
               warnings={p.warnings}
               action={
                 canChild &&
                 allergy.kind === "not-recorded" && (
                   <Button
-                    variant="outline"
+                    variant="link"
                     size="sm"
-                    className="h-7"
+                    className="h-auto p-0"
                     onClick={() => open("child")}
                   >
                     Add allergies
@@ -685,7 +783,7 @@ export function File({
                 )
               }
             />
-            {p.support !== undefined && (
+            {p.support !== undefined && !compact && (
               <p className="mt-3 text-body" data-support>
                 <span className="text-muted-foreground">
                   Support from the centre:

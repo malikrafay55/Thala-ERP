@@ -646,7 +646,10 @@ try {
       // A skipped allergy field reads as not recorded, never as "None".
       await page
         .getByRole("note", { name: "Allergies" })
-        .getByText("Allergies: Not recorded.", { exact: true })
+        .getByText(
+          "Allergies not recorded. Ask the parent before the next transfusion.",
+          { exact: true },
+        )
         .waitFor();
       await click("Edit child details");
       await fill("allergies", "Synthetic warning");
@@ -656,7 +659,7 @@ try {
         .getByRole("note", { name: "Allergies and warnings" })
         .getByText("Allergy: Synthetic warning", { exact: true })
         .waitFor();
-      assert.equal(await page.getByText("Allergies: Not recorded").count(), 0);
+      assert.equal(await page.getByText("Allergies not recorded").count(), 0);
       await page.screenshot({ path: ".tools/m4-profile.png" });
       // The next booked visit reads in the booking line of Visits (a past date
       // shows as overdue in the header facts).
