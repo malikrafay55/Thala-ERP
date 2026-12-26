@@ -68,6 +68,9 @@ pub struct Runtime {
     pub gate: tokio::sync::RwLock<()>,
     pub restart: Option<Arc<dyn Fn() + Send + Sync>>,
     pub consent: Mutex<HashMap<String, (String, i64)>>,
+    /// When this process configured backups. Only jobs created before it are left over from a
+    /// previous run; [`resume`] never touches a job this run started.
+    started: String,
 }
 impl Runtime {
     pub fn configured(
@@ -79,6 +82,7 @@ impl Runtime {
             config: Some(config),
             settings: Mutex::new(settings),
             restart,
+            started: now(),
             ..Self::default()
         }
     }
@@ -432,7 +436,9 @@ pub async fn acknowledge(s: &App, actor: &str, inv: &inventory::Inventory) -> Re
     Ok(key)
 }
 pub async fn resume(s: &App) -> Result<()> {
-    let pending: Vec<Job> = sqlx::query_as("SELECT * FROM backup_logs WHERE status IN ('queued','running') AND deleted_at IS NULL ORDER BY created_at")
+    let started = &s.backup.started;
+    let pending: Vec<Job> = sqlx::query_as("SELECT * FROM backup_logs WHERE status IN ('queued','running') AND deleted_at IS NULL AND (?1='' OR created_at<?1) ORDER BY created_at")
+        .bind(started)
         .fetch_all(&s.db).await?;
     for j in pending {
         if matches!(j.status.as_str(), "queued" | "running") {
@@ -2085,6 +2091,39 @@ mod tests {
             .unwrap();
         assert_eq!(verified_dailies(&app).await, 1);
         assert!(unchanged_since_daily(&app).await.unwrap());
+    }
+    #[tokio::test]
+    async fn resume_leaves_jobs_this_run_started() {
+        let dir = tempfile::tempdir().unwrap();
+        let (app, _config) = bare_app(dir.path(), Settings::default()).await;
+        let a = admin(&app).await;
+        // Left running by a crash in an earlier run.
+        let stale = enqueue(&app, &a, "local", "manual", None).await.unwrap();
+        sqlx::query("UPDATE backup_logs SET status='running',created_at='2020-01-01T00:00:00.000000Z' WHERE id=?")
+            .bind(&stale.id)
+            .execute(&app.db)
+            .await
+            .unwrap();
+        // Started by an administrator in this run before resume got to run.
+        let live = enqueue(&app, &a, "local", "manual", None).await.unwrap();
+        sqlx::query("UPDATE backup_logs SET status='running' WHERE id=?")
+            .bind(&live.id)
+            .execute(&app.db)
+            .await
+            .unwrap();
+        resume(&app).await.unwrap();
+        let status = |job: String| {
+            let db = app.db.clone();
+            async move {
+                sqlx::query_scalar::<_, String>("SELECT status FROM backup_logs WHERE id=?")
+                    .bind(job)
+                    .fetch_one(&db)
+                    .await
+                    .unwrap()
+            }
+        };
+        assert_eq!(status(stale.id).await, "failed");
+        assert_eq!(status(live.id).await, "running");
     }
     #[tokio::test]
     async fn close_time_daily_makes_no_network_call() {

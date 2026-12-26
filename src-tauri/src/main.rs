@@ -172,8 +172,11 @@ if !smoke&&!isolated{
 let jobs=background_state.clone();
 let media=background_dir.join("media");
 let db_key=background_key;
+// The post-upgrade attachment check can take minutes on a large media folder, so it runs on
+// its own and never holds up crash recovery, the start-up daily or the copies.
+if upgraded{let pool=jobs.db.clone();let media=media.clone();let db_key=db_key.clone();
+tauri::async_runtime::spawn(async move{let _=thalas::core::db::check_attachments(&pool,media,&db_key).await;});}
 tauri::async_runtime::spawn(async move{
-if upgraded{let _=thalas::core::db::check_attachments(&jobs.db,media.clone(),&db_key).await;}
 let _=thalas::core::storage::expire_unlinked(&jobs.db,&media,chrono::Utc::now()).await;
 let _=backup::resume(&jobs).await;let _=backup::daily(&jobs,false).await;
 loop{let _=backup::transfer(&jobs).await;tokio::time::sleep(std::time::Duration::from_secs(30)).await;}
