@@ -161,9 +161,6 @@ function Steps({
             </li>
           );
         })}
-        <li className="ml-auto text-sm text-muted-foreground">
-          Step {current} of 3
-        </li>
       </ol>
     </nav>
   );

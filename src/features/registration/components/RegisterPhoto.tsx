@@ -93,14 +93,26 @@ export function RegisterPhoto({
         <span className="font-normal text-muted-foreground">(optional)</span>
       </span>
       <div className="flex flex-wrap items-start gap-4">
-        <PersonAvatar
-          name={name || "New child"}
-          src={local?.url}
-          mediaId={local ? undefined : photo?.id}
-          size="xl"
-          alt={photo ? "Child photo preview" : "No photo yet"}
-          className="photo-preview"
-        />
+        {!local && !photo && !name.trim() ? (
+          // A neutral camera until there is a name to draw initials from.
+          <span
+            role="img"
+            aria-label="No photo yet"
+            data-slot="avatar"
+            className="photo-preview relative inline-flex h-28 w-24 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-muted text-muted-foreground ring-1 ring-image-border ring-inset"
+          >
+            <Camera className="size-7" aria-hidden />
+          </span>
+        ) : (
+          <PersonAvatar
+            name={name}
+            src={local?.url}
+            mediaId={local ? undefined : photo?.id}
+            size="xl"
+            alt={photo ? "Child photo preview" : "No photo yet"}
+            className="photo-preview"
+          />
+        )}
         <div className="grid min-w-0 flex-1 content-start gap-2">
           <p className="text-sm text-muted-foreground">
             A clear face photo. JPG or PNG, or take it with the webcam.

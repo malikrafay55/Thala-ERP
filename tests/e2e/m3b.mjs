@@ -478,6 +478,10 @@ export async function exerciseM3b({ page, browser, api, raw, village }) {
   // A draft left by an earlier check would open on its own step.
   const leftover = page.getByRole("button", { name: "Discard draft" });
   if (await leftover.count()) await leftover.click();
+  // The numbered steps stand alone, and the photo shows a camera until a name exists.
+  assert.equal(await page.getByText(/Step \d of 3/).count(), 0);
+  const noPhoto = page.getByRole("img", { name: "No photo yet" });
+  assert.equal(await noPhoto.locator("svg").count(), 1, "camera before a name");
   await page.getByRole("button", { name: "Next: Family" }).click();
   await page
     .getByRole("group", { name: "Child" })
@@ -493,6 +497,10 @@ export async function exerciseM3b({ page, browser, api, raw, village }) {
     })
     .waitFor();
   await page.locator("[name=full_name]").fill("Noor Synthetic Fatima");
+  await page
+    .getByRole("img", { name: "No photo yet" })
+    .getByText("NF")
+    .waitFor();
   await page.locator('[data-date-for="dob"]').fill("14/06/2021");
   await page.locator("[name=gender]").selectOption("female");
   await page.locator("[name=blood_group]").selectOption("O+");
