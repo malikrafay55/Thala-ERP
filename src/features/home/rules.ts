@@ -102,6 +102,15 @@ export function bloodLine(r: QueueRow): {
       sub: r.started_at ? "Bag running" : "Blood arranged",
       tone: "muted",
     };
+  // Without blood bank view the donor's name is withheld, so the state is the whole line.
+  if (!r.assigned_donor_name)
+    return r.donor_arrived_at
+      ? { main: "Donor is here", sub: "", tone: "muted" }
+      : {
+          main: "Donor arranged",
+          sub: r.arrived_at ? "Not here yet" : "",
+          tone: r.arrived_at ? "warn" : "muted",
+        };
   if (r.donor_arrived_at)
     return { main: who, sub: "Donor is here", tone: "muted" };
   return {
