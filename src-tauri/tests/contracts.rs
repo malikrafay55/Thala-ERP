@@ -5269,6 +5269,18 @@ async fn donor_copy_keeps_the_clinical_minimum_only() {
     let family = c.get(&format!("patients/{p}"), 200).await["patient"]["family_id"].clone();
     c.post("patients", json!({"patient":{"full_name":"Synthetic Brother","dob":"2016-05-01","gender":"male","blood_group":"A+","address":"Synthetic","village_id":village,"phone":"0300-0000000","lifecycle_status":"active","status_date":"2025-01-01","diagnosis":"Synthetic"},"family":{"id":family},"support":{"effective_on":"2025-01-01","reason":"Initial","free_medicines":true,"free_lab_tests":false,"blood_transfusion_support":true,"financial_assistance":false},"media_ids":[]}), 201).await;
     c.post("transfusions", json!({"patient_id":p,"performed_on":day(-3),"facility":"Demo","transfused_group":"A+","pre_hb":8,"quantity":1,"unit":"units","reaction":"mild","reaction_notes":"Synthetic rash note"}), 201).await;
+    // A cancelled booking whose reason is staff free text.
+    let booking = c
+        .post("transfusions", json!({"patient_id":p,"due_on":day(4)}), 201)
+        .await;
+    c.send(
+        "POST",
+        &format!("transfusions/{}/cancel", key(&booking)),
+        json!({"reason":"other","note":"Synthetic cancel remark"}),
+        rev(&booking),
+        200,
+    )
+    .await;
     c.post("consultations", json!({"patient_id":p,"scheduled_on":day(-2),"completed_on":day(-2),"status":"completed","doctor":"Dr. Synthetic","facility":"Demo OPD","purpose":"Synthetic viral follow-up","weight_kg":18.5,"height_cm":112.0,"instructions":"Synthetic home advice","treatment":"Synthetic private plan"}), 201).await;
     // A viral screening report with an open order, and a custom HBsAg reading recorded beside an
     // ordinary reading in another category.
@@ -5423,9 +5435,13 @@ async fn donor_copy_keeps_the_clinical_minimum_only() {
     assert!(sections["assistance"].is_null());
     let visits = sections["transfusions"].as_array().unwrap();
     assert!(!visits.is_empty());
+    assert!(visits.iter().all(|t| t["reaction_notes"].is_null()
+        && t["mismatch_reason"].is_null()
+        && t["cancel_reason"].is_null()));
+    // The cancelled booking stays on the copy, without its reason.
     assert!(visits
         .iter()
-        .all(|t| t["reaction_notes"].is_null() && t["mismatch_reason"].is_null()));
+        .any(|t| t["id"] == booking["id"] && t["cancelled_at"].is_string()));
     let checkups = sections["consultations"].as_array().unwrap();
     assert_eq!(checkups.len(), 1);
     assert_eq!(checkups[0]["status"], "completed");
@@ -5454,6 +5470,7 @@ async fn donor_copy_keeps_the_clinical_minimum_only() {
         "Synthetic home advice",
         "Synthetic private plan",
         "Synthetic rash note",
+        "Synthetic cancel remark",
         "synthetic\\\":\\\"extra",
         "positive",
     ] {

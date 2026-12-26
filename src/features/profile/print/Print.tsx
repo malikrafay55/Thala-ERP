@@ -773,7 +773,7 @@ function Transfusions({ p }: { p: Profile }) {
                   "",
                   t.facility ?? "",
                   t.cancelled_at
-                    ? `Booking for ${formatDate(t.due_on)} cancelled on ${formatDate(t.cancelled_at)}: ${t.cancel_reason ?? ""}`
+                    ? `Booking for ${formatDate(t.due_on)} cancelled on ${formatDate(t.cancelled_at)}${t.cancel_reason ? `: ${t.cancel_reason}` : ""}`
                     : "Booked, not recorded yet",
                 ],
           )}

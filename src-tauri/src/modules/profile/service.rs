@@ -392,7 +392,7 @@ struct Cut {
 /// Owner decision 2026-12-24 (replaces D6): hepatitis B, hepatitis C and HIV results and the
 /// warnings block are hidden too, and so are notes, the mother's name, the father's work, brothers
 /// and sisters, support changes, financial aid, all documents and the activity timeline.
-pub const DONOR_SAFE_HIDDEN: [&str; 23] = [
+pub const DONOR_SAFE_HIDDEN: [&str; 24] = [
     "CNIC",
     "B-Form",
     "Phone",
@@ -409,6 +409,7 @@ pub const DONOR_SAFE_HIDDEN: [&str; 23] = [
     "Clinical notes",
     "Consultation notes",
     "Transfusion reaction notes",
+    "Booking cancel reasons",
     "Lab report notes",
     "Mother's name and work",
     "Father's work",
@@ -544,6 +545,8 @@ pub fn donor_safe(o: &mut Output) {
     for t in p.transfusions.iter_mut().flatten() {
         t.reaction_notes = None;
         t.mismatch_reason = None;
+        // Staff free text; the copy still says the booking was cancelled and when.
+        t.cancel_reason = None;
     }
     for c in p.consultations.iter_mut().flatten() {
         c.purpose = String::new();

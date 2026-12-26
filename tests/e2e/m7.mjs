@@ -506,6 +506,7 @@ async function run({ page, browser, out, kept }) {
     assert(full.includes(v), "full copy shows " + v);
   assert.match(full, /Positive/, "full copy shows screening results");
   assert.match(full, /HBsAg/, "full copy shows the viral screening report");
+  assert.match(full, /Booked by mistake/, "full copy shows the cancel reason");
   await shot("complete-file");
   await dialog.getByRole("checkbox", { name: /^Donor copy/ }).click();
   await dialog.locator('.paper.doc[data-copy="donor_safe"]').waitFor();
@@ -532,6 +533,12 @@ async function run({ page, browser, out, kept }) {
     /HBsAg|Viral Screening/,
     "donor copy hides the viral screening report",
   );
+  assert.doesNotMatch(
+    safe,
+    /Booked by mistake/,
+    "donor copy hides cancel reasons",
+  );
+  assert.match(safe, /cancelled on/, "donor copy keeps the cancelled booking");
   assert.doesNotMatch(safe, /Monthly income|33,000/, "household income");
   assert.doesNotMatch(safe, /Verified at a home visit/, "verification notes");
   // Clinical minimum: no screening rows, family details or document index.
@@ -541,7 +548,7 @@ async function run({ page, browser, out, kept }) {
   assert(safe.includes(CHILD.name) && safe.includes(child.reg_no));
   await shot("complete-file-donor-safe");
   console.log(
-    "PASS donor copy PDF omits screening results and the viral screening report, B-Form, CNIC, phone, street address and income; paper stays white in dark mode",
+    "PASS donor copy PDF omits screening results and the viral screening report, booking cancel reasons, B-Form, CNIC, phone, street address and income; paper stays white in dark mode",
   );
   // The date range filters the history.
   await dialog.getByRole("checkbox", { name: /^Donor copy/ }).click();
