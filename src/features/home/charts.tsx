@@ -13,7 +13,7 @@ export function Spark({
   high: number;
   band: boolean;
 }) {
-  const W = 92,
+  const W = 84,
     H = 34,
     lo = 5.5,
     hi = 11;
