@@ -38,8 +38,8 @@ export async function exerciseM8({ page, browser }) {
     const value = r.headers().authorization;
     if (value?.startsWith("Bearer ")) bearer = value;
   });
-  await navTo(page, "Dashboard");
-  await page.getByRole("heading", { name: "Dashboard", exact: true }).waitFor();
+  await navTo(page, "Reports");
+  await page.getByRole("heading", { name: "Reports", exact: true }).waitFor();
   await page.locator("[data-summary]").waitFor();
   await page.waitForLoadState("networkidle");
   const base = await page.evaluate(() => window.__CLINIC__.url);
@@ -129,7 +129,7 @@ export async function exerciseM8({ page, browser }) {
   // A number opens its screen.
   await page.locator("[data-figure=patients]").click();
   await page.getByRole("heading", { name: "Patients", exact: true }).waitFor();
-  await navTo(page, "Dashboard");
+  await navTo(page, "Reports");
   await page.locator("[data-summary]").waitFor();
   console.log(
     "PASS dashboard summary and money sentences match the API, balance table, blood and action lists side by side, linked numbers",
@@ -229,7 +229,7 @@ export async function exerciseM8({ page, browser }) {
     await scheme(page, mode);
     for (const size of SIZES) {
       await page.setViewportSize(size);
-      for (const screen of ["Dashboard", "Data import and export"]) {
+      for (const screen of ["Reports", "Data import and export"]) {
         await navTo(page, screen);
         await page.locator("main h1").first().waitFor();
         await page.waitForLoadState("networkidle");
@@ -241,7 +241,7 @@ export async function exerciseM8({ page, browser }) {
         if (shots) {
           const dir = join(shots, mode);
           await mkdir(dir, { recursive: true });
-          const slug = screen === "Dashboard" ? "dashboard" : "data";
+          const slug = screen === "Reports" ? "dashboard" : "data";
           await page.screenshot({
             path: join(dir, slug + "-" + size.width + ".png"),
           });
@@ -343,13 +343,17 @@ export async function exerciseM8({ page, browser }) {
   await page.unroute(me);
   await page.getByRole("button", { name: "Try again" }).click();
   await page.locator("[data-boot]").waitFor({ state: "detached" });
-  await page.getByRole("heading", { name: /^(Today|Patients)$/ }).waitFor();
+  await page
+    .getByRole("heading", {
+      name: /^(Patients|(Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day, \d{1,2} [A-Z][a-z]{2} \d{4})$/,
+    })
+    .waitFor();
   console.log(
     "PASS boot screen while the session is checked, failure with Try again and Sign out, recovers",
   );
 
   // A lock survives a reload: the password is asked again before any screen shows.
-  await navTo(page, "Dashboard");
+  await navTo(page, "Reports");
   await page.locator("[data-summary]").waitFor();
   await userMenu(page, "Lock screen");
   const lock = page.getByRole("dialog", { name: "Screen locked" });
@@ -362,7 +366,11 @@ export async function exerciseM8({ page, browser }) {
   await lock.locator("#lock-password").fill(PASSWORD);
   await lock.getByRole("button", { name: "Continue" }).click();
   await lock.waitFor({ state: "hidden" });
-  await page.getByRole("heading", { name: /^(Today|Patients)$/ }).waitFor();
+  await page
+    .getByRole("heading", {
+      name: /^(Patients|(Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day, \d{1,2} [A-Z][a-z]{2} \d{4})$/,
+    })
+    .waitFor();
   console.log("PASS lock survives a reload and unlocks with the password");
 
   // Theme review: the main screens in light and dark for the screenshot set.

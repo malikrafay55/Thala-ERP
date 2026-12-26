@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { navTo } from "./nav.mjs";
+import { navTo, waitHome } from "./nav.mjs";
 
 const PASSWORD = "example-only-222";
 
@@ -187,8 +187,8 @@ export async function exerciseSettings({ page, api }) {
   assert.equal(settings.slip_reminder, "Bring this slip to every visit.");
   assert.equal(settings.hb_reference_g_dl, null);
   await page.reload();
-  // Today's list is the landing screen since 0.1.7 M4.
-  await page.getByRole("heading", { name: "Today", exact: true }).waitFor();
+  // Home is the landing screen since 0.1.10.
+  await waitHome(page);
   await navTo(page, "Clinic settings");
   await page.getByRole("heading", { name: "Clinic settings" }).waitFor();
   assert.equal(await page.locator("#weekly-off").inputValue(), "friday");

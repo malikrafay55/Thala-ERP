@@ -780,7 +780,7 @@ async function run({ page, browser, out, kept }) {
     assert(weekly.includes(h), "weekly sheet shows " + h);
   await shot("weekly-blood-sheet");
   await close(dialog);
-  await navTo(page, "Dashboard");
+  await navTo(page, "Reports");
   const reports = page.locator("select[name=report]");
   await reports.selectOption("blood-groups");
   await page.waitForLoadState("networkidle");

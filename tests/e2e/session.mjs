@@ -104,7 +104,11 @@ export async function exerciseSession({
   });
   await page.clock.install();
   await page.reload();
-  await page.getByRole("heading", { name: /^(Today|Patients)$/ }).waitFor();
+  await page
+    .getByRole("heading", {
+      name: /^(Patients|(Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day, \d{1,2} [A-Z][a-z]{2} \d{4})$/,
+    })
+    .waitFor();
 
   await click("Users and permissions");
   await addUser(page, "session-clerk");
@@ -188,7 +192,11 @@ export async function exerciseSession({
   await unlock.getByRole("button", { name: "Continue" }).click();
   await unlock.waitFor({ state: "hidden" });
   await sidebar(page).waitFor();
-  await page.getByRole("heading", { name: /^(Today|Patients)$/ }).waitFor();
+  await page
+    .getByRole("heading", {
+      name: /^(Patients|(Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day, \d{1,2} [A-Z][a-z]{2} \d{4})$/,
+    })
+    .waitFor();
   // Unlocking carries on with the same session, which works again.
   assert.equal(current, kept);
   assert.equal(kept, lockedToken);
@@ -251,7 +259,11 @@ export async function exerciseSession({
   await expectStatus(status, adminToken, 401, "token after sign-out");
   await credentials("session-clerk");
   await click("Sign in");
-  await page.getByRole("heading", { name: /^(Today|Patients)$/ }).waitFor();
+  await page
+    .getByRole("heading", {
+      name: /^(Patients|(Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day, \d{1,2} [A-Z][a-z]{2} \d{4})$/,
+    })
+    .waitFor();
   await nav("Register child");
   await page.locator("[name=full_name]").waitFor();
   assert.equal(await page.locator("[name=full_name]").inputValue(), "");
@@ -276,7 +288,11 @@ export async function exerciseSession({
   await fill("username", "session-clerk");
   await fill("password", "example-only-333");
   await click("Sign in");
-  await page.getByRole("heading", { name: /^(Today|Patients)$/ }).waitFor();
+  await page
+    .getByRole("heading", {
+      name: /^(Patients|(Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day, \d{1,2} [A-Z][a-z]{2} \d{4})$/,
+    })
+    .waitFor();
   // Open Patients first so Register child is one click once the account is revoked.
   await nav("Patient list");
   await page.getByRole("heading", { name: "Patients" }).waitFor();
@@ -334,7 +350,11 @@ export async function exerciseSession({
   // draft cannot be read and are removed.
   await credentials("demo-admin");
   await click("Sign in");
-  await page.getByRole("heading", { name: /^(Today|Patients)$/ }).waitFor();
+  await page
+    .getByRole("heading", {
+      name: /^(Patients|(Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day, \d{1,2} [A-Z][a-z]{2} \d{4})$/,
+    })
+    .waitFor();
   await nav("Register child");
   await fill("full_name", CHILD);
   await page.waitForFunction(() =>
@@ -436,7 +456,11 @@ async function packagedCsp({ browser, server, host, setup }) {
     await page.locator('[name="username"]').fill("demo-admin");
     await page.locator('[name="password"]').fill(PASSWORD);
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
-    await page.getByRole("heading", { name: /^(Today|Patients)$/ }).waitFor();
+    await page
+      .getByRole("heading", {
+        name: /^(Patients|(Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day, \d{1,2} [A-Z][a-z]{2} \d{4})$/,
+      })
+      .waitFor();
     assert.equal(
       await page.evaluate(() =>
         document.documentElement.classList.contains("dark"),
@@ -471,11 +495,7 @@ async function packagedCsp({ browser, server, host, setup }) {
       ),
       true,
     );
-    for (const screen of [
-      "Dashboard",
-      "Register child",
-      "Backups and licence",
-    ]) {
+    for (const screen of ["Reports", "Register child", "Backups and licence"]) {
       await navTo(page, screen);
       await page.waitForLoadState("networkidle");
     }

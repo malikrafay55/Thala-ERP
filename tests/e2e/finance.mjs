@@ -209,7 +209,7 @@ export async function finance({
     .filter({ hasText: /^5,200$/ })
     .waitFor();
   await page.screenshot({ path: ".tools/m6-ledger.png", fullPage: true });
-  await click("Dashboard");
+  await click("Reports");
   await page.locator("[name=report]").selectOption("income-expense");
   await page
     .getByText(/2,500.55/)
