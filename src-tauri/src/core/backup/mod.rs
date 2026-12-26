@@ -481,35 +481,41 @@ async fn rotate_daily(s: &App, folder: PathBuf, key: [u8; 32], actor: &str) -> R
                 kept = true;
             }
         }
-        let mut tx = s.db.begin_with("BEGIN IMMEDIATE").await?;
-        for (job, target) in &removed_copies {
-            // The copy is gone; its job leaves the list so it is not removed twice.
-            sqlx::query("UPDATE backup_logs SET deleted_at=?1,updated_at=?1 WHERE id=?2")
-                .bind(now())
-                .bind(job)
-                .execute(&mut *tx)
+        if !removed_copies.is_empty() {
+            let mut tx = s.db.begin_with("BEGIN IMMEDIATE").await?;
+            for (job, target) in &removed_copies {
+                // The copy is gone; its job leaves the list so it is not removed twice.
+                sqlx::query("UPDATE backup_logs SET deleted_at=?1,updated_at=?1 WHERE id=?2")
+                    .bind(now())
+                    .bind(job)
+                    .execute(&mut *tx)
+                    .await?;
+                audit::log(
+                    &mut tx,
+                    actor,
+                    "administration",
+                    job,
+                    "STATUS_CHANGE",
+                    Some(&format!(
+                        "Expired daily removed from the {}",
+                        if target == "cloud" {
+                            "cloud copy"
+                        } else {
+                            "sync folder"
+                        }
+                    )),
+                )
                 .await?;
-            audit::log(
-                &mut tx,
-                actor,
-                "administration",
-                job,
-                "STATUS_CHANGE",
-                Some(&format!(
-                    "Expired daily removed from the {}",
-                    if target == "cloud" {
-                        "cloud copy"
-                    } else {
-                        "sync folder"
-                    }
-                )),
-            )
-            .await?;
+            }
+            tx.commit().await?;
         }
         if kept {
-            tx.commit().await?;
             continue;
         }
+        // The superseded jobs and the cleanup row are committed only once the file is gone. A
+        // file that cannot be removed (antivirus, a sync client holding it, read-only folder)
+        // is skipped and left for the next retention check, with nothing written for it.
+        let mut tx = s.db.begin_with("BEGIN IMMEDIATE").await?;
         let jobs: Vec<String> = sqlx::query_scalar(
             "UPDATE backup_logs SET status='failed',error_code='SUPERSEDED_BY_RETENTION',
              updated_at=?1,finished_at=?1 WHERE manifest_key=?2 AND operation='daily'
@@ -539,8 +545,11 @@ async fn rotate_daily(s: &App, folder: PathBuf, key: [u8; 32], actor: &str) -> R
             Some("Daily retention cleanup requested"),
         )
         .await?;
+        if fs::remove_file(&path).is_err_and(|e| e.kind() != std::io::ErrorKind::NotFound) {
+            tx.rollback().await?;
+            continue;
+        }
         tx.commit().await?;
-        fs::remove_file(path).map_err(|_| INTERNAL)?;
     }
     let mut places = vec![folder];
     if let Some(dir) = settings.sync.clone() {
@@ -662,8 +671,9 @@ pub async fn transfer(s: &App) -> Result<()> {
     if s.backup.retention_checked.lock().unwrap().is_none() {
         if let Ok(_serial) = s.backup.serial.try_lock() {
             let folder = s.backup.folder()?;
+            // A failed retention pass never holds up the uploads below; it stays due.
             if folder.is_dir() {
-                rotate_daily(s, folder, recovery, crate::core::SYSTEM_ACTOR).await?;
+                let _ = rotate_daily(s, folder, recovery, crate::core::SYSTEM_ACTOR).await;
             }
         }
     }
@@ -1942,6 +1952,61 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(status(&app).await.unwrap().media_problems, 0);
+    }
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn undeletable_expired_daily_does_not_block_queued_copies() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let sync = dir.path().join("sync");
+        fs::create_dir_all(&sync).unwrap();
+        let settings = Settings {
+            sync: Some(sync.clone()),
+            ..Default::default()
+        };
+        let (app, config) = bare_app(dir.path(), settings).await;
+        let a = admin(&app).await;
+        let folder = app.backup.folder().unwrap();
+        fs::create_dir_all(&folder).unwrap();
+        let key = config.recovery;
+        let old = "daily-20250101T000000000000-a.thalas";
+        let newer = "daily-20250101T000000000001-b.thalas";
+        archive::transfer_fixture(&folder.join(old), &key, &[b"only"]);
+        archive::transfer_fixture(&folder.join(newer), &key, &[b"kept"]);
+        let job = enqueue(&app, &a, "sync_folder", "daily", Some(newer))
+            .await
+            .unwrap();
+        let cleanups = || async {
+            sqlx::query_scalar::<_, i64>(
+                "SELECT count(*) FROM audit_logs WHERE reason='Daily retention cleanup requested'",
+            )
+            .fetch_one(&app.db)
+            .await
+            .unwrap()
+        };
+        // The expired archive cannot be deleted (on Windows: antivirus or a sync client holding it).
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o555)).unwrap();
+        let first = transfer(&app).await;
+        *app.backup.retention_checked.lock().unwrap() = None;
+        let second = transfer(&app).await;
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(first.is_ok() && second.is_ok());
+        let status: String = sqlx::query_scalar("SELECT status FROM backup_logs WHERE id=?")
+            .bind(&job.id)
+            .fetch_one(&app.db)
+            .await
+            .unwrap();
+        assert_eq!(status, "verified");
+        assert!(sync.join(newer).exists());
+        assert!(folder.join(old).exists());
+        // Skipped files write nothing, so a retry every 30 seconds adds no audit rows.
+        assert_eq!(cleanups().await, 0);
+        assert!(app.backup.retention_checked.lock().unwrap().is_some());
+        // Once the file can be removed, the next check removes it and records it once.
+        *app.backup.retention_checked.lock().unwrap() = None;
+        transfer(&app).await.unwrap();
+        assert!(!folder.join(old).exists());
+        assert_eq!(cleanups().await, 1);
     }
     #[tokio::test]
     async fn close_time_daily_makes_no_network_call() {

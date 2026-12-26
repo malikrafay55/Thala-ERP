@@ -489,8 +489,10 @@ pub fn prune_objects(dir: &Path, key: &[u8], now: std::time::SystemTime) -> Fall
             .and_then(|m| now.duration_since(m).ok())
             .is_some_and(|age| age >= OBJECT_GRACE);
         if meta.is_file() && !meta.file_type().is_symlink() && !reparse_point(&meta) && old {
-            fs::remove_file(entry.path())?;
-            removed.push(name);
+            // A file that cannot be removed now is left for the next pass.
+            if fs::remove_file(entry.path()).is_ok() {
+                removed.push(name);
+            }
         }
     }
     Ok(removed)
