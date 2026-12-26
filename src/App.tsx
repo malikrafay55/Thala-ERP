@@ -26,11 +26,13 @@ import { Label } from "./shared/ui/label";
 import { ApiError, authorize, bearer, pause } from "./shared/api/client";
 import { PasswordInput } from "./shared/ui/PasswordInput";
 import { can, edit as canEdit } from "./shared/ui/Operations";
-import { Today } from "./features/alerts/components/Today";
 import { Home } from "./features/home";
 import { lazy, Suspense } from "react";
-// Screens other than Today, Patients and Registration load when first opened, so the
+// Screens other than Home, Patients and Registration load when first opened, so the
 // first screen does not wait for charts, the map, money, staff or settings code.
+const Today = lazy(async () => ({
+  default: (await import("./features/alerts/components/Today")).Today,
+}));
 const AreaMap = lazy(async () => ({
   default: (await import("./features/locations")).AreaMap,
 }));
