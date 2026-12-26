@@ -31,14 +31,31 @@ pub const DONOR_AGE: Error = Error(422, "DONOR_AGE");
 pub const DONOR_AGES: std::ops::RangeInclusive<i32> = 18..=60;
 /// Whole years between `dob` and `on` must be within [`DONOR_AGES`].
 pub fn donor_age(dob: &str, on: &str) -> Result<()> {
-    use chrono::Datelike;
-    let (dob, on) = (reg::date(dob)?, reg::date(on)?);
-    let years =
-        on.year() - dob.year() - i32::from((on.month(), on.day()) < (dob.month(), dob.day()));
-    if !DONOR_AGES.contains(&years) {
+    if !DONOR_AGES.contains(&years_on(dob, on)?) {
         return Err(DONOR_AGE);
     }
     Ok(())
+}
+/// Full years of age on `on` for someone born on `dob`.
+fn years_on(dob: &str, on: &str) -> Result<i32> {
+    use chrono::Datelike;
+    let (dob, on) = (reg::date(dob)?, reg::date(on)?);
+    Ok(on.year() - dob.year() - i32::from((on.month(), on.day()) < (dob.month(), dob.day())))
+}
+/// For corrections of a donation already recorded (who really gave, or the donor's real date of
+/// birth): the age is not refused, since the record must say what happened. Returns the audit
+/// note when the donor was outside 18 to 60 on that day. New donations still use [`donor_age`].
+/// Owner default until confirmed (0.1.10).
+fn age_note(dob: &str, on: &str) -> Result<Option<String>> {
+    let years = years_on(dob, on)?;
+    Ok((!DONOR_AGES.contains(&years)).then(|| {
+        format!(
+            "donor was {years} on {}, outside {} to {}",
+            crate::core::text::date(on),
+            DONOR_AGES.start(),
+            DONOR_AGES.end()
+        )
+    }))
 }
 /// Same-day and 90-day checks for a donation of `donor` on `on`. Returns the audit note when an
 /// old donation is accepted within 90 days of another with the staff member's reason.
@@ -245,10 +262,15 @@ pub async fn edit(
     {
         return Err(CONFLICT);
     }
+    // A corrected date of birth is kept even when it puts a recorded donation outside 18 to 60;
+    // the edit's reason is required and the audit row notes each such donation.
+    let mut note = reason.clone();
     if v.dob != old.dob {
         donor_age(&v.dob, &reg::today().to_string())?;
         for on in repo::donation_dates(&mut tx, key).await? {
-            donor_age(&v.dob, &on)?;
+            if let Some(age) = age_note(&v.dob, &on)? {
+                note.push_str(&format!(" ({age})"));
+            }
         }
     }
     let newer = match (&v.last_donation_date, &old.last_donation_date) {
@@ -262,7 +284,7 @@ pub async fn edit(
         may_donate(&old)?;
         donor_age(&v.dob, on)?;
     }
-    audit::change(&mut tx, &a.id, MODULE, key, &reason, &old).await?;
+    audit::change(&mut tx, &a.id, MODULE, key, &note, &old).await?;
     repo::save(&mut tx, &a.id, key, &v).await?;
     if let Some(on) = newer {
         prior_donation(
@@ -421,7 +443,7 @@ pub(crate) async fn replace_in(
     let from = donor(tx, &old.donor_id).await?;
     let to = donor(tx, &v.donor_id).await?;
     reg::event_date(&old.donated_on, &to.dob, true)?;
-    donor_age(&to.dob, &old.donated_on)?;
+    let age = age_note(&to.dob, &old.donated_on)?;
     // A correction records who really gave: a donation within 90 days of another of the new
     // donor is kept with a note in the audit log; a second donation on the same day is refused.
     let (same, near) = repo::spacing(
@@ -480,6 +502,9 @@ pub(crate) async fn replace_in(
             " (within 90 days of the donation on {})",
             crate::core::text::date(&near)
         ));
+    }
+    if let Some(age) = age {
+        note.push_str(&format!(" ({age})"));
     }
     audit::change(tx, &a.id, MODULE, &to.id, &note, &to).await?;
     for d in [&from.id, &to.id] {

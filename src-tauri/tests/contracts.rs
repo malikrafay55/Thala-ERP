@@ -6730,33 +6730,70 @@ async fn donor_age_cooldown_same_day_and_replacement_round_trip() {
         "DONATION_SAME_DAY"
     );
     assert!(!theirs["id"].is_null());
-    // Moving a donation to a donor outside 18 to 60 on that donation date is refused.
+    // Corrections record what happened (owner default 0.1.10): a corrected date of birth that
+    // puts a recorded donation outside 18 to 60 is kept with its reason and an audit note.
+    let b_edit = c.get(&format!("blood-donors/{}", key(&b)), 200).await;
+    let b_fixed = c
+        .send(
+            "PATCH",
+            &format!("blood-donors/{}", key(&b)),
+            json!({"dob":years_ago(18),"reason":"Real date of birth from the CNIC"}),
+            rev(&b_edit),
+            200,
+        )
+        .await;
+    assert_eq!(b_fixed["dob"], json!(years_ago(18)));
     assert_eq!(
-        c.refused(
+        audit_reason(
+            &db,
+            key(&b),
+            "Real date of birth from the CNIC (donor was 17 on %, outside 18 to 60)"
+        )
+        .await,
+        1
+    );
+    // A correction without a reason is still refused.
+    c.send(
+        "PATCH",
+        &format!("blood-donors/{}", key(&b)),
+        json!({"dob":years_ago(19),"reason":"  "}),
+        rev(&b_fixed),
+        400,
+    )
+    .await;
+    // Moving a donation to the donor who really gave is kept when that donor was outside 18 to
+    // 60 on the day, with a note on the new donor's audit row.
+    let moved_young = c
+        .send(
             "POST",
             &format!("blood-donations/{}/replace", key(&mine)),
             json!({"donor_id":key(&young),"reason":"Wrong donor picked"}),
             rev(&mine),
-            422
+            200,
+        )
+        .await;
+    assert_eq!(moved_young["donor_id"], young["id"]);
+    assert_eq!(
+        audit_reason(
+            &db,
+            key(&young),
+            "Donation moved to%Wrong donor picked%(donor was 17 on %, outside 18 to 60)"
         )
         .await,
-        "DONOR_AGE"
+        1
     );
-    // Editing dob so an existing donation falls outside 18 to 60 is refused too.
-    let mut b_edit = c.get(&format!("blood-donors/{}", key(&b)), 200).await;
+    // A new donation from before the donor turned 18 is still refused.
     assert_eq!(
         c.refused(
-            "PATCH",
-            &format!("blood-donors/{}", key(&b)),
-            json!({"dob":years_ago(18),"reason":"Typo check"}),
-            rev(&b_edit),
+            "POST",
+            "blood-donations",
+            json!({"donor_id":key(&young),"donated_on":day(-200)}),
+            "",
             422
         )
         .await,
         "DONOR_AGE"
     );
-    b_edit = c.get(&format!("blood-donors/{}", key(&b)), 200).await;
-    assert_ne!(b_edit["dob"], json!(years_ago(18)));
     // Editing last_donation_date within 90 days does not bypass cooldown with an edit reason alone.
     let fresh = c.get(&format!("blood-donors/{}", key(&other)), 200).await;
     assert_eq!(
