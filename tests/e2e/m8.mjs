@@ -432,9 +432,13 @@ export async function exerciseM8({ page, browser }) {
     .locator("[data-edition]")
     .getByText(/^Thalas, live clinic records$/)
     .waitFor();
-  await other
-    .getByText(/Thalas and Thalas Review each keep their own accounts/)
-    .waitFor();
+  // The edition note lives in Help, not on the sign-in form.
+  assert.equal(
+    await other
+      .getByText(/Thalas and Thalas Review each keep their own accounts/)
+      .count(),
+    0,
+  );
   await shot("login", other);
   const secret = other.locator('[name="password"]');
   await secret.fill(PASSWORD);

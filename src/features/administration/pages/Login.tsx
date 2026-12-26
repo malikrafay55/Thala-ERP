@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { ArrowRight, ShieldCheck } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import { Brand } from "../components/Brand";
 import { Button } from "../../../shared/ui/button";
 import { Input } from "../../../shared/ui/input";
@@ -306,58 +306,17 @@ export function Login({
   const lead =
     view === "recover"
       ? "For a Super Admin who forgot their password. You need the recovery key printed from Settings, Backups and licence."
-      : (setup
-          ? "Create the first Super Admin account on this computer."
-          : "Use your own username and password for this computer.") +
-        " Thalas and Thalas Review each keep their own accounts, so an account made in one does not sign in to the other.";
+      : setup
+        ? "Create the first Super Admin account on this computer."
+        : "Use your own username and password for this computer.";
 
   return (
-    <main className="grid min-h-dvh bg-background text-foreground md:grid-cols-[minmax(0,44%)_1fr]">
-      <aside className="relative hidden flex-col justify-between overflow-hidden border-r bg-sidebar p-[clamp(30px,5vw,88px)] text-sidebar-foreground md:flex">
-        <Brand />
-        <div className="relative z-10 my-16">
-          <p className="text-[clamp(2.4rem,4vw,4.8rem)] leading-[1.08] font-semibold tracking-tight text-foreground">
-            Care that stays
-            <br />
-            connected.
-          </p>
-          <p className="mt-5 max-w-sm text-lead text-muted-foreground">
-            One place for patient support, blood coordination and daily NGO
-            operations.
-          </p>
+    <main className="flex min-h-dvh flex-col items-center bg-background px-6 py-10 text-foreground">
+      <div className="my-auto grid w-full max-w-sm gap-6">
+        <div className="flex justify-center">
+          <Brand />
         </div>
-        <svg
-          viewBox="0 0 600 310"
-          className="pointer-events-none absolute bottom-0 left-0 w-full"
-          aria-hidden
-        >
-          <g fill="none" stroke="var(--border)" strokeWidth="1.2">
-            {Array.from({ length: 20 }, (_, i) => (
-              <path
-                key={i}
-                d={`M-20 ${100 + i * 9} C180 ${400 - i * 12} 330 ${-140 + i * 16} 640 ${100 + i * 9}`}
-              />
-            ))}
-          </g>
-          <circle
-            cx="445"
-            cy="89"
-            r="44"
-            fill="var(--primary)"
-            fillOpacity="0.22"
-          />
-          <path fill="var(--secondary)" d="M0 279Q330 160 640 255V340H0Z" />
-        </svg>
-        <span className="relative z-10 flex items-center gap-2 text-sm text-sidebar-foreground">
-          <ShieldCheck className="size-4" aria-hidden /> Works offline on this
-          computer
-        </span>
-      </aside>
-      <section className="flex px-6 py-6 md:h-dvh md:overflow-y-auto">
-        <div className="m-auto w-full max-w-sm rounded-lg border bg-card p-6 text-card-foreground shadow-sm sm:p-8">
-          <div className="mb-6 md:hidden">
-            <Brand />
-          </div>
+        <div className="rounded-lg border bg-card p-6 text-card-foreground shadow-sm sm:p-8">
           <p className="text-sm font-medium text-muted-foreground" data-edition>
             {review ? (
               <>
@@ -377,7 +336,7 @@ export function Login({
           <p className="mt-2 mb-6 text-body text-muted-foreground">{lead}</p>
           {view === "recover" ? recoverForm : signIn}
         </div>
-      </section>
+      </div>
     </main>
   );
 }
