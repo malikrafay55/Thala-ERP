@@ -177,6 +177,10 @@ pub struct PatientHit {
     pub next_due: Option<String>,
     /// True when the child is no longer active, so no next transfusion is shown.
     pub stopped: bool,
+    /// Hb before the latest recorded transfusion, and its day. Null without transfusions
+    /// view access, or when no transfusion with an Hb is recorded.
+    pub last_hb: Option<f64>,
+    pub last_hb_on: Option<String>,
     /// The child's current photo (GET /media/{id}); null when none was saved or the
     /// caller may not view registration records.
     pub photo_id: Option<String>,

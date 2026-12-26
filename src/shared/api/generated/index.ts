@@ -274,6 +274,11 @@ next_due: string | null,
  */
 stopped: boolean, 
 /**
+ * Hb before the latest recorded transfusion, and its day. Null without transfusions
+ * view access, or when no transfusion with an Hb is recorded.
+ */
+last_hb: number | null, last_hb_on: string | null, 
+/**
  * The child's current photo (GET /media/{id}); null when none was saved or the
  * caller may not view registration records.
  */
