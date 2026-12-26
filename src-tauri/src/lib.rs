@@ -64,6 +64,7 @@ pub fn router(s: App, host: String, origin: &'static str) -> Router {
         .merge(modules::alerts::router())
         .merge(modules::dashboard::router())
         .merge(modules::donations::router())
+        .merge(modules::home::router())
         .merge(modules::hr::router())
         .merge(modules::profile::router());
     Router::new()

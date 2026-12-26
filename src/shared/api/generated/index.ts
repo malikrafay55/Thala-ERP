@@ -34,13 +34,18 @@ district_id?: string | null, tehsil_id?: string | null, village_id?: string | nu
 export type Donation = { id: string, created_at: string, updated_at: string, created_by: string, donor_id: string, received_on: string, amount_paisa: number, fund: string, method: string, account_id: string | null, reference: string | null, notes: string | null, receipt_no: string, donor: string, voided: boolean, };
 export type DonationInput = { donor_id: string, received_on: string, amount_paisa: number, fund: string, method: string, account_id: string | null, reference: string | null, notes: string | null, };
 export type Pledge = { donor_id: string, name: string, due_paisa: number, paid_paisa: number, };
+export type PledgeDue = { donor_id: string, name: string, due_on: string, amount_paisa: number, };
 export type Statement = { donor: string, year: number, donations: Array<Donation>, totals_by_fund: Record<string, number>, in_kind_paisa: number, };
 export type Staff = { id: string, created_at: string, updated_at: string, created_by: string, name: string, cnic: string, phone: string, address: string, designation: string, joined_on: string, status: string, base_paisa: number, staff_code: string, media_ids: Array<string>, };
 export type StaffInput = { name: string, cnic: string, phone: string, address: string, designation: string, joined_on: string, status: string, base_paisa: number, media_ids: Array<string>, };
 export type Attendance = { id: string, created_at: string, updated_at: string, created_by: string, staff_id: string, work_date: string, status: string, };
 export type AttendanceInput = { staff_id: string, work_date: string, status: string, };
 export type AttendanceBatch = { month: string, entries: Array<AttendanceInput>, };
-export type PayrollRun = { id: string, created_at: string, updated_at: string, created_by: string, month: string, status: string, account_id: string, approved_by: string | null, approved_at: string | null, voided: boolean, };
+export type PayrollRun = { id: string, created_at: string, updated_at: string, created_by: string, month: string, status: string, account_id: string, approved_by: string | null, approved_at: string | null, voided: boolean, 
+/**
+ * Sum of the run's net salaries in whole paisa, and how many staff it pays.
+ */
+total_paisa: number, staff_count: number, };
 export type PayrollRunInput = { month: string, account_id: string, };
 export type PayrollItem = { 
 /**
@@ -106,7 +111,13 @@ historical?: boolean | null,
 reason?: string | null, };
 export type Deferral = { status: string, reason: string, };
 export type DonationReplace = { donor_id: string, reason: string, };
-export type DemandRow = { group: string, active: number, unscheduled: number, overdue: number, today_to_7: number, day_8_to_14: number, day_15_to_30: number, gross_bags: number, remaining_bags: number, ready: number, unassigned: number, shortage: boolean, };
+export type DemandRow = { group: string, active: number, unscheduled: number, overdue: number, today_to_7: number, day_8_to_14: number, day_15_to_30: number, gross_bags: number, remaining_bags: number, ready: number, unassigned: number, shortage: boolean, 
+/**
+ * With `window=7` only: bags needed and bags arranged on each of the next 7 days, today first.
+ * Overdue bookings count on today.
+ */
+by_day: Array<DayDemand>, };
+export type DayDemand = { date: string, bags: number, arranged: number, };
 export type DemandChild = { patient_id: string, reg_no: string, name: string, blood_group: string, village_id: string, district_id: string, tehsil_id: string, area: string, supported: boolean, due_on: string | null, last_hb: number | null, bags: number, estimated: boolean, arrangement_status: string, transfusion_id: string | null, assigned_donor_id: string | null, 
 /**
  * The assigned donor's name, so the board need not read every donor to show it.
@@ -150,7 +161,20 @@ remaining: number | null,
 /**
  * Low stock rows: the item's low-stock threshold.
  */
-threshold: number | null, };
+threshold: number | null, 
+/**
+ * Transfusion rows on Home: the child's last pre-transfusion Hb.
+ */
+last_hb: number | null, 
+/**
+ * Low stock rows on Home: about how many days the units left last at the last 30 days' use;
+ * null when nothing was issued in that time.
+ */
+days_cover: number | null, 
+/**
+ * `lab_interval` rows on Home: the last result of the test, when there is one.
+ */
+last_result: number | null, };
 export type AlertSummary = { critical_count: number, warning_count: number, upcoming_count: number, total_count: number, transfusions: number, consultations: number, lab_tests: number, medicine_stock: number, preview: Array<AlertPreview>, };
 export type AlertPreview = { title: string, 
 /**
@@ -214,7 +238,19 @@ export type Transfusion = { id: string, created_at: string, updated_at: string, 
  * Set when an open booking was cancelled with a reason; a cancelled booking is history, not
  * the open booking.
  */
-cancelled_at: string | null, cancelled_by: string | null, cancel_reason: string | null, donation_mismatch: boolean, 
+cancelled_at: string | null, cancelled_by: string | null, cancel_reason: string | null, 
+/**
+ * When the child came in for this open booking (UTC timestamp); cleared by an undo.
+ */
+arrived_at: string | null, 
+/**
+ * When the transfusion began in the chair; needs `arrived_at`.
+ */
+started_at: string | null, 
+/**
+ * When the committed donor came in. Null when the reader may not see donors.
+ */
+donor_arrived_at: string | null, donation_mismatch: boolean, 
 /**
  * The recorded actual donor is temporarily or permanently deferred (owner decision D2: warn,
  * allow). False when the reader may not see donors.
@@ -230,6 +266,7 @@ reason: string,
  * Required when `reason` is `other`; optional extra words otherwise.
  */
 note?: string | null, };
+export type Stage = { undo?: boolean, reason?: string | null, };
 export type CancelReason = { code: string, label: string, note_required: boolean, };
 export type Consultation = { id: string, created_at: string, updated_at: string, created_by: string, patient_id: string, scheduled_on: string, status: string, doctor: string, facility: string, purpose: string, completed_on: string | null, weight_kg: number | null, height_cm: number | null, instructions: string | null, treatment: string | null, follow_up_on: string | null, previous_id: string | null, media_ids: Array<string>, };
 export type ConsultationInput = { patient_id: string, scheduled_on: string, status: string, doctor: string, facility: string, purpose: string, completed_on: string | null, weight_kg: number | null, height_cm: number | null, instructions: string | null, treatment: string | null, follow_up_on: string | null, media_ids: Array<string>, };
@@ -412,8 +449,59 @@ hb_reference_g_dl: string | null,
 /**
  * D12: range check for a typed Hb reading, g/dL; no check while either end is empty.
  */
-hb_check_low_g_dl: string | null, hb_check_high_g_dl: string | null, };
+hb_check_low_g_dl: string | null, hb_check_high_g_dl: string | null, 
+/**
+ * Pre-transfusion Hb target band, g/dL (typically 9 to 10.5), drawn on the Hb chart and the
+ * Home sparkline; no band while either end is empty.
+ */
+hb_target_low_g_dl: string | null, hb_target_high_g_dl: string | null, 
+/**
+ * Months after the last ferritin result when Home lists the test as due; off while empty.
+ */
+ferritin_every_months: string | null, };
 export type ClinicSettingsInput = { settings: ClinicSettings, reason: string, };
+export type HomeToday = { date: string, counts: QueueCounts, rows: Array<QueueRow>, 
+/**
+ * The next day after today with open bookings, for an empty day.
+ */
+next_booking: NextBooking | null, };
+export type QueueCounts = { booked: number, waiting: number, in_chair: number, not_here: number, done: number, };
+export type NextBooking = { date: string, count: number, };
+export type QueueRow = { transfusion_id: string, patient_id: string, name: string, reg_no: string, place: string, blood_group: string, due_on: string | null, arrived_at: string | null, started_at: string | null, performed_on: string | null, arrangement_status: string, 
+/**
+ * Null without view on blood donors.
+ */
+assigned_donor_name: string | null, donor_arrived_at: string | null, updated_at: string, 
+/**
+ * Latest photo; only with registration view.
+ */
+photo_id: string | null, 
+/**
+ * Parent's phone; only with registration view.
+ */
+phone: string | null, state: string, 
+/**
+ * Up to the last 6 pre-transfusion Hb values, oldest first.
+ */
+hb_recent: Array<number>, };
+export type FollowUp = { rows: Array<AlertRow>, };
+export type MonthSoFar = { 
+/**
+ * "2026-12".
+ */
+month: string, transfusions: number | null, 
+/**
+ * Transfusions last month from its first day to the same day of the month.
+ */
+transfusions_prev_to_date: number | null, 
+/**
+ * Transfusions in each of the last 8 weeks, Monday first, this week last.
+ */
+weekly: Array<WeekCount> | null, hb_mix: HbMix | null, active: number | null, registered: number | null, checkups: number | null, lab_tests: number | null, donations_paisa: number | null, spent_paisa: number | null, spend_by_category: Array<CategorySpend> | null, };
+export type WeekCount = { week_start: string, count: number, };
+export type HbMix = { guide_low: number, under_7: number, from_7_to_8: number, from_8_to_guide: number, guide_and_over: number, };
+export type CategorySpend = { category: string, amount_paisa: number, };
+export type SetupStep = { step: string, done: boolean, };
 export type Location = { id: string, name: string, district_id: string | null, tehsil_id: string | null, 
 /**
  * Union Council / Post Office / Mohalla qualifier. Villages only.

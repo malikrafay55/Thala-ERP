@@ -7,6 +7,7 @@ pub mod consultations;
 pub mod dashboard;
 pub mod demand;
 pub mod donations;
+pub mod home;
 pub mod hr;
 pub mod labs;
 pub mod locations;
