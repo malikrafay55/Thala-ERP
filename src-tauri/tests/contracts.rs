@@ -7992,6 +7992,17 @@ async fn home_queue_arrive_start_undo_and_donor_arrival() {
         c.get("home/today", 200).await["next_booking"],
         json!({"date":day(3),"count":1})
     );
+    // A booking can still be corrected (the clinic-day times are not part of a correction).
+    let later = c
+        .send(
+            "PATCH",
+            &format!("transfusions/{}", key(&later)),
+            json!({"due_on":day(4),"reason":"Moved a day"}),
+            rev(&later),
+            200,
+        )
+        .await;
+    assert_eq!(later["due_on"], day(4));
     // A booking for today puts the child on the queue as not here yet; a cancelled one is not listed.
     c.send(
         "POST",
