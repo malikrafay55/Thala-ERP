@@ -70,6 +70,12 @@ pub struct PayrollRun {
     pub approved_by: Option<String>,
     pub approved_at: Option<String>,
     pub voided: bool,
+    /// Sum of the run's net salaries in whole paisa, and how many staff it pays.
+    #[serde(default)]
+    #[ts(type = "number")]
+    pub total_paisa: i64,
+    #[serde(default)]
+    pub staff_count: u32,
 }
 /// Body of `POST /payroll-runs/{id}/undo`.
 #[derive(serde::Serialize, serde::Deserialize, ts_rs::TS, Clone)]
