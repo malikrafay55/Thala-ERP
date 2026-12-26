@@ -203,9 +203,24 @@ export async function exerciseSettings({ page, api }) {
   // Lab tests: an in-use category explains why it stays; an empty one retires.
   await navTo(page, "Lab tests");
   await page.getByRole("heading", { name: "Lab tests", exact: true }).waitFor();
-  const cbc = page.getByRole("button", { name: "Retire CBC", exact: true });
-  await cbc.waitFor();
-  assert(await cbc.isDisabled(), "CBC with readings cannot be retired");
+  // Each category is one row; its readings open on click, and Retire is hidden
+  // while it has readings.
+  await page.getByRole("button", { name: "Rename CBC", exact: true }).waitFor();
+  assert.equal(
+    await page.getByRole("button", { name: "Retire CBC", exact: true }).count(),
+    0,
+    "CBC with readings shows no Retire",
+  );
+  assert.equal(
+    await page.getByRole("button", { name: "Add reading to CBC" }).count(),
+    0,
+    "readings start collapsed",
+  );
+  const cbcRow = page.getByRole("button", { name: /^CBC \d+ readings?$/ });
+  assert.equal(await cbcRow.getAttribute("aria-expanded"), "false");
+  await cbcRow.click();
+  assert.equal(await cbcRow.getAttribute("aria-expanded"), "true");
+  await page.getByRole("button", { name: "Add reading to CBC" }).waitFor();
   await page
     .getByText(/Retire its readings first|cannot be retired/)
     .first()
@@ -346,6 +361,8 @@ async function reviewShots(page, self) {
     await navTo(page, "Lab tests");
     await settle("Lab tests");
     await shot("lab-tests");
+    await page.getByRole("button", { name: /^CBC \d+ readings?$/ }).click();
+    await shot("lab-tests-open");
     await page.getByRole("button", { name: "Add reading to CBC" }).click();
     await shot("lab-tests-add-reading");
     await page.keyboard.press("Escape");
