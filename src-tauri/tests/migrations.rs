@@ -298,12 +298,19 @@ async fn upgrade_continues_past_a_missing_attachment_and_records_it() {
         early, 0,
         "attachment scan must not run before the window opens"
     );
+    // The app closes before the check finishes: the next start still reports it due, without a
+    // second pre-migration copy.
+    assert!(db::check_marker(&path).is_file());
+    pool.close().await;
+    let (pool, upgraded) = db::open_upgraded(&path, &key).await.unwrap();
+    assert!(upgraded, "an unfinished attachment check must run again");
     assert_eq!(
-        db::check_attachments(&pool, dir.path().join("media"), &key)
+        db::check_pending_attachments(&pool, &path, dir.path().join("media"), &key)
             .await
             .unwrap(),
         1
     );
+    assert!(!db::check_marker(&path).is_file());
     let (reason, problems): (String, i64) = sqlx::query_as(
         "SELECT reason,json_extract(changes_json,'$.problems') FROM audit_logs WHERE record_id=? AND created_by=?",
     )

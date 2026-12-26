@@ -43,14 +43,22 @@ pub async fn open(path: &Path, key: &str) -> Result<SqlitePool> {
     open_upgraded(path, key).await.map(|(pool, _)| pool)
 }
 /// Opens the clinic database, writing a verified pre-migration copy before any pending
-/// migrations run, and reports whether an existing database was upgraded. Attachment
-/// verification is left to [`check_attachments`] so the window can open first.
+/// migrations run, and reports whether the post-upgrade attachment check is due: an existing
+/// database was upgraded now, or in an earlier run that closed before its check finished.
+/// Attachment verification is left to [`check_pending_attachments`] so the window can open first.
 pub async fn open_upgraded(path: &Path, key: &str) -> Result<(SqlitePool, bool)> {
     let existing = path.try_exists()?;
     let pool = connect(path, key).await?;
     let upgraded = upgrade(&pool, path, key, existing).await;
     close(pool).await;
     let upgraded = upgraded?;
+    let marker = check_marker(path);
+    if upgraded {
+        // Kept until the check records its result, so a close or a failure part way through
+        // runs the check again at the next start.
+        let _ = std::fs::write(&marker, b"");
+    }
+    let upgraded = upgraded || marker.is_file();
     // The screens get a fresh pool. The connection that ran the upgrade checks stayed several
     // times slower for large reads for the rest of the session (on a large clinic: dashboard
     // 2.0 s against 0.6 s, audit search 4.5 s against 1.1 s, every other request), and a new
@@ -104,6 +112,25 @@ pub async fn check_attachments(
 ) -> Result<usize> {
     let problems = super::storage::count_damaged(pool, media, key).await?;
     record_media_check(pool, problems).await?;
+    Ok(problems)
+}
+/// The file next to the clinic database that says a post-upgrade attachment check is still due.
+pub fn check_marker(db_path: &Path) -> std::path::PathBuf {
+    db_path.with_file_name("attachment-check.pending")
+}
+/// Runs [`check_attachments`] for a pending post-upgrade check and clears the pending marker
+/// once its result is recorded. A check that fails or is cut short stays due.
+pub async fn check_pending_attachments(
+    pool: &SqlitePool,
+    db_path: &Path,
+    media: std::path::PathBuf,
+    key: &str,
+) -> Result<usize> {
+    let problems = check_attachments(pool, media, key).await?;
+    match std::fs::remove_file(check_marker(db_path)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+        _ => {}
+    }
     Ok(problems)
 }
 /// Records the attachment check made after an upgrade in the audit log, by the system actor,
