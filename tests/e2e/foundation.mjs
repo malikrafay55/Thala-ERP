@@ -177,6 +177,9 @@ try {
       break workflows;
     }
     if (process.env.TEST_UI) {
+      // Before any child exists: Home's first-run checklist.
+      const { exerciseHomeFirstRun, exerciseHome } = await import("./home.mjs");
+      await exerciseHomeFirstRun({ page });
       const { exerciseUi } = await import("./ui.mjs");
       await exerciseUi({ page, browser, button, credentials });
       const { exerciseM5 } = await import("./m5.mjs");
@@ -185,6 +188,7 @@ try {
       await exerciseM8({ page, browser });
       const { exerciseM7 } = await import("./m7.mjs");
       await exerciseM7({ page, browser });
+      await exerciseHome({ page, browser });
       break workflows;
     }
     if (process.env.TEST_ALL_CSV) {
