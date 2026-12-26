@@ -30,3 +30,14 @@ export function joinParts(
     .filter(Boolean)
     .join(", ");
 }
+
+/**
+ * A place line ("Dadyal, Dadyal, Mirpur") with a part dropped when it repeats the
+ * one before it, as when a village and its tehsil share a name: "Dadyal, Mirpur".
+ */
+export function placeName(place: string | null | undefined): string {
+  const parts = joinParts((place ?? "").split(",")).split(", ");
+  return parts
+    .filter((p, i) => i === 0 || p.toLowerCase() !== parts[i - 1].toLowerCase())
+    .join(", ");
+}

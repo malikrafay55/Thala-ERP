@@ -6,6 +6,7 @@ import {
   formatDate,
   formatDateTime,
   joinParts,
+  placeName,
   plural,
 } from "../../../shared/format";
 import { PersonAvatar } from "../../../shared/ui/PersonAvatar";
@@ -113,7 +114,7 @@ export function detail(x: AlertRow) {
     return joinParts([
       x.label === "Transfusion" ? "" : x.label,
       x.blood_group ? "Blood group " + x.blood_group : "",
-      x.place,
+      placeName(x.place),
     ]);
   if (x.batch_no)
     return joinParts([

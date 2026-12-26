@@ -5,7 +5,7 @@ export {
   isoToday,
   parseDateInput,
 } from "./date";
-export { joinParts, plural, units } from "./text";
+export { joinParts, placeName, plural, units } from "./text";
 export {
   exportFile,
   exportStem,

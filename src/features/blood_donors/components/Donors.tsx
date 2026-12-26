@@ -38,7 +38,7 @@ import {
 import { field, today, val } from "../../../shared/ui/Care";
 import { ApiError, request } from "../../../shared/api/client";
 import { RemotePicker } from "../../../shared/components/RemotePicker";
-import { formatDate, joinParts } from "../../../shared/format";
+import { formatDate, joinParts, placeName } from "../../../shared/format";
 import {
   type Access,
   type Region,
@@ -674,7 +674,7 @@ export function Donors({
             pick={setChosen}
             option={(d) => ({
               label: d.name + " (" + d.blood_group + ")",
-              hint: joinParts([d.phone, d.area]),
+              hint: joinParts([d.phone, placeName(d.area)]),
             })}
           />
           {chosen && deferred(chosen) && (

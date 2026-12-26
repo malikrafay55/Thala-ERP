@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { PatientHit } from "../api/generated";
 import { request } from "../api/client";
 import { formatDate } from "../format/date";
+import { placeName } from "../format/text";
 import {
   CommandDialog,
   CommandGroup,
@@ -173,7 +174,7 @@ export function CommandSearch({
                     <bdi>{x.full_name}</bdi>
                   </div>
                   <div className="truncate text-caption text-muted-foreground">
-                    Father <bdi>{x.father_name}</bdi>, {x.area}
+                    Father <bdi>{x.father_name}</bdi>, {placeName(x.area)}
                   </div>
                 </div>
                 <div className="shrink-0 text-right text-caption text-muted-foreground">

@@ -74,6 +74,7 @@ import {
   formatDate,
   isoToday,
   joinParts,
+  placeName,
   plural,
   units,
 } from "../../../shared/format";
@@ -609,7 +610,7 @@ export function File({
             >
               <Fact label="Age">{ageText(p.age_months)}</Fact>
               <Fact label="Blood group">{c.blood_group}</Fact>
-              <Fact label="Village">{p.area}</Fact>
+              <Fact label="Village">{placeName(p.area)}</Fact>
               <Fact label="Phone">
                 <span className="tabular-nums">
                   {c.phone || "Not recorded"}
