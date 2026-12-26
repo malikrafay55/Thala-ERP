@@ -278,7 +278,7 @@ export async function exerciseM3b({ page, browser, api, raw, village }) {
   const summary = page.getByRole("region", { name: "Child summary" });
   await summary.getByText("Overdue 3 days", { exact: true }).waitFor();
   await summary.getByText("Allergy:", { exact: true }).waitFor();
-  await summary.getByText(/Rs 2,000 a month/).waitFor();
+  await summary.getByText(/PKR 2,000 a month/).waitFor();
   await summary.getByText("Due today", { exact: true }).waitFor();
   await summary
     .getByText(/^7\.4 on /)

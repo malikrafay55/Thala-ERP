@@ -69,7 +69,7 @@ import {
   splenectomy,
   tiers,
 } from "../../../shared/ui/vocab";
-import { decimalPkr } from "../../../shared/api/money";
+import { rupees } from "../../../shared/format/figures";
 import {
   formatDate,
   isoToday,
@@ -92,9 +92,10 @@ const SUPPORT: [keyof NonNullable<Profile["support"]>, string][] = [
   ["blood_transfusion_support", "transfusion support"],
   ["financial_assistance", "financial assistance"],
 ];
-const rs = (n: number) => "Rs " + n.toLocaleString("en-PK");
+/** Whole rupees in running text, through the one money format. */
+const rs = (n: number) => rupees(n * 100);
 
-/** "Free medicines, free lab tests, Rs 2,000 a month." from the current support row. */
+/** "Free medicines, free lab tests, PKR 2,000 a month." from the current support row. */
 function supportWords(s: Profile["support"]) {
   if (!s) return "";
   const parts = SUPPORT.filter(([k]) => s[k] === true).map(([, w]) => w);
@@ -1093,10 +1094,7 @@ export function File({
                         p.family.mother_occupation,
                       ]),
                     ],
-                    [
-                      "Monthly income",
-                      "Rs " + decimalPkr(p.family.income_paisa, true),
-                    ],
+                    ["Monthly income", rupees(p.family.income_paisa)],
                     [
                       "Household",
                       `${plural(p.family.members, "person", "people")}, ${p.family.earners} earning`,

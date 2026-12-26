@@ -7,7 +7,6 @@ import type {
 } from "../../../shared/api/generated";
 import { values } from "../components/fields";
 import { RegisterPhoto } from "../components/RegisterPhoto";
-import { decimalPkr } from "../../../shared/api/money";
 import { useRef, useState, useEffect, type ReactNode } from "react";
 import { Check } from "lucide-react";
 import { Button } from "../../../shared/ui/button";
@@ -40,6 +39,7 @@ import {
 } from "../../../shared/ui/vocab";
 import { cn } from "../../../shared/ui/utils";
 import { plural } from "../../../shared/format";
+import { rupees } from "../../../shared/format/figures";
 
 const today = () => new Date(Date.now() + 18000000).toISOString().slice(0, 10);
 const STEPS = ["Child", "Family", "Medical"] as const;
@@ -681,10 +681,7 @@ export function Registration({
                       ],
                       ["Father's CNIC", shared.father_cnic ?? "Not recorded"],
                       ["Mother", shared.mother_name ?? "Not recorded"],
-                      [
-                        "Monthly income",
-                        "Rs " + decimalPkr(shared.income_paisa, true),
-                      ],
+                      ["Monthly income", rupees(shared.income_paisa)],
                       [
                         "Household",
                         `${plural(shared.members, "person", "people")}, ${shared.earners} earning`,
