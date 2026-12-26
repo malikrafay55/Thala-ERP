@@ -551,7 +551,21 @@ try {
       await page.getByRole("heading", { name: "Today", exact: true }).waitFor();
       await click("Alerts and reminders");
       await page.getByRole("tab", { name: "Transfusions" }).click();
-      await click("Parent contacted");
+      // Parent contacted is the row button on an overdue row, and in the row
+      // menu otherwise.
+      const contact = page
+        .locator("main li")
+        .first()
+        .getByRole("button", { name: "Parent contacted" });
+      if (await contact.count()) await contact.click();
+      else {
+        await page
+          .locator("main li")
+          .first()
+          .getByRole("button", { name: /^More for / })
+          .click();
+        await page.getByRole("menuitem", { name: "Parent contacted" }).click();
+      }
       await fill("notes", "Demo call");
       await click("Save record");
       await page.getByText(/Demo call/).waitFor();

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { CalendarCheck, MoreHorizontal } from "lucide-react";
+import { CalendarCheck, ListFilter, MoreHorizontal } from "lucide-react";
 import { toast } from "sonner";
 import { request } from "../../../shared/api/client";
 import type { AlertRow, PrintData } from "../../../shared/api/generated";
@@ -18,6 +18,11 @@ import {
   PageHeader,
 } from "../../../shared/ui/Filters";
 import { FormSheet } from "../../../shared/ui/FormSheet";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "../../../shared/ui/popover";
 import { useEmergency } from "../../../shared/ui/License";
 import {
   type Access,
@@ -136,6 +141,9 @@ export function Queues({
   const profile = can(p, "profile"),
     follow = edit(p, "alerts") && !emergency,
     receive = edit(p, "medicines") && !emergency;
+  const narrowed =
+    (area.district_id || area.tehsil_id || area.village_id ? 1 : 0) +
+    (support ? 1 : 0);
   const filtered = !!(
     queue ||
     when ||
@@ -152,7 +160,11 @@ export function Queues({
       setMode(m);
       choose(x);
     };
-    const main = follow
+    // Parent contacted is the row's button only when the item is overdue; on other
+    // rows it sits in the menu and the button opens the profile.
+    const late = x.bucket === "overdue";
+    const contactMain = follow && (late || !profile);
+    const main = contactMain
       ? { label: "Parent contacted", run: () => start("contact") }
       : profile
         ? { label: "Open profile", run: () => open(id) }
@@ -169,9 +181,14 @@ export function Queues({
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-52">
-          {profile && follow && (
+          {profile && contactMain && (
             <DropdownMenuItem onSelect={() => open(id)}>
               Open profile
+            </DropdownMenuItem>
+          )}
+          {follow && !contactMain && (
+            <DropdownMenuItem onSelect={() => start("contact")}>
+              Parent contacted
             </DropdownMenuItem>
           )}
           {x.phone && (
@@ -227,22 +244,42 @@ export function Queues({
           items={WHEN}
         />
         {queue !== "stock" && (
-          <>
-            {can(p, "locations") && (
-              <AreaFilter value={area} change={setArea} />
-            )}
-            <FilterSelect
-              label="Support"
-              name="support"
-              value={support}
-              onChange={setSupport}
-              all="All children"
-              items={supportPackages.map(([v, l]) => [
-                v,
-                l.charAt(0) + l.slice(1).toLowerCase(),
-              ])}
-            />
-          </>
+          <Popover>
+            <PopoverTrigger asChild>
+              <Button variant="outline" data-filters>
+                <ListFilter className="size-4" aria-hidden />
+                {narrowed ? `Filter, ${narrowed} set` : "Filter"}
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent align="start" className="grid w-72 gap-3">
+              {can(p, "locations") && (
+                <AreaFilter value={area} change={setArea} />
+              )}
+              <FilterSelect
+                label="Support"
+                name="support"
+                value={support}
+                onChange={setSupport}
+                all="All children"
+                items={supportPackages.map(([v, l]) => [
+                  v,
+                  l.charAt(0) + l.slice(1).toLowerCase(),
+                ])}
+              />
+              {narrowed > 0 && (
+                <Button
+                  variant="link"
+                  className="h-auto justify-self-start p-0"
+                  onClick={() => {
+                    setArea(empty);
+                    setSupport("");
+                  }}
+                >
+                  Clear these filters
+                </Button>
+              )}
+            </PopoverContent>
+          </Popover>
         )}
       </div>
       {error && (
