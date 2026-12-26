@@ -2,6 +2,7 @@ import {
   CartesianGrid,
   Line,
   LineChart,
+  ReferenceArea,
   ReferenceLine,
   ResponsiveContainer,
   Tooltip,
@@ -31,19 +32,50 @@ function Tip({
   );
 }
 
+/** A reading's dot: red below the clinic's guide, the line colour otherwise. */
+function Dot({
+  cx,
+  cy,
+  payload,
+  under,
+}: {
+  cx?: number;
+  cy?: number;
+  payload?: HbPoint;
+  under?: number | null;
+}) {
+  if (cx == null || cy == null || !payload) return null;
+  const low = under != null && payload.hb < under;
+  return (
+    <circle
+      cx={cx}
+      cy={cy}
+      r={low ? 4 : 3}
+      fill={low ? "var(--danger-text)" : "var(--chart-1)"}
+      stroke="var(--background)"
+      strokeWidth={1.5}
+    />
+  );
+}
+
 /**
- * Hb before each transfusion as a line. The dashed line appears only when a clinician
- * has set a reference value in clinic settings (owner decision D12: no line until set).
+ * Hb before each transfusion as a line. The shaded target band, or the dashed reference line
+ * when only that is set, appears only once a clinician has set it in clinic settings (owner
+ * decision D12: no line until set). Readings below the band (or the line) are red dots.
  */
 export function HbChart({
   points,
   reference,
+  band,
 }: {
   points: HbPoint[];
   reference?: number | null;
+  band?: [number, number] | null;
 }) {
   const values = points.map((p) => p.hb);
   if (reference != null) values.push(reference);
+  if (band) values.push(...band);
+  const under = band ? band[0] : reference;
   const low = Math.floor(Math.min(...values) - 0.5),
     high = Math.ceil(Math.max(...values) + 0.5);
   return (
@@ -79,6 +111,16 @@ export function HbChart({
             width={40}
             tick={{ fill: "var(--muted-foreground)" }}
           />
+          {band && (
+            <ReferenceArea
+              y1={band[0]}
+              y2={band[1]}
+              fill="var(--primary)"
+              fillOpacity={0.1}
+              stroke="none"
+              ifOverflow="extendDomain"
+            />
+          )}
           {reference != null && (
             <ReferenceLine
               y={reference}
@@ -96,7 +138,21 @@ export function HbChart({
             type="linear"
             stroke="var(--chart-1)"
             strokeWidth={2}
-            dot={{ r: 3, fill: "var(--chart-1)", stroke: "var(--background)" }}
+            dot={(d: {
+              cx?: number;
+              cy?: number;
+              payload?: HbPoint;
+              index?: number;
+            }) => (
+              <Dot
+                key={d.index}
+                cx={d.cx}
+                cy={d.cy}
+                payload={d.payload}
+                under={under}
+              />
+            )}
+            activeDot={{ r: 5, stroke: "var(--background)" }}
             isAnimationActive={false}
           />
         </LineChart>
