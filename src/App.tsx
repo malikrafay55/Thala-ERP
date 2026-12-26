@@ -26,10 +26,12 @@ import { Label } from "./shared/ui/label";
 import { ApiError, authorize, bearer, pause } from "./shared/api/client";
 import { PasswordInput } from "./shared/ui/PasswordInput";
 import { can, edit as canEdit } from "./shared/ui/Operations";
-import { Home } from "./features/home";
 import { lazy, Suspense } from "react";
-// Screens other than Home, Patients and Registration load when first opened, so the
-// first screen does not wait for charts, the map, money, staff or settings code.
+// Screens other than Patients and Registration load when first opened, so the first screen
+// does not wait for charts, the map, money, staff or settings code. Home, the landing screen,
+// is its own chunk, fetched at start while the sign-in screen shows.
+const homeChunk = import("./features/home");
+const Home = lazy(async () => ({ default: (await homeChunk).Home }));
 const Today = lazy(async () => ({
   default: (await import("./features/alerts/components/Today")).Today,
 }));
