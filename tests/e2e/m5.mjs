@@ -205,6 +205,65 @@ export async function exerciseM5({ page, browser }) {
     "PASS attendance: Fill writes OFF on the weekly off day, a date column becomes a public holiday, unsaved marks ask before a month change or leaving, saved totals match the summary API",
   );
 
+  // Mark today: one large choice per person; P, A, H and L choose and move
+  // down, arrows move between people; the month grid below follows.
+  await go("Attendance");
+  const now = await page.evaluate(() => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  });
+  const todayRows = page.locator("[data-today-row]");
+  await todayRows.first().waitFor();
+  const firstName = await todayRows.first().getAttribute("data-today-staff");
+  const secondName = await todayRows.nth(1).getAttribute("data-today-staff");
+  await todayRows.first().focus();
+  await page.keyboard.press("a");
+  // Focus moved to the next person, who is marked Half day with H.
+  await page.keyboard.press("h");
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("ArrowRight");
+  const todayCell = (name) =>
+    page.locator(`tr[data-staff="${name}"] button[data-date="${now}"]`);
+  // A then Right on the first person: Absent moves on to Half day.
+  assert.match(
+    await todayCell(firstName).getAttribute("aria-label"),
+    /Half day$/,
+  );
+  assert.match(
+    await todayCell(secondName).getAttribute("aria-label"),
+    /Half day$/,
+  );
+  await todayRows.first().getByRole("radio", { name: "Leave" }).click();
+  assert.equal(
+    await todayRows
+      .first()
+      .getByRole("radio", { name: "Leave" })
+      .getAttribute("aria-checked"),
+    "true",
+  );
+  assert.match(
+    await todayCell(firstName).getAttribute("aria-label"),
+    /Paid leave$/,
+  );
+  await page.getByRole("button", { name: "Save attendance" }).click();
+  await page.getByText("Attendance saved").waitFor();
+  const marked = await call("GET", "/attendance?month=" + now.slice(0, 7));
+  const byName = (n) => staff.find((s) => s.name === n)?.id;
+  assert.equal(
+    marked.find((m) => m.staff_id === byName(firstName) && m.work_date === now)
+      ?.status,
+    "paid_leave",
+  );
+  assert.equal(
+    marked.find((m) => m.staff_id === byName(secondName) && m.work_date === now)
+      ?.status,
+    "half_day",
+  );
+  console.log(
+    "PASS attendance: Mark today sets one person with a key or a click, moves with the arrows and saves today's marks",
+  );
+
   // Approve the previous month: attendance locks with the owner's message;
   // Undo approval (Super Admin, reason) opens it; edit; approve again.
   const approve = async () => {
