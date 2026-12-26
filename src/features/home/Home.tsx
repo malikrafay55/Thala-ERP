@@ -799,7 +799,7 @@ export function Home({
       )
     ) : null;
   const followCard =
-    alertsView && !firstRun ? (
+    alertsView && !firstRun && !accounts ? (
       follow.error ? (
         <ErrorState
           title="Follow-ups could not be loaded"
@@ -849,7 +849,7 @@ export function Home({
         guide={guide}
         spending={!month.data.hb_mix || accounts}
         money={
-          moneyView && balances.data && !accounts
+          moneyView && balances.data
             ? { held, accounts: accountsHeld, late: latePledges.length }
             : undefined
         }

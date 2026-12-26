@@ -695,7 +695,7 @@ export function FollowCard({
               <col className="w-[124px]" />
               <col />
               <col className="w-[196px]" />
-              <col className="w-[120px]" />
+              <col className="w-[132px]" />
             </colgroup>
             <thead>
               <tr>
