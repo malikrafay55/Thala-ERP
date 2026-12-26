@@ -276,7 +276,7 @@ async fn snapshot(s: &App, job: &Job, folder: PathBuf, target: &str, closing: bo
             // Never wait for the network at shutdown. The transfer task retries pruning.
             if !closing {
                 if let Ok(_guard) = s.backup.network.try_lock() {
-                    rotate_daily(s, folder, ctx.recovery, &job.created_by).await?;
+                    rotate_daily(s, folder, ctx.recovery, &job.created_by, None).await?;
                 }
             }
         }
@@ -323,11 +323,39 @@ async fn record_missing(s: &App, job: &Job, missing: &[String]) -> Result<()> {
     tx.commit().await?;
     Ok(())
 }
+/// Longest a close-time daily waits for another backup task (an expired daily still being
+/// removed from the cloud, a manual backup) before closing goes ahead without it.
+pub const CLOSE_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
 pub async fn daily(s: &App, closing: bool) -> Result<()> {
+    daily_within(s, closing, CLOSE_WAIT).await
+}
+async fn daily_within(s: &App, closing: bool, wait: std::time::Duration) -> Result<()> {
     if s.backup.stopping.load(Ordering::Acquire) {
         return Ok(());
     }
-    let _lock = s.backup.serial.lock().await;
+    let _lock = if closing {
+        match tokio::time::timeout(wait, s.backup.serial.lock()).await {
+            Ok(lock) => lock,
+            Err(_) => {
+                // Closing never waits on the network: skip, note it, and let the next start's
+                // daily cover the changes.
+                let mut tx = s.db.begin_with("BEGIN IMMEDIATE").await?;
+                audit::log(
+                    &mut tx,
+                    crate::core::SYSTEM_ACTOR,
+                    "administration",
+                    &id(),
+                    "STATUS_CHANGE",
+                    Some("Close-time backup skipped: another backup task was still running"),
+                )
+                .await?;
+                tx.commit().await?;
+                return Ok(());
+            }
+        }
+    } else {
+        s.backup.serial.lock().await
+    };
     let actor:Option<String>=sqlx::query_scalar("SELECT id FROM users WHERE role='super_admin' AND active=1 AND deleted_at IS NULL ORDER BY created_at LIMIT 1").fetch_optional(&s.db).await?;
     if let Some(a) = actor {
         let today = (chrono::Utc::now() + chrono::Duration::hours(5))
@@ -348,7 +376,7 @@ pub async fn daily(s: &App, closing: bool) -> Result<()> {
 }
 /// Audit rows that do not change clinic records: sign-in sessions and the backup jobs' own
 /// bookkeeping (job states, retention). Shared by the close-time check.
-const NOT_A_WRITE: &str = "a.module='auth' OR (a.module='administration' AND (a.record_id IN (SELECT id FROM backup_logs) OR a.record_id='attachment-check' OR a.reason LIKE 'Daily retention%' OR a.reason LIKE 'Backup retention%'))";
+const NOT_A_WRITE: &str = "a.module='auth' OR (a.module='administration' AND (a.record_id IN (SELECT id FROM backup_logs) OR a.record_id='attachment-check' OR a.reason LIKE 'Daily retention%' OR a.reason LIKE 'Backup retention%' OR a.reason LIKE 'Close-time backup skipped%'))";
 /// True when the newest verified local daily was started after the last change to clinic
 /// records, so a close-time backup would copy the same data again. Every change writes an audit
 /// row in the same transaction, so "no audit row since the daily started" means no change.
@@ -422,13 +450,20 @@ pub async fn resume(s: &App) -> Result<()> {
     }
     Ok(())
 }
-// Both the serial and network locks are held. A newer verified local daily
+// Both the serial and network locks are held; a passed `serial` guard is released before the
+// cloud attachment cleanup. A newer verified local daily
 // supersedes expired queued dailies. Never discard an active transfer or the
 // newest outstanding copy for a destination. An expired daily that was copied to
 // the cloud or the sync folder is removed there first; when that removal fails the
 // local file stays and the next pass tries again. Attachment copies (objects/) that
 // no remaining archive names are removed afterwards, here and in the sync folder.
-async fn rotate_daily(s: &App, folder: PathBuf, key: [u8; 32], actor: &str) -> Result<()> {
+async fn rotate_daily(
+    s: &App,
+    folder: PathBuf,
+    key: [u8; 32],
+    actor: &str,
+    serial: Option<tokio::sync::MutexGuard<'_, ()>>,
+) -> Result<()> {
     let scan = folder.clone();
     let expired = tokio::task::spawn_blocking(move || archive::expired_daily(&scan, &key))
         .await
@@ -584,6 +619,10 @@ async fn rotate_daily(s: &App, folder: PathBuf, key: [u8; 32], actor: &str) -> R
             tx.commit().await?;
         }
     }
+    // The cloud cleanup can wait minutes on an unreachable network. It runs after the backup
+    // lock is released so closing (which takes that lock) never waits on it; objects newer
+    // than OBJECT_GRACE are never removed, so a backup written meanwhile keeps its copies.
+    drop(serial);
     if let Some(remote) = &settings.remote {
         let local = s.backup.folder()?;
         // A cloud that cannot be reached now is tried again at the next retention check.
@@ -669,11 +708,12 @@ pub async fn transfer(s: &App) -> Result<()> {
     // Run pending retention first so close-time snapshots supersede older queued dailies
     // before uploading them.
     if s.backup.retention_checked.lock().unwrap().is_none() {
-        if let Ok(_serial) = s.backup.serial.try_lock() {
+        if let Ok(serial) = s.backup.serial.try_lock() {
             let folder = s.backup.folder()?;
             // A failed retention pass never holds up the uploads below; it stays due.
             if folder.is_dir() {
-                let _ = rotate_daily(s, folder, recovery, crate::core::SYSTEM_ACTOR).await;
+                let _ = rotate_daily(s, folder, recovery, crate::core::SYSTEM_ACTOR, Some(serial))
+                    .await;
             }
         }
     }
@@ -728,10 +768,10 @@ pub async fn transfer(s: &App) -> Result<()> {
     {
         return Ok(());
     }
-    if let Ok(_serial) = s.backup.serial.try_lock() {
+    if let Ok(serial) = s.backup.serial.try_lock() {
         let folder = s.backup.folder()?;
         if folder.is_dir() {
-            rotate_daily(s, folder, recovery, crate::core::SYSTEM_ACTOR).await?;
+            rotate_daily(s, folder, recovery, crate::core::SYSTEM_ACTOR, Some(serial)).await?;
         }
     }
     Ok(())
@@ -1736,7 +1776,9 @@ mod tests {
             (req.method() == reqwest::Method::DELETE).then(|| reply(500, None, b"busy"))
         });
         fake.rule(refuse);
-        rotate_daily(&app, folder.clone(), key, &a).await.unwrap();
+        rotate_daily(&app, folder.clone(), key, &a, None)
+            .await
+            .unwrap();
         assert!(folder.join(old).exists());
         assert!(fake
             .store
@@ -1748,7 +1790,9 @@ mod tests {
         assert!(!sync.join(old).exists());
         assert_eq!(objects(&folder).len(), 2);
         fake.clear();
-        rotate_daily(&app, folder.clone(), key, &a).await.unwrap();
+        rotate_daily(&app, folder.clone(), key, &a, None)
+            .await
+            .unwrap();
         assert!(!folder.join(old).exists() && folder.join(new).exists());
         assert!(!fake
             .store
@@ -2007,6 +2051,40 @@ mod tests {
         transfer(&app).await.unwrap();
         assert!(!folder.join(old).exists());
         assert_eq!(cleanups().await, 1);
+    }
+    #[tokio::test]
+    async fn close_time_daily_waits_a_bounded_time_for_a_busy_backup_task() {
+        let dir = tempfile::tempdir().unwrap();
+        let (app, _config) = bare_app(dir.path(), Settings::default()).await;
+        let a = admin(&app).await;
+        fs::create_dir_all(app.backup.folder().unwrap()).unwrap();
+        let mut tx = app.db.begin_with("BEGIN IMMEDIATE").await.unwrap();
+        audit::log(&mut tx, &a, "registration", &id(), "CREATE", Some("edit"))
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        // Another task (retention waiting on the cloud) holds the backup lock.
+        let busy = app.backup.serial.lock().await;
+        let started = Instant::now();
+        daily_within(&app, true, std::time::Duration::from_millis(200))
+            .await
+            .unwrap();
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        drop(busy);
+        assert_eq!(verified_dailies(&app).await, 0);
+        let skipped: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM audit_logs WHERE reason LIKE 'Close-time backup skipped%'",
+        )
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+        assert_eq!(skipped, 1);
+        // The skip note is not a clinic change; with the lock free the close-time daily runs.
+        daily_within(&app, true, std::time::Duration::from_millis(200))
+            .await
+            .unwrap();
+        assert_eq!(verified_dailies(&app).await, 1);
+        assert!(unchanged_since_daily(&app).await.unwrap());
     }
     #[tokio::test]
     async fn close_time_daily_makes_no_network_call() {
