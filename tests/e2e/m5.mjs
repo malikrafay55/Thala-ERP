@@ -210,10 +210,8 @@ export async function exerciseM5({ page, browser }) {
   // coming back opens the screen on this month again.
   await go("Salaries");
   await go("Attendance");
-  const now = await page.evaluate(() => {
-    const d = new Date();
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-  });
+  // The clinic day (Asia/Karachi), as the screen uses it.
+  const now = karachiToday();
   const todayRows = page.locator("[data-today-row]");
   await todayRows.first().waitFor();
   const firstName = await todayRows.first().getAttribute("data-today-staff");
