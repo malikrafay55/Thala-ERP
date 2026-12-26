@@ -488,6 +488,12 @@ export function Shell({
   children: ReactNode;
 }) {
   const preferences = useAppearance(userId);
+  // The breadcrumb only adds wayfinding below a list (Patients > Ayesha Bibi): a
+  // top-level screen keeps just its own title, which the sidebar already shows.
+  const crumbs =
+    trail.length > 0 && !trail[trail.length - 1].go
+      ? trail.filter((c, i) => c.go || i === trail.length - 1)
+      : [];
   const [show, setShow] = useState(false);
   const [palette, setPalette] = useState(false);
   const enabled = groups.some((g) => g.items.some((i) => i.id === "alerts"));
@@ -540,20 +546,20 @@ export function Shell({
         <header className="app-header sticky top-0 z-20 flex h-14 shrink-0 items-center gap-3 border-b bg-background px-4">
           <NavTrigger />
           <Separator orientation="vertical" className="h-5!" />
-          {trail.length > 0 && (
+          {crumbs.length > 0 && (
             <Breadcrumb className="min-w-0 flex-1 max-lg:hidden">
               <BreadcrumbList className="flex-nowrap">
-                {trail.map((c, i) => (
+                {crumbs.map((c, i) => (
                   <BreadcrumbItem
                     key={i}
                     className={
-                      i === trail.length - 1
+                      i === crumbs.length - 1
                         ? "min-w-0"
                         : "shrink-0 whitespace-nowrap"
                     }
                   >
                     {i > 0 && <BreadcrumbSeparator />}
-                    {i === trail.length - 1 ? (
+                    {i === crumbs.length - 1 ? (
                       <BreadcrumbPage className="truncate">
                         {c.label}
                       </BreadcrumbPage>
