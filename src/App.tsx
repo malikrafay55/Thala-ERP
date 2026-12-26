@@ -27,6 +27,7 @@ import { ApiError, authorize, bearer, pause } from "./shared/api/client";
 import { PasswordInput } from "./shared/ui/PasswordInput";
 import { can, edit as canEdit } from "./shared/ui/Operations";
 import { Today } from "./features/alerts/components/Today";
+import { Home } from "./features/home";
 import { lazy, Suspense } from "react";
 // Screens other than Today, Patients and Registration load when first opened, so the
 // first screen does not wait for charts, the map, money, staff or settings code.
@@ -215,11 +216,10 @@ export default function App() {
     return () => window.removeEventListener("open-stock", stock);
   }, []);
   useEffect(() => {
-    // The landing screen has no `screen` set (a reload, a fresh sign-in), so Today drawn as the
-    // landing takes the bell's target too; another landing screen does not read `alert`.
+    // The bell opens Today's list (or Alerts) and then names the row to focus there.
     const focus = (e: Event) =>
       go((prev) =>
-        !prev.screen || prev.screen === "alerts" || prev.screen === "today"
+        prev.screen === "alerts" || prev.screen === "today"
           ? { ...prev, alert: (e as CustomEvent).detail }
           : prev,
       );
@@ -388,7 +388,8 @@ export default function App() {
       setTitle("");
       go({ screen: s });
     });
-  const trail: Crumb[] = found
+  // Home carries its date as its title; a one-word trail above it would only repeat the sidebar.
+  const trail: Crumb[] = found && screen !== "home"
     ? found.item.label === found.group.name
       ? [{ label: found.item.label, go: () => navigate(found.item.id) }]
       : [
@@ -471,6 +472,23 @@ export default function App() {
             show={place.receive ? undefined : place.medicine}
             batch={place.batch}
             edit={canEdit(p, "medicines")}
+          />
+        );
+      case "home":
+        return (
+          <Home
+            p={p}
+            superAdmin={superAdmin}
+            allowed={allowed}
+            go={(s) =>
+              leaveThen(() => {
+                setTitle("");
+                go({ screen: s });
+              })
+            }
+            open={openPatient}
+            stock={stock}
+            register={canEdit(p, "registration") ? () => register() : undefined}
           />
         );
       case "dashboard":

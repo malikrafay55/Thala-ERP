@@ -354,7 +354,7 @@ function AppSidebar({
                       <g.icon aria-hidden />
                       <span>{g.name}</span>
                     </SidebarMenuButton>
-                    {g.name === "Today" && attention > 0 && (
+                    {g.name === "Home" && attention > 0 && (
                       <SidebarMenuBadge
                         className="font-semibold text-danger peer-data-[active=true]/menu-button:text-danger"
                         aria-hidden
@@ -521,7 +521,7 @@ export function Shell({
         groups={groups}
         current={current}
         navigate={navigate}
-        attention={enabled ? (summary?.total_count ?? 0) : 0}
+        attention={enabled ? (summary?.critical_count ?? 0) : 0}
         user={
           <UserMenu
             appearance={() => setShow(true)}
@@ -581,9 +581,9 @@ export function Shell({
             <span className="flex-1 truncate">
               {search ? "Search patients" : "Go to a screen"}
             </span>
-            <kbd className="hidden rounded border bg-background px-1.5 py-0.5 font-sans text-xs text-muted-foreground sm:inline-block">
-              Ctrl K
-            </kbd>
+            <span className="hidden text-caption text-muted-foreground sm:inline">
+              Ctrl+K
+            </span>
           </button>
           <div className="ml-auto flex items-center gap-1 lg:ml-0">
             {enabled && <AlertsBell summary={summary} review={review} />}

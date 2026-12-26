@@ -1,7 +1,8 @@
 import {
+  BarChart3,
   Boxes,
-  CalendarCheck,
   Droplet,
+  House,
   Settings,
   Users,
   Wallet,
@@ -11,6 +12,7 @@ import type { Session } from "../api/generated";
 import { datasets } from "../api/csv";
 
 export type Screen =
+  | "home"
   | "today"
   | "patients"
   | "register"
@@ -49,30 +51,32 @@ export type Item = {
 /** One sidebar destination. A group with one screen opens it directly. */
 export type Group = { name: string; icon: LucideIcon; items: Item[] };
 
+/** Modules whose cards Home can show; an account with none of them has no Home. */
+const HOME_MODULES = [
+  "transfusions",
+  "alerts",
+  "demand",
+  "medicines",
+  "accounting",
+  "donations",
+  "registration",
+];
+
 /**
- * The six sidebar destinations (owner approval of the redesign, 22 Dec 2026)
- * and every screen under them, in the order staff use them. Each screen keeps
- * the permission rule it had in the four-workspace sidebar of 0.1.6.
+ * The sidebar destinations and every screen under them, in the order staff use them. The six of
+ * the redesign (owner approval, 22 Dec 2026) became seven in 0.1.10: Home replaces Today as the
+ * first destination and the landing screen, Today's list and Alerts move under Patients, and the
+ * old Dashboard becomes Reports. Each screen keeps the permission rule it had before.
  */
 export const groups: Group[] = [
   {
-    name: "Today",
-    icon: CalendarCheck,
+    name: "Home",
+    icon: House,
     items: [
       {
-        id: "today",
-        label: "Today's list",
-        allowed: (a) => view(a, "alerts"),
-      },
-      {
-        id: "alerts",
-        label: "Alerts and reminders",
-        allowed: (a) => view(a, "alerts"),
-      },
-      {
-        id: "dashboard",
-        label: "Dashboard",
-        allowed: (a) => view(a, "dashboard"),
+        id: "home",
+        label: "Home",
+        allowed: (a) => HOME_MODULES.some((m) => view(a, m)),
       },
     ],
   },
@@ -89,6 +93,16 @@ export const groups: Group[] = [
         id: "register",
         label: "Register child",
         allowed: (a) => write(a, "registration"),
+      },
+      {
+        id: "today",
+        label: "Today's list",
+        allowed: (a) => view(a, "alerts"),
+      },
+      {
+        id: "alerts",
+        label: "Alerts and reminders",
+        allowed: (a) => view(a, "alerts"),
       },
     ],
   },
@@ -149,6 +163,17 @@ export const groups: Group[] = [
     ],
   },
   {
+    name: "Reports",
+    icon: BarChart3,
+    items: [
+      {
+        id: "dashboard",
+        label: "Reports",
+        allowed: (a) => view(a, "dashboard"),
+      },
+    ],
+  },
+  {
     name: "Settings",
     icon: Settings,
     items: [
@@ -196,11 +221,11 @@ export function locate(screen: Screen) {
 /** A group lists its screens under it when it has more than one in the full tree. */
 export const hasScreens = (name: string) =>
   (groups.find((g) => g.name === name)?.items.length ?? 0) > 1;
-/** Today's list is the landing screen, then Patients; otherwise the first screen this account may open. */
+/** Home is the landing screen, then Patients; otherwise the first screen this account may open. */
 export function landing(a: Access): Screen | undefined {
   const open = allowedGroups(a).flatMap((g) => g.items.map((i) => i.id));
-  return open.includes("today")
-    ? "today"
+  return open.includes("home")
+    ? "home"
     : open.includes("patients")
       ? "patients"
       : open[0];
