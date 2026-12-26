@@ -962,7 +962,7 @@ async function run({ page, browser, button, credentials, out }) {
 
   // "/" goes to the list search, Ctrl+Enter submits the open drawer, and both
   // are listed under Keyboard shortcuts and help in the account menu.
-  await go("Patients");
+  await go("Patient list");
   await page.getByLabel("Filter patient list").waitFor();
   await page.evaluate(() => document.activeElement?.blur?.());
   await page.keyboard.press("/");
