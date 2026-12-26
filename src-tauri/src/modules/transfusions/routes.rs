@@ -15,6 +15,9 @@ pub fn router() -> Router<App> {
         .route("/patients/{id}/transfusion-suggestion", get(suggest))
         .route("/transfusions/{id}/complete", post(complete))
         .route("/transfusions/{id}/cancel", post(cancel))
+        .route("/transfusions/{id}/arrive", post(arrive))
+        .route("/transfusions/{id}/start", post(start))
+        .route("/transfusions/{id}/donor-arrived", post(donor_arrived))
         .route("/transfusion-cancel-reasons", get(reasons))
         .route("/patients/{id}/open-booking", get(open_booking))
         .route("/transfusions", get(transfusions).post(create_transfusion))
@@ -97,4 +100,31 @@ async fn open_booking(
     Path(key): Path<String>,
 ) -> Result<Json<Envelope<Option<Transfusion>>>> {
     Ok(ok(service::open_booking(&s, &h, &key).await?))
+}
+async fn arrive(
+    State(s): State<App>,
+    h: HeaderMap,
+    Path(key): Path<String>,
+    Json(v): Json<Stage>,
+) -> Result<Response> {
+    let r = service::stage(&s, &h, &key, service::Step::Arrive, v).await?;
+    record(&r, &r.updated_at, None)
+}
+async fn start(
+    State(s): State<App>,
+    h: HeaderMap,
+    Path(key): Path<String>,
+    Json(v): Json<Stage>,
+) -> Result<Response> {
+    let r = service::stage(&s, &h, &key, service::Step::Start, v).await?;
+    record(&r, &r.updated_at, None)
+}
+async fn donor_arrived(
+    State(s): State<App>,
+    h: HeaderMap,
+    Path(key): Path<String>,
+    Json(v): Json<Stage>,
+) -> Result<Response> {
+    let r = service::stage(&s, &h, &key, service::Step::Donor, v).await?;
+    record(&r, &r.updated_at, None)
 }

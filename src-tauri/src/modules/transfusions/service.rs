@@ -81,6 +81,7 @@ async fn hydrate(
         if !visible {
             r.actual_donor_id = None;
             r.assigned_donor_id = None;
+            r.donor_arrived_at = None;
         }
     }
     Ok(rows)
@@ -459,4 +460,64 @@ pub async fn open_booking(s: &App, h: &HeaderMap, patient: &str) -> Result<Optio
         .await?
         .into_iter()
         .find(|r| r.performed_on.is_none() && r.cancelled_at.is_none()))
+}
+/// Which clinic-day time a [`stage`] call sets or clears.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Step {
+    /// The child came in: `arrived_at`.
+    Arrive,
+    /// The transfusion began in the chair: `started_at`, after an arrival.
+    Start,
+    /// The committed donor came in: `donor_arrived_at`, for a booking holding a donor.
+    Donor,
+}
+/// Sets (or, with `undo` and a reason, clears) one clinic-day time on an open booking.
+/// Revision-checked and audited in one transaction. Refused on a cancelled or completed booking,
+/// a start before an arrival, an undo of an arrival after the start, and a donor arrival on a
+/// booking with no committed donor. A donor arrival needs edit on demand, the others on transfusions.
+pub async fn stage(s: &App, h: &HeaderMap, key: &str, step: Step, v: Stage) -> Result<Transfusion> {
+    let owner = if step == Step::Donor { "demand" } else { MODULE };
+    let (mut tx, a) = auth::access(s, h, owner, true).await?;
+    rbac::check(&a.grants, MODULE, false)?;
+    let old = repo::transfusions(&mut tx, Some(key), None)
+        .await?
+        .pop()
+        .ok_or(MISSING)?;
+    http::revision(h, &old.updated_at)?;
+    let undo = v.undo.unwrap_or(false);
+    let reason = v.reason.as_deref().map(str::trim).filter(|r| !r.is_empty());
+    if undo && reason.is_none() || reason.is_some_and(|r| r.chars().count() > 500) {
+        return Err(INVALID);
+    }
+    if old.performed_on.is_some() || old.cancelled_at.is_some() {
+        return Err(CONFLICT);
+    }
+    let (column, current, label) = match step {
+        Step::Arrive => ("arrived_at", &old.arrived_at, "Arrived"),
+        Step::Start => ("started_at", &old.started_at, "Started in the chair"),
+        Step::Donor => ("donor_arrived_at", &old.donor_arrived_at, "Donor arrived"),
+    };
+    let allowed = match (step, undo) {
+        (_, false) if current.is_some() => false,
+        (_, true) if current.is_none() => false,
+        (Step::Arrive, true) => old.started_at.is_none(),
+        (Step::Start, false) => old.arrived_at.is_some(),
+        (Step::Donor, false) => {
+            old.arrangement_status != "pending" && old.assigned_donor_id.is_some()
+        }
+        _ => true,
+    };
+    if !allowed {
+        return Err(CONFLICT);
+    }
+    repo::stage(&mut tx, key, column, (!undo).then(now), &old.updated_at).await?;
+    let note = match (undo, reason) {
+        (true, Some(r)) => format!("{label} undone: {r}"),
+        (false, Some(r)) => format!("{label}: {r}"),
+        _ => label.to_string(),
+    };
+    audit::status(&mut tx, &a.id, MODULE, key, &note, &old).await?;
+    let row = get_transfusion(&mut tx, &a, key).await?;
+    tx.commit().await?;
+    Ok(row)
 }
