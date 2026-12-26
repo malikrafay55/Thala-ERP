@@ -247,6 +247,7 @@ Changed fields and filters
 - PayrollItem: absence_days is replaced by absent_days and half_days.
 - Attendance status vocabulary adds public_holiday and weekly_off (CSV codes PH and OFF); neither counts as an absence.
 - Directory rows: next_due is null and stopped is true for children who are not active. last_hb and last_hb_on are the Hb before the latest recorded transfusion and its day, null without transfusions.V or when none is recorded. photo_id is the child's current photo (GET /media/{id}); null when none is linked or the caller lacks registration.V. Directory accepts lifecycle and village_id; overdue pledges accept donor_id; blood donors and financial donors accept village_id.
+- Stock gains days_left: about how many days the usable stock lasts at the issue rate of the last 90 days (today included), rounded down; null when nothing was issued in that time.
 - AuditLog gains description (plain sentence), readable record_label, area, backup_target and backup_operation. GET /audit-logs accepts area.
 - DemandChild gains assigned_donor_name (the assigned donor's name, null without blood_donors.V), so the board no longer reads every donor.
 - GET /donations pages in SQL with a seek cursor (see List paging); a cursor from another filter or sort is 400 INVALID_CURSOR. The donor list reads only its newest page for Recent donations.

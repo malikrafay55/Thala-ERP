@@ -38,6 +38,14 @@ pub async fn retire_medicines(tx: &mut Tx<'_>, key: &str) -> Result<Medicine> {
 pub async fn stock_batches(tx: &mut Tx<'_>, key: Option<&str>) -> Result<Vec<Batch>> {
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT m.* FROM medicine_stock_batches m WHERE m.deleted_at IS NULL AND {}  ORDER BY m.expires_on,m.id", only("m.id", 1, key)))).bind(key).fetch_all(&mut **tx).await?)
 }
+/// Units issued per medicine on days from `since` to `until`, both included.
+pub async fn issued_between(
+    tx: &mut Tx<'_>,
+    since: &str,
+    until: &str,
+) -> Result<Vec<(String, i64)>> {
+    Ok(sqlx::query_as("SELECT b.medicine_id,sum(m.quantity) FROM medicine_issuances m JOIN medicine_stock_batches b ON b.id=m.batch_id WHERE m.deleted_at IS NULL AND m.issued_on>=?1 AND m.issued_on<=?2 GROUP BY b.medicine_id").bind(since).bind(until).fetch_all(&mut **tx).await?)
+}
 pub async fn insert_stock_batches(
     tx: &mut Tx<'_>,
     key: &str,

@@ -1331,6 +1331,20 @@ async fn m4_final_unit_wal() {
     final_unit(true).await
 }
 #[tokio::test]
+async fn m4_days_left_from_the_issue_rate() {
+    let (c, _dir, p, _db) = Client::fixture().await;
+    let m = c.item("Rate", 1).await;
+    let b = c.receive(&m, 120, 100, "purchased").await;
+    assert!(c.get("stock", 200).await[0]["days_left"].is_null());
+    c.post("issues", issue(&p, &b, 9), 201).await;
+    // 9 units in 90 days is 0.1 a day, so 91 left lasts about 910 days.
+    let row = &c.get("stock", 200).await[0];
+    assert_eq!(row["remaining"], 91);
+    assert_eq!(row["days_left"], 910);
+    c.post("issues", issue(&p, &b, 91), 201).await;
+    assert_eq!(c.get("stock", 200).await[0]["days_left"], 0);
+}
+#[tokio::test]
 async fn m4_repeat_boundary_and_atomicity() {
     let (c, _dir, p, _db) = Client::fixture().await;
     let m = c.item("Repeat", 1).await;

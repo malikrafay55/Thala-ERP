@@ -185,6 +185,8 @@ async fn validate_stock_batches(tx: &mut Tx<'_>, v: &BatchInput) -> Result<()> {
     }
     Ok(())
 }
+/// The issue rate behind Stock.days_left is read over this many days, today included.
+const RATE_DAYS: i64 = 90;
 pub async fn stock(s: &App, h: &HeaderMap, q: StockFilter) -> Result<Vec<Stock>> {
     let (mut tx, a) = auth::access(s, h, MODULE, false).await?;
     let catalog = medicines(&mut tx, &a, q.medicine_id.as_deref()).await?;
@@ -195,6 +197,12 @@ pub async fn stock(s: &App, h: &HeaderMap, q: StockFilter) -> Result<Vec<Stock>>
     let today = reg::today();
     let end = (today + chrono::Duration::days(q.expiring_days.unwrap_or(60).into())).to_string();
     let day = today.to_string();
+    let since = (today - chrono::Duration::days(RATE_DAYS - 1)).to_string();
+    let issued: std::collections::HashMap<String, i64> =
+        repo::issued_between(&mut tx, &since, &day)
+            .await?
+            .into_iter()
+            .collect();
     let mut rows = vec![];
     for m in catalog {
         let batches = by_med.remove(&m.id).unwrap_or_default();
@@ -216,6 +224,10 @@ pub async fn stock(s: &App, h: &HeaderMap, q: StockFilter) -> Result<Vec<Stock>>
         if q.low.is_some_and(|v| v != low) || q.expiring_days.is_some() && expiring_ids.is_empty() {
             continue;
         }
+        let days_left = issued
+            .get(&m.id)
+            .filter(|n| **n > 0)
+            .map(|n| remaining * RATE_DAYS / n);
         rows.push(Stock {
             medicine_id: m.id,
             remaining,
@@ -223,6 +235,7 @@ pub async fn stock(s: &App, h: &HeaderMap, q: StockFilter) -> Result<Vec<Stock>>
             batches,
             expiring_ids,
             expired_ids,
+            days_left,
         })
     }
     Ok(rows)

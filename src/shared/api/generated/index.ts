@@ -206,7 +206,12 @@ export type LedgerAccount = { id: string, created_at: string, updated_at: string
 export type LedgerAccountInput = { name: string, kind: string, };
 export type ExpenseCategory = { id: string, created_at: string, updated_at: string, created_by: string, name: string, classification: string, zakat_allowed: boolean, };
 export type ExpenseCategoryInput = { name: string, classification: string, zakat_allowed: boolean, };
-export type Stock = { medicine_id: string, remaining: number, low: boolean, batches: Array<Batch>, expiring_ids: Array<string>, expired_ids: Array<string>, };
+export type Stock = { medicine_id: string, remaining: number, low: boolean, batches: Array<Batch>, expiring_ids: Array<string>, expired_ids: Array<string>, 
+/**
+ * About how many days the usable stock lasts at the last 90 days' issue rate;
+ * null when nothing was issued in that time.
+ */
+days_left: number | null, };
 export type Repeat = { month: string, items: Array<IssueInput>, };
 export type PaymentAccount = { id: string, name: string, kind: string, };
 export type Transfusion = { id: string, created_at: string, updated_at: string, created_by: string, patient_id: string, due_on: string | null, performed_on: string | null, facility: string | null, pre_hb: number | null, transfused_group: string | null, quantity: number | null, unit: string | null, actual_donor_id: string | null, reaction: string | null, reaction_notes: string | null, mismatch_reason: string | null, next_due_on: string | null, arrangement_status: string, assigned_donor_id: string | null, 

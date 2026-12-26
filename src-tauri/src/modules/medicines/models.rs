@@ -94,6 +94,10 @@ pub struct Stock {
     pub batches: Vec<Batch>,
     pub expiring_ids: Vec<String>,
     pub expired_ids: Vec<String>,
+    /// About how many days the usable stock lasts at the last 90 days' issue rate;
+    /// null when nothing was issued in that time.
+    #[ts(type = "number | null")]
+    pub days_left: Option<i64>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
