@@ -105,6 +105,12 @@ function SettingsForm({
     ),
     [low, setLow] = useState(saved.hb_check_low_g_dl ?? ""),
     [high, setHigh] = useState(saved.hb_check_high_g_dl ?? ""),
+    [bandOn, setBandOn] = useState(
+      !!(saved.hb_target_low_g_dl && saved.hb_target_high_g_dl),
+    ),
+    [bandLow, setBandLow] = useState(saved.hb_target_low_g_dl ?? ""),
+    [bandHigh, setBandHigh] = useState(saved.hb_target_high_g_dl ?? ""),
+    [ferritin, setFerritin] = useState(saved.ferritin_every_months ?? ""),
     [reason, setReason] = useState(""),
     [busy, setBusy] = useState(false),
     [problem, setProblem] = useState("");
@@ -114,6 +120,9 @@ function SettingsForm({
     hb_reference_g_dl: refOn ? ref.trim() : "",
     hb_check_low_g_dl: checkOn ? low.trim() : "",
     hb_check_high_g_dl: checkOn ? high.trim() : "",
+    hb_target_low_g_dl: bandOn ? bandLow.trim() : "",
+    hb_target_high_g_dl: bandOn ? bandHigh.trim() : "",
+    ferritin_every_months: ferritin.trim(),
   };
   const norm = (v: string | null) => v ?? "";
   const changed =
@@ -121,7 +130,10 @@ function SettingsForm({
     next.slip_reminder !== norm(saved.slip_reminder) ||
     next.hb_reference_g_dl !== norm(saved.hb_reference_g_dl) ||
     next.hb_check_low_g_dl !== norm(saved.hb_check_low_g_dl) ||
-    next.hb_check_high_g_dl !== norm(saved.hb_check_high_g_dl);
+    next.hb_check_high_g_dl !== norm(saved.hb_check_high_g_dl) ||
+    next.hb_target_low_g_dl !== norm(saved.hb_target_low_g_dl) ||
+    next.hb_target_high_g_dl !== norm(saved.hb_target_high_g_dl) ||
+    next.ferritin_every_months !== norm(saved.ferritin_every_months);
 
   function check(): string {
     const grams = (v: string) => {
@@ -134,6 +146,15 @@ function SettingsForm({
       return "Enter both ends of the Hb check as numbers from 1 to 25 g/dL, or turn the check off.";
     if (checkOn && Number(low) >= Number(high))
       return "The lowest Hb must be below the highest.";
+    if (bandOn && (!grams(bandLow.trim()) || !grams(bandHigh.trim())))
+      return "Enter both ends of the Hb target band as numbers from 1 to 25 g/dL, or turn the band off.";
+    if (bandOn && Number(bandLow) >= Number(bandHigh))
+      return "The low end of the Hb target band must be below the high end.";
+    if (
+      ferritin.trim() &&
+      !(/^\d+$/.test(ferritin.trim()) && +ferritin >= 1 && +ferritin <= 24)
+    )
+      return "Enter the ferritin interval as whole months from 1 to 24, or leave it empty.";
     if (slip.trim().length > SLIP_MAX)
       return `Keep the reminder line to ${SLIP_MAX} characters.`;
     if (!reason.trim()) return "Write why these settings are changing.";
@@ -277,6 +298,55 @@ function SettingsForm({
               </div>
             )}
           </div>
+          <div className="grid gap-3">
+            <div className="flex items-center gap-2">
+              <Checkbox
+                id="hb-band-on"
+                checked={bandOn}
+                onCheckedChange={(v) => setBandOn(v === true)}
+              />
+              <Label htmlFor="hb-band-on">
+                Shade the pre-transfusion Hb target band on charts and Home
+              </Label>
+            </div>
+            {bandOn && (
+              <div className="flex flex-wrap gap-4 pl-6">
+                <FieldRow id="hb-band-low" label="Band from (g/dL)">
+                  <Input
+                    id="hb-band-low"
+                    inputMode="decimal"
+                    value={bandLow}
+                    onChange={(e) => setBandLow(e.target.value)}
+                    className="max-w-32"
+                  />
+                </FieldRow>
+                <FieldRow id="hb-band-high" label="Band to (g/dL)">
+                  <Input
+                    id="hb-band-high"
+                    inputMode="decimal"
+                    value={bandHigh}
+                    onChange={(e) => setBandHigh(e.target.value)}
+                    className="max-w-32"
+                  />
+                </FieldRow>
+              </div>
+            )}
+          </div>
+        </Section>
+        <Section
+          title="Ferritin test"
+          id="ferritin-title"
+          description="Home lists a child for a ferritin test when this many months have passed since the last result, and none is ordered. Off while empty."
+        >
+          <FieldRow id="ferritin-every" label="Every (months)">
+            <Input
+              id="ferritin-every"
+              inputMode="numeric"
+              value={ferritin}
+              onChange={(e) => setFerritin(e.target.value)}
+              className="max-w-32"
+            />
+          </FieldRow>
         </Section>
         {editable && (
           <div className="grid gap-4 rounded-lg border bg-card p-5">
