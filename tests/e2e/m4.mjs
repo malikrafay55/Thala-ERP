@@ -219,6 +219,8 @@ export async function exerciseM4({ page, base, bearer }) {
   const stockItem = main.locator("tbody tr").filter({ hasText: "M4 syrup" });
   await stockItem.getByText("1 active batch", { exact: true }).waitFor();
   await stockItem.getByText("Low stock", { exact: true }).waitFor();
+  // Healthy rows are not coloured; only low, empty and expiring stock is.
+  assert.equal(await main.locator("tbody .text-ok").count(), 0);
   if (shots) await capture("stock-view-batch");
   console.log(
     "PASS M4 Today: lands on the worklist, overdue child with one action, Call parent copies the number, View batch opens the batch with plain plurals",
@@ -539,6 +541,16 @@ export async function exerciseM4({ page, base, bearer }) {
         hasText: new RegExp("^" + name + "$"),
       }),
     });
+  // Each district gives the chosen layer's count at the bar's end; the line under
+  // it lists only the other layers and never a zero.
+  const kotliDetail = main
+    .locator(".bars li")
+    .filter({ has: bar("Kotli") })
+    .locator(".bar-detail");
+  if (await kotliDetail.count())
+    assert.doesNotMatch(await kotliDetail.innerText(), /\bchild(ren)?\b/);
+  for (const detail of await main.locator(".bars .bar-detail").allInnerTexts())
+    assert.doesNotMatch(detail, /(^|, )0 /, detail);
   await bar("Kotli").click();
   const back = page.getByRole("button", { name: "Back to all districts" });
   const [backBox, mapBox] = [
