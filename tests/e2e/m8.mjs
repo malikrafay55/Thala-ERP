@@ -39,7 +39,9 @@ export async function exerciseM8({ page, browser }) {
     if (value?.startsWith("Bearer ")) bearer = value;
   });
   await navTo(page, "Reports");
-  await page.getByRole("heading", { name: "Reports", exact: true }).waitFor();
+  await page
+    .getByRole("heading", { level: 1, name: "Reports", exact: true })
+    .waitFor();
   await page.locator("[data-summary]").waitFor();
   await page.waitForLoadState("networkidle");
   const base = await page.evaluate(() => window.__CLINIC__.url);

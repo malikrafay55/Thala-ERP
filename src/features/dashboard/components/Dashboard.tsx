@@ -603,9 +603,11 @@ function Reports({ p, month }: { p: Access; month: string }) {
   }
 
   return (
-    <section className="grid gap-4" aria-label="Reports">
+    <section className="grid gap-4" aria-label="Report tables">
       <div className="flex flex-wrap items-end justify-between gap-3 border-b pb-3">
-        <h2 className="text-title font-semibold text-foreground">Reports</h2>
+        <h2 className="text-title font-semibold text-foreground">
+          Report tables
+        </h2>
         <div className="flex flex-wrap items-center gap-2">
           <Output
             template="report"
