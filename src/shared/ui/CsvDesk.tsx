@@ -187,16 +187,18 @@ export function CsvDesk({ permissions }: { permissions: Access }) {
             </h2>
             <ul className="grid max-w-3xl list-disc gap-1 pl-5 text-body">
               <li>
-                Save the file as UTF-8 CSV. Format phone numbers, CNICs and
-                registration numbers as text so leading zeros stay.
+                In Excel choose Save As, then CSV UTF-8. Format phone numbers,
+                CNICs and registration numbers as text so leading zeros stay.
               </li>
               <li>
-                Replace the example row. Give each new row its own source_ref
-                and keep it the same if you import the file again.
+                Replace the example row. The first column is the record number:
+                give each new row its own, and keep it unchanged if you import
+                the file again.
               </li>
               <li>
-                Write dates as YYYY-MM-DD, yes or no as true or false, and money
-                in whole paisa. Separate reference parts with “ / ”.
+                Write dates as 2026-12-28, yes or no as true or false, and
+                amounts in rupees, such as 2500 or 2500.50. Separate reference
+                parts with “ / ”.
               </li>
               <li>
                 Import the records others refer to first. Each new patient row
@@ -204,7 +206,7 @@ export function CsvDesk({ permissions }: { permissions: Access }) {
               </li>
             </ul>
             <p className="max-w-3xl text-sm break-words text-muted-foreground">
-              Required columns:{" "}
+              Columns that must be filled in:{" "}
               {header(s)
                 .filter((_, i) => !i || !s.fields[i - 1].endsWith("?"))
                 .join(", ")}
@@ -250,7 +252,9 @@ export function CsvDesk({ permissions }: { permissions: Access }) {
                     if (file)
                       void run(async () => {
                         if (file.size > 2_000_000)
-                          throw Error("Choose a UTF-8 CSV under 2 MB.");
+                          throw Error(
+                            "Choose a CSV file under 2 MB, saved as CSV UTF-8.",
+                          );
                         const data = await preview(
                           s,
                           decodeCsv(await file.arrayBuffer()),
@@ -397,7 +401,7 @@ export function CsvDesk({ permissions }: { permissions: Access }) {
           "min-h-6 text-body",
           /^(Saved|Import complete|Unsaved rows exported)/.test(notice)
             ? "text-ok"
-            : /^Stopped|not saved|Choose a UTF-8|Invalid/.test(notice)
+            : /^Stopped|not saved|Choose a CSV|Invalid/.test(notice)
               ? "text-danger"
               : "text-muted-foreground",
         )}

@@ -208,7 +208,7 @@ export async function exerciseCsvEdges(page, dir) {
   // a spreadsheet stripped is refused.
   await choose.selectOption("financial-donors");
   const donors =
-    "source_ref,name,phone,email,city,country,kind,pledge_paisa,pledge_start,pledge_end,district,district_tehsil,district_tehsil_village\r\n";
+    "source_ref,name,phone,email,city,country,kind,pledge_rupees,pledge_start,pledge_end,district,district_tehsil,district_tehsil_village\r\n";
   await upload(donors + "fd-zero,Zero Donor,3001234567,,,,one_time,0,,,,,\r\n");
   await panel.getByText(/lost its leading 0/).waitFor();
   await upload(
@@ -273,7 +273,7 @@ export async function exerciseCsvEdges(page, dir) {
   // current record, unsaved rows exported, and resumed.
   await choose.selectOption("vouchers");
   const vouchers =
-    "source_ref,posted_on,account_name,fund,amount_paisa,expense_category,payee,notes\r\n" +
+    "source_ref,posted_on,account_name,fund,amount_rupees,expense_category,payee,notes\r\n" +
     [1, 2, 3, 4]
       .map(
         (n) =>

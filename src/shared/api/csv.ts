@@ -1,4 +1,4 @@
-import { decimalPkr } from "./money";
+import { decimalPkr, toPaisa } from "./money";
 import { all, ApiError, request } from "./client";
 import type { Profile, Report } from "./generated";
 import { exportStem } from "../format/exportName";
@@ -256,9 +256,12 @@ const names: Ref = {
   medicine_id: "medicine_strength_unit",
   batch_id: "medicine_strength_unit_batch",
 };
+/** Amount fields are stored in paisa and written in rupees in every file. */
+const isMoney = (k: string) => k.endsWith("_paisa");
+const rupeesText = (paisa: number) => decimalPkr(paisa).replace(/\.00$/, "");
 export const header = (s: Spec) => [
   "source_ref",
-  ...s.fields.map((f) => names[key(f)] ?? key(f)),
+  ...s.fields.map((f) => names[key(f)] ?? key(f).replace(/_paisa$/, "_rupees")),
 ];
 /**
  * Decodes an uploaded file as UTF-8. Excel's "CSV (Comma delimited)" and
@@ -473,7 +476,11 @@ export async function download(
   if (template)
     rows.push([
       "EXAMPLE-REMOVE",
-      ...s.fields.map((_, i) => s.example[i] ?? ""),
+      ...s.fields.map((f, i) =>
+        isMoney(key(f)) && s.example[i]
+          ? rupeesText(Number(s.example[i]))
+          : (s.example[i] ?? ""),
+      ),
     ]);
   else {
     const records =
@@ -545,7 +552,11 @@ export async function download(
           const k = key(f),
             v = r[k];
           cells.push(
-            v != null && s.refs[k] ? await db.byId(s.refs[k], v) : str(v),
+            v != null && s.refs[k]
+              ? await db.byId(s.refs[k], v)
+              : v != null && isMoney(k)
+                ? rupeesText(Number(v))
+                : str(v),
           );
         }
         rows.push(cells);
@@ -660,9 +671,11 @@ export async function preview(
             ". Quote cells that contain commas.",
         );
       if (!source || source === "EXAMPLE-REMOVE" || source.length > 100)
-        throw Error("Supply a unique source_ref and remove example rows");
+        throw Error(
+          "Give the row its own record number in the first column and remove the example row",
+        );
       if (seen.has("ref:" + source))
-        throw Error("Duplicate source_ref in this file");
+        throw Error("This record number is used twice in this file");
       seen.add("ref:" + source);
       // A row saved earlier (same reference, or an exported record) is skipped,
       // so a stopped or failed import can be resumed with the same file.
@@ -723,7 +736,20 @@ export async function preview(
           )
             throw Error("Invalid date in " + name);
         }
-        if (f.includes("#")) {
+        if (isMoney(k)) {
+          // Clerks write rupees ("2500" or "2500.50"); the server keeps paisa.
+          let paisa: number;
+          try {
+            paisa = toPaisa(v);
+          } catch {
+            throw Error(
+              "Invalid amount in " +
+                name +
+                ". Write rupees, such as 2500 or 2500.50.",
+            );
+          }
+          body[k] = paisa;
+        } else if (f.includes("#")) {
           if (
             !/^\d+(\.\d+)?$/.test(v) ||
             Number(v) > Number.MAX_SAFE_INTEGER ||
