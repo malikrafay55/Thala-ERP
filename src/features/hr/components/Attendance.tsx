@@ -728,7 +728,10 @@ export function MarkToday({
   if (!people.length) return null;
   const marked = people.filter((x) => value(x)).length;
   return (
-    <section aria-labelledby="mark-today" className="grid min-w-0 gap-2">
+    <section
+      aria-labelledby="mark-today"
+      className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2"
+    >
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 id="mark-today" className="text-lead font-semibold">
           Mark today, {formatDate(day)}
@@ -787,7 +790,7 @@ export function MarkToday({
                 }
               }}
             >
-              <div className="flex min-w-48 flex-1 items-center gap-2.5">
+              <div className="flex min-w-0 flex-1 basis-48 items-center gap-2.5">
                 <PersonAvatar
                   name={x.name}
                   mediaId={x.media_ids.at(-1)}
