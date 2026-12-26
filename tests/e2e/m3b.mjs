@@ -451,6 +451,21 @@ export async function exerciseM3b({ page, browser, api, raw, village }) {
         }),
       ),
     );
+  // The profile says one more document exists than it holds, so Show all on checkups also
+  // reads the documents list; that read fails while the checkups load (0.1.10 F7).
+  const profileUrl = "**/api/v1/patients/" + long.id;
+  const docsUrl = "**/api/v1/patients/" + long.id + "/documents";
+  await page.route(profileUrl, async (route) => {
+    if (route.request().method() !== "GET") return route.continue();
+    const res = await route.fetch();
+    const body = await res.json().catch(() => null);
+    const profile = body?.data;
+    if (!profile?.counts || !Array.isArray(profile.documents))
+      return route.fulfill({ response: res });
+    profile.counts.documents = profile.documents.length + 1;
+    await route.fulfill({ response: res, json: body });
+  });
+  await page.route(docsUrl, (route) => route.abort("failed"));
   await open("Hamza Long Synthetic");
   await tab("Visits");
   const checkups = page
@@ -468,8 +483,25 @@ export async function exerciseM3b({ page, browser, api, raw, village }) {
   await page
     .getByRole("button", { name: /^Show all \d+ checkups$/ })
     .waitFor({ state: "detached" });
+  // The checkups loaded although the documents read failed; the failure has its own retry.
+  const docsFailed = page
+    .getByRole("alert")
+    .filter({ hasText: "Older attachments could not be loaded." })
+    .first();
+  await docsFailed.waitFor();
+  await page.unroute(docsUrl);
+  const docsRead = page.waitForResponse(
+    (r) => r.url().endsWith("/patients/" + long.id + "/documents") && r.ok(),
+  );
+  await docsFailed.getByRole("button", { name: "Retry" }).click();
+  await docsRead;
+  await page
+    .getByText("Older attachments could not be loaded.")
+    .first()
+    .waitFor({ state: "detached" });
+  await page.unroute(profileUrl);
   console.log(
-    "PASS M3b profile Show all reads the whole checkup list from its paged endpoint",
+    "PASS M3b profile Show all reads the whole checkup list from its paged endpoint; a failed attachments read shows its own Retry and clears when it loads",
   );
 
   // Registration in three steps: inline errors, duplicate warning, sibling.

@@ -147,31 +147,57 @@ export function File({
   // list's own endpoint and keeps it while the profile is open (read again after a save).
   const [shown, setShown] = useState<HistoryKey[]>([]);
   const [full, setFull] = useState<Partial<Profile>>({});
-  const [fullError, setFullError] = useState("");
+  // Each list's last load error, cleared when that list loads or is asked for again.
+  const [errors, setErrors] = useState<Partial<Record<HistoryKey, string>>>({});
   const fullRef = useRef(full);
   fullRef.current = full;
   const baseRef = useRef(base);
+  // The load in flight for each list, by ticket. A new load (or a new profile) replaces the
+  // ticket, so only the latest response for a list is kept and other lists keep loading.
+  const inflight = useRef(new Map<HistoryKey, number>());
+  const ticket = useRef(0);
   const p = useMemo(() => ({ ...base, ...full }) as Profile, [base, full]);
   useEffect(() => {
-    let live = true;
     const baseChanged = baseRef.current !== base;
     baseRef.current = base;
+    if (baseChanged) {
+      inflight.current.clear();
+      setFull({});
+    }
     const existing = baseChanged ? {} : fullRef.current;
-    if (baseChanged) setFull({});
     for (const key of shown) {
-      if (!baseChanged && key in existing) continue;
+      if (key in existing || inflight.current.has(key)) continue;
+      const mine = ++ticket.current;
+      inflight.current.set(key, mine);
+      const current = () => inflight.current.get(key) === mine;
       history(base.patient.id, key)
-        .then((rows) => live && setFull((f) => ({ ...f, [key]: rows })))
+        .then((rows) => {
+          if (!current()) return;
+          inflight.current.delete(key);
+          setFull((f) => ({ ...f, [key]: rows }));
+          setErrors((all) => {
+            const rest = { ...all };
+            delete rest[key];
+            return rest;
+          });
+        })
         .catch((e) => {
-          if (!live) return;
-          setFullError((e as Error).message);
+          if (!current()) return;
+          inflight.current.delete(key);
+          setErrors((all) => ({ ...all, [key]: (e as Error).message }));
           setShown((s) => s.filter((k) => k !== key));
         });
     }
-    return () => {
-      live = false;
-    };
   }, [base, shown]);
+  /** Asks for `keys` again, clearing their old errors. */
+  const load = (keys: HistoryKey[]) => {
+    setErrors((all) => {
+      const rest = { ...all };
+      for (const k of keys) delete rest[k];
+      return rest;
+    });
+    setShown((s) => [...new Set([...s, ...keys])]);
+  };
   /** "Show all 240 transfusions" under a list the profile holds only part of. */
   const more = (keys: HistoryKey[], words: string) => {
     const counts = base.counts;
@@ -179,33 +205,52 @@ export function File({
     const missing = keys.filter(
       (k) => (base[k]?.length ?? 0) < counts[k] && !(k in full),
     );
-    if (!missing.length) return null;
+    const thumbnails = keys.some((k) => WITH_DOCS.has(k));
+    const docsFailed =
+      thumbnails && !!errors.documents && !shown.includes("documents");
+    if (!missing.length && !docsFailed) return null;
     const total = keys.reduce((n, k) => n + counts[k], 0);
     const loading = missing.some((k) => shown.includes(k));
+    const failed = keys.map((k) => errors[k]).find(Boolean);
     return (
       <div className="mt-2">
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={loading}
-          onClick={() => {
-            setFullError("");
-            const needDocs =
-              keys.some((k) => WITH_DOCS.has(k)) &&
-              base.documents.length < counts.documents &&
-              !("documents" in full);
-            const next = needDocs ? [...keys, "documents" as HistoryKey] : keys;
-            setShown((s) => [...new Set([...s, ...next])]);
-          }}
-        >
-          {loading ? "Loading…" : `Show all ${total} ${words}`}
-        </Button>
-        <p className="mt-1 text-sm text-muted-foreground">
-          The most recent {counts.recent} of each are shown.
-        </p>
-        {fullError && (
-          <p role="alert" className="text-sm text-danger">
-            {fullError}
+        {missing.length > 0 && (
+          <>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={loading}
+              onClick={() => {
+                const needDocs =
+                  thumbnails &&
+                  base.documents.length < counts.documents &&
+                  !("documents" in full);
+                load(needDocs ? [...keys, "documents"] : keys);
+              }}
+            >
+              {loading ? "Loading…" : `Show all ${total} ${words}`}
+            </Button>
+            <p className="mt-1 text-sm text-muted-foreground">
+              The most recent {counts.recent} of each are shown.
+            </p>
+            {failed && (
+              <p role="alert" className="text-sm text-danger">
+                {failed}
+              </p>
+            )}
+          </>
+        )}
+        {docsFailed && (
+          <p role="alert" className="mt-1 text-sm text-danger">
+            Older attachments could not be loaded.{" "}
+            <Button
+              variant="link"
+              size="sm"
+              className="h-auto p-0"
+              onClick={() => load(["documents"])}
+            >
+              Retry
+            </Button>
           </p>
         )}
       </div>
