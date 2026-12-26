@@ -251,6 +251,49 @@ for (const [amount, paisa] of [
 }
 console.log("PASS amounts in rupees are converted to paisa on import");
 
+// A file exported before the rupees change has *_paisa headers and paisa values.
+{
+  const cellsOf = (ref, amount) => [
+    ref,
+    "REG-2025-0001",
+    "2025-01-01",
+    "ration_other",
+    amount,
+    "general",
+    "cash",
+    "Cash in Hand",
+    "Example",
+    "",
+    "false",
+    "",
+  ];
+  const old = header(spec("aid")).map((h) => h.replace(/_rupees$/, "_paisa"));
+  const text = (cells) =>
+    [old, cells].map((r) => r.join(",")).join("\r\n") + "\r\n";
+  const [r] = await preview(
+    spec("aid"),
+    text(cellsOf("aid-old-1", "250050")),
+    "",
+  );
+  assert.equal(r.error, undefined);
+  assert.equal(r.body.amount_paisa, 250050);
+  assert.equal(r.cells[4], "2500.50");
+  for (const bad of ["2500.50", "-5", "12a"]) {
+    const [e] = await preview(spec("aid"), text(cellsOf("aid-old-x", bad)), "");
+    assert.match(e.error ?? "", /older file gives whole paisa/, bad);
+  }
+  // Mixed or unknown names are still refused.
+  await assert.rejects(
+    preview(
+      spec("aid"),
+      text(cellsOf("aid-old-2", "100")).replace("amount_paisa", "amount_pkr"),
+      "",
+    ),
+    /column 5 should be amount_rupees/,
+  );
+}
+console.log("PASS files with the older paisa headers still import");
+
 // Zakat for a family that is not Zakat eligible needs a reason: the aid and medicine
 // templates carry a zakat_reason column, sent to the server with the row.
 for (const path of ["aid", "issues"])

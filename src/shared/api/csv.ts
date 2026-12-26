@@ -633,7 +633,20 @@ export async function preview(
     return cells.slice(0, end);
   };
   const columns = trim(first?.cells ?? []).map((c) => c.trim());
-  const wrong = expected.findIndex((name, i) => columns[i] !== name);
+  // Files exported before amounts moved to rupees carry *_paisa headers with
+  // paisa values; they still import, read as paisa.
+  const legacy = new Set<number>();
+  const wrong = expected.findIndex((name, i) => {
+    if (columns[i] === name) return false;
+    if (
+      name.endsWith("_rupees") &&
+      columns[i] === name.replace(/_rupees$/, "_paisa")
+    ) {
+      legacy.add(i);
+      return false;
+    }
+    return true;
+  });
   if (wrong >= 0 || columns.length !== expected.length)
     throw Error(
       wrong >= 0
@@ -736,7 +749,17 @@ export async function preview(
           )
             throw Error("Invalid date in " + name);
         }
-        if (isMoney(k)) {
+        if (isMoney(k) && legacy.has(i + 1)) {
+          if (!/^\d+(\.0+)?$/.test(v) || !Number.isSafeInteger(Number(v)))
+            throw Error(
+              "Invalid amount in " +
+                columns[i + 1] +
+                ". This older file gives whole paisa, such as 250000.",
+            );
+          body[k] = Number(v);
+          // Shown and re-exported under the rupees header.
+          cells[i + 1] = rupeesText(Number(v));
+        } else if (isMoney(k)) {
           // Clerks write rupees ("2500" or "2500.50"); the server keeps paisa.
           let paisa: number;
           try {
