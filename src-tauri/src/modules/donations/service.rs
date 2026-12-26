@@ -262,6 +262,75 @@ pub async fn overdue(s: &App, h: &HeaderMap, f: Filters) -> Result<Vec<Pledge>> 
     Ok(rows)
 }
 
+/// Monthly pledges with a payment due by `days` from today (default 14), the earliest first.
+/// A pledge month falls due on its last day; payments count as in [`overdue`], through today, and
+/// `amount_paisa` is what is still owed for the first month they do not cover (an earlier month
+/// still open is listed by its own date, so overdue pledges come first).
+pub async fn due(s: &App, h: &HeaderMap, w: DueWindow) -> Result<Vec<PledgeDue>> {
+    use chrono::Datelike;
+    let (mut tx, _) = auth::access(s, h, MODULE, false).await?;
+    let days = w.days.unwrap_or(14);
+    if !(0..=62).contains(&days) {
+        return Err(INVALID);
+    }
+    let today = reg::today();
+    let until = today + chrono::Duration::days(days);
+    let month_end = |d: chrono::NaiveDate| {
+        d.with_day(1)
+            .and_then(|f| f.checked_add_months(chrono::Months::new(1)))
+            .and_then(|n| n.pred_opt())
+            .ok_or(INVALID)
+    };
+    let paid: std::collections::HashMap<String, i64> =
+        repo::pledge_paid(&mut tx, &today.to_string())
+            .await?
+            .into_iter()
+            .collect();
+    let mut rows = vec![];
+    for d in repo::directory(&mut tx, None).await? {
+        let Some(start) = d.pledge_start else {
+            continue;
+        };
+        if d.pledge_paisa <= 0 {
+            continue;
+        }
+        let begin = reg::event_date(&start, "1900-01-01", false)?;
+        let last = d
+            .pledge_end
+            .as_ref()
+            .map(|e| reg::event_date(e, &start, false))
+            .transpose()?
+            .map_or(until, |e| e.min(until));
+        if last < begin {
+            continue;
+        }
+        let months = i64::from(
+            12 * (last.year() - begin.year()) + last.month() as i32 - begin.month() as i32 + 1,
+        );
+        let covered = paid.get(&d.id).copied().unwrap_or(0) / d.pledge_paisa;
+        if covered >= months {
+            continue;
+        }
+        let first_open = begin
+            .with_day(1)
+            .and_then(|b| b.checked_add_months(chrono::Months::new(covered as u32)))
+            .ok_or(INVALID)?;
+        let due_on = month_end(first_open)?;
+        if due_on > until {
+            continue;
+        }
+        let owed = (covered + 1) * d.pledge_paisa - paid.get(&d.id).copied().unwrap_or(0);
+        rows.push(PledgeDue {
+            donor_id: d.id,
+            name: d.name,
+            due_on: due_on.to_string(),
+            amount_paisa: owed,
+        })
+    }
+    rows.sort_by(|a, b| a.due_on.cmp(&b.due_on).then(a.name.cmp(&b.name)));
+    Ok(rows)
+}
+
 /// Archives (soft deletes) an NGO donor. Needs full_void on donations. Posted donations and their
 /// Cash Book vouchers stay untouched; listings show the donor as "Archived Donor".
 pub async fn archive(s: &App, h: &HeaderMap, key: &str, reason: &str) -> Result<audit::Archived> {
