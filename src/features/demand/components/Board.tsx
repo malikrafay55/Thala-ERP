@@ -343,7 +343,7 @@ export function Board({ p }: { p: Access }) {
     supported_only: !!support,
   };
   return (
-    <div className="mx-auto grid max-w-6xl gap-5">
+    <div className="grid gap-5">
       <PageHeader
         title="Blood demand"
         description="How many bags each blood group needs, and which donors can cover them."

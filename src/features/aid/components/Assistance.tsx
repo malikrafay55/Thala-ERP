@@ -11,8 +11,8 @@ import {
 import { FormSheet } from "../../../shared/ui/FormSheet";
 import { field, today, val, type Props } from "../../../shared/ui/Care";
 import { request } from "../../../shared/api/client";
-import { decimalPkr } from "../../../shared/api/money";
 import { formatDate } from "../../../shared/format";
+import { rupees } from "../../../shared/format/figures";
 import {
   SectionTitle,
   SimpleTable,
@@ -187,7 +187,7 @@ export function Assistance({
             <span className="text-muted-foreground">None</span>
           ),
           <span className="tabular-nums whitespace-nowrap">
-            Rs {decimalPkr(x.amount_paisa, true)}
+            {rupees(x.amount_paisa)}
           </span>,
         ])}
       />

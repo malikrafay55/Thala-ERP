@@ -287,7 +287,7 @@ export function AttendanceGrid({
         : `${formatMonth(month)} attendance. You can view it; ask an administrator to make changes.`;
 
   return (
-    <div className="mx-auto grid max-w-[1240px] gap-4">
+    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4">
       <ScreenHeader
         title="Attendance"
         description={description}
@@ -341,6 +341,17 @@ export function AttendanceGrid({
         <p role="alert" className="text-danger">
           {loadError}
         </p>
+      )}
+      {write && month === thisMonth && marks.data && (
+        <MarkToday
+          day={now}
+          people={people.filter((x) => editable(x, now))}
+          value={(x) => valueOf(x, now)}
+          choose={(x, status) => {
+            change((e) => set(x, now, status, e));
+            tell("");
+          }}
+        />
       )}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-1">
@@ -416,7 +427,8 @@ export function AttendanceGrid({
                       className={cn(
                         "block tabular-nums",
                         !off && d <= now && "font-medium text-foreground/80",
-                        d === now && "font-bold text-foreground",
+                        d === now &&
+                          "font-bold text-foreground underline decoration-2 underline-offset-4",
                       )}
                     >
                       {day}
@@ -483,7 +495,11 @@ export function AttendanceGrid({
             {people.map((x) => {
               const t = totals.get(x.id);
               return (
-                <tr key={x.id} className="border-t" data-staff={x.name}>
+                <tr
+                  key={x.id}
+                  className="border-t dark:border-input"
+                  data-staff={x.name}
+                >
                   <th
                     scope="row"
                     className="sticky left-0 z-10 bg-card px-3 py-1 text-left font-normal"
@@ -537,7 +553,7 @@ export function AttendanceGrid({
                             !v &&
                               can &&
                               !off &&
-                              "outline-1 -outline-offset-[7px] outline-input outline-dashed",
+                              "outline-1 -outline-offset-[7px] outline-input outline-dashed dark:outline-muted-foreground/60",
                             v && STYLE[v],
                             changed &&
                               "underline decoration-2 underline-offset-2",
@@ -672,5 +688,149 @@ export function AttendanceGrid({
         </FormSheet>
       )}
     </div>
+  );
+}
+
+/** The four marks offered on a normal working day, with their keys. */
+const TODAY_CHOICES: { value: string; word: string; key: string }[] = [
+  { value: "present", word: "Present", key: "p" },
+  { value: "absent", word: "Absent", key: "a" },
+  { value: "half_day", word: "Half day", key: "h" },
+  { value: "paid_leave", word: "Leave", key: "l" },
+];
+const TODAY_STYLE: Record<string, string> = {
+  present: "border-primary bg-primary text-primary-foreground",
+  absent: "border-danger bg-danger-surface text-danger",
+  half_day: "border-warn bg-warn-surface text-warn",
+  paid_leave: "border-info bg-info-surface text-info",
+};
+
+/**
+ * Mark today: one row per person who can be marked today, with one large choice of
+ * Present, Absent, Half day or Leave. Keys P, A, H and L choose and move to the next
+ * person; Up and Down move between people, Left and Right between choices.
+ */
+export function MarkToday({
+  people,
+  value,
+  choose,
+  day,
+}: {
+  people: Staff[];
+  value: (x: Staff) => string | undefined;
+  choose: (x: Staff, status: string) => void;
+  day: string;
+}) {
+  const focusRow = (i: number) =>
+    document
+      .querySelector<HTMLElement>(`[data-today-row="${i}"]`)
+      ?.focus({ preventScroll: false });
+  if (!people.length) return null;
+  const marked = people.filter((x) => value(x)).length;
+  return (
+    <section
+      aria-labelledby="mark-today"
+      className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2"
+    >
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 id="mark-today" className="text-lead font-semibold">
+          Mark today, {formatDate(day)}
+        </h2>
+        <p className="text-sm text-muted-foreground">
+          {marked} of {people.length} marked. Keys P, A, H and L choose, arrow
+          keys move.
+        </p>
+      </div>
+      <div className="divide-y rounded-lg border bg-card dark:divide-input dark:border-input">
+        {people.map((x, i) => {
+          const v = value(x);
+          const pick = (status: string) => {
+            choose(x, status);
+          };
+          return (
+            <div
+              key={x.id}
+              role="radiogroup"
+              aria-label={`${x.name}, today`}
+              tabIndex={0}
+              data-today-row={i}
+              data-today-staff={x.name}
+              className="flex flex-wrap items-center gap-3 px-4 py-2.5 outline-none focus-visible:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+              onKeyDown={(e) => {
+                if (e.ctrlKey || e.altKey || e.metaKey) return;
+                const k = e.key.toLowerCase();
+                const hit = TODAY_CHOICES.find((c) => c.key === k);
+                if (hit) {
+                  e.preventDefault();
+                  pick(hit.value);
+                  focusRow(Math.min(i + 1, people.length - 1));
+                } else if (k === "arrowdown" || k === "arrowup") {
+                  e.preventDefault();
+                  focusRow(
+                    Math.max(
+                      0,
+                      Math.min(
+                        people.length - 1,
+                        i + (k === "arrowdown" ? 1 : -1),
+                      ),
+                    ),
+                  );
+                } else if (k === "arrowright" || k === "arrowleft") {
+                  e.preventDefault();
+                  const at = TODAY_CHOICES.findIndex((c) => c.value === v);
+                  const step = k === "arrowright" ? 1 : -1;
+                  const n =
+                    at < 0
+                      ? step > 0
+                        ? 0
+                        : TODAY_CHOICES.length - 1
+                      : (at + step + TODAY_CHOICES.length) %
+                        TODAY_CHOICES.length;
+                  pick(TODAY_CHOICES[n].value);
+                }
+              }}
+            >
+              <div className="flex min-w-0 flex-1 basis-48 items-center gap-2.5">
+                <PersonAvatar
+                  name={x.name}
+                  mediaId={x.media_ids.at(-1)}
+                  size="xs"
+                  lazy
+                />
+                <div className="min-w-0 leading-tight">
+                  <div className="truncate font-medium">{x.name}</div>
+                  <div className="truncate text-caption text-muted-foreground">
+                    {x.designation}
+                  </div>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {TODAY_CHOICES.map((c) => {
+                  const on = v === c.value;
+                  return (
+                    <button
+                      key={c.value}
+                      type="button"
+                      role="radio"
+                      aria-checked={on}
+                      tabIndex={-1}
+                      onClick={() => pick(c.value)}
+                      className={cn(
+                        "h-10 min-w-24 rounded-md border px-4 text-body font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                        on
+                          ? TODAY_STYLE[c.value]
+                          : "border-input bg-background text-foreground hover:bg-accent dark:border-muted-foreground/50",
+                      )}
+                    >
+                      {c.word}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </section>
   );
 }

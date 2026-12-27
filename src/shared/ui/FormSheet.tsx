@@ -257,6 +257,13 @@ export function FormSheet({
               e.preventDefault();
               void submit(e.currentTarget);
             }}
+            onKeyDown={(e) => {
+              // Ctrl+Enter saves from any field, as listed in Keyboard shortcuts.
+              if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !busy) {
+                e.preventDefault();
+                e.currentTarget.requestSubmit();
+              }
+            }}
           >
             <SheetHeader className="flex-row items-start justify-between gap-3 border-b px-5 py-4">
               <div className="min-w-0">

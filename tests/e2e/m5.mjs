@@ -205,6 +205,65 @@ export async function exerciseM5({ page, browser }) {
     "PASS attendance: Fill writes OFF on the weekly off day, a date column becomes a public holiday, unsaved marks ask before a month change or leaving, saved totals match the summary API",
   );
 
+  // Mark today: one large choice per person; P, A, H and L choose and move
+  // down, arrows move between people; the month grid below follows. Leaving and
+  // coming back opens the screen on this month again.
+  await go("Salaries");
+  await go("Attendance");
+  // The clinic day (Asia/Karachi), as the screen uses it.
+  const now = karachiToday();
+  const todayRows = page.locator("[data-today-row]");
+  await todayRows.first().waitFor();
+  const firstName = await todayRows.first().getAttribute("data-today-staff");
+  const secondName = await todayRows.nth(1).getAttribute("data-today-staff");
+  await todayRows.first().focus();
+  await page.keyboard.press("a");
+  // Focus moved to the next person, who is marked Half day with H.
+  await page.keyboard.press("h");
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("ArrowRight");
+  const todayCell = (name) =>
+    page.locator(`tr[data-staff="${name}"] button[data-date="${now}"]`);
+  // A then Right on the first person: Absent moves on to Half day.
+  assert.match(
+    await todayCell(firstName).getAttribute("aria-label"),
+    /Half day$/,
+  );
+  assert.match(
+    await todayCell(secondName).getAttribute("aria-label"),
+    /Half day$/,
+  );
+  await todayRows.first().getByRole("radio", { name: "Leave" }).click();
+  assert.equal(
+    await todayRows
+      .first()
+      .getByRole("radio", { name: "Leave" })
+      .getAttribute("aria-checked"),
+    "true",
+  );
+  assert.match(
+    await todayCell(firstName).getAttribute("aria-label"),
+    /Paid leave$/,
+  );
+  await page.getByRole("button", { name: "Save attendance" }).click();
+  await page.getByText("Attendance saved").waitFor();
+  const marked = await call("GET", "/attendance?month=" + now.slice(0, 7));
+  const byName = (n) => staff.find((s) => s.name === n)?.id;
+  assert.equal(
+    marked.find((m) => m.staff_id === byName(firstName) && m.work_date === now)
+      ?.status,
+    "paid_leave",
+  );
+  assert.equal(
+    marked.find((m) => m.staff_id === byName(secondName) && m.work_date === now)
+      ?.status,
+    "half_day",
+  );
+  console.log(
+    "PASS attendance: Mark today sets one person with a key or a click, moves with the arrows and saves today's marks",
+  );
+
   // Approve the previous month: attendance locks with the owner's message;
   // Undo approval (Super Admin, reason) opens it; edit; approve again.
   const approve = async () => {
@@ -256,9 +315,16 @@ export async function exerciseM5({ page, browser }) {
     .locator("main tbody tr")
     .filter({ has: page.getByText(target.name, { exact: true }) });
   await runRow.getByText(/Check pay for 1 half day/).waitFor();
+  // Adjustment columns that are 0 for everyone are left out, so find Net pay by its header.
+  const netIndex = await page
+    .locator("main thead th")
+    .evaluateAll((ths) =>
+      ths.findIndex((th) => th.textContent.trim() === "Net pay"),
+    );
+  assert(netIndex >= 0, "Net pay column shown");
   const align = await runRow
     .locator("td")
-    .nth(5)
+    .nth(netIndex)
     .evaluate((el) => getComputedStyle(el).textAlign);
   assert.equal(align, "right", "net pay right aligned");
   const me = await call("GET", "/auth/me");
@@ -367,11 +433,40 @@ export async function exerciseM5({ page, browser }) {
   };
   const summaryText = () => page.locator("[data-cash-summary]").innerText();
   assert.equal(await lastBalance(), figure(await closing()));
-  assert(
-    (await summaryText()).includes(
-      "balance now, all funds together, PKR " + figure(await closing()),
-    ),
+  // Started with, Received, Spent and Balance now on one line.
+  const summaryLabels = await page
+    .locator("[data-cash-summary] dt")
+    .allInnerTexts();
+  assert.deepEqual(
+    summaryLabels.filter((t) => !t.startsWith("Moved")),
+    ["Started with", "Received", "Spent", "Balance now"],
     await summaryText(),
+  );
+  const tops = await page
+    .locator("[data-cash-summary] > div")
+    .evaluateAll((els) =>
+      els.map((e) => Math.round(e.getBoundingClientRect().top)),
+    );
+  assert.equal(new Set(tops).size, 1, "summary figures share one line");
+  assert.equal(
+    await page
+      .locator("[data-cash-summary] > div")
+      .filter({ hasText: "Balance now" })
+      .locator("dd")
+      .innerText(),
+    "PKR " + figure(await closing()),
+  );
+  await page.getByText(/^All funds together\./).waitFor();
+  // A brought-forward line is shown only when it is not 0.
+  const startedWith = await page
+    .locator("[data-cash-summary] > div")
+    .filter({ hasText: "Started with" })
+    .locator("dd")
+    .innerText();
+  assert.equal(
+    await page.getByText(/^Balance brought forward from/).count(),
+    startedWith === "PKR 0" ? 0 : 1,
+    "brought forward shown only when not 0",
   );
   // With every fund shown, each fund's own balance sits right under it.
   assert.match(

@@ -448,6 +448,8 @@ async function run({ page, browser, button, credentials, out }) {
     const { groups, screens } = await listScreens(page);
     assert.deepEqual(groups, GROUPS, tag);
     assert(screens.length >= 19, tag + " screens " + screens.length);
+    // Every screen title starts at the same left edge (one page container).
+    const titleX = {};
     for (const screen of screens) {
       await go(screen);
       await page.locator("main h1, main h2").first().waitFor();
@@ -460,6 +462,9 @@ async function run({ page, browser, button, credentials, out }) {
         );
       });
       assert.equal(await overflow(), "", screen + " fits " + tag);
+      titleX[screen] = Math.round(
+        (await page.locator("main h1").first().boundingBox())?.x ?? -1,
+      );
       await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
       const search = await page
         .getByRole("button", { name: /^(Search patients|Go to a screen)/ })
@@ -474,12 +479,18 @@ async function run({ page, browser, button, credentials, out }) {
           path: join(out, tag + "-" + screen.replace(/\W+/g, "-") + ".png"),
         });
     }
+    const edges = [...new Set(Object.values(titleX))];
+    assert.equal(
+      edges.length,
+      1,
+      tag + " title left edges differ: " + JSON.stringify(titleX),
+    );
     console.log(
       "PASS " +
         tag +
         ": seven destinations, " +
         screens.length +
-        " screens without horizontal overflow, search and backup status pinned",
+        " screens without horizontal overflow, one title left edge, search and backup status pinned",
     );
 
     // Keyboard only: Ctrl+K search, open the child, open and leave a dialog.
@@ -706,6 +717,20 @@ async function run({ page, browser, button, credentials, out }) {
   await go("Stock");
   await page.getByRole("alert").first().waitFor();
   await page.unroute("**/api/v1/medicines?**");
+  // A local server that does not answer at all: worded for staff, not the
+  // browser's "Failed to fetch".
+  await page.route("**/api/v1/medicines?**", (r) => r.abort("failed"));
+  await go("Patients");
+  await go("Stock");
+  await page
+    .getByText(
+      "Thalas could not reach its records on this computer. Try again. If it keeps happening, close and reopen Thalas.",
+    )
+    .first()
+    .waitFor();
+  assert.equal(await page.getByText("Failed to fetch").count(), 0);
+  await page.unroute("**/api/v1/medicines?**");
+  console.log("PASS an unreachable server shows the worded message");
   await page.route("**/api/v1/alerts?**", async (r) => {
     const body = await (await r.fetch()).json();
     body.data.push({
@@ -944,6 +969,47 @@ async function run({ page, browser, button, credentials, out }) {
   await openPatient(page, "Muhammad Abdul");
   console.log(
     "PASS Ctrl+K: finds a child and opens the profile, Go to opens a screen, Escape returns focus",
+  );
+
+  // "/" goes to the list search, Ctrl+Enter submits the open drawer, and both
+  // are listed under Keyboard shortcuts and help in the account menu.
+  await go("Patient list");
+  await page.getByLabel("Filter patient list").waitFor();
+  await page.evaluate(() => document.activeElement?.blur?.());
+  await page.keyboard.press("/");
+  assert.equal(
+    await page.evaluate(() =>
+      document.activeElement?.getAttribute("aria-label"),
+    ),
+    "Filter patient list",
+  );
+  await page.keyboard.type("zz");
+  assert.equal(await page.getByLabel("Filter patient list").inputValue(), "zz");
+  await page.getByLabel("Filter patient list").fill("");
+  await go("Stock");
+  await page
+    .getByRole("button", { name: /^Add item$/ })
+    .first()
+    .click();
+  const drawer = page.locator("[data-form-sheet]");
+  await drawer.waitFor();
+  await page.keyboard.press("Control+Enter");
+  await drawer.locator("[aria-invalid=true]").first().waitFor();
+  await page.keyboard.press("Escape");
+  await drawer.waitFor({ state: "hidden" });
+  await userMenu(page, "Keyboard shortcuts and help");
+  const help = page.getByRole("dialog", {
+    name: "Keyboard shortcuts and help",
+  });
+  for (const keys of ["Ctrl+K", "/", "Ctrl+Enter"])
+    await help.getByText(keys, { exact: true }).waitFor();
+  await help
+    .getByText(/Thalas and Thalas Review each keep their own accounts/)
+    .waitFor();
+  await page.keyboard.press("Escape");
+  await help.waitFor({ state: "hidden" });
+  console.log(
+    "PASS / focuses the list search, Ctrl+Enter submits a drawer, both listed in Keyboard shortcuts and help",
   );
 
   const raw = (method, path, options = {}) =>

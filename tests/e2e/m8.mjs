@@ -442,9 +442,13 @@ export async function exerciseM8({ page, browser }) {
     .locator("[data-edition]")
     .getByText(/^Thalas, live clinic records$/)
     .waitFor();
-  await other
-    .getByText(/Thalas and Thalas Review each keep their own accounts/)
-    .waitFor();
+  // The edition note lives in Help, not on the sign-in form.
+  assert.equal(
+    await other
+      .getByText(/Thalas and Thalas Review each keep their own accounts/)
+      .count(),
+    0,
+  );
   await shot("login", other);
   const secret = other.locator('[name="password"]');
   await secret.fill(PASSWORD);
@@ -480,6 +484,10 @@ export async function exerciseM8({ page, browser }) {
       name + " button outside the 768 px window: " + JSON.stringify(box),
     );
   }
+  const tall = await other.evaluate(
+    () => document.documentElement.scrollHeight,
+  );
+  assert(tall <= SIZES[0].height, "recover page scrolls: " + tall);
   console.log("PASS recover card fits 1366x768 with both buttons in view");
   await other.locator('[name="username"]').fill("m8-no-access");
   await other.locator('[name="recovery_key"]').fill("not a key");

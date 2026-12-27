@@ -715,6 +715,76 @@ async fn soft_delete_and_restore_children_and_donors() {
 }
 
 #[tokio::test]
+async fn place_lines_drop_a_part_that_repeats_the_one_before() {
+    let f = fixture().await;
+    let c = &f.c;
+    let (_, dadyal) = place(c, "Mirpur", "Dadyal").await;
+    let v = s(&c
+        .post("villages", json!({"name":"Dadyal","tehsil_id":dadyal}), 201)
+        .await["id"])
+    .to_string();
+    let k = s(&c
+        .post(
+            "patients",
+            intake("Place Child", &v, "O+", true, "00000-0000000-7"),
+            201,
+        )
+        .await["id"])
+    .to_string();
+    c.post(
+        "transfusions",
+        json!({"patient_id":k,"due_on":day(-1)}),
+        201,
+    )
+    .await;
+    let rows = c.get("alerts", 200).await;
+    let row = find(&rows, "patient_id", &k).unwrap();
+    assert_eq!(row["place"], "Dadyal");
+    assert!(!s(&row["summary"]).contains("Dadyal, Dadyal"));
+    assert!(s(&row["summary"]).ends_with(", Dadyal"));
+    let profile = c.get(&format!("patients/{k}"), 200).await;
+    assert_eq!(profile["area"], "Dadyal, Mirpur");
+    // A village whose name differs from its tehsil keeps every part.
+    let other = s(&c
+        .post(
+            "villages",
+            json!({"name":"Place Other","tehsil_id":dadyal}),
+            201,
+        )
+        .await["id"])
+    .to_string();
+    let k2 = s(&c
+        .post(
+            "patients",
+            intake("Place Child Two", &other, "O+", true, "00000-0000000-8"),
+            201,
+        )
+        .await["id"])
+    .to_string();
+    let profile = c.get(&format!("patients/{k2}"), 200).await;
+    assert_eq!(profile["area"], "Place Other, Dadyal, Mirpur");
+    // The directory carries the Hb before the latest transfusion, for transfusions.V only.
+    for (on, hb) in [(day(-60), 8.1), (day(-30), 7.4)] {
+        c.post(
+            "transfusions",
+            json!({"patient_id":k2,"performed_on":on,"facility":"Synthetic","transfused_group":"O+",
+                "pre_hb":hb,"quantity":1,"unit":"units","reaction":"none"}),
+            201,
+        )
+        .await;
+    }
+    let rows = c.get("patients?q=Place%20Child", 200).await;
+    let hit = find(&rows, "id", &k2).unwrap();
+    assert_eq!(hit["last_hb"], 7.4);
+    assert_eq!(hit["last_hb_on"], day(-30));
+    assert!(find(&rows, "id", &k).unwrap()["last_hb"].is_null());
+    let blind = c.restricted(&[("transfusions", "none")]).await;
+    let rows = blind.get("patients?q=Place%20Child", 200).await;
+    assert!(find(&rows, "id", &k2).unwrap()["last_hb"].is_null());
+    assert!(find(&rows, "id", &k2).unwrap()["last_hb_on"].is_null());
+}
+
+#[tokio::test]
 async fn map_summary_rolls_up_villages_tehsils_districts_and_outside_ajk() {
     let f = fixture().await;
     let c = &f.c;

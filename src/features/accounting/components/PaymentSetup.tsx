@@ -187,7 +187,7 @@ export function PaymentSetup({ edit }: { edit: boolean }) {
 
   return (
     <TooltipProvider>
-      <div className="mx-auto grid max-w-4xl gap-4">
+      <div className="grid max-w-4xl gap-4">
         <ScreenHeader
           title="Payment setup"
           description="The accounts money is kept in, and the kinds of spending the cash book uses."

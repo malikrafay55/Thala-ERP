@@ -21,12 +21,19 @@ import { addRecord, request, revivedNote } from "../../../shared/api/client";
 import { toast } from "sonner";
 import { formatDate, plural } from "../../../shared/format";
 import { type Item, label, source, strength, useItems, whole } from "./shared";
-/** Stock level in words and colour, never a badge. */
+/** Stock level in words, never a badge. Only low and empty stock is coloured. */
 function Level({ m }: { m: Item }) {
   if (!m.remaining)
     return <span className="font-semibold text-danger">Out of stock</span>;
   if (m.low) return <span className="font-semibold text-warn">Low stock</span>;
-  return <span className="text-ok">Enough stock</span>;
+  return <span className="text-muted-foreground">Enough stock</span>;
+}
+/** How long the stock lasts at the recent issue rate, in words. */
+function daysLeft(m: Pick<Item, "remaining" | "days_left">) {
+  if (m.days_left == null || !m.remaining) return "";
+  if (m.days_left > 365) return "more than a year left";
+  if (m.days_left < 1) return "less than a day left";
+  return "about " + plural(m.days_left, "day", "days") + " left";
 }
 export function Inventory({
   edit,
@@ -172,7 +179,7 @@ export function Inventory({
           <div className="text-sm">
             <Level m={m} />
             <span className="text-muted-foreground">
-              , low at {m.low_threshold}
+              {daysLeft(m) && ", " + daysLeft(m)}, low at {m.low_threshold}
             </span>
           </div>
         </div>
@@ -310,7 +317,7 @@ export function Inventory({
     },
   ];
   return (
-    <div className="mx-auto grid max-w-6xl gap-4">
+    <div className="grid gap-4">
       <PageHeader
         title="Medicine stock"
         description="Medicines and supplies on hand, batch by batch. Expired batches are never issued."

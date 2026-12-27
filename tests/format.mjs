@@ -9,7 +9,13 @@ import {
   isoToday,
   parseDateInput,
 } from "../src/shared/format/date.ts";
-import { joinParts, plural, units } from "../src/shared/format/text.ts";
+import {
+  joinParts,
+  phoneText,
+  placeName,
+  plural,
+  units,
+} from "../src/shared/format/text.ts";
 import {
   exportFile,
   exportStem,
@@ -66,7 +72,17 @@ assert.equal(
   "House 4, Kotli, AJK",
 );
 assert.equal(joinParts(["", ",", null, undefined]), "");
-console.log("PASS counts, units and joined parts read naturally");
+assert.equal(placeName("Dadyal, Dadyal"), "Dadyal");
+assert.equal(placeName("Sehnsa, Sehnsa, Kotli"), "Sehnsa, Kotli");
+assert.equal(placeName("dadyal, Dadyal, Mirpur"), "dadyal, Mirpur");
+assert.equal(placeName("Kotli, Sehnsa, Kotli"), "Kotli, Sehnsa, Kotli");
+assert.equal(placeName(null), "");
+assert.equal(phoneText("03124440107"), "0312 4440107");
+assert.equal(phoneText("0301-2220100"), "0301 2220100");
+assert.equal(phoneText(" 0301 2220100 "), "0301 2220100");
+assert.equal(phoneText("+44 20 7946 0000"), "+44 20 7946 0000");
+assert.equal(phoneText(null), "");
+console.log("PASS counts, units, joined parts and places read naturally");
 
 const vectors = JSON.parse(
   await readFile(

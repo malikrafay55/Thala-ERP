@@ -8,6 +8,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { toast } from "sonner";
+import { recordToast } from "../../../shared/ui/recordToast";
 import { Button } from "../../../shared/ui/button";
 import { Input } from "../../../shared/ui/input";
 import {
@@ -46,7 +47,7 @@ import {
 } from "../../../shared/ui/Fields";
 import { useEmergency } from "../../../shared/ui/License";
 import { useList } from "../../../shared/hooks/useList";
-import { formatDate, joinParts } from "../../../shared/format";
+import { formatDate, joinParts, phoneText } from "../../../shared/format";
 import { figure, rupees } from "../../../shared/format/figures";
 import type {
   FinancialDonor,
@@ -255,7 +256,7 @@ export function Giving({
       },
       {
         id: "phone",
-        accessorFn: (x) => x.phone ?? "",
+        accessorFn: (x) => phoneText(x.phone),
         header: "Phone",
         enableSorting: false,
         meta: { className: "whitespace-nowrap tabular-nums max-lg:hidden" },
@@ -435,7 +436,7 @@ export function Giving({
   );
 
   return (
-    <div className="mx-auto grid max-w-6xl gap-4">
+    <div className="grid gap-4">
       {d ? (
         <>
           <div>
@@ -524,7 +525,7 @@ export function Giving({
         <>
           <dl className="grid gap-x-8 gap-y-3 rounded-lg border bg-card px-5 py-4 sm:grid-cols-2 lg:grid-cols-4">
             {[
-              ["Phone", d.phone],
+              ["Phone", d.phone ? phoneText(d.phone) : d.phone],
               ["Email", d.email],
               ["City", d.city],
               ["Country", d.country],
@@ -741,9 +742,22 @@ export function Giving({
               notes: val(f, "notes") || null,
               received_on: val(f, "received_on"),
             } satisfies DonationInput);
-            toast.success("Saved", {
-              description: `Receipt ${r.data.receipt_no.trim()}, ${rupees(r.data.amount_paisa)}.`,
-            });
+            const receipt = r.data.receipt_no.trim();
+            recordToast(
+              "Saved",
+              `Receipt ${receipt}, ${rupees(r.data.amount_paisa)}.`,
+              print.available
+                ? {
+                    label: "Open",
+                    run: () =>
+                      void print.open(
+                        "receipt",
+                        r.data.id,
+                        "Receipt " + receipt,
+                      ),
+                  }
+                : undefined,
+            );
             refresh();
           }}
         >

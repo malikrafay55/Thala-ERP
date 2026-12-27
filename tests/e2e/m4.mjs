@@ -222,6 +222,8 @@ export async function exerciseM4({ page, base, bearer }) {
   const stockItem = main.locator("tbody tr").filter({ hasText: "M4 syrup" });
   await stockItem.getByText("1 active batch", { exact: true }).waitFor();
   await stockItem.getByText("Low stock", { exact: true }).waitFor();
+  // Healthy rows are not coloured; only low, empty and expiring stock is.
+  assert.equal(await main.locator("tbody .text-ok").count(), 0);
   if (shots) await capture("stock-view-batch");
   console.log(
     "PASS M4 Today: Home lands first, the worklist under Patients, overdue child with one action, Call parent copies the number, View batch opens the batch with plain plurals",
@@ -362,11 +364,9 @@ export async function exerciseM4({ page, base, bearer }) {
   const off = donorRow("Tariq M4 Deferred").getByRole("button", {
     name: "Log donation",
   });
-  assert(await off.isDisabled(), "Log donation off for a deferred donor");
+  assert.equal(await off.count(), 0, "no Log donation for a deferred donor");
   assert.match(
-    await off
-      .getAttribute("aria-describedby")
-      .then((id) => page.locator("#" + id).innerText()),
+    await donorRow("Tariq M4 Deferred").locator("[data-refusal]").textContent(),
     /cannot give blood/,
   );
   if (shots) await capture("donors");
@@ -449,11 +449,9 @@ export async function exerciseM4({ page, base, bearer }) {
   const soon = donorRow("Nadia M4 Recent").getByRole("button", {
     name: "Log donation",
   });
-  assert(await soon.isDisabled(), "Log donation off within 90 days");
+  assert.equal(await soon.count(), 0, "no Log donation within 90 days");
   assert.match(
-    await soon
-      .getAttribute("aria-describedby")
-      .then((id) => page.locator("#" + id).innerText()),
+    await donorRow("Nadia M4 Recent").locator("[data-refusal]").textContent(),
     /less than 90 days ago\. Can give again from/,
   );
   await donorRow("Nadia M4 Recent")
@@ -553,6 +551,16 @@ export async function exerciseM4({ page, base, bearer }) {
         hasText: new RegExp("^" + name + "$"),
       }),
     });
+  // Each district gives the chosen layer's count at the bar's end; the line under
+  // it lists only the other layers and never a zero.
+  const kotliDetail = main
+    .locator(".bars li")
+    .filter({ has: bar("Kotli") })
+    .locator(".bar-detail");
+  if (await kotliDetail.count())
+    assert.doesNotMatch(await kotliDetail.innerText(), /\bchild(ren)?\b/);
+  for (const detail of await main.locator(".bars .bar-detail").allInnerTexts())
+    assert.doesNotMatch(detail, /(^|, )0 /, detail);
   await bar("Kotli").click();
   const back = page.getByRole("button", { name: "Back to all districts" });
   const [backBox, mapBox] = [

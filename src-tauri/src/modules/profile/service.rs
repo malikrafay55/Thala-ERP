@@ -23,6 +23,8 @@ pub fn redact(a: &auth::Actor, rows: &mut [crate::modules::registration::models:
     for r in rows {
         if !dates {
             r.next_due = None;
+            r.last_hb = None;
+            r.last_hb_on = None;
         }
         if !photos {
             r.photo_id = None;
