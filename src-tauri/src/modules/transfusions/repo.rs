@@ -89,6 +89,36 @@ pub async fn cancel(
     }
     Ok(())
 }
+/// The three clinic-day times of an open booking: when the child came in, when the transfusion
+/// began in the chair and when the committed donor came in.
+#[derive(Clone, Default, PartialEq)]
+pub struct Times {
+    pub arrived_at: Option<String>,
+    pub started_at: Option<String>,
+    pub donor_arrived_at: Option<String>,
+}
+/// Writes the clinic-day times of an open booking at the revision the caller read.
+pub async fn stage(tx: &mut Tx<'_>, key: &str, t: &Times, revision: &str) -> Result<()> {
+    let r = sqlx::query("UPDATE transfusions SET arrived_at=?1,started_at=?2,donor_arrived_at=?3,updated_at=?4 WHERE id=?5 AND updated_at=?6 AND performed_on IS NULL AND cancelled_at IS NULL AND deleted_at IS NULL")
+        .bind(&t.arrived_at).bind(&t.started_at).bind(&t.donor_arrived_at).bind(now()).bind(key).bind(revision)
+        .execute(&mut **tx).await?;
+    if r.rows_affected() != 1 {
+        return Err(CONFLICT);
+    }
+    Ok(())
+}
+/// Clears the clinic-day times of an open booking (it moved to another day); true when any was set.
+pub async fn clear_times(tx: &mut Tx<'_>, key: &str) -> Result<bool> {
+    let r = sqlx::query("UPDATE transfusions SET arrived_at=NULL,started_at=NULL,donor_arrived_at=NULL WHERE id=?1 AND performed_on IS NULL AND cancelled_at IS NULL AND deleted_at IS NULL
+        AND (arrived_at IS NOT NULL OR started_at IS NOT NULL OR donor_arrived_at IS NOT NULL)")
+        .bind(key).execute(&mut **tx).await?;
+    Ok(r.rows_affected() == 1)
+}
+/// True when an open booking holds a donor committed (not yet blood arranged).
+pub async fn donor_committed(tx: &mut Tx<'_>, key: &str) -> Result<bool> {
+    Ok(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM transfusions WHERE id=?1 AND arrangement_status='donor_committed' AND assigned_donor_id IS NOT NULL AND performed_on IS NULL AND cancelled_at IS NULL AND deleted_at IS NULL")
+        .bind(key).fetch_one(&mut **tx).await? > 0)
+}
 pub async fn deferred_donors(tx: &mut Tx<'_>, ids: &[&str]) -> Result<Vec<String>> {
     Ok(sqlx::query_scalar("SELECT id FROM blood_donors WHERE status<>'eligible' AND id IN (SELECT value FROM json_each(?))")
         .bind(serde_json::to_string(ids).map_err(|_| INTERNAL)?).fetch_all(&mut **tx).await?)

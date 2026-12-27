@@ -41,7 +41,7 @@ pub async fn mark(tx: &mut Tx<'_>, actor: &str, v: &AttendanceInput) -> Result<A
     Ok(sqlx::query_as("INSERT INTO staff_attendance(id,created_at,updated_at,created_by,staff_id,work_date,status) VALUES(?1,?2,?2,?3,?4,?5,?6) ON CONFLICT(staff_id,work_date) DO UPDATE SET status=excluded.status,updated_at=excluded.updated_at,deleted_at=NULL RETURNING *").bind(id()).bind(now()).bind(actor).bind(&v.staff_id).bind(&v.work_date).bind(&v.status).fetch_one(&mut **tx).await?)
 }
 pub async fn runs(tx: &mut Tx<'_>, key: Option<&str>) -> Result<Vec<PayrollRun>> {
-    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT r.*,z.id IS NOT NULL voided FROM payroll_runs r LEFT JOIN accounting_vouchers v ON v.payroll_id=r.id LEFT JOIN voucher_voids z ON z.voucher_id=v.id WHERE r.deleted_at IS NULL AND {} ORDER BY r.month DESC", only("r.id", 1, key)))).bind(key).fetch_all(&mut **tx).await?)
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT r.*,z.id IS NOT NULL voided,(SELECT coalesce(sum(i.net_paisa),0) FROM payroll_items i WHERE i.run_id=r.id AND i.deleted_at IS NULL) total_paisa,(SELECT count(*) FROM payroll_items i WHERE i.run_id=r.id AND i.deleted_at IS NULL) staff_count FROM payroll_runs r LEFT JOIN accounting_vouchers v ON v.payroll_id=r.id LEFT JOIN voucher_voids z ON z.voucher_id=v.id WHERE r.deleted_at IS NULL AND {} ORDER BY r.month DESC", only("r.id", 1, key)))).bind(key).fetch_all(&mut **tx).await?)
 }
 pub async fn draft(tx: &mut Tx<'_>, actor: &str, key: &str, v: &PayrollRunInput) -> Result<()> {
     sqlx::query("INSERT INTO payroll_runs(id,created_at,updated_at,created_by,month,status,account_id) VALUES(?1,?2,?2,?3,?4,'draft',?5)").bind(key).bind(now()).bind(actor).bind(&v.month).bind(&v.account_id).execute(&mut **tx).await?;
@@ -130,7 +130,7 @@ pub async fn marked_days(tx: &mut Tx<'_>, month: &str) -> Result<Vec<(String, St
         .bind(month).fetch_all(&mut **tx).await?)
 }
 pub async fn runs_with_deleted(tx: &mut Tx<'_>, key: &str) -> Result<Option<PayrollRun>> {
-    Ok(sqlx::query_as("SELECT r.*,z.id IS NOT NULL voided FROM payroll_runs r LEFT JOIN accounting_vouchers v ON v.payroll_id=r.id LEFT JOIN voucher_voids z ON z.voucher_id=v.id WHERE r.id=?")
+    Ok(sqlx::query_as("SELECT r.*,z.id IS NOT NULL voided,(SELECT coalesce(sum(i.net_paisa),0) FROM payroll_items i WHERE i.run_id=r.id AND i.deleted_at IS NULL) total_paisa,(SELECT count(*) FROM payroll_items i WHERE i.run_id=r.id AND i.deleted_at IS NULL) staff_count FROM payroll_runs r LEFT JOIN accounting_vouchers v ON v.payroll_id=r.id LEFT JOIN voucher_voids z ON z.voucher_id=v.id WHERE r.id=?")
         .bind(key).fetch_optional(&mut **tx).await?)
 }
 /// Staff who have at least one attendance mark in `month` (resigned staff are paid for it).

@@ -53,6 +53,18 @@ pub async fn overview(s: &App, h: &HeaderMap, f: Filters) -> Result<Overview> {
     }
     Ok(o)
 }
+/// `GET /dashboard/money`: only the month's money, for Reports (review loop 2 #9). The other parts
+/// of [`overview`] are left null and not computed, so a failure there cannot hide the money.
+pub async fn money(s: &App, h: &HeaderMap, f: Filters) -> Result<Overview> {
+    let (mut tx, a) = auth::access(s, h, MODULE, false).await?;
+    f.period()?;
+    let can = |m| rbac::check(&a.grants, m, false).is_ok();
+    let mut o = Overview::default();
+    if can("accounting") && can("donations") {
+        o.finance_paisa = Some(ledger::summary(&mut tx, &a, &f).await?)
+    }
+    Ok(o)
+}
 pub async fn report(s: &App, h: &HeaderMap, key: &str, f: &Filters) -> Result<Report> {
     let (mut tx, a) = auth::access(s, h, MODULE, false).await?;
     let module = match key {

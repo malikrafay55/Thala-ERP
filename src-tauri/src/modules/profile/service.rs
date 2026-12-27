@@ -23,6 +23,8 @@ pub fn redact(a: &auth::Actor, rows: &mut [crate::modules::registration::models:
     for r in rows {
         if !dates {
             r.next_due = None;
+            r.last_hb = None;
+            r.last_hb_on = None;
         }
         if !photos {
             r.photo_id = None;
@@ -392,7 +394,7 @@ struct Cut {
 /// Owner decision 2026-12-24 (replaces D6): hepatitis B, hepatitis C and HIV results and the
 /// warnings block are hidden too, and so are notes, the mother's name, the father's work, brothers
 /// and sisters, support changes, financial aid, all documents and the activity timeline.
-pub const DONOR_SAFE_HIDDEN: [&str; 23] = [
+pub const DONOR_SAFE_HIDDEN: [&str; 24] = [
     "CNIC",
     "B-Form",
     "Phone",
@@ -409,6 +411,7 @@ pub const DONOR_SAFE_HIDDEN: [&str; 23] = [
     "Clinical notes",
     "Consultation notes",
     "Transfusion reaction notes",
+    "Booking cancel reasons",
     "Lab report notes",
     "Mother's name and work",
     "Father's work",
@@ -418,9 +421,9 @@ pub const DONOR_SAFE_HIDDEN: [&str; 23] = [
     "Documents and activity",
 ];
 /// Whether a lab category or reading name is viral screening (hepatitis B, hepatitis C or HIV).
-/// Migration 008 seeds the category as "Viral Screening" with a random id, and clinics name their
-/// own readings, so the rule reads the name: any word that, after an "anti" prefix, starts with
-/// a screening marker. Include short forms such as Hep B, serology markers (HBsAb, Anti-HBs,
+/// Migration 008 seeds the category as "Viral Screening" (new clinics get "Viral screening") with a
+/// random id, and clinics name their own readings, so the rule reads the name: any word that,
+/// after an "anti" prefix, starts with a screening marker. Include short forms such as Hep B, serology markers (HBsAb, Anti-HBs,
 /// HBeAg, HBcAb, HBeAb) and punctuation in H.I.V.
 /// Match at word boundaries so Archive does not look like HIV and HbS (sickle Hb) stays kept.
 pub fn is_viral_screening(name: &str) -> bool {
@@ -544,6 +547,8 @@ pub fn donor_safe(o: &mut Output) {
     for t in p.transfusions.iter_mut().flatten() {
         t.reaction_notes = None;
         t.mismatch_reason = None;
+        // Staff free text; the copy still says the booking was cancelled and when.
+        t.cancel_reason = None;
     }
     for c in p.consultations.iter_mut().flatten() {
         c.purpose = String::new();

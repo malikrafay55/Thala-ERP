@@ -21,7 +21,7 @@ export function Admin({
   if (view === "users") return <Users self={self} />;
   if (view === "audit") return <AuditLog />;
   return (
-    <div className="mx-auto grid max-w-6xl gap-6">
+    <div className="grid gap-6">
       <PageHeader
         title="Backups and licence"
         description="Keep an encrypted copy of the clinic's records, and check the licence that keeps data entry open."

@@ -14,10 +14,17 @@ import { Button } from "../../../shared/ui/button";
 import { RemotePicker } from "../../../shared/components/RemotePicker";
 import { field, num, today, val } from "../../../shared/ui/Care";
 import { reactions } from "../../../shared/ui/vocab";
-import { formatDate, joinParts, plural } from "../../../shared/format";
+import {
+  formatDate,
+  groupText,
+  joinParts,
+  phoneText,
+  plural,
+} from "../../../shared/format";
 import { AllergyNotice } from "../../profile/components/parts";
 import { clinicSettings, grams, openBooking, suggestion } from "../api";
 import { CancelBookingDialog } from "./CancelBooking";
+import { firstClinicDay } from "../../../shared/format/clinicDay";
 
 const GROUPS = ["A+", "A-", "B+", "B-", "O+", "O-", "AB+", "AB-"];
 const NOT_BOOKED = "none";
@@ -48,8 +55,8 @@ export function RecordVisit({
 }: {
   p: Profile;
   close: () => void;
-  /** After a save: reload the profile and close. */
-  saved: () => Promise<void>;
+  /** After a save: reload the profile and close; `next` is the date of the booking it made. */
+  saved: (next?: string) => Promise<void>;
   /** After a booking was cancelled from the sheet: reload the profile, keep the sheet. */
   changed: () => Promise<void>;
 }) {
@@ -108,6 +115,24 @@ export function RecordVisit({
   // A visit that is not the booked one leaves the booking open and sets no next date.
   const keepsBooking = anyBooking && !linked;
 
+  // The donor arranged for the linked booking fills in, with the group that donor gives, so
+  // only Hb and the reaction are left to type for a booked visit.
+  const arranged = p.donor_access ? linked?.assigned_donor_id : undefined;
+  useEffect(() => {
+    if (!arranged) return;
+    let live = true;
+    request<BloodDonor>("/blood-donors/" + arranged)
+      .then((r) => {
+        if (!live) return;
+        setDonor((d) => d ?? r.data);
+        setGroup(r.data.blood_group);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [arranged]);
+
   useEffect(() => {
     if (link === undefined || !day) return;
     if (keepsBooking) {
@@ -145,18 +170,19 @@ export function RecordVisit({
     );
   }, [hb, range]);
 
-  // The centre of the last visit fills in when the booking does not name one.
-  const lastFacility = [...(p.transfusions ?? [])]
-    .filter((t) => t.performed_on && t.facility)
-    .sort((a, b) =>
-      b.performed_on!.localeCompare(a.performed_on!),
-    )[0]?.facility;
+  // The centre of the last visit fills in when the booking does not name one, and the amount
+  // and its unit start from the last visit, the usual case for a child on a regular schedule.
+  const visits = [...(p.transfusions ?? [])]
+    .filter((t) => t.performed_on)
+    .sort((a, b) => b.performed_on!.localeCompare(a.performed_on!));
+  const lastFacility = visits.find((t) => t.facility)?.facility;
+  const lastAmount = visits.find((t) => t.quantity != null);
 
   return (
     <>
       <FormSheet
         title="Record visit"
-        description={`${c.full_name}, ${c.reg_no}, blood group ${c.blood_group}`}
+        description={`${c.full_name}, ${c.reg_no}, blood group ${groupText(c.blood_group)}`}
         notice={
           <AllergyNotice
             allergies={c.allergies}
@@ -193,7 +219,7 @@ export function RecordVisit({
             input,
             linked?.updated_at,
           );
-          await saved();
+          await saved(input.next_due_on ?? undefined);
         }}
       >
         <div
@@ -330,17 +356,26 @@ export function RecordVisit({
         {group !== c.blood_group && (
           <>
             <p role="alert" className="text-sm font-medium text-danger">
-              Not the child's group ({c.blood_group}). Check the bag and the
-              hospital record.
+              Not the child's group ({groupText(c.blood_group)}). Check the bag
+              and the hospital record.
             </p>
             {field("mismatch_reason", "Why a different group was given")}
           </>
         )}
         <div className="grid grid-cols-2 gap-3">
-          {field("quantity", "Amount given", "number")}
+          {field(
+            "quantity",
+            "Amount given",
+            "number",
+            false,
+            lastAmount?.quantity,
+          )}
           <label>
             Measured in
-            <NativeSelect name="unit" defaultValue="units">
+            <NativeSelect
+              name="unit"
+              defaultValue={lastAmount?.unit === "ml" ? "ml" : "units"}
+            >
               <option value="units">Units</option>
               <option value="ml">ml</option>
             </NativeSelect>
@@ -356,8 +391,12 @@ export function RecordVisit({
             pick={setDonor}
             placeholder="No linked donor. Type a name or phone to find one"
             option={(d) => ({
-              label: d.name + " (" + d.blood_group + ")",
-              hint: joinParts([d.phone, d.area, d.eligibility_note ?? ""]),
+              label: d.name + " (" + groupText(d.blood_group) + ")",
+              hint: joinParts([
+                phoneText(d.phone),
+                d.area,
+                d.eligibility_note ?? "",
+              ]),
             })}
           />
         )}
@@ -431,6 +470,17 @@ export function ScheduleTransfusion({
   close: () => void;
   saved: () => Promise<void>;
 }) {
+  // The first date offered is a clinic day: on the weekly off day it is the next one.
+  const [start, setStart] = useState<string>();
+  useEffect(() => {
+    let on = true;
+    clinicSettings()
+      .then((c) => on && setStart(firstClinicDay(today(), c.weekly_off)))
+      .catch(() => on && setStart(today()));
+    return () => {
+      on = false;
+    };
+  }, []);
   return (
     <FormSheet
       title="Schedule transfusion"
@@ -457,7 +507,9 @@ export function ScheduleTransfusion({
         await saved();
       }}
     >
-      {field("due_on", "Due date", "date", false, today())}
+      <div key={start ?? "loading"} className="contents">
+        {field("due_on", "Due date", "date", false, start ?? today())}
+      </div>
       {field("facility", "Hospital or blood centre", "text", true)}
     </FormSheet>
   );

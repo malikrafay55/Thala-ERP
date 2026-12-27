@@ -30,7 +30,8 @@ const MONTH_NAMES = [
   "November",
   "December",
 ];
-const KARACHI_MS = 5 * 60 * 60 * 1000;
+/** Karachi is UTC+5 all year (Pakistan keeps no daylight saving). */
+export const KARACHI_MS = 5 * 60 * 60 * 1000;
 
 function validDay(y: number, m: number, d: number) {
   const t = new Date(Date.UTC(y, m - 1, d));
@@ -82,6 +83,15 @@ function instant(value: string): number | undefined {
   return Number.isNaN(t) ? undefined : t;
 }
 
+/** A written date ("28 Dec 2026", "Mon 28 Dec") with its spaces made non-breaking, so a narrow
+ *  message never splits it across lines. The rest of the text is unchanged. */
+export function keepDates(text: string): string {
+  return text.replace(
+    /\b(?:(?:Sun|Mon|Tue|Wed|Thu|Fri|Sat) )?\d{1,2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b(?: \d{4}\b)?/g,
+    (date) => date.replaceAll(" ", "\u00a0"),
+  );
+}
+
 /** A timestamp in Karachi time: "22 Dec 2026, 3:40 pm". A plain date gives "22 Dec 2026". */
 export function formatDateTime(value: string | null | undefined): string {
   if (!value) return "";
@@ -92,6 +102,16 @@ export function formatDateTime(value: string | null | undefined): string {
   const hour = hour24 % 12 || 12;
   const minute = String(local.getUTCMinutes()).padStart(2, "0");
   return `${formatDate(local.toISOString())}, ${hour}:${minute} ${hour24 < 12 ? "am" : "pm"}`;
+}
+
+/** "9:15 am" in Karachi time for a stored UTC stamp; "" when it cannot be read. */
+export function clockTime(value: string | null | undefined): string {
+  const t = value ? instant(value) : undefined;
+  if (t === undefined) return "";
+  const local = new Date(t + KARACHI_MS);
+  const hour24 = local.getUTCHours();
+  const minute = String(local.getUTCMinutes()).padStart(2, "0");
+  return `${hour24 % 12 || 12}:${minute} ${hour24 < 12 ? "am" : "pm"}`;
 }
 
 /** "2026-12" to "December 2026". Other text is returned unchanged. */

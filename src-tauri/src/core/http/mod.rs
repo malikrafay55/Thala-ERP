@@ -209,6 +209,10 @@ pub fn correction<T: serde::de::DeserializeOwned>(
         "cancelled_at",
         "cancelled_by",
         "cancel_reason",
+        // Clinic-day times (0.1.10) change only through their own audited actions.
+        "arrived_at",
+        "started_at",
+        "donor_arrived_at",
         "eligibility_note",
         "previous_id",
         "report_id",

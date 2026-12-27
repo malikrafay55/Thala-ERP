@@ -99,10 +99,14 @@ try {
   await credentials("demo-admin");
   await click("Create account");
   // Lands on Today. Districts and tehsils are pre-seeded; add a village from the area map.
-  await page.getByRole("heading", { name: /^(Today|Patients)$/ }).waitFor();
+  await page
+    .getByRole("heading", {
+      name: /^(Patients|(Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day, \d{1,2} [A-Z][a-z]{2} \d{4})$/,
+    })
+    .waitFor();
   workflows: {
     if (process.env.TEST_NATIVE_CSV) {
-      await click("Dashboard");
+      await click("Reports");
       const key = await page.locator("select[name=report]").inputValue();
       const file = "qa-native-" + Date.now() + ".csv";
       const child = spawn(
@@ -173,6 +177,9 @@ try {
       break workflows;
     }
     if (process.env.TEST_UI) {
+      // Before any child exists: Home's first-run checklist.
+      const { exerciseHomeFirstRun, exerciseHome } = await import("./home.mjs");
+      await exerciseHomeFirstRun({ page });
       const { exerciseUi } = await import("./ui.mjs");
       await exerciseUi({ page, browser, button, credentials });
       const { exerciseM5 } = await import("./m5.mjs");
@@ -181,6 +188,15 @@ try {
       await exerciseM8({ page, browser });
       const { exerciseM7 } = await import("./m7.mjs");
       await exerciseM7({ page, browser });
+      const { exerciseLoop2a } = await import("./loop2a.mjs");
+      await exerciseLoop2a({ page });
+      await exerciseHome({ page, browser });
+      const { exerciseLoop2b } = await import("./loop2b.mjs");
+      await exerciseLoop2b({ page });
+      const { exerciseLoop2Review } = await import("./loop2m.mjs");
+      await exerciseLoop2Review({ page });
+      const { exerciseLoop3 } = await import("./loop3.mjs");
+      await exerciseLoop3({ page });
       break workflows;
     }
     if (process.env.TEST_ALL_CSV) {
@@ -408,11 +424,21 @@ try {
       );
       await click("Discard draft");
       async function register(name, sibling) {
+        // Toasts left by earlier steps (the M5 CSV exports leave a stack of "Saved" toasts) can
+        // cover the form's pickers. Move the pointer off the toaster so they are not held open
+        // by hover, and wait until they have closed.
+        await page.mouse.move(0, 0);
+        await page.waitForFunction(
+          () => !document.querySelector("[data-sonner-toast]"),
+          null,
+          { timeout: 90_000 },
+        );
         await fill("full_name", name);
         await fill("dob", "2018-05-10");
         await page.locator('[name="gender"]').selectOption("female");
         await page.locator('[name="blood_group"]').selectOption("B+");
-        // District defaults to Kotli.
+        // The three lists are the fallback behind Choose by district; District defaults to Kotli.
+        await click("Choose by district");
         assert.equal(
           await page.getByRole("combobox", { name: "District" }).inputValue(),
           "Kotli",
@@ -516,15 +542,18 @@ try {
       await fill("reason", "Demo deferral");
       await click("Save record");
       await donorRow.getByText("Deferred", { exact: true }).waitFor();
-      // A deferred donor shows no "Now" and cannot have a donation logged.
-      assert(await button("Log donation").isDisabled());
+      // A deferred donor shows no "Now" and has no Log donation button.
+      assert.equal(
+        await donorRow.getByRole("button", { name: "Log donation" }).count(),
+        0,
+      );
       await donorMenu("Change status");
       await dialog.locator("[name=status]").selectOption("eligible");
       await fill("reason", "Manual clearance");
       await click("Save record");
       await donorRow.getByText("Ready now", { exact: true }).waitFor();
       await click("Blood demand");
-      await click("B+");
+      await click("Arrange B+");
       await click("Assign to child");
       await click("Blood arranged");
       await page
@@ -551,7 +580,21 @@ try {
       await page.getByRole("heading", { name: "Today", exact: true }).waitFor();
       await click("Alerts and reminders");
       await page.getByRole("tab", { name: "Transfusions" }).click();
-      await click("Parent contacted");
+      // Parent contacted is the row button on an overdue row, and in the row
+      // menu otherwise.
+      const contact = page
+        .locator("main li")
+        .first()
+        .getByRole("button", { name: "Parent contacted" });
+      if (await contact.count()) await contact.click();
+      else {
+        await page
+          .locator("main li")
+          .first()
+          .getByRole("button", { name: /^More for / })
+          .click();
+        await page.getByRole("menuitem", { name: "Parent contacted" }).click();
+      }
       await fill("notes", "Demo call");
       await click("Save record");
       await page.getByText(/Demo call/).waitFor();
@@ -575,8 +618,8 @@ try {
         .filter({ hasText: "Demo call" })
         .getByText(/^(Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day, /)
         .waitFor();
-      await click("Dashboard");
-      await page.getByText("Blood needed in the next 30 days").waitFor();
+      await click("Reports");
+      await page.locator("[data-report-tables] [data-report]").waitFor();
       await click("A4 report");
       await page.locator(".paper").waitFor();
       await click("Back");
@@ -646,7 +689,10 @@ try {
       // A skipped allergy field reads as not recorded, never as "None".
       await page
         .getByRole("note", { name: "Allergies" })
-        .getByText("Allergies: Not recorded.", { exact: true })
+        .getByText(
+          "Allergies not recorded. Ask the parent before the next transfusion.",
+          { exact: true },
+        )
         .waitFor();
       await click("Edit child details");
       await fill("allergies", "Synthetic warning");
@@ -656,7 +702,7 @@ try {
         .getByRole("note", { name: "Allergies and warnings" })
         .getByText("Allergy: Synthetic warning", { exact: true })
         .waitFor();
-      assert.equal(await page.getByText("Allergies: Not recorded").count(), 0);
+      assert.equal(await page.getByText("Allergies not recorded").count(), 0);
       await page.screenshot({ path: ".tools/m4-profile.png" });
       // The next booked visit reads in the booking line of Visits (a past date
       // shows as overdue in the header facts).
@@ -1156,7 +1202,11 @@ try {
     await click("Sign out");
     await credentials("backup-manager");
     await click("Sign in");
-    await page.getByRole("heading", { name: /^(Today|Patients)$/ }).waitFor();
+    await page
+      .getByRole("heading", {
+        name: /^(Patients|(Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day, \d{1,2} [A-Z][a-z]{2} \d{4})$/,
+      })
+      .waitFor();
     await click("Backups and licence");
     await page.getByRole("heading", { name: "Backups and licence" }).waitFor();
     assert.equal(
@@ -1170,7 +1220,11 @@ try {
     await click("Sign out");
     await credentials("demo-manager");
     await click("Sign in");
-    await page.getByRole("heading", { name: /^(Today|Patients)$/ }).waitFor();
+    await page
+      .getByRole("heading", {
+        name: /^(Patients|(Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day, \d{1,2} [A-Z][a-z]{2} \d{4})$/,
+      })
+      .waitFor();
     for (const hidden of [
       "Users and permissions",
       "Audit log",

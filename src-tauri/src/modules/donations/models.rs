@@ -86,6 +86,27 @@ pub struct Pledge {
     #[ts(type = "number")]
     pub paid_paisa: i64,
 }
+/// One monthly pledge with a payment falling due: the first month the payments so far do not
+/// cover ends on `due_on` and `amount_paisa` is still owed for it; `owed_paisa` is still owed for
+/// all `months` open months that fall due by the window's end (at least that first one).
+#[derive(serde::Serialize, serde::Deserialize, ts_rs::TS, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct PledgeDue {
+    pub donor_id: String,
+    pub name: String,
+    pub due_on: String,
+    #[ts(type = "number")]
+    pub amount_paisa: i64,
+    #[ts(type = "number")]
+    pub owed_paisa: i64,
+    pub months: u32,
+}
+/// Query of `GET /pledges/due`: days ahead of today, 0 to 62 (default 14).
+#[derive(serde::Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct DueWindow {
+    pub days: Option<i64>,
+}
 #[derive(serde::Serialize, serde::Deserialize, ts_rs::TS, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct Statement {

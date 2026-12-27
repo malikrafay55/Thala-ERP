@@ -11,13 +11,15 @@ import { selectClass, textareaClass } from "../../profile/components/parts";
  * Cancel an open booking with a reason from the clinic's list (owner decision D3). The
  * booking stays in the history as cancelled and the change is audited on the server.
  */
+type Booking = Pick<Transfusion, "id" | "due_on" | "facility" | "updated_at">;
 export function CancelBookingDialog({
   booking,
   open,
   onOpenChange,
   done,
 }: {
-  booking: Transfusion;
+  /** The open booking; only what the dialog shows and sends is needed (Home passes a queue row). */
+  booking: Booking;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   done: (cancelled: Transfusion) => void | Promise<void>;

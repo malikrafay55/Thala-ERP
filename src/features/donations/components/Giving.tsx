@@ -1,4 +1,5 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { FUNDS, METHODS } from "../vocab";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
   ChevronLeft,
@@ -8,6 +9,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { toast } from "sonner";
+import { recordToast } from "../../../shared/ui/recordToast";
 import { Button } from "../../../shared/ui/button";
 import { Input } from "../../../shared/ui/input";
 import {
@@ -46,8 +48,26 @@ import {
 } from "../../../shared/ui/Fields";
 import { useEmergency } from "../../../shared/ui/License";
 import { useList } from "../../../shared/hooks/useList";
-import { formatDate, joinParts } from "../../../shared/format";
+import { quick, useQuick } from "../../actions/QuickActions";
+import { MoneySummary, SummaryRow } from "../../../shared/ui/MoneySummary";
+import {
+  donorGiving,
+  donorMix,
+  inFilter,
+  isRegular,
+  monthGiving,
+  pledgeState,
+  type DonorFilter,
+  type PledgeState,
+} from "../giving";
+import {
+  formatDate,
+  formatMonth,
+  joinParts,
+  phoneText,
+} from "../../../shared/format";
 import { figure, rupees } from "../../../shared/format/figures";
+import { cn } from "../../../shared/ui/utils";
 import type {
   FinancialDonor,
   FinancialDonorInput,
@@ -63,85 +83,15 @@ const DONOR_TYPES: [string, string][] = [
   ["monthly", "Monthly, with a pledge"],
   ["institutional", "Organisation"],
 ];
-const FUNDS: [string, string][] = [
-  ["general", "General"],
-  ["zakat", "Zakat"],
-  ["sadaqah", "Sadaqah"],
-];
-const METHODS: [string, string][] = [
-  ["cash", "Cash"],
-  ["bank_transfer", "Bank transfer"],
-  ["jazzcash", "JazzCash"],
-  ["easypaisa", "Easypaisa"],
-  ["cheque", "Cheque"],
-  ["in_kind", "In kind (goods, not money)"],
-];
-/** How many of the newest donations the donor list shows under "Recent donations". */
-const RECENT = 50;
 const word = (list: [string, string][], v: string) =>
   list.find(([k]) => k === v)?.[1] ?? v.replaceAll("_", " ");
 
-/** Overdue pledges: what was due, what came in, what is still short. */
-function OverdueTable({
-  rows,
-  open,
-  label,
-}: {
-  rows: Pledge[] | undefined;
-  open?: (id: string) => void;
-  label: string;
-}) {
-  const columns = useMemo<ColumnDef<Pledge, unknown>[]>(
-    () => [
-      {
-        id: "name",
-        accessorFn: (x) => x.name,
-        header: "Donor",
-        cell: ({ getValue }) => (
-          <span className="font-medium">{getValue<string>()}</span>
-        ),
-      },
-      {
-        id: "due",
-        accessorFn: (x) => x.due_paisa,
-        header: "Pledged so far",
-        meta: { numeric: true, className: "whitespace-nowrap" },
-        cell: ({ getValue }) => figure(getValue<number>()),
-      },
-      {
-        id: "paid",
-        accessorFn: (x) => x.paid_paisa,
-        header: "Given",
-        meta: { numeric: true, className: "whitespace-nowrap" },
-        cell: ({ getValue }) => figure(getValue<number>()),
-      },
-      {
-        id: "short",
-        accessorFn: (x) => x.due_paisa - x.paid_paisa,
-        header: "Still to come",
-        meta: { numeric: true, className: "whitespace-nowrap" },
-        cell: ({ getValue }) => (
-          <span className="font-semibold text-danger">
-            {figure(getValue<number>())}
-          </span>
-        ),
-      },
-    ],
-    [],
-  );
-  return (
-    <DataTable
-      label={label}
-      columns={columns}
-      data={rows}
-      getRowId={(x) => x.donor_id}
-      onRowClick={open ? (x) => open(x.donor_id) : undefined}
-      rowLabel={(x) => "Open " + x.name}
-      noResults="No pledges are behind."
-      pageSize={10}
-    />
-  );
-}
+const FILTERS: [DonorFilter, string][] = [
+  ["all", "Everyone"],
+  ["regular", "Regular"],
+  ["one_off", "One-off"],
+  ["behind", "Behind on pledge"],
+];
 
 /** Donors who give money to the centre: list, one donor, pledges and receipts. */
 export function Giving({
@@ -167,19 +117,23 @@ export function Giving({
     [kind, setKind] = useState("one_time"),
     [place, setPlace] = useState<Region>(noRegion),
     [q, search] = useState(""),
+    [filter, setFilter] = useState<DonorFilter>("all"),
     [target, setTarget] = useState<{ donor: FinancialDonor; gifts: number }>(),
     [from, setFrom] = useState(village);
   const donors = useList<FinancialDonor[]>(
       "/financial-donors?sort=name" +
         (from ? "&village_id=" + encodeURIComponent(from.village_id) : ""),
     ),
-    // One donor: all of their donations. No donor: only the newest page for "Recent
-    // donations"; reading every donation here took over 20 s on a large clinic.
+    // One donor: all of their donations. The list reads this year's donations (paged in
+    // SQL) for the month summary and each donor's last gift and year total.
     gifts = useList<Donation[]>(
-      id
-        ? "/donations?sort=date&donor_id=" + id
-        : "/donations?sort=date&limit=" + RECENT,
-      !!id,
+      id ? "/donations?sort=date&donor_id=" + id : "",
+    ),
+    day = today(),
+    monthStart = day.slice(0, 7) + "-01",
+    thisYear = day.slice(0, 4),
+    yearGifts = useList<Donation[]>(
+      id ? "" : `/donations?sort=date&from=${thisYear}-01-01&to=${day}`,
     ),
     // On a donor, only that donor's overdue pledge (M1 donor_id filter).
     due = useList<Pledge[]>(
@@ -191,6 +145,7 @@ export function Giving({
       false,
     );
   const print = usePrintPreview();
+  const desk = useQuick();
   const d = donors.data?.find((x) => x.id === id),
     old = mode === "Edit donor" ? d : undefined,
     showPledge = kind === "monthly",
@@ -201,8 +156,20 @@ export function Giving({
     donors.refresh();
     gifts.refresh();
     due.refresh();
+    yearGifts.refresh();
     open("");
   }
+  // A donation saved from the Receive donation drawer changes the summary and the list.
+  useEffect(() => {
+    const again = () => {
+      donors.refresh();
+      gifts.refresh();
+      due.refresh();
+      yearGifts.refresh();
+    };
+    window.addEventListener("donation-saved", again);
+    return () => window.removeEventListener("donation-saved", again);
+  });
   function startDonor(m: "Add donor" | "Edit donor") {
     const row = m === "Edit donor" ? d : undefined;
     setKind(row?.kind ?? "one_time");
@@ -221,15 +188,34 @@ export function Giving({
     const rows = await all<Donation>("/donations?donor_id=" + x.id);
     setTarget({ donor: x, gifts: rows.length });
   }
+  const states = useMemo(() => {
+    const m = new Map<string, PledgeState>();
+    for (const x of donors.data ?? [])
+      m.set(
+        x.id,
+        pledgeState(
+          x,
+          due.data?.find((p) => p.donor_id === x.id),
+          day,
+        ),
+      );
+    return m;
+  }, [donors.data, due.data, day]);
+  const given = useMemo(
+    () => donorGiving(yearGifts.data ?? []),
+    [yearGifts.data],
+  );
   const matches = useMemo(
     () =>
-      donors.data?.filter((x) =>
-        [x.name, x.phone, x.email, x.city, x.country]
-          .join(" ")
-          .toLowerCase()
-          .includes(q.trim().toLowerCase()),
+      donors.data?.filter(
+        (x) =>
+          inFilter(filter, x, states.get(x.id) ?? { kind: "none" }, day) &&
+          [x.name, x.phone, x.email, x.city, x.country]
+            .join(" ")
+            .toLowerCase()
+            .includes(q.trim().toLowerCase()),
       ),
-    [donors.data, q],
+    [donors.data, q, filter, states, day],
   );
 
   const donorColumns = useMemo<ColumnDef<FinancialDonor, unknown>[]>(
@@ -237,7 +223,7 @@ export function Giving({
       {
         id: "name",
         accessorFn: (x) => x.name,
-        header: "Name",
+        header: "Donor",
         cell: ({ row: { original: x } }) => (
           <div className="leading-snug">
             <div className="font-semibold text-foreground">{x.name}</div>
@@ -249,24 +235,83 @@ export function Giving({
       },
       {
         id: "kind",
-        accessorFn: (x) => word(DONOR_TYPES, x.kind),
+        accessorFn: (x) => (isRegular(x, day) ? 0 : 1),
         header: "Gives",
-        meta: { className: "max-md:hidden" },
+        meta: { className: "whitespace-nowrap max-md:hidden" },
+        cell: ({ row: { original: x } }) =>
+          isRegular(x, day) ? (
+            <div className="leading-snug">
+              <div>Every month</div>
+              <div className="text-sm text-muted-foreground">
+                {rupees(x.pledge_paisa)} pledged
+              </div>
+            </div>
+          ) : (
+            <div className="leading-snug">
+              <div>Now and then</div>
+              {x.kind === "institutional" && (
+                <div className="text-sm text-muted-foreground">
+                  Organisation
+                </div>
+              )}
+            </div>
+          ),
       },
       {
-        id: "phone",
-        accessorFn: (x) => x.phone ?? "",
-        header: "Phone",
-        enableSorting: false,
-        meta: { className: "whitespace-nowrap tabular-nums max-lg:hidden" },
+        id: "last",
+        accessorFn: (x) => given.get(x.id)?.last_on ?? "",
+        header: "Last gift",
+        meta: { className: "whitespace-nowrap" },
+        cell: ({ row: { original: x } }) => {
+          const g = given.get(x.id);
+          if (!g?.last_on)
+            return (
+              <span className="text-muted-foreground">None in {thisYear}</span>
+            );
+          return (
+            <div className="leading-snug">
+              <div>{formatDate(g.last_on)}</div>
+              <div className="text-sm text-muted-foreground">
+                {g.last_method === "in_kind"
+                  ? "Goods worth " + rupees(g.last_paisa)
+                  : rupees(g.last_paisa) + " to " + word(FUNDS, g.last_fund)}
+              </div>
+            </div>
+          );
+        },
+      },
+      {
+        id: "year",
+        accessorFn: (x) => given.get(x.id)?.year_paisa ?? 0,
+        header: `Total in ${thisYear} (PKR)`,
+        meta: { numeric: true, className: "whitespace-nowrap" },
+        cell: ({ getValue }) => figure(getValue<number>()),
       },
       {
         id: "pledge",
-        accessorFn: (x) => x.pledge_paisa,
-        header: "Monthly pledge (PKR)",
-        meta: { numeric: true, className: "whitespace-nowrap" },
-        cell: ({ getValue }) =>
-          getValue<number>() > 0 ? figure(getValue<number>()) : "",
+        accessorFn: (x) => {
+          const st = states.get(x.id);
+          return st?.kind === "behind" ? -st.short : st?.kind === "ok" ? 1 : 2;
+        },
+        header: "Pledge",
+        meta: { className: "whitespace-nowrap max-sm:hidden" },
+        cell: ({ row: { original: x } }) => {
+          const st = states.get(x.id) ?? { kind: "none" };
+          if (st.kind === "behind")
+            return (
+              <div className="leading-snug">
+                <div className="font-semibold text-danger">
+                  {rupees(st.short)} behind
+                </div>
+                <div className="text-sm text-muted-foreground">{st.months}</div>
+              </div>
+            );
+          return st.kind === "ok" ? (
+            <span>Up to date</span>
+          ) : (
+            <span className="text-muted-foreground">No pledge</span>
+          );
+        },
       },
       {
         id: "actions",
@@ -310,7 +355,7 @@ export function Giving({
         ),
       },
     ],
-    [canRemove],
+    [canRemove, given, states, day, thisYear],
   );
 
   const giftColumns = useMemo<ColumnDef<Donation, unknown>[]>(
@@ -429,13 +474,18 @@ export function Giving({
   }
 
   const loadError =
-    donors.error || gifts.error || due.error || accounts.error || print.error;
+    donors.error ||
+    gifts.error ||
+    due.error ||
+    accounts.error ||
+    yearGifts.error ||
+    print.error;
   const years = Array.from({ length: 6 }, (_, i) =>
     String(Number(today().slice(0, 4)) - i),
   );
 
   return (
-    <div className="mx-auto grid max-w-6xl gap-4">
+    <div className="grid gap-4">
       {d ? (
         <>
           <div>
@@ -495,8 +545,22 @@ export function Giving({
           title="Donors"
           description="People and organisations who give money to the centre, their pledges and receipts."
           actions={
-            canWrite && (
-              <Button onClick={() => startDonor("Add donor")}>Add donor</Button>
+            (canWrite || desk.donation) && (
+              <>
+                {canWrite && (
+                  <Button
+                    variant="outline"
+                    onClick={() => startDonor("Add donor")}
+                  >
+                    Add donor
+                  </Button>
+                )}
+                {desk.donation && (
+                  <Button onClick={() => quick({ kind: "receive-donation" })}>
+                    Receive donation
+                  </Button>
+                )}
+              </>
             )
           }
         />
@@ -524,7 +588,7 @@ export function Giving({
         <>
           <dl className="grid gap-x-8 gap-y-3 rounded-lg border bg-card px-5 py-4 sm:grid-cols-2 lg:grid-cols-4">
             {[
-              ["Phone", d.phone],
+              ["Phone", d.phone ? phoneText(d.phone) : d.phone],
               ["Email", d.email],
               ["City", d.city],
               ["Country", d.country],
@@ -618,77 +682,78 @@ export function Giving({
               }
             />
           )}
-          <div className="relative w-full max-w-sm">
-            <Search
-              className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
-              aria-hidden
-            />
-            <Input
-              type="search"
-              aria-label="Find donor"
-              value={q}
-              placeholder="Name, phone, email, city or country"
-              onChange={(e) => search(e.target.value)}
-              className="h-9 pl-9"
-            />
-          </div>
-          <DataTable
-            label="Donors"
-            columns={donorColumns}
-            data={matches}
-            getRowId={(x) => x.id}
-            loading={donors.loading}
-            filtered={!!q.trim()}
-            onRowClick={(x) => set(x.id)}
-            rowLabel={(x) => "Open " + x.name}
-            empty={
-              <EmptyState
-                icon={HandCoins}
-                title={from ? "No donors from this village" : "No donors yet"}
-              >
-                Add a donor to record pledges, donations and receipts.
-              </EmptyState>
+          <DonorSummary
+            donors={donors.data}
+            month={yearGifts.data}
+            due={due.data}
+            states={states}
+            from={monthStart}
+            day={day}
+            receive={
+              desk.donation
+                ? (donor) => quick({ kind: "receive-donation", donor })
+                : undefined
             }
-            noResults={`No donor matches "${q.trim()}". Try a phone number, city or country.`}
           />
-          <section className="grid gap-3" aria-labelledby="overdue-title">
-            <div>
-              <h2 id="overdue-title" className="text-title font-semibold">
-                Pledges behind
+          <section className="grid gap-3" aria-labelledby="all-donors-title">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 id="all-donors-title" className="text-title font-semibold">
+                All donors
               </h2>
-              <p className="text-sm text-muted-foreground">
-                Monthly pledges for completed months that have not all come in.
-                Amounts in PKR.
-              </p>
-            </div>
-            <OverdueTable
-              rows={due.data}
-              open={(x) => {
-                search("");
-                set(x);
-              }}
-              label="Pledges behind"
-            />
-          </section>
-          <section className="grid gap-3" aria-labelledby="recent-title">
-            <div>
-              <h2 id="recent-title" className="text-title font-semibold">
-                Recent donations
-              </h2>
-              <p className="text-sm text-muted-foreground">
-                The latest {RECENT} received. Open a donor to see all of their
-                donations.
-              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative w-72 max-sm:w-full">
+                  <Search
+                    className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
+                    aria-hidden
+                  />
+                  <Input
+                    type="search"
+                    aria-label="Find donor"
+                    value={q}
+                    placeholder="Name, phone, city or country"
+                    onChange={(e) => search(e.target.value)}
+                    className="h-9 pl-9"
+                  />
+                </div>
+                <Select
+                  value={filter}
+                  onValueChange={(v) => setFilter(v as DonorFilter)}
+                >
+                  <SelectTrigger className="w-44" aria-label="Show donors">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {FILTERS.map(([v, t]) => (
+                      <SelectItem key={v} value={v}>
+                        {t}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
             </div>
             <DataTable
-              label="Recent donations"
-              columns={giftColumns}
-              data={gifts.data}
+              label="Donors"
+              columns={donorColumns}
+              data={matches}
               getRowId={(x) => x.id}
-              loading={gifts.loading}
-              initialSorting={[{ id: "received", desc: true }]}
-              pageSize={10}
-              noResults="No donations recorded yet."
+              loading={donors.loading}
+              filtered={!!q.trim() || filter !== "all"}
+              onRowClick={(x) => set(x.id)}
+              rowLabel={(x) => "Open " + x.name}
+              empty={
+                <EmptyState
+                  icon={HandCoins}
+                  title={from ? "No donors from this village" : "No donors yet"}
+                >
+                  Add a donor to record pledges, donations and receipts.
+                </EmptyState>
+              }
+              noResults={
+                q.trim()
+                  ? `No donor matches "${q.trim()}". Try a phone number, city or country.`
+                  : "No donors in this list."
+              }
             />
           </section>
         </>
@@ -741,9 +806,22 @@ export function Giving({
               notes: val(f, "notes") || null,
               received_on: val(f, "received_on"),
             } satisfies DonationInput);
-            toast.success("Saved", {
-              description: `Receipt ${r.data.receipt_no.trim()}, ${rupees(r.data.amount_paisa)}.`,
-            });
+            const receipt = r.data.receipt_no.trim();
+            recordToast(
+              "Saved",
+              `Receipt ${receipt}, ${rupees(r.data.amount_paisa)}.`,
+              print.available
+                ? {
+                    label: "Open",
+                    run: () =>
+                      void print.open(
+                        "receipt",
+                        r.data.id,
+                        "Receipt " + receipt,
+                      ),
+                  }
+                : undefined,
+            );
             refresh();
           }}
         >
@@ -818,7 +896,7 @@ export function Giving({
                 : await post<FinancialDonor>("/financial-donors", f, v);
               search("");
               set(r.data.id);
-              toast.success("Saved", { description: v.name + " is saved." });
+              toast.success(v.name + (old ? " updated" : " added"));
               refresh();
             }}
           >
@@ -895,4 +973,145 @@ export function Giving({
       {print.preview}
     </div>
   );
+}
+
+/** Money received this month and pledged money still to come. */
+function DonorSummary({
+  donors,
+  month,
+  due,
+  states,
+  from,
+  day,
+  receive,
+}: {
+  donors: FinancialDonor[] | undefined;
+  month: Donation[] | undefined;
+  due: Pledge[] | undefined;
+  states: Map<string, PledgeState>;
+  from: string;
+  day: string;
+  receive?: (donor: string) => void;
+}) {
+  if (!donors || !month || !due)
+    return (
+      <p className="text-body text-muted-foreground" data-donor-summary>
+        Loading the month…
+      </p>
+    );
+  const m = monthGiving(month, from);
+  const mix = donorMix(donors, day);
+  const behind = donors.flatMap((x) => {
+    const st = states.get(x.id);
+    return st?.kind === "behind" ? [{ x, st }] : [];
+  });
+  const owed = behind.reduce((n, b) => n + b.st.short, 0);
+  const upToDate = donors
+    .filter((x) => states.get(x.id)?.kind === "ok")
+    .map((x) => x.name);
+  const monthName = formatMonth(from.slice(0, 7));
+  return (
+    <MoneySummary
+      label={"Donations summary for " + monthName}
+      data-donor-summary
+    >
+      <div className="grid gap-4 p-5" data-donor-received>
+        <div>
+          <h2 className="text-title font-semibold">Received in {monthName}</h2>
+          <p className="mt-2 text-3xl font-semibold tabular-nums">
+            {rupees(m.total)}
+          </p>
+          <p className="text-sm text-muted-foreground">
+            From {m.donors} {m.donors === 1 ? "donor" : "donors"}, up to{" "}
+            {formatDate(day)}. Each gift is already in the cash book.
+          </p>
+        </div>
+        <dl className="grid gap-1 border-t pt-3">
+          {["general", "sadaqah", "zakat"].map((f) => (
+            <SummaryRow
+              key={f}
+              label={`To the ${word(FUNDS, f)} fund`}
+              value={rupees(m.byFund[f] ?? 0)}
+            />
+          ))}
+        </dl>
+        <dl className="grid gap-1 border-t pt-3">
+          <SummaryRow
+            label="Regular donors, giving every month"
+            value={String(mix.regular)}
+          />
+          <SummaryRow
+            label="Pledged each month in total"
+            value={rupees(mix.pledged)}
+          />
+          <SummaryRow
+            label="One-off donors, giving now and then"
+            value={String(mix.oneOff)}
+          />
+        </dl>
+      </div>
+      <div className="grid content-start gap-4 p-5" data-donor-pledges>
+        <div>
+          <h2 className="text-title font-semibold">
+            Pledged money still to come
+          </h2>
+          <p
+            className={cn(
+              "mt-2 text-3xl font-semibold tabular-nums",
+              owed > 0 && "text-danger",
+            )}
+          >
+            {rupees(owed)}
+          </p>
+          <p className="text-sm text-muted-foreground">
+            {owed > 0
+              ? "Promised for months already over, but not yet received."
+              : "Every pledge is paid up for the months already over."}
+          </p>
+        </div>
+        {behind.map(({ x, st }) =>
+          st.kind === "behind" ? (
+            <div key={x.id} className="grid gap-2 border-t pt-3">
+              <div className="flex flex-wrap items-baseline justify-between gap-x-4">
+                <span className="font-semibold">{x.name}</span>
+                <span className="font-semibold text-danger tabular-nums">
+                  {rupees(st.short)}
+                </span>
+              </div>
+              <p className="text-sm text-muted-foreground">
+                {rupees(x.pledge_paisa)} a month
+                {x.pledge_start ? " since " + formatDate(x.pledge_start) : ""}.
+                Gave {rupees(st.paid)} of {rupees(st.due)} due. Still to come
+                for {st.months}.
+              </p>
+              {receive && (
+                <div>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => receive(x.id)}
+                  >
+                    Receive from {x.name}
+                  </Button>
+                </div>
+              )}
+            </div>
+          ) : null,
+        )}
+        {upToDate.length > 0 && (
+          <p className="border-t pt-3 text-sm text-muted-foreground">
+            {listNames(upToDate)}{" "}
+            {upToDate.length === 1
+              ? "is up to date with the pledge."
+              : "are up to date with their pledges."}
+          </p>
+        )}
+      </div>
+    </MoneySummary>
+  );
+}
+
+function listNames(names: string[]) {
+  if (names.length <= 1) return names.join("");
+  return names.slice(0, -1).join(", ") + " and " + names.at(-1);
 }

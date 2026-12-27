@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { MoreHorizontal, Search, UserPlus } from "lucide-react";
-import { toast } from "sonner";
+import { recordToast } from "../../../shared/ui/recordToast";
 import { Button } from "../../../shared/ui/button";
 import { Input } from "../../../shared/ui/input";
 import {
@@ -20,7 +20,7 @@ import { field, today, val } from "../../../shared/ui/Care";
 import { amount, paisa, post } from "../../../shared/ui/Finance";
 import { request } from "../../../shared/api/client";
 import { useList } from "../../../shared/hooks/useList";
-import { formatDate } from "../../../shared/format";
+import { formatDate, phoneText } from "../../../shared/format";
 import { figure } from "../../../shared/format/figures";
 import type { Staff, StaffInput } from "../../../shared/api/generated";
 
@@ -32,7 +32,7 @@ export const STAFF_STATUS: [string, string][] = [
 export const statusWord = (s: string) =>
   STAFF_STATUS.find(([v]) => v === s)?.[1] ?? s;
 
-const phone = (p: string) => p.replace(/^(\d{4})(\d{7})$/, "$1-$2");
+const phone = phoneText;
 const cnic = (c: string) => c.replace(/^(\d{5})(\d{7})(\d)$/, "$1-$2-$3");
 
 /** Staff directory: everyone on the payroll with their photo. */
@@ -160,7 +160,7 @@ export function Team({ write }: { write: boolean }) {
     [write],
   );
   return (
-    <div className="mx-auto grid max-w-6xl gap-4">
+    <div className="grid gap-4">
       <ScreenHeader
         title="Staff"
         description="Everyone who works at the centre, with their salary and contact details."
@@ -223,15 +223,18 @@ export function Team({ write }: { write: boolean }) {
               // A new photo is linked and shown; without one the old photo stays.
               media_ids,
             };
-            if (old)
-              await request(
-                "/staff/" + old.id,
-                "PATCH",
-                { ...v, reason: val(f, "reason") },
-                old.updated_at,
-              );
-            else await post("/staff", f, v);
-            toast.success("Saved", { description: v.name + " is saved." });
+            const r = old
+              ? await request<Staff>(
+                  "/staff/" + old.id,
+                  "PATCH",
+                  { ...v, reason: val(f, "reason") },
+                  old.updated_at,
+                )
+              : await post<Staff>("/staff", f, v);
+            recordToast(v.name + (old ? " updated" : " added"), "", {
+              label: "Change",
+              run: () => start(r.data),
+            });
             list.refresh();
             set(false);
           }}

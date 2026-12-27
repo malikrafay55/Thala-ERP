@@ -116,3 +116,132 @@ assert.deepEqual(
 console.log(
   "PASS cash book month: transfers apart from money in and out, each fund's balance kept",
 );
+
+// Cash book summary: each fund's money in and out leaves moves and cancelled entries out;
+// the share bar gives a below-zero fund no room.
+const { fundFlows, shares } =
+  await import("../src/features/accounting/cashbook.ts");
+assert.deepEqual(fundFlows(month, ["general", "zakat"]), [
+  { fund: "general", received: 100000, spent: 25000 },
+  { fund: "zakat", received: 500000, spent: 0 },
+]);
+assert.deepEqual(
+  shares([
+    { fund: "general", balance: 30000 },
+    { fund: "sadaqah", balance: -5000 },
+    { fund: "zakat", balance: 10000 },
+  ]).map((x) => x.share),
+  [0.75, 0, 0.25],
+);
+assert.deepEqual(
+  shares([{ fund: "general", balance: 0 }]).map((x) => x.share),
+  [0],
+);
+console.log("PASS cash book summary: money in and out by fund, fund shares");
+
+// Donors: months still short on a pledge, last gift and year total, list filters.
+const { monthRun, pledgeState, donorGiving, monthGiving, donorMix, inFilter } =
+  await import("../src/features/donations/giving.ts");
+assert.equal(monthRun("2026-11", 1), "November 2026");
+assert.equal(monthRun("2026-10", 2), "October and November 2026");
+assert.equal(monthRun("2025-12", 2), "December 2025 and January 2026");
+assert.equal(monthRun("2026-09", 3), "September, October and November 2026");
+assert.equal(monthRun("2026-07", 5), "July to November 2026");
+assert.equal(monthRun("2025-11", 4), "November 2025 to February 2026");
+const donor = (id, extra = {}) => ({
+  id,
+  name: id,
+  kind: "one_time",
+  pledge_paisa: 0,
+  pledge_start: null,
+  pledge_end: null,
+  ...extra,
+});
+const haji = donor("haji", {
+  kind: "monthly",
+  pledge_paisa: 1000000,
+  pledge_start: "2026-10-01",
+});
+const today = "2026-12-27";
+// October and November due (PKR 20,000), PKR 5,000 given: both months still short.
+const behind = pledgeState(
+  haji,
+  { donor_id: "haji", name: "haji", due_paisa: 2000000, paid_paisa: 500000 },
+  today,
+);
+assert.equal(behind.kind, "behind");
+assert.equal(behind.short, 1500000);
+assert.equal(behind.months, "October and November 2026");
+// Half a month short is still one month.
+assert.equal(
+  pledgeState(
+    haji,
+    { donor_id: "haji", name: "haji", due_paisa: 2000000, paid_paisa: 1500000 },
+    today,
+  ).months,
+  "November 2026",
+);
+// A pledge that ended in October: the short month is October, not the month before today.
+assert.equal(
+  pledgeState(
+    { ...haji, pledge_end: "2026-10-31" },
+    { donor_id: "haji", name: "haji", due_paisa: 1000000, paid_paisa: 0 },
+    today,
+  ).months,
+  "October 2026",
+);
+assert.equal(pledgeState(haji, undefined, today).kind, "ok");
+assert.equal(pledgeState(donor("nadia"), undefined, today).kind, "none");
+assert.equal(
+  pledgeState({ ...haji, pledge_end: "2026-11-30" }, undefined, today).kind,
+  "none",
+);
+const gift = (id, donor_id, on, amount, extra = {}) => ({
+  id,
+  donor_id,
+  received_on: on,
+  created_at: on + "T10:00:00Z",
+  amount_paisa: amount,
+  fund: "general",
+  method: "cash",
+  voided: false,
+  ...extra,
+});
+const year = [
+  gift("g1", "haji", "2026-12-17", 500000, { fund: "zakat" }),
+  gift("g2", "haji", "2026-12-20", 900000, { voided: true }),
+  gift("g3", "haji", "2026-11-02", 300000),
+  gift("g4", "nadia", "2026-12-15", 7500000, { fund: "sadaqah" }),
+  gift("g5", "nadia", "2026-12-15", 200000, {
+    method: "in_kind",
+    created_at: "2026-12-15T11:00:00Z",
+  }),
+];
+const given = donorGiving(year);
+assert.equal(given.get("haji").last_on, "2026-12-17");
+assert.equal(given.get("haji").last_fund, "zakat");
+assert.equal(given.get("haji").year_paisa, 800000);
+// Two gifts on one day: the later entry is the last gift; in kind stays out of the total.
+assert.equal(given.get("nadia").last_method, "in_kind");
+assert.equal(given.get("nadia").year_paisa, 7500000);
+assert.equal(given.has("nobody"), false);
+assert.deepEqual(monthGiving(year, "2026-12-01"), {
+  total: 8000000,
+  donors: 2,
+  byFund: { zakat: 500000, sadaqah: 7500000 },
+});
+assert.deepEqual(
+  donorMix(
+    [haji, donor("nadia"), donor("trust", { kind: "institutional" })],
+    today,
+  ),
+  { regular: 1, oneOff: 2, pledged: 1000000 },
+);
+assert.equal(inFilter("regular", haji, behind, today), true);
+assert.equal(inFilter("one_off", haji, behind, today), false);
+assert.equal(inFilter("behind", haji, behind, today), true);
+assert.equal(inFilter("behind", haji, { kind: "ok" }, today), false);
+assert.equal(inFilter("all", donor("nadia"), { kind: "none" }, today), true);
+console.log(
+  "PASS donors: pledge months behind, last gift and year total, month by fund, filters",
+);

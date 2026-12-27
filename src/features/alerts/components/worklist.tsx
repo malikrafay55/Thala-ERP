@@ -5,8 +5,12 @@ import type { AlertRow } from "../../../shared/api/generated";
 import {
   formatDate,
   formatDateTime,
+  groupText,
   joinParts,
+  phoneText,
+  placeName,
   plural,
+  spaceUnits,
 } from "../../../shared/format";
 import { PersonAvatar } from "../../../shared/ui/PersonAvatar";
 import { Button } from "../../../shared/ui/button";
@@ -112,8 +116,8 @@ export function detail(x: AlertRow) {
   if (x.patient_id)
     return joinParts([
       x.label === "Transfusion" ? "" : x.label,
-      x.blood_group ? "Blood group " + x.blood_group : "",
-      x.place,
+      x.blood_group ? "Blood group " + groupText(x.blood_group) : "",
+      placeName(x.place),
     ]);
   if (x.batch_no)
     return joinParts([
@@ -128,9 +132,11 @@ export async function callParent(x: AlertRow) {
   const phone = x.phone ?? "";
   try {
     await navigator.clipboard.writeText(phone);
-    toast.success("Copied " + phone + ". Call the parent from your phone.");
+    toast.success(
+      "Copied " + phoneText(phone) + ". Call the parent from your phone.",
+    );
   } catch {
-    toast("Parent's number: " + phone);
+    toast("Parent's number: " + phoneText(phone));
   }
 }
 
@@ -153,7 +159,9 @@ export function WorkRow({
   const child = !!x.patient_id;
   // A row of a kind this screen does not know yet shows the server's summary.
   const known = child || !!x.batch_no || x.bucket === "low";
-  const name = (known && x.name) || x.summary;
+  const raw = (known && x.name) || x.summary;
+  // Medicine names carry their strength ("Deferoxamine 500 mg").
+  const name = child ? raw : spaceUnits(raw);
   const line = detail(x);
   return (
     <li

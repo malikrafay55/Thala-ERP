@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { ArchiveDialog } from "../../../shared/components/ArchiveDialog";
 import { LocationCascader } from "../../../shared/components/LocationCascader";
 import { ChoiceField, Field } from "../../../shared/ui/Fields";
+import { DateField } from "../../../shared/ui/DateField";
 import { useEmergency } from "../../../shared/ui/License";
 import { bloodGroups, genders, type Choice } from "../../../shared/ui/vocab";
 import { Button } from "../../../shared/ui/button";
@@ -37,7 +38,13 @@ import {
 import { field, today, val } from "../../../shared/ui/Care";
 import { ApiError, request } from "../../../shared/api/client";
 import { RemotePicker } from "../../../shared/components/RemotePicker";
-import { formatDate, joinParts } from "../../../shared/format";
+import {
+  formatDate,
+  groupText,
+  joinParts,
+  phoneText,
+  placeName,
+} from "../../../shared/format";
 import {
   type Access,
   type Region,
@@ -61,7 +68,7 @@ const STATUS: Choice[] = [
   ["permanently_deferred", "Deferred permanently"],
 ];
 const deferred = (d: BloodDonor) => d.status !== "eligible";
-/** Why Log donation is off for this donor, in plain words. */
+/** Why there is no Log donation for this donor, in plain words. */
 const refusal = (d: BloodDonor) =>
   d.status === "permanently_deferred"
     ? "Deferred permanently. This donor cannot give blood."
@@ -71,7 +78,7 @@ const waiting = (d: BloodDonor) =>
   d.status === "eligible" &&
   !!d.next_eligible_date &&
   d.next_eligible_date > today();
-/** Why Log donation is off while the donor waits out the 90 days. */
+/** Why there is no Log donation while the donor waits out the 90 days. */
 const notYet = (d: BloodDonor) =>
   "Gave blood less than 90 days ago. Can give again from " +
   formatDate(d.next_eligible_date) +
@@ -349,7 +356,7 @@ export function Donors({
             <div className="min-w-0">
               <div className="font-semibold text-foreground">{d.name}</div>
               <div className="text-sm text-muted-foreground tabular-nums">
-                {d.phone}
+                {phoneText(d.phone)}
               </div>
               <div className="text-sm text-muted-foreground">
                 {genders.find(([v]) => v === d.gender.toLowerCase())?.[1] ??
@@ -362,7 +369,7 @@ export function Donors({
       },
       {
         id: "blood_group",
-        accessorFn: (d) => d.blood_group,
+        accessorFn: (d) => groupText(d.blood_group),
         header: "Blood group",
         meta: { className: "whitespace-nowrap" },
       },
@@ -405,6 +412,11 @@ export function Donors({
         cell: ({ row: { original: d } }) => (
           <div className="min-w-0 leading-tight">
             <CanGive d={d} />
+            {(deferred(d) || waiting(d)) && (
+              <span className="sr-only" data-refusal>
+                {deferred(d) ? refusal(d) : notYet(d)}
+              </span>
+            )}
             {deferred(d) && d.reason && (
               <div className="text-sm text-muted-foreground">{d.reason}</div>
             )}
@@ -422,30 +434,15 @@ export function Donors({
             onClick={(e) => e.stopPropagation()}
             onKeyDown={(e) => e.stopPropagation()}
           >
-            {write && (
-              <span
-                className="inline-flex"
-                title={
-                  deferred(d) ? refusal(d) : waiting(d) ? notYet(d) : undefined
-                }
+            {/* A donor who cannot give yet gets no button: Can give says why. */}
+            {write && !deferred(d) && !waiting(d) && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => start("Log donation", d)}
               >
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={deferred(d) || waiting(d)}
-                  aria-describedby={
-                    deferred(d) || waiting(d) ? "refusal-" + d.id : undefined
-                  }
-                  onClick={() => start("Log donation", d)}
-                >
-                  Log donation
-                </Button>
-                {(deferred(d) || waiting(d)) && (
-                  <span id={"refusal-" + d.id} className="sr-only">
-                    {deferred(d) ? refusal(d) : notYet(d)}
-                  </span>
-                )}
-              </span>
+                Log donation
+              </Button>
             )}
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -500,7 +497,7 @@ export function Donors({
 
   const filtered = !!(q || group || ready || area.district_id);
   return (
-    <div className="mx-auto grid max-w-6xl gap-4">
+    <div className="grid gap-4">
       <PageHeader
         title="Blood donors"
         description="Find a ready donor fast. A donor can give again 90 days after the last donation."
@@ -603,7 +600,7 @@ export function Donors({
               {history &&
                 history.name +
                   ", blood group " +
-                  history.blood_group +
+                  groupText(history.blood_group) +
                   ". Each donation keeps its date and centre."}
             </SheetDescription>
           </SheetHeader>
@@ -626,7 +623,7 @@ export function Donors({
       {target && (
         <ArchiveDialog
           title="Delete blood donor"
-          subject={`${target.name} (${target.blood_group}, ${target.phone})`}
+          subject={`${target.name} (${groupText(target.blood_group)}, ${phoneText(target.phone)})`}
           warning={
             target.reserved
               ? "This donor is assigned to an upcoming transfusion. Deleting releases that assignment back to pending."
@@ -672,8 +669,8 @@ export function Donors({
             exclude={donation.donor_id}
             pick={setChosen}
             option={(d) => ({
-              label: d.name + " (" + d.blood_group + ")",
-              hint: joinParts([d.phone, d.area]),
+              label: d.name + " (" + groupText(d.blood_group) + ")",
+              hint: joinParts([phoneText(d.phone), placeName(d.area)]),
             })}
           />
           {chosen && deferred(chosen) && (
@@ -690,7 +687,7 @@ export function Donors({
           title={mode}
           description={
             mode === "Log donation" && row
-              ? row.name + ", blood group " + row.blood_group
+              ? row.name + ", blood group " + groupText(row.blood_group)
               : undefined
           }
           close={() => open("")}
@@ -753,27 +750,28 @@ export function Donors({
                     required
                     value={row?.phone}
                   />
-                  <Field
-                    name="dob"
-                    label="Date of birth"
-                    type="date"
-                    required
-                    value={row?.dob}
-                    max={today()}
-                  />
+                  <label>
+                    Date of birth
+                    <DateField
+                      name="dob"
+                      required
+                      defaultValue={row?.dob}
+                      className="mt-1.5"
+                    />
+                  </label>
                   <ChoiceField
                     name="gender"
                     label="Gender"
                     items={genders}
                     value={row?.gender.toLowerCase()}
-                    placeholder="Select gender"
+                    placeholder="Choose"
                   />
                   <ChoiceField
                     name="blood_group"
                     label="Blood group"
                     items={bloodGroups}
                     value={row?.blood_group}
-                    placeholder="Select blood group"
+                    placeholder="Choose"
                   />
                   {can(p, "locations") ? (
                     <LocationCascader
@@ -787,14 +785,19 @@ export function Donors({
                       Location access is required to select a village.
                     </p>
                   )}
-                  <Field
-                    name="last_donation_date"
-                    label="Last donation date (optional)"
-                    type="date"
-                    value={row?.last_donation_date}
-                    max={today()}
-                    hint="The donor can give again 90 days after this date. A date within 90 days of another donation requires marking it as an old paper record."
-                  />
+                  <label>
+                    Last donation date (optional)
+                    <DateField
+                      name="last_donation_date"
+                      defaultValue={row?.last_donation_date}
+                      className="mt-1.5"
+                    />
+                    <small className="mt-1 block text-caption text-muted-foreground">
+                      The donor can give again 90 days after this date. A date
+                      within 90 days of another donation requires marking it as
+                      an old paper record.
+                    </small>
+                  </label>
                   {mode === "Edit donor" && offerOld && (
                     <label className="flex gap-2">
                       <input

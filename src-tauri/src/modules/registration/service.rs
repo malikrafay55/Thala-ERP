@@ -8,6 +8,12 @@ use axum::http::HeaderMap;
 pub fn today() -> chrono::NaiveDate {
     (chrono::Utc::now() + chrono::Duration::hours(5)).date_naive()
 }
+/// The clinic day (Karachi, UTC+5) a stored UTC stamp falls on; None when it cannot be read.
+pub fn clinic_day(stamp: &str) -> Option<chrono::NaiveDate> {
+    chrono::DateTime::parse_from_rfc3339(stamp)
+        .ok()
+        .map(|t| (t.with_timezone(&chrono::Utc) + chrono::Duration::hours(5)).date_naive())
+}
 pub fn digits(s: &str) -> String {
     s.chars().filter(char::is_ascii_digit).collect()
 }
@@ -652,4 +658,52 @@ pub async fn families(
     let rows =
         super::repo::families(&mut tx, &q, seek.after(0).zip(seek.after(1)), seek.fetch()).await?;
     seek.finish(rows, |x| vec![x.family_code.clone(), x.id.clone()])
+}
+/// Possible matches for a child about to be registered (registration edit): the same child and
+/// father's name, the same father's CNIC, or the same phone. Shown before saving so a clerk can
+/// open the existing record instead of registering the child twice.
+pub async fn matches(s: &App, h: &HeaderMap, q: MatchQuery) -> Result<Vec<PatientMatch>> {
+    // A read: no write lock, but only someone who may register a child asks.
+    let (mut tx, a) = access(s, h, false).await?;
+    rbac::check(&a.grants, "registration", true)?;
+    let text = |v: &Option<String>| normalized(v.as_deref().unwrap_or(""));
+    let (name, father) = (text(&q.full_name), text(&q.father_name));
+    let cnic = digits(q.father_cnic.as_deref().unwrap_or(""));
+    let phone = digits(q.phone.as_deref().unwrap_or(""));
+    if [&name, &father, &cnic, &phone]
+        .iter()
+        .any(|v| v.chars().count() > http::DIRECTORY_QUERY_MAX)
+    {
+        return Err(INVALID);
+    }
+    let tail = |v: &str| v[v.len().saturating_sub(10)..].to_string();
+    let phone = tail(&phone);
+    let mut rows = repo::matches(&mut tx, &name, &father, &cnic, &phone).await?;
+    for r in &mut rows {
+        r.reason = if !name.is_empty()
+            && !father.is_empty()
+            && normalized(&r.full_name) == name
+            && normalized(&r.father_name) == father
+        {
+            "name_and_father"
+        } else if !cnic.is_empty() && r.father_cnic.as_deref() == Some(cnic.as_str()) {
+            "cnic"
+        } else {
+            "phone"
+        }
+        .into();
+    }
+    rows.retain(|r| {
+        r.reason != "phone"
+            || (phone.len() >= 10
+                && (tail(&r.phone) == phone
+                    || r.secondary_phone.as_deref().map(tail).as_deref() == Some(phone.as_str())))
+    });
+    let rank = |r: &PatientMatch| match r.reason.as_str() {
+        "name_and_father" => 0,
+        "cnic" => 1,
+        _ => 2,
+    };
+    rows.sort_by(|a, b| rank(a).cmp(&rank(b)).then(a.reg_no.cmp(&b.reg_no)));
+    Ok(rows)
 }

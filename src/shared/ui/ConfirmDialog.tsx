@@ -35,9 +35,12 @@ export function ConfirmDialog({
   cancelLabel = "Cancel",
   destructive = false,
   busy = false,
+  ready = true,
   children,
   onCloseAutoFocus,
 }: ConfirmOptions & {
+  /** False keeps the confirm button disabled (for example until a reason is typed). */
+  ready?: boolean;
   /** Where focus goes when the dialog closes (default: back to what opened it). */
   onCloseAutoFocus?: (event: Event) => void;
   open: boolean;
@@ -73,7 +76,7 @@ export function ConfirmDialog({
           <AlertDialogCancel disabled={busy}>{cancelLabel}</AlertDialogCancel>
           <Button
             variant={destructive ? "danger" : "default"}
-            disabled={busy}
+            disabled={busy || !ready}
             onClick={() => void onConfirm()}
           >
             {confirmLabel}

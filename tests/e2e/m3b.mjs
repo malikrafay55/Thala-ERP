@@ -278,7 +278,7 @@ export async function exerciseM3b({ page, browser, api, raw, village }) {
   const summary = page.getByRole("region", { name: "Child summary" });
   await summary.getByText("Overdue 3 days", { exact: true }).waitFor();
   await summary.getByText("Allergy:", { exact: true }).waitFor();
-  await summary.getByText(/Rs 2,000 a month/).waitFor();
+  await summary.getByText(/PKR 2,000 a month/).waitFor();
   await summary.getByText("Due today", { exact: true }).waitFor();
   await summary
     .getByText(/^7\.4 on /)
@@ -451,6 +451,21 @@ export async function exerciseM3b({ page, browser, api, raw, village }) {
         }),
       ),
     );
+  // The profile says one more document exists than it holds, so Show all on checkups also
+  // reads the documents list; that read fails while the checkups load (0.1.10 F7).
+  const profileUrl = "**/api/v1/patients/" + long.id;
+  const docsUrl = "**/api/v1/patients/" + long.id + "/documents";
+  await page.route(profileUrl, async (route) => {
+    if (route.request().method() !== "GET") return route.continue();
+    const res = await route.fetch();
+    const body = await res.json().catch(() => null);
+    const profile = body?.data;
+    if (!profile?.counts || !Array.isArray(profile.documents))
+      return route.fulfill({ response: res });
+    profile.counts.documents = profile.documents.length + 1;
+    await route.fulfill({ response: res, json: body });
+  });
+  await page.route(docsUrl, (route) => route.abort("failed"));
   await open("Hamza Long Synthetic");
   await tab("Visits");
   const checkups = page
@@ -468,8 +483,25 @@ export async function exerciseM3b({ page, browser, api, raw, village }) {
   await page
     .getByRole("button", { name: /^Show all \d+ checkups$/ })
     .waitFor({ state: "detached" });
+  // The checkups loaded although the documents read failed; the failure has its own retry.
+  const docsFailed = page
+    .getByRole("alert")
+    .filter({ hasText: "Older attachments could not be loaded." })
+    .first();
+  await docsFailed.waitFor();
+  await page.unroute(docsUrl);
+  const docsRead = page.waitForResponse(
+    (r) => r.url().endsWith("/patients/" + long.id + "/documents") && r.ok(),
+  );
+  await docsFailed.getByRole("button", { name: "Retry" }).click();
+  await docsRead;
+  await page
+    .getByText("Older attachments could not be loaded.")
+    .first()
+    .waitFor({ state: "detached" });
+  await page.unroute(profileUrl);
   console.log(
-    "PASS M3b profile Show all reads the whole checkup list from its paged endpoint",
+    "PASS M3b profile Show all reads the whole checkup list from its paged endpoint; a failed attachments read shows its own Retry and clears when it loads",
   );
 
   // Registration in three steps: inline errors, duplicate warning, sibling.
@@ -478,6 +510,10 @@ export async function exerciseM3b({ page, browser, api, raw, village }) {
   // A draft left by an earlier check would open on its own step.
   const leftover = page.getByRole("button", { name: "Discard draft" });
   if (await leftover.count()) await leftover.click();
+  // The numbered steps stand alone, and the photo shows a camera until a name exists.
+  assert.equal(await page.getByText(/Step \d of 3/).count(), 0);
+  const noPhoto = page.getByRole("img", { name: "No photo yet" });
+  assert.equal(await noPhoto.locator("svg").count(), 1, "camera before a name");
   await page.getByRole("button", { name: "Next: Family" }).click();
   await page
     .getByRole("group", { name: "Child" })
@@ -493,10 +529,14 @@ export async function exerciseM3b({ page, browser, api, raw, village }) {
     })
     .waitFor();
   await page.locator("[name=full_name]").fill("Noor Synthetic Fatima");
+  await page
+    .getByRole("img", { name: "No photo yet" })
+    .getByText("NF")
+    .waitFor();
   await page.locator('[data-date-for="dob"]').fill("14/06/2021");
   await page.locator("[name=gender]").selectOption("female");
   await page.locator("[name=blood_group]").selectOption("O+");
-  await pickCombo(page, "Tehsil", "Kotli");
+  // One village search fills the tehsil and district with the village.
   await pickCombo(page, "Village", village.name);
   await page.locator("[name=address]").fill("Synthetic lane");
   await page.locator("[name=phone]").fill("03140000000");

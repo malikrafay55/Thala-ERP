@@ -31,7 +31,9 @@ import {
   ThumbButton,
   ageText,
   allergyState,
+  infectionWarnings,
 } from "./parts";
+import { cn } from "../../../shared/ui/utils";
 import { Button } from "../../../shared/ui/button";
 import {
   DropdownMenu,
@@ -69,15 +71,20 @@ import {
   splenectomy,
   tiers,
 } from "../../../shared/ui/vocab";
-import { decimalPkr } from "../../../shared/api/money";
+import { rupees } from "../../../shared/format/figures";
 import {
   formatDate,
+  groupText,
   isoToday,
   joinParts,
+  phoneText,
+  placeName,
   plural,
+  spaceUnits,
   units,
 } from "../../../shared/format";
 import { useMedia } from "../../../shared/ui/Attachments";
+import { recordToast } from "../../../shared/ui/recordToast";
 
 const SEX: Record<string, string> = { female: "Girl", male: "Boy" };
 const LIFECYCLE: Record<string, string> = {
@@ -92,9 +99,10 @@ const SUPPORT: [keyof NonNullable<Profile["support"]>, string][] = [
   ["blood_transfusion_support", "transfusion support"],
   ["financial_assistance", "financial assistance"],
 ];
-const rs = (n: number) => "Rs " + n.toLocaleString("en-PK");
+/** Whole rupees in running text, through the one money format. */
+const rs = (n: number) => rupees(n * 100);
 
-/** "Free medicines, free lab tests, Rs 2,000 a month." from the current support row. */
+/** "Free medicines, free lab tests, PKR 2,000 a month." from the current support row. */
 function supportWords(s: Profile["support"]) {
   if (!s) return "";
   const parts = SUPPORT.filter(([k]) => s[k] === true).map(([, w]) => w);
@@ -131,8 +139,11 @@ export function File({
   select,
   removed,
   visit = false,
+  book = false,
 }: {
   initial: Profile;
+  /** Open with the Schedule transfusion sheet showing. */
+  book?: boolean;
   /** Open with the Record visit sheet showing. */
   visit?: boolean;
   edit: boolean;
@@ -147,31 +158,57 @@ export function File({
   // list's own endpoint and keeps it while the profile is open (read again after a save).
   const [shown, setShown] = useState<HistoryKey[]>([]);
   const [full, setFull] = useState<Partial<Profile>>({});
-  const [fullError, setFullError] = useState("");
+  // Each list's last load error, cleared when that list loads or is asked for again.
+  const [errors, setErrors] = useState<Partial<Record<HistoryKey, string>>>({});
   const fullRef = useRef(full);
   fullRef.current = full;
   const baseRef = useRef(base);
+  // The load in flight for each list, by ticket. A new load (or a new profile) replaces the
+  // ticket, so only the latest response for a list is kept and other lists keep loading.
+  const inflight = useRef(new Map<HistoryKey, number>());
+  const ticket = useRef(0);
   const p = useMemo(() => ({ ...base, ...full }) as Profile, [base, full]);
   useEffect(() => {
-    let live = true;
     const baseChanged = baseRef.current !== base;
     baseRef.current = base;
+    if (baseChanged) {
+      inflight.current.clear();
+      setFull({});
+    }
     const existing = baseChanged ? {} : fullRef.current;
-    if (baseChanged) setFull({});
     for (const key of shown) {
-      if (!baseChanged && key in existing) continue;
+      if (key in existing || inflight.current.has(key)) continue;
+      const mine = ++ticket.current;
+      inflight.current.set(key, mine);
+      const current = () => inflight.current.get(key) === mine;
       history(base.patient.id, key)
-        .then((rows) => live && setFull((f) => ({ ...f, [key]: rows })))
+        .then((rows) => {
+          if (!current()) return;
+          inflight.current.delete(key);
+          setFull((f) => ({ ...f, [key]: rows }));
+          setErrors((all) => {
+            const rest = { ...all };
+            delete rest[key];
+            return rest;
+          });
+        })
         .catch((e) => {
-          if (!live) return;
-          setFullError((e as Error).message);
+          if (!current()) return;
+          inflight.current.delete(key);
+          setErrors((all) => ({ ...all, [key]: (e as Error).message }));
           setShown((s) => s.filter((k) => k !== key));
         });
     }
-    return () => {
-      live = false;
-    };
   }, [base, shown]);
+  /** Asks for `keys` again, clearing their old errors. */
+  const load = (keys: HistoryKey[]) => {
+    setErrors((all) => {
+      const rest = { ...all };
+      for (const k of keys) delete rest[k];
+      return rest;
+    });
+    setShown((s) => [...new Set([...s, ...keys])]);
+  };
   /** "Show all 240 transfusions" under a list the profile holds only part of. */
   const more = (keys: HistoryKey[], words: string) => {
     const counts = base.counts;
@@ -179,33 +216,52 @@ export function File({
     const missing = keys.filter(
       (k) => (base[k]?.length ?? 0) < counts[k] && !(k in full),
     );
-    if (!missing.length) return null;
+    const thumbnails = keys.some((k) => WITH_DOCS.has(k));
+    const docsFailed =
+      thumbnails && !!errors.documents && !shown.includes("documents");
+    if (!missing.length && !docsFailed) return null;
     const total = keys.reduce((n, k) => n + counts[k], 0);
     const loading = missing.some((k) => shown.includes(k));
+    const failed = keys.map((k) => errors[k]).find(Boolean);
     return (
       <div className="mt-2">
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={loading}
-          onClick={() => {
-            setFullError("");
-            const needDocs =
-              keys.some((k) => WITH_DOCS.has(k)) &&
-              base.documents.length < counts.documents &&
-              !("documents" in full);
-            const next = needDocs ? [...keys, "documents" as HistoryKey] : keys;
-            setShown((s) => [...new Set([...s, ...next])]);
-          }}
-        >
-          {loading ? "Loading…" : `Show all ${total} ${words}`}
-        </Button>
-        <p className="mt-1 text-sm text-muted-foreground">
-          The most recent {counts.recent} of each are shown.
-        </p>
-        {fullError && (
-          <p role="alert" className="text-sm text-danger">
-            {fullError}
+        {missing.length > 0 && (
+          <>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={loading}
+              onClick={() => {
+                const needDocs =
+                  thumbnails &&
+                  base.documents.length < counts.documents &&
+                  !("documents" in full);
+                load(needDocs ? [...keys, "documents"] : keys);
+              }}
+            >
+              {loading ? "Loading…" : `Show all ${total} ${words}`}
+            </Button>
+            <p className="mt-1 text-sm text-muted-foreground">
+              The most recent {counts.recent} of each are shown.
+            </p>
+            {failed && (
+              <p role="alert" className="text-sm text-danger">
+                {failed}
+              </p>
+            )}
+          </>
+        )}
+        {docsFailed && (
+          <p role="alert" className="mt-1 text-sm text-danger">
+            Older attachments could not be loaded.{" "}
+            <Button
+              variant="link"
+              size="sm"
+              className="h-auto p-0"
+              onClick={() => load(["documents"])}
+            >
+              Retry
+            </Button>
           </p>
         )}
       </div>
@@ -214,9 +270,22 @@ export function File({
   const canRecord =
     !!initial.transfusions && initial.editable.includes("transfusions");
   const [tab, setTab] = useState<Tab>("overview");
+  // The full header scrolled out of view: a one-line bar stays at the top.
+  const head = useRef<HTMLElement>(null);
+  const [away, setAway] = useState(false);
+  useEffect(() => {
+    const el = head.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    const o = new IntersectionObserver(
+      ([e]) => setAway(!e.isIntersecting && e.boundingClientRect.top < 0),
+      { rootMargin: "-56px 0px 0px 0px" },
+    );
+    o.observe(el);
+    return () => o.disconnect();
+  }, []);
   const [adding, setAdding] = useState<Adding>();
   const [recording, setRecording] = useState(visit && canRecord);
-  const [scheduling, setScheduling] = useState(false);
+  const [scheduling, setScheduling] = useState(book);
   const [moving, setMoving] = useState<Transfusion>();
   const [cancelling, setCancelling] = useState<Transfusion>();
   const [mode, open] = useState<Mode>();
@@ -237,14 +306,27 @@ export function File({
   const [dates, setDates] = useState(false);
   const [viewer, setViewer] = useState<{ items: ViewerItem[]; i: number }>();
   const [reference, setReference] = useState<number | null>(null);
+  const [band, setBand] = useState<[number, number] | null>(null);
   const c = p.patient;
-  const reload = async () => set((await profile(c.id)).data);
+  const refresh = async () => {
+    const fresh = (await profile(c.id)).data;
+    set(fresh);
+    return fresh;
+  };
+  const reload = async () => void (await refresh());
 
-  // Owner decision D12: the Hb line shows only when a clinician set it in clinic settings.
+  // Owner decision D12: the Hb line and the target band show only when a clinician set them
+  // in clinic settings.
   useEffect(() => {
     let live = true;
     clinicSettings()
-      .then((s) => live && setReference(grams(s.hb_reference_g_dl)))
+      .then((s) => {
+        if (!live) return;
+        setReference(grams(s.hb_reference_g_dl));
+        const lo = grams(s.hb_target_low_g_dl),
+          hi = grams(s.hb_target_high_g_dl);
+        setBand(lo != null && hi != null && lo < hi ? [lo, hi] : null);
+      })
       .catch(() => undefined);
     return () => {
       live = false;
@@ -332,6 +414,9 @@ export function File({
   const father = p.family?.father_name;
   const support = supportWords(p.support);
   const allergy = allergyState(c.allergies);
+  // Off the Overview tab the header is one line: name, group, next transfusion and
+  // the actions. A recorded allergy or a positive test still shows in red.
+  const compact = tab !== "overview";
 
   const bookingLine = booking ? (
     <p className="mb-3 text-body">
@@ -376,7 +461,7 @@ export function File({
   ) : null;
 
   return (
-    <div className="mx-auto max-w-6xl">
+    <div className="max-w-6xl">
       <Button
         variant="link"
         className="-ml-1 mb-3 h-auto gap-1 p-0 text-sm font-normal text-muted-foreground hover:text-foreground"
@@ -386,20 +471,59 @@ export function File({
         Patients
       </Button>
 
-      <section className="border-b pb-5" aria-label="Child summary">
-        <div className="flex flex-wrap items-start gap-x-5 gap-y-4">
+      {!compact && away && (
+        <div
+          className="sticky top-14 z-10 -mx-2 flex flex-wrap items-baseline gap-x-3 border-b bg-background px-2 py-2"
+          data-sticky-summary
+        >
+          <span className="text-lead font-semibold">{c.full_name}</span>
+          <span className="text-muted-foreground tabular-nums">{c.reg_no}</span>
+          <span className="text-body">
+            Blood group {groupText(c.blood_group)}
+            {p.transfusions && (
+              <>
+                <span className="text-muted-foreground">
+                  , next transfusion{" "}
+                </span>
+                <DueText
+                  date={p.next_due}
+                  compact
+                  stopped={c.lifecycle_status !== "active"}
+                />
+              </>
+            )}
+          </span>
+          {allergy.kind === "allergy" && (
+            <span className="font-semibold text-danger">
+              Allergy: {allergy.text}
+            </span>
+          )}
+        </div>
+      )}
+      <section
+        ref={head}
+        className={cn("border-b", compact ? "pb-3" : "pb-5")}
+        aria-label="Child summary"
+        data-compact={compact || undefined}
+      >
+        <div
+          className={cn(
+            "flex flex-wrap gap-x-5 gap-y-4",
+            compact ? "items-center gap-x-3" : "items-start",
+          )}
+        >
           <div className="flex flex-col items-center gap-1.5">
             <PersonAvatar
               name={c.full_name}
               mediaId={photoId}
-              size="xl"
+              size={compact ? "md" : "xl"}
               alt={
                 photoId
                   ? c.full_name + ", photo"
                   : c.full_name + ", no photo yet"
               }
             />
-            {canChild && (
+            {canChild && !compact && (
               <Button
                 variant="link"
                 className="h-auto p-0 text-caption"
@@ -410,17 +534,49 @@ export function File({
             )}
           </div>
           <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-start justify-between gap-4">
+            <div
+              className={cn(
+                "flex flex-wrap justify-between gap-4",
+                compact ? "items-center" : "items-start",
+              )}
+            >
               <div className="min-w-0">
                 <div className="flex flex-wrap items-baseline gap-x-3">
-                  <h1 className="text-2xl font-semibold tracking-tight">
+                  <h1
+                    className={cn(
+                      "font-semibold tracking-tight",
+                      compact ? "text-xl" : "text-2xl",
+                    )}
+                  >
                     {c.full_name}
                   </h1>
                   <span className="text-muted-foreground tabular-nums">
                     {c.reg_no}
                   </span>
+                  {compact && (
+                    <span className="text-body">
+                      Blood group {groupText(c.blood_group)}
+                      {p.transfusions && (
+                        <>
+                          <span className="text-muted-foreground">
+                            , next transfusion{" "}
+                          </span>
+                          <DueText
+                            date={p.next_due}
+                            compact
+                            stopped={c.lifecycle_status !== "active"}
+                          />
+                        </>
+                      )}
+                    </span>
+                  )}
                 </div>
-                <p className="mt-0.5 text-body text-muted-foreground">
+                <p
+                  className={cn(
+                    "mt-0.5 text-body text-muted-foreground",
+                    compact && "hidden",
+                  )}
+                >
                   {joinParts([
                     SEX[c.gender] ?? "Child",
                     father ? "father " + father : "",
@@ -603,15 +759,18 @@ export function File({
               </div>
             </div>
             <div
-              className="mt-3 grid grid-cols-2 gap-x-8 gap-y-3 sm:grid-cols-3 lg:grid-cols-4 lg:gap-x-10"
+              className={cn(
+                "mt-3 grid grid-cols-2 gap-x-8 gap-y-3 sm:grid-cols-3 lg:grid-cols-4 lg:gap-x-10",
+                compact && "hidden",
+              )}
               data-facts
             >
               <Fact label="Age">{ageText(p.age_months)}</Fact>
-              <Fact label="Blood group">{c.blood_group}</Fact>
-              <Fact label="Village">{p.area}</Fact>
+              <Fact label="Blood group">{groupText(c.blood_group)}</Fact>
+              <Fact label="Village">{placeName(p.area)}</Fact>
               <Fact label="Phone">
                 <span className="tabular-nums">
-                  {c.phone || "Not recorded"}
+                  {c.phone ? phoneText(c.phone) : "Not recorded"}
                 </span>
               </Fact>
               {p.transfusions && (
@@ -666,16 +825,22 @@ export function File({
               )}
             </div>
             <AllergyNotice
-              className="mt-4"
+              className={cn(
+                compact ? "mt-2" : "mt-4",
+                compact &&
+                  allergy.kind !== "allergy" &&
+                  !infectionWarnings(p.warnings).length &&
+                  "hidden",
+              )}
               allergies={c.allergies}
               warnings={p.warnings}
               action={
                 canChild &&
                 allergy.kind === "not-recorded" && (
                   <Button
-                    variant="outline"
+                    variant="link"
                     size="sm"
-                    className="h-7"
+                    className="h-auto p-0"
                     onClick={() => open("child")}
                   >
                     Add allergies
@@ -683,7 +848,7 @@ export function File({
                 )
               }
             />
-            {p.support !== undefined && (
+            {p.support !== undefined && !compact && (
               <p className="mt-3 text-body" data-support>
                 <span className="text-muted-foreground">
                   Support from the centre:
@@ -763,7 +928,9 @@ export function File({
                   />
                 </>
               )}
-              <div className="mt-8 grid gap-8 sm:grid-cols-2">
+              {/* Siblings above the activity list, so each activity entry has the column's
+                  full width and reads on one line. */}
+              <div className="mt-8 grid gap-8">
                 <div>
                   <SectionTitle>Brothers and sisters</SectionTitle>
                   {p.siblings.length ? (
@@ -808,7 +975,7 @@ export function File({
                         <span>
                           {a.event === "documents"
                             ? "Documents added"
-                            : a.event}{" "}
+                            : spaceUnits(a.event)}{" "}
                           <span className="text-muted-foreground">
                             by {a.actor}
                           </span>
@@ -828,8 +995,13 @@ export function File({
                   <p className="mb-2 text-sm text-muted-foreground">
                     {chart.length
                       ? `Last ${plural(chart.length, "visit", "visits")}.` +
-                        (reference != null
-                          ? ` Dashed line at ${reference} g/dL, set in clinic settings.`
+                        (band
+                          ? ` The shaded band is the target of ${band[0]} to ${band[1]} g/dL set in clinic settings; amber dots are below it.`
+                          : reference != null
+                            ? ` Dashed line at ${reference} g/dL, set in clinic settings; amber dots are below it.`
+                            : "") +
+                        (chart.some((x) => x.hb < 7)
+                          ? " Red dots are under 7 g/dL."
                           : "")
                       : "No Hb readings recorded yet."}
                   </p>
@@ -841,7 +1013,11 @@ export function File({
                         </p>
                       }
                     >
-                      <HbChart points={chart} reference={reference} />
+                      <HbChart
+                        points={chart}
+                        reference={band ? null : reference}
+                        band={band}
+                      />
                     </Suspense>
                   )}
                 </div>
@@ -871,7 +1047,7 @@ export function File({
                   ["Date of birth", formatDate(c.dob)],
                   ["B-Form", c.b_form],
                   ["Address", c.address],
-                  ["Second phone", c.secondary_phone],
+                  ["Second phone", phoneText(c.secondary_phone)],
                   ["Treatment before", c.previous_treatments],
                   [
                     "Spleen removed",
@@ -1093,10 +1269,7 @@ export function File({
                         p.family.mother_occupation,
                       ]),
                     ],
-                    [
-                      "Monthly income",
-                      "Rs " + decimalPkr(p.family.income_paisa, true),
-                    ],
+                    ["Monthly income", rupees(p.family.income_paisa)],
                     [
                       "Household",
                       `${plural(p.family.members, "person", "people")}, ${p.family.earners} earning`,
@@ -1135,16 +1308,27 @@ export function File({
           p={p}
           close={() => setRecording(false)}
           changed={reload}
-          saved={async () => {
-            await reload();
+          saved={async (next) => {
+            const fresh = await refresh();
             setRecording(false);
-            toast.success("Saved", {
-              description: `${c.full_name}'s visit is recorded.`,
-            });
+            // The booking the visit made, so a wrong date is one press from Edit due date.
+            const booked = next
+              ? (fresh.transfusions ?? []).find(
+                  (t) =>
+                    !t.performed_on && !t.cancelled_at && t.due_on === next,
+                )
+              : undefined;
+            recordToast(
+              "Saved",
+              booked
+                ? `${c.full_name}'s visit is recorded. Next transfusion booked for ${formatDate(next)}.`
+                : `${c.full_name}'s visit is recorded.`,
+              booked && { label: "Change", run: () => setMoving(booked) },
+            );
           }}
         />
       )}
-      {scheduling && (
+      {scheduling && may("transfusions") && (
         <ScheduleTransfusion
           p={p}
           close={() => setScheduling(false)}

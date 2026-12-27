@@ -335,6 +335,16 @@
     font-weight: 650;
     font-variant-numeric: tabular-nums;
   }
+  .village-counts .muted dd {
+    font-weight: 400;
+    color: var(--muted-foreground);
+  }
+  .bars .bar-detail {
+    display: block;
+    padding: 0 6px;
+    font-size: 0.8125rem;
+    color: var(--muted-foreground);
+  }
   .village-actions {
     grid-column: 2 / -1;
     display: flex;

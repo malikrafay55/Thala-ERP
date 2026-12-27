@@ -14,6 +14,7 @@ export async function inventory() {
       low: true,
       expired_ids: [],
       expiring_ids: [],
+      days_left: null,
     }),
   }));
 }

@@ -187,7 +187,7 @@ export function PaymentSetup({ edit }: { edit: boolean }) {
 
   return (
     <TooltipProvider>
-      <div className="mx-auto grid max-w-4xl gap-4">
+      <div className="grid max-w-4xl gap-4">
         <ScreenHeader
           title="Payment setup"
           description="The accounts money is kept in, and the kinds of spending the cash book uses."
@@ -250,108 +250,161 @@ export function PaymentSetup({ edit }: { edit: boolean }) {
             pageSize={50}
           />
         </section>
-        {action && (
-          <FormSheet
-            title={title}
-            submitLabel={action.retire ? "Retire" : undefined}
+        {action && !action.category && !action.record ? (
+          <AddAccountSheet
             close={() => open(undefined)}
-            save={async (f) => {
-              const path = action.category
-                  ? "/expense-categories"
-                  : "/accounts",
-                reason = val(f, "reason");
-              if (action.retire && old)
-                await request(
-                  path + "/" + old.id + "/retire",
-                  "POST",
-                  { reason },
-                  old.updated_at,
-                );
-              else {
-                const value: ExpenseCategoryInput | LedgerAccountInput =
-                  action.category
-                    ? {
-                        name: val(f, "category_name"),
-                        classification: val(f, "classification"),
-                        zakat_allowed: f.has("allowed"),
-                      }
-                    : { name: val(f, "account_name"), kind: val(f, "kind") };
-                if (old)
+            saved={() => {
+              open(undefined);
+              accounts.refresh();
+            }}
+          />
+        ) : (
+          action && (
+            <FormSheet
+              title={title}
+              submitLabel={action.retire ? "Retire" : undefined}
+              close={() => open(undefined)}
+              save={async (f) => {
+                const path = action.category
+                    ? "/expense-categories"
+                    : "/accounts",
+                  reason = val(f, "reason");
+                if (action.retire && old)
                   await request(
-                    path + "/" + old.id,
-                    "PATCH",
-                    { ...value, reason },
+                    path + "/" + old.id + "/retire",
+                    "POST",
+                    { reason },
                     old.updated_at,
                   );
                 else {
-                  const added = await addRecord<{ id: string }>(
-                    path,
-                    value,
-                    val(f, "submission_id"),
-                  );
-                  if (added.revived) {
-                    toast.success(revivedNote(value.name));
-                    open(undefined);
-                    accounts.refresh();
-                    categories.refresh();
-                    return;
+                  const value: ExpenseCategoryInput | LedgerAccountInput =
+                    action.category
+                      ? {
+                          name: val(f, "category_name"),
+                          classification: val(f, "classification"),
+                          zakat_allowed: f.has("allowed"),
+                        }
+                      : { name: val(f, "account_name"), kind: val(f, "kind") };
+                  if (old)
+                    await request(
+                      path + "/" + old.id,
+                      "PATCH",
+                      { ...value, reason },
+                      old.updated_at,
+                    );
+                  else {
+                    const added = await addRecord<{ id: string }>(
+                      path,
+                      value,
+                      val(f, "submission_id"),
+                    );
+                    if (added.revived) {
+                      toast.success(revivedNote(value.name));
+                      open(undefined);
+                      accounts.refresh();
+                      categories.refresh();
+                      return;
+                    }
                   }
                 }
-              }
-              toast.success("Saved");
-              open(undefined);
-              accounts.refresh();
-              categories.refresh();
-            }}
-          >
-            {action.retire ? (
-              <p>
-                {old?.name} is no longer offered for new entries. Entries
-                already made with it stay as they are.
-              </p>
-            ) : action.category ? (
-              <>
-                {cat?.name === PATIENT_SUPPORT ? (
-                  <input type="hidden" name="category_name" value={cat.name} />
-                ) : (
-                  field(
-                    "category_name",
-                    "Category name",
+                toast.success("Saved");
+                open(undefined);
+                accounts.refresh();
+                categories.refresh();
+              }}
+            >
+              {action.retire ? (
+                <p>
+                  {old?.name} is no longer offered for new entries. Entries
+                  already made with it stay as they are.
+                </p>
+              ) : action.category ? (
+                <>
+                  {cat?.name === PATIENT_SUPPORT ? (
+                    <input
+                      type="hidden"
+                      name="category_name"
+                      value={cat.name}
+                    />
+                  ) : (
+                    field(
+                      "category_name",
+                      "Category name",
+                      "text",
+                      false,
+                      cat?.name,
+                    )
+                  )}
+                  <CategoryPolicy
+                    category={cat}
+                    fixed={cat?.name === PATIENT_SUPPORT}
+                  />
+                </>
+              ) : (
+                <>
+                  {field(
+                    "account_name",
+                    "Account name",
                     "text",
                     false,
-                    cat?.name,
-                  )
-                )}
-                <CategoryPolicy
-                  category={cat}
-                  fixed={cat?.name === PATIENT_SUPPORT}
-                />
-              </>
-            ) : (
-              <>
-                {field(
-                  "account_name",
-                  "Account name",
-                  "text",
-                  false,
-                  account?.name,
-                )}
-                <Select
-                  label="Type"
-                  name="kind"
-                  initial={account?.kind}
-                  items={[
-                    ["bank", ACCOUNT_KIND.bank],
-                    ["cash_in_hand", ACCOUNT_KIND.cash_in_hand],
-                  ]}
-                />
-              </>
-            )}
-            {old && field("reason", "Reason for the change")}
-          </FormSheet>
+                    account?.name,
+                  )}
+                  <Select
+                    label="Type"
+                    name="kind"
+                    initial={account?.kind}
+                    items={[
+                      ["bank", ACCOUNT_KIND.bank],
+                      ["cash_in_hand", ACCOUNT_KIND.cash_in_hand],
+                    ]}
+                  />
+                </>
+              )}
+              {old && field("reason", "Reason for the change")}
+            </FormSheet>
+          )
         )}
       </div>
     </TooltipProvider>
+  );
+}
+
+/** Add an account money is kept in (also opened from the cash book). */
+export function AddAccountSheet({
+  close,
+  saved,
+}: {
+  close: () => void;
+  saved: () => void;
+}) {
+  return (
+    <FormSheet
+      title="Add account"
+      close={close}
+      save={async (f) => {
+        const value: LedgerAccountInput = {
+          name: val(f, "account_name"),
+          kind: val(f, "kind"),
+        };
+        const added = await addRecord<{ id: string }>(
+          "/accounts",
+          value,
+          val(f, "submission_id"),
+        );
+        toast.success(added.revived ? revivedNote(value.name) : "Saved");
+        saved();
+      }}
+    >
+      {field("account_name", "Account name")}
+      <Select
+        label="Type"
+        name="kind"
+        items={[
+          ["bank", ACCOUNT_KIND.bank],
+          ["cash_in_hand", ACCOUNT_KIND.cash_in_hand],
+        ]}
+      />
+    </FormSheet>
   );
 }
 

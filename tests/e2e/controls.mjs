@@ -247,10 +247,14 @@ export async function controls({
   console.log(
     "PASS entry controls locked in emergency and restored after signed activation",
   );
+  // A donation's receipt, printed from its line in the cash book.
+  await click("Cash book");
   await page
-    .getByRole("table", { name: "Recent donations" })
-    .getByRole("button", { name: /^More for receipt / })
+    .getByRole("table", { name: /^Cash book, / })
+    .locator("tbody tr")
+    .filter({ has: page.locator("[data-money=in]") })
     .first()
+    .getByRole("button", { name: /^More for receipt / })
     .click();
   await page.getByRole("menuitem", { name: "Print receipt" }).click();
   await page

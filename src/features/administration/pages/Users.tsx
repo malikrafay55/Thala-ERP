@@ -189,7 +189,7 @@ export function Users({ self }: { self: User }) {
   );
 
   return (
-    <div className="mx-auto grid max-w-6xl gap-6">
+    <div className="grid gap-6">
       <PageHeader
         title="Users and permissions"
         description="Everyone who can sign in to Thalas, their role, and what each Manager may see and change."

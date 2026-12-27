@@ -185,6 +185,80 @@ async fn validate_stock_batches(tx: &mut Tx<'_>, v: &BatchInput) -> Result<()> {
     }
     Ok(())
 }
+/// The issue rate behind days left (Stock and Home) is read over this many days, today included,
+/// or from the medicine's first issue when that is later, but never over fewer than [`MIN_RATE_DAYS`].
+pub const RATE_DAYS: i64 = 90;
+pub const MIN_RATE_DAYS: i64 = 7;
+/// Units issued per day of each medicine, read as [`RATE_DAYS`] describes.
+pub async fn rates(
+    tx: &mut Tx<'_>,
+    today: chrono::NaiveDate,
+) -> Result<std::collections::HashMap<String, f64>> {
+    let since = today - chrono::Duration::days(RATE_DAYS - 1);
+    let mut out = std::collections::HashMap::new();
+    for (medicine, issued, first) in repo::usage(tx, &since.to_string(), &today.to_string()).await?
+    {
+        // A legacy issue with an unreadable date leaves its medicine without a rate, not the
+        // whole list without figures.
+        let Some(Ok(first)) = first.map(|f| f.parse::<chrono::NaiveDate>()) else {
+            continue;
+        };
+        let days = ((today - first).num_days() + 1).clamp(MIN_RATE_DAYS, RATE_DAYS);
+        if issued > 0 {
+            out.insert(medicine, issued as f64 / days as f64);
+        }
+    }
+    Ok(out)
+}
+/// Days until the usable stock runs out at `rate` units a day, using the soonest-expiring batch
+/// first: a batch that expires before it is used up stops counting on its expiry day. `batches` are
+/// (expiry day, units left). None without use.
+pub fn days_left(
+    batches: &[(chrono::NaiveDate, i64)],
+    today: chrono::NaiveDate,
+    rate: Option<f64>,
+) -> Option<i64> {
+    let rate = rate.filter(|r| *r > 0.0)?;
+    let mut list = batches
+        .iter()
+        .filter(|(e, n)| *n > 0 && *e >= today)
+        .copied()
+        .collect::<Vec<_>>();
+    list.sort();
+    let mut t = 0.0f64;
+    for (expires, n) in list {
+        // Usable to the end of its expiry day.
+        let end = ((expires - today).num_days() + 1) as f64;
+        if t >= end {
+            continue;
+        }
+        t = (t + n as f64 / rate).min(end);
+    }
+    Some(t.floor() as i64)
+}
+/// [`days_left`] for every medicine with stock and use, as of `today`.
+pub async fn cover(
+    tx: &mut Tx<'_>,
+    today: chrono::NaiveDate,
+) -> Result<std::collections::HashMap<String, i64>> {
+    let rate = rates(tx, today).await?;
+    let mut by_med = std::collections::HashMap::<String, Vec<(chrono::NaiveDate, i64)>>::new();
+    for b in repo::stock_batches(tx, None).await? {
+        if let Ok(e) = b.expires_on.parse() {
+            by_med
+                .entry(b.medicine_id.clone())
+                .or_default()
+                .push((e, i64::from(b.remaining)));
+        }
+    }
+    Ok(by_med
+        .into_iter()
+        .filter_map(|(m, list)| {
+            let d = days_left(&list, today, rate.get(&m).copied())?;
+            Some((m, d))
+        })
+        .collect())
+}
 pub async fn stock(s: &App, h: &HeaderMap, q: StockFilter) -> Result<Vec<Stock>> {
     let (mut tx, a) = auth::access(s, h, MODULE, false).await?;
     let catalog = medicines(&mut tx, &a, q.medicine_id.as_deref()).await?;
@@ -195,6 +269,7 @@ pub async fn stock(s: &App, h: &HeaderMap, q: StockFilter) -> Result<Vec<Stock>>
     let today = reg::today();
     let end = (today + chrono::Duration::days(q.expiring_days.unwrap_or(60).into())).to_string();
     let day = today.to_string();
+    let rate = rates(&mut tx, today).await?;
     let mut rows = vec![];
     for m in catalog {
         let batches = by_med.remove(&m.id).unwrap_or_default();
@@ -216,6 +291,11 @@ pub async fn stock(s: &App, h: &HeaderMap, q: StockFilter) -> Result<Vec<Stock>>
         if q.low.is_some_and(|v| v != low) || q.expiring_days.is_some() && expiring_ids.is_empty() {
             continue;
         }
+        let usable = batches
+            .iter()
+            .filter_map(|b| Some((b.expires_on.parse().ok()?, i64::from(b.remaining))))
+            .collect::<Vec<_>>();
+        let days_left = days_left(&usable, today, rate.get(&m.id).copied());
         rows.push(Stock {
             medicine_id: m.id,
             remaining,
@@ -223,6 +303,7 @@ pub async fn stock(s: &App, h: &HeaderMap, q: StockFilter) -> Result<Vec<Stock>>
             batches,
             expiring_ids,
             expired_ids,
+            days_left,
         })
     }
     Ok(rows)
@@ -306,6 +387,114 @@ pub async fn preview(
         })
         .collect())
 }
+/// A stored date read only when written as YYYY-MM-DD.
+fn iso_day(v: &str) -> Option<NaiveDate> {
+    let b = v.as_bytes();
+    (b.len() == 10
+        && b[4] == b'-'
+        && b[7] == b'-'
+        && b.iter()
+            .enumerate()
+            .all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit()))
+    .then(|| NaiveDate::parse_from_str(v, "%Y-%m-%d").ok())
+    .flatten()
+}
+/// The child's usual medicines: the newest issue of each medicine given within 90 days of their
+/// latest issue, newest first, each with the usable batch that expires soonest.
+pub async fn usual(s: &App, h: &HeaderMap, patient: &str) -> Result<Vec<UsualMedicine>> {
+    let (mut tx, a) = auth::access(s, h, MODULE, false).await?;
+    reg::patient(&mut tx, patient).await?;
+    // A legacy issue date that is not YYYY-MM-DD ("31/12/2025") sorts anywhere as text: skip it,
+    // so it is neither taken as the latest issue nor compared with the 90-day window.
+    let given: Vec<_> = issues(&mut tx, &a, None, Some(patient))
+        .await?
+        .into_iter()
+        .filter(|x| iso_day(&x.issued_on).is_some())
+        .collect();
+    let Some(latest) = given.first().and_then(|x| iso_day(&x.issued_on)) else {
+        return Ok(vec![]);
+    };
+    let from = latest
+        .checked_sub_days(chrono::Days::new(90))
+        .ok_or(INTERNAL)?
+        .to_string();
+    let day = reg::today().to_string();
+    let batches = stock_batches(&mut tx, &a, None).await?;
+    let mut seen = std::collections::HashSet::new();
+    let mut out = vec![];
+    for x in given {
+        if x.issued_on < from || !seen.insert(x.medicine_id.clone()) {
+            continue;
+        }
+        // Ordered by expiry: the first usable batch is the one that runs out of date soonest.
+        let usable: Vec<&Batch> = batches
+            .iter()
+            .filter(|b| b.medicine_id == x.medicine_id && b.remaining > 0 && b.expires_on >= day)
+            .collect();
+        let pick = usable.first();
+        let funding = match pick {
+            Some(b) if b.source == "in_kind" => "in_kind".to_string(),
+            Some(_) if x.funding == "in_kind" => "general".to_string(),
+            _ => x.funding.clone(),
+        };
+        out.push(UsualMedicine {
+            medicine_id: x.medicine_id,
+            name: x.name,
+            strength: x.strength,
+            unit: x.unit,
+            last_issued_on: x.issued_on,
+            dosage: x.dosage,
+            quantity: x.quantity,
+            duration_days: x.duration_days,
+            funding,
+            batch_id: pick.map(|b| b.id.clone()),
+            batch_no: pick.map(|b| b.batch_no.clone()),
+            expires_on: pick.map(|b| b.expires_on.clone()),
+            batch_remaining: pick.map_or(0, |b| b.remaining.into()),
+            remaining: usable.iter().map(|b| i64::from(b.remaining)).sum(),
+        });
+    }
+    Ok(out)
+}
+/// Issues every line in one transaction: one refused line (stock, fund, date) issues none.
+/// A retry with the same idempotency key returns the first answer.
+pub async fn issue_usual(
+    s: &App,
+    h: &HeaderMap,
+    patient: &str,
+    v: IssueUsual,
+) -> Result<Vec<Issue>> {
+    let (mut tx, a) = auth::access(s, h, MODULE, true).await?;
+    let key = http::key(h)?;
+    if v.items.is_empty() || v.items.iter().any(|x| x.patient_id != patient) {
+        return Err(INVALID);
+    }
+    let mut rows = vec![];
+    if audit::replay(&mut tx, &a.id, MODULE, &key, "usual", &v).await? {
+        for k in repo::repeat_keys(&mut tx, &key).await? {
+            rows.push(one_issues(&mut tx, &a, &k).await?)
+        }
+    } else {
+        for (i, item) in v.items.iter().enumerate() {
+            let k = if i == 0 { key.clone() } else { id() };
+            dispense(&mut tx, &a, &k, item).await?;
+            if i != 0 {
+                audit::log(
+                    &mut tx,
+                    &a.id,
+                    MODULE,
+                    &k,
+                    "CREATE",
+                    Some(&format!("repeat:{key}")),
+                )
+                .await?;
+            }
+            rows.push(one_issues(&mut tx, &a, &k).await?);
+        }
+    }
+    tx.commit().await?;
+    Ok(rows)
+}
 pub async fn repeat(s: &App, h: &HeaderMap, patient: &str, v: Repeat) -> Result<Vec<Issue>> {
     let (mut tx, a) = auth::access(s, h, MODULE, true).await?;
     let key = http::key(h)?;
@@ -348,4 +537,37 @@ pub async fn repeat(s: &App, h: &HeaderMap, patient: &str, v: Repeat) -> Result<
     }
     tx.commit().await?;
     Ok(rows)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::days_left;
+    use chrono::NaiveDate;
+    fn d(s: &str) -> NaiveDate {
+        s.parse().unwrap()
+    }
+    #[test]
+    fn days_left_uses_the_soonest_expiry_first_and_drops_what_expires_unused() {
+        let today = d("2026-12-28");
+        // 900 of 1,000 expire in a week at 10 a day: 70 used by then, then 100 more last 10 days.
+        let stock = [(d("2027-01-03"), 900), (d("2027-12-31"), 100)];
+        assert_eq!(days_left(&stock, today, Some(10.0)), Some(17));
+        // Plenty of time before expiry: plain division.
+        assert_eq!(
+            days_left(&[(d("2027-12-31"), 300)], today, Some(10.0)),
+            Some(30)
+        );
+        // Expired batches and empty batches do not count; no use means no figure.
+        assert_eq!(
+            days_left(&[(d("2026-12-27"), 500)], today, Some(10.0)),
+            Some(0)
+        );
+        assert_eq!(days_left(&[(d("2027-12-31"), 300)], today, None), None);
+        assert_eq!(days_left(&[(d("2027-12-31"), 300)], today, Some(0.0)), None);
+        // A batch that expires today is usable today only.
+        assert_eq!(
+            days_left(&[(d("2026-12-28"), 50)], today, Some(10.0)),
+            Some(1)
+        );
+    }
 }

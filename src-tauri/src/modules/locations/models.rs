@@ -5,9 +5,14 @@ use ts_rs::TS;
 /// Expects the villages table aliased as `v`.
 pub const VILLAGE_LABEL: &str = "v.name||coalesce(' ('||nullif(trim(v.sub_area),'')||')','')";
 /// SQL expression for the full hierarchy, "Village (Sub-area), Tehsil, District".
+/// A part equal to the one before it is dropped ("Dadyal, Mirpur", not "Dadyal, Dadyal, Mirpur").
 /// Expects villages `v`, tehsils `t` and districts `d`.
 pub const AREA_LABEL: &str =
-    "v.name||coalesce(' ('||nullif(trim(v.sub_area),'')||')','')||', '||t.name||CASE WHEN lower(trim(t.name))=lower(trim(d.name)) THEN '' ELSE ', '||d.name END";
+    "v.name||coalesce(' ('||nullif(trim(v.sub_area),'')||')','')||CASE WHEN lower(trim(t.name))=lower(trim(v.name)) THEN '' ELSE ', '||t.name END||CASE WHEN lower(trim(t.name))=lower(trim(d.name)) THEN '' ELSE ', '||d.name END";
+/// SQL expression "Village, Tehsil" with the tehsil dropped when it repeats the village.
+/// Expects villages `v` and tehsils `t`.
+pub const VILLAGE_TEHSIL: &str =
+    "v.name||CASE WHEN lower(trim(t.name))=lower(trim(v.name)) THEN '' ELSE ', '||t.name END";
 /// District that holds referrals and records from outside Azad Jammu & Kashmir.
 pub const OUTSIDE_AJK: &str = "Outside AJK";
 #[derive(sqlx::FromRow, Serialize, TS)]

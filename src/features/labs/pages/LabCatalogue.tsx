@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { MoreHorizontal, Plus } from "lucide-react";
+import { ChevronRight, MoreHorizontal, Plus } from "lucide-react";
 import { toast } from "sonner";
 import {
   addRecord,
@@ -31,12 +31,11 @@ import {
 } from "../../../shared/ui/table";
 import { EmptyState, ErrorState, LoadingRows } from "../../../shared/ui/states";
 import { useEmergency } from "../../../shared/ui/License";
-import { plural } from "../../../shared/format";
+import { labUnit, plural } from "../../../shared/format";
 import {
   FieldRow,
   Note,
   PageHeader,
-  Section,
 } from "../../administration/components/bits";
 import { FormDialog } from "../../administration/components/FormDialog";
 
@@ -78,6 +77,7 @@ export function LabCatalogue({ edit }: { edit: boolean }) {
   const [data, setData] = useState<Data>(),
     [error, setError] = useState(""),
     [action, setAction] = useState<Action>(),
+    [opened, setOpened] = useState<string[]>([]),
     [tick, refresh] = useState(0);
   useEffect(() => {
     let live = true;
@@ -99,7 +99,7 @@ export function LabCatalogue({ edit }: { edit: boolean }) {
   const reload = () => refresh((n) => n + 1);
   const close = () => setAction(undefined);
   return (
-    <div className="mx-auto grid max-w-4xl gap-6">
+    <div className="grid gap-6">
       <PageHeader
         title="Lab tests"
         description="The lab categories and readings staff choose from when they enter a report. Readings are listed in the order reports show them."
@@ -141,138 +141,176 @@ export function LabCatalogue({ edit }: { edit: boolean }) {
           Add a category such as CBC, then the readings it reports.
         </EmptyState>
       ) : (
-        data.categories.map((c) => {
-          const readings = data.metrics.filter(
-            (m) => m.test_type_id === c.id && !m.deleted_at,
-          );
-          const block = retireBlock(
-            data.usage.find((u) => u.test_type_id === c.id),
-            readings.length,
-          );
-          const titleId = "lab-cat-" + c.id;
-          return (
-            <Section
-              key={c.id}
-              id={titleId}
-              title={c.name}
-              description={
-                plural(readings.length, "reading", "readings") +
-                (editable && block ? ". " + block : "")
-              }
-              action={
-                editable && (
-                  <div className="flex flex-wrap gap-2">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setAction({ kind: "rename", category: c })}
-                      aria-label={"Rename " + c.name}
-                    >
-                      Rename
-                    </Button>
-                    <Button
-                      variant="subtleDanger"
-                      size="sm"
-                      disabled={!!block}
-                      title={block || undefined}
-                      onClick={() => setAction({ kind: "retire", category: c })}
-                      aria-label={"Retire " + c.name}
-                    >
-                      Retire
-                    </Button>
-                  </div>
-                )
-              }
-            >
-              {readings.length > 0 && (
-                <Table aria-labelledby={titleId}>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead scope="col" className="w-12 text-right">
-                        Order
-                      </TableHead>
-                      <TableHead scope="col">Reading</TableHead>
-                      <TableHead scope="col">Unit</TableHead>
-                      {editable && (
-                        <TableHead scope="col" className="w-12">
-                          <span className="sr-only">More</span>
-                        </TableHead>
-                      )}
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {readings.map((m, i) => (
-                      <TableRow key={m.id}>
-                        <TableCell className="text-right tabular-nums text-muted-foreground">
-                          {i + 1}
-                        </TableCell>
-                        <TableCell className="font-medium">{m.name}</TableCell>
-                        <TableCell>{m.unit}</TableCell>
-                        {editable && (
-                          <TableCell className="text-right">
-                            <DropdownMenu>
-                              <DropdownMenuTrigger asChild>
-                                <Button
-                                  variant="ghost"
-                                  size="icon-sm"
-                                  aria-label={"More for " + m.name}
-                                >
-                                  <MoreHorizontal
-                                    className="size-4"
-                                    aria-hidden
-                                  />
-                                </Button>
-                              </DropdownMenuTrigger>
-                              <DropdownMenuContent align="end" className="w-44">
-                                <DropdownMenuItem
-                                  onSelect={() =>
-                                    setAction({
-                                      kind: "edit-metric",
-                                      metric: m,
-                                    })
-                                  }
-                                >
-                                  Edit
-                                </DropdownMenuItem>
-                                <DropdownMenuSeparator />
-                                <DropdownMenuItem
-                                  variant="destructive"
-                                  onSelect={() =>
-                                    setAction({
-                                      kind: "retire-metric",
-                                      metric: m,
-                                    })
-                                  }
-                                >
-                                  Retire
-                                </DropdownMenuItem>
-                              </DropdownMenuContent>
-                            </DropdownMenu>
-                          </TableCell>
-                        )}
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              )}
-              {editable && (
-                <div>
-                  <Button
-                    variant="outline"
-                    size="sm"
+        <ul className="divide-y rounded-xl border bg-card">
+          {data.categories.map((c) => {
+            const readings = data.metrics.filter(
+              (m) => m.test_type_id === c.id && !m.deleted_at,
+            );
+            const block = retireBlock(
+              data.usage.find((u) => u.test_type_id === c.id),
+              readings.length,
+            );
+            const titleId = "lab-cat-" + c.id,
+              isOpen = opened.includes(c.id);
+            return (
+              <li key={c.id}>
+                <div className="flex flex-wrap items-center gap-2 px-4 py-3">
+                  <button
+                    type="button"
+                    id={titleId}
+                    aria-expanded={isOpen}
+                    aria-controls={titleId + "-readings"}
                     onClick={() =>
-                      setAction({ kind: "add-metric", category: c })
+                      setOpened((o) =>
+                        isOpen ? o.filter((x) => x !== c.id) : [...o, c.id],
+                      )
                     }
-                    aria-label={"Add reading to " + c.name}
+                    className="flex min-w-0 flex-1 items-center gap-2 rounded text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
-                    <Plus className="size-4" aria-hidden />
-                    Add reading
-                  </Button>
+                    <ChevronRight
+                      className={
+                        "size-4 shrink-0 text-muted-foreground transition-transform " +
+                        (isOpen ? "rotate-90" : "")
+                      }
+                      aria-hidden
+                    />
+                    <span className="font-semibold">{c.name}</span>
+                    <span className="text-sm text-muted-foreground">
+                      {plural(readings.length, "reading", "readings")}
+                    </span>
+                  </button>
+                  {editable && (
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() =>
+                          setAction({ kind: "rename", category: c })
+                        }
+                        aria-label={"Rename " + c.name}
+                      >
+                        Rename
+                      </Button>
+                      {!block && (
+                        <Button
+                          variant="subtleDanger"
+                          size="sm"
+                          onClick={() =>
+                            setAction({ kind: "retire", category: c })
+                          }
+                          aria-label={"Retire " + c.name}
+                        >
+                          Retire
+                        </Button>
+                      )}
+                    </div>
+                  )}
                 </div>
-              )}
-            </Section>
-          );
-        })
+                {isOpen && (
+                  <div
+                    id={titleId + "-readings"}
+                    className="grid gap-3 px-4 pb-4"
+                  >
+                    {editable && block && (
+                      <p className="text-sm text-muted-foreground">{block}</p>
+                    )}
+                    {readings.length > 0 && (
+                      <Table aria-labelledby={titleId}>
+                        <TableHeader>
+                          <TableRow>
+                            <TableHead scope="col" className="w-12 text-right">
+                              Order
+                            </TableHead>
+                            <TableHead scope="col">Reading</TableHead>
+                            <TableHead scope="col">Unit</TableHead>
+                            {editable && (
+                              <TableHead scope="col" className="w-12">
+                                <span className="sr-only">More</span>
+                              </TableHead>
+                            )}
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                          {readings.map((m, i) => (
+                            <TableRow key={m.id}>
+                              <TableCell className="text-right tabular-nums text-muted-foreground">
+                                {i + 1}
+                              </TableCell>
+                              <TableCell className="font-medium">
+                                {m.name}
+                              </TableCell>
+                              <TableCell>{labUnit(m.unit)}</TableCell>
+                              {editable && (
+                                <TableCell className="text-right">
+                                  <DropdownMenu>
+                                    <DropdownMenuTrigger asChild>
+                                      <Button
+                                        variant="ghost"
+                                        size="icon-sm"
+                                        aria-label={"More for " + m.name}
+                                      >
+                                        <MoreHorizontal
+                                          className="size-4"
+                                          aria-hidden
+                                        />
+                                      </Button>
+                                    </DropdownMenuTrigger>
+                                    <DropdownMenuContent
+                                      align="end"
+                                      className="w-44"
+                                    >
+                                      <DropdownMenuItem
+                                        onSelect={() =>
+                                          setAction({
+                                            kind: "edit-metric",
+                                            metric: m,
+                                          })
+                                        }
+                                      >
+                                        Edit
+                                      </DropdownMenuItem>
+                                      <DropdownMenuSeparator />
+                                      <DropdownMenuItem
+                                        variant="destructive"
+                                        onSelect={() =>
+                                          setAction({
+                                            kind: "retire-metric",
+                                            metric: m,
+                                          })
+                                        }
+                                      >
+                                        Retire
+                                      </DropdownMenuItem>
+                                    </DropdownMenuContent>
+                                  </DropdownMenu>
+                                </TableCell>
+                              )}
+                            </TableRow>
+                          ))}
+                        </TableBody>
+                      </Table>
+                    )}
+                    {editable && (
+                      <div>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() =>
+                            setAction({ kind: "add-metric", category: c })
+                          }
+                          aria-label={"Add reading to " + c.name}
+                        >
+                          <Plus className="size-4" aria-hidden />
+                          Add reading
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
       )}
       {action && <Change action={action} close={close} done={reload} />}
     </div>

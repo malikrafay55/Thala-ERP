@@ -1,25 +1,30 @@
-// Sidebar helpers for the six-destination shell (Today, Patients, Blood bank,
-// Stock, Money and staff, Settings). A destination with several screens shows
-// them under it while it is open; Stock is one screen.
+// Sidebar helpers for the seven-destination shell (Home, Patients, Blood bank,
+// Stock, Money and staff, Reports, Settings). A destination with several screens
+// shows them under it while it is open; Home, Stock and Reports are one screen each.
 export const GROUPS = [
-  "Today",
+  "Home",
   "Patients",
   "Blood bank",
   "Stock",
   "Money and staff",
+  "Reports",
   "Settings",
 ];
+/** Destinations that are a single screen and open it directly. */
+export const SINGLE = ["Home", "Stock", "Reports"];
 /** Every screen and the destination it sits under. */
 export const SCREENS = {
-  "Today's list": "Today",
-  "Alerts and reminders": "Today",
-  Dashboard: "Today",
+  Home: "Home",
   "Patient list": "Patients",
   "Register child": "Patients",
+  "Today's list": "Patients",
+  "Alerts and reminders": "Patients",
+  "Call sheet": "Patients",
   "Blood demand": "Blood bank",
   "Blood donors": "Blood bank",
   "Area map": "Blood bank",
   Stock: "Stock",
+  Reports: "Reports",
   "Cash book": "Money and staff",
   Attendance: "Money and staff",
   Salaries: "Money and staff",
@@ -34,6 +39,14 @@ export const SCREENS = {
   "Lab tests": "Settings",
   "Data import and export": "Settings",
 };
+/** Screens kept off the sidebar since 0.1.10 (Home covers the day); they open from Ctrl+K. */
+export const UNLISTED = ["Today's list"];
+/** Home's title is the clinic day, such as "Monday, 28 Dec 2026". */
+export const HOME_TITLE =
+  /^(Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day, \d{1,2} [A-Z][a-z]{2} \d{4}$/;
+/** Waits for Home, the landing screen since 0.1.10. */
+export const waitHome = (page) =>
+  page.getByRole("heading", { level: 1, name: HOME_TITLE }).waitFor();
 export const isNav = (name) => name in SCREENS || GROUPS.includes(name);
 
 export const sidebar = (page) =>
@@ -53,6 +66,22 @@ export async function openNav(page) {
 
 /** Opens a destination or one of its screens, as a clerk would. */
 export async function navTo(page, name) {
+  if (UNLISTED.includes(name)) {
+    if (narrow(page) && (await sidebar(page).isVisible()))
+      await page.keyboard.press("Escape");
+    await page.keyboard.press("Control+k");
+    const box = page.getByRole("combobox", {
+      name: /^(Search patients|Go to a screen)$/,
+    });
+    await box.fill(name);
+    // The option reads the screen's name, then the destination it sits under.
+    await page
+      .getByRole("option")
+      .filter({ has: page.getByText(name, { exact: true }) })
+      .first()
+      .click();
+    return;
+  }
   await openNav(page);
   const nav = sidebar(page);
   const target = nav.getByRole("button", { name, exact: true });
@@ -96,7 +125,7 @@ export async function listScreens(page) {
     await openNav(page);
     const nav = sidebar(page);
     await nav.getByRole("button", { name: g, exact: true }).click();
-    if (g === "Stock") {
+    if (SINGLE.includes(g)) {
       screens.push(g);
       continue;
     }

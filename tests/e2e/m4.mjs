@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { navTo } from "./nav.mjs";
+import { navTo, waitHome } from "./nav.mjs";
 import { ORIGIN } from "./origin.mjs";
 
 const DAY = 86400000;
@@ -184,8 +184,11 @@ export async function exerciseM4({ page, base, bearer }) {
     await page.waitForTimeout(250);
   };
 
-  // Today is the landing screen: a reload opens it.
+  // Home is the landing screen since 0.1.10: a reload opens it, and Today's list sits under
+  // Patients.
   await page.reload();
+  await waitHome(page);
+  await go("Today's list");
   await page.getByRole("heading", { name: "Today", exact: true }).waitFor();
   const overdue = main.getByRole("region", { name: "Overdue" });
   const row = overdue.locator("li").filter({ hasText: "Zainab M4 Synthetic" });
@@ -194,7 +197,8 @@ export async function exerciseM4({ page, base, bearer }) {
   // One action per row.
   assert.equal(await row.getByRole("button").count(), 2); // name link + action
   await row.getByRole("button", { name: "Call parent" }).click();
-  await toast(/03004440001/).waitFor();
+  // The toast writes the number the way every screen does (0300 4440001).
+  await toast(/0300 4440001/).waitFor();
   const stockRow = main
     .getByRole("region", { name: "Low stock and expiring" })
     .locator("li");
@@ -219,9 +223,11 @@ export async function exerciseM4({ page, base, bearer }) {
   const stockItem = main.locator("tbody tr").filter({ hasText: "M4 syrup" });
   await stockItem.getByText("1 active batch", { exact: true }).waitFor();
   await stockItem.getByText("Low stock", { exact: true }).waitFor();
+  // Healthy rows are not coloured; only low, empty and expiring stock is.
+  assert.equal(await main.locator("tbody .text-ok").count(), 0);
   if (shots) await capture("stock-view-batch");
   console.log(
-    "PASS M4 Today: lands on the worklist, overdue child with one action, Call parent copies the number, View batch opens the batch with plain plurals",
+    "PASS M4 Today: Home lands first, the worklist under Patients, overdue child with one action, Call parent copies the number, View batch opens the batch with plain plurals",
   );
 
   // The bell lists readable lines and opens Today.
@@ -287,6 +293,8 @@ export async function exerciseM4({ page, base, bearer }) {
   const labSection = () => main.getByRole("region", { name: "Lab tests" });
   const openToday = async () => {
     await page.reload();
+    await waitHome(page);
+    await go("Today's list");
     await page.getByRole("heading", { name: "Today", exact: true }).waitFor();
     await labSection().locator("li").first().waitFor();
   };
@@ -310,7 +318,7 @@ export async function exerciseM4({ page, base, bearer }) {
   assert.equal(focused, 50, "focus moves to the first added row");
   assert.equal(await more.count(), 0);
   // The bell points at the last lab row as drawn (other children's lab tests can sort after
-  // this child's): after a reload Today, the landing screen, draws the whole section and
+  // this child's): after a reload and a return to Today's list, it draws the whole section and
   // focuses it.
   const lastTarget = await labSection().locator("li").last().getAttribute("id");
   assert.match(lastTarget, /^alerts\/lab\//);
@@ -357,11 +365,9 @@ export async function exerciseM4({ page, base, bearer }) {
   const off = donorRow("Tariq M4 Deferred").getByRole("button", {
     name: "Log donation",
   });
-  assert(await off.isDisabled(), "Log donation off for a deferred donor");
+  assert.equal(await off.count(), 0, "no Log donation for a deferred donor");
   assert.match(
-    await off
-      .getAttribute("aria-describedby")
-      .then((id) => page.locator("#" + id).innerText()),
+    await donorRow("Tariq M4 Deferred").locator("[data-refusal]").textContent(),
     /cannot give blood/,
   );
   if (shots) await capture("donors");
@@ -444,11 +450,9 @@ export async function exerciseM4({ page, base, bearer }) {
   const soon = donorRow("Nadia M4 Recent").getByRole("button", {
     name: "Log donation",
   });
-  assert(await soon.isDisabled(), "Log donation off within 90 days");
+  assert.equal(await soon.count(), 0, "no Log donation within 90 days");
   assert.match(
-    await soon
-      .getAttribute("aria-describedby")
-      .then((id) => page.locator("#" + id).innerText()),
+    await donorRow("Nadia M4 Recent").locator("[data-refusal]").textContent(),
     /less than 90 days ago\. Can give again from/,
   );
   await donorRow("Nadia M4 Recent")
@@ -487,6 +491,11 @@ export async function exerciseM4({ page, base, bearer }) {
   await page
     .getByRole("heading", { name: "Blood demand", exact: true })
     .waitFor();
+  // Each group is a bar first; the table of every number is one click away.
+  await main
+    .getByRole("list", { name: "Bags arranged by blood group" })
+    .waitFor();
+  await main.getByText("All numbers by group", { exact: true }).click();
   const heads = await main.locator("thead th").allInnerTexts();
   for (const h of ["Bags needed", "Unassigned", "Eligible donors"])
     assert(heads.includes(h), h);
@@ -505,7 +514,7 @@ export async function exerciseM4({ page, base, bearer }) {
     })
     .check();
   const offer = main.locator("li").filter({ hasText: "Omar M4 Other" });
-  await offer.getByText("Blood group O-, compatible with O+").waitFor();
+  await offer.getByText("Blood group O\u2212, compatible with O+").waitFor();
   await offer.getByRole("button", { name: "Assign to child" }).click();
   const note = page.getByRole("dialog", {
     name: "Assign a donor of another group",
@@ -543,6 +552,16 @@ export async function exerciseM4({ page, base, bearer }) {
         hasText: new RegExp("^" + name + "$"),
       }),
     });
+  // Each district gives the chosen layer's count at the bar's end; the line under
+  // it lists only the other layers and never a zero.
+  const kotliDetail = main
+    .locator(".bars li")
+    .filter({ has: bar("Kotli") })
+    .locator(".bar-detail");
+  if (await kotliDetail.count())
+    assert.doesNotMatch(await kotliDetail.innerText(), /\bchild(ren)?\b/);
+  for (const detail of await main.locator(".bars .bar-detail").allInnerTexts())
+    assert.doesNotMatch(detail, /(^|, )0 /, detail);
   await bar("Kotli").click();
   const back = page.getByRole("button", { name: "Back to all districts" });
   const [backBox, mapBox] = [
@@ -619,6 +638,7 @@ export async function exerciseM4({ page, base, bearer }) {
   // Every M4 screen fits a 1280 x 720 laptop screen without sideways scrolling.
   await page.setViewportSize({ width: 1280, height: 720 });
   for (const screen of [
+    "Home",
     "Today's list",
     "Alerts and reminders",
     "Blood donors",

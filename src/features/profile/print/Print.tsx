@@ -29,10 +29,14 @@ import {
 } from "../../../shared/print/words";
 import {
   formatDate,
+  groupText,
   isoToday,
   joinParts,
+  labUnit,
+  phoneText,
   plural,
   printTitle,
+  spaceUnits,
   units,
 } from "../../../shared/format";
 import { figure } from "../../../shared/format/figures";
@@ -285,7 +289,7 @@ function readings(p: Profile, pattern: RegExp) {
         out.push({
           date: r.test_date,
           value: v.value,
-          unit: p.metrics.find((m) => m.id === v.metric_id)?.unit ?? "",
+          unit: labUnit(p.metrics.find((m) => m.id === v.metric_id)?.unit),
         });
   return out.sort((a, b) => a.date.localeCompare(b.date));
 }
@@ -354,13 +358,15 @@ function identityFacts(out: Output, safe: boolean): Fact[] {
       value: formatDate(c.dob) + ", " + ageText(p.age_months),
     },
     { label: "Gender", value: say(genders, c.gender) },
-    { label: "Blood group", value: c.blood_group },
+    { label: "Blood group", value: groupText(c.blood_group) },
     { label: "Status", value: say(lifecycles, c.lifecycle_status) },
     { label: "Registered on", value: formatDate(c.created_at) },
     { label: "B-Form", value: safe ? "" : (c.b_form ?? "Not recorded") },
     {
       label: "Phone",
-      value: safe ? "" : joinParts([c.phone, c.secondary_phone]),
+      value: safe
+        ? ""
+        : joinParts([phoneText(c.phone), phoneText(c.secondary_phone)]),
     },
     {
       label: safe ? "Area" : "Address",
@@ -629,7 +635,7 @@ function PatientFile({
               ]}
               rows={p.issues.map((x) => [
                 formatDate(x.issued_on),
-                joinParts([x.name, x.strength]),
+                joinParts([x.name, spaceUnits(x.strength)]),
                 units(x.quantity, x.unit),
                 x.dosage,
                 String(x.duration_days),
@@ -773,7 +779,7 @@ function Transfusions({ p }: { p: Profile }) {
                   "",
                   t.facility ?? "",
                   t.cancelled_at
-                    ? `Booking for ${formatDate(t.due_on)} cancelled on ${formatDate(t.cancelled_at)}: ${t.cancel_reason ?? ""}`
+                    ? `Booking for ${formatDate(t.due_on)} cancelled on ${formatDate(t.cancelled_at)}${t.cancel_reason ? `: ${t.cancel_reason}` : ""}`
                     : "Booked, not recorded yet",
                 ],
           )}
@@ -856,7 +862,9 @@ function LabReports({
                     label: (
                       <>
                         {m.name}
-                        {m.unit && <span className="doc-sub">{m.unit}</span>}
+                        {m.unit && (
+                          <span className="doc-sub">{labUnit(m.unit)}</span>
+                        )}
                       </>
                     ),
                     num: true,
@@ -905,7 +913,7 @@ function TransfusionLog({
         three
         items={[
           { label: "Registration number", value: c.reg_no },
-          { label: "Blood group", value: c.blood_group },
+          { label: "Blood group", value: groupText(c.blood_group) },
           {
             label: "Date of birth",
             value: formatDate(c.dob) + ", " + ageText(p.age_months),
@@ -956,7 +964,7 @@ function RegistrationSlip({
                 value: formatDate(c.dob) + ", " + ageText(p.age_months),
               },
               { label: "Gender", value: say(genders, c.gender) },
-              { label: "Blood group", value: c.blood_group },
+              { label: "Blood group", value: groupText(c.blood_group) },
               { label: "Diagnosis", value: c.diagnosis },
               { label: "Registered on", value: formatDate(c.created_at) },
               { label: "B-Form", value: c.b_form ?? "Not recorded" },
@@ -979,7 +987,13 @@ function RegistrationSlip({
                 ? formatCnic(out.father_cnic)
                 : "Not recorded",
             },
-            { label: "Phone", value: joinParts([c.phone, c.secondary_phone]) },
+            {
+              label: "Phone",
+              value: joinParts([
+                phoneText(c.phone),
+                phoneText(c.secondary_phone),
+              ]),
+            },
             { label: "Family code", value: out.family_code ?? "" },
             {
               label: "Address",

@@ -21,7 +21,12 @@ import { EmptyState } from "../../../shared/ui/states";
 import { PersonAvatar } from "../../../shared/ui/PersonAvatar";
 import { ArchiveDialog } from "../../../shared/components/ArchiveDialog";
 import { useEmergency } from "../../../shared/ui/License";
-import { formatDate, isoToday, plural } from "../../../shared/format";
+import {
+  formatDate,
+  groupText,
+  isoToday,
+  plural,
+} from "../../../shared/format";
 
 /** Status filter: the four lifecycle choices staff ask for (M1 `lifecycle` filter). */
 const STATUS_TABS: [value: string, label: string][] = [
@@ -80,6 +85,7 @@ export function PatientCare({
   edit,
   record = false,
   visit = false,
+  book = false,
   remove,
   start,
   title,
@@ -92,6 +98,8 @@ export function PatientCare({
   record?: boolean;
   /** Open the profile on the new transfusion form. */
   visit?: boolean;
+  /** Open the profile on Schedule transfusion (a child just registered). */
+  book?: boolean;
   /** Full void on registration or Super Admin: may delete (archive) a child. */
   remove: boolean;
   start: (family?: string) => void;
@@ -186,6 +194,22 @@ export function PatientCare({
 
   const canDelete = remove && !emergency;
   const canRecord = record && !emergency;
+  // Last Hb is an optional column; the choice is kept on this computer.
+  const [showHb, setShowHb] = useState(() => {
+    try {
+      return localStorage.getItem("patients.lastHb") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const toggleHb = (on: boolean) => {
+    setShowHb(on);
+    try {
+      localStorage.setItem("patients.lastHb", on ? "1" : "0");
+    } catch {
+      /* Session only. */
+    }
+  };
   const columns = useMemo<ColumnDef<PatientHit, unknown>[]>(
     () => [
       {
@@ -229,7 +253,7 @@ export function PatientCare({
       },
       {
         id: "area",
-        header: "Village / tehsil",
+        header: "Village",
         enableSorting: false,
         meta: { className: "max-md:hidden" },
         cell: ({ row: { original: r } }) => {
@@ -248,11 +272,35 @@ export function PatientCare({
       },
       {
         id: "blood_group",
-        accessorFn: (r) => r.blood_group,
+        accessorFn: (r) => groupText(r.blood_group),
         header: "Blood group",
         enableSorting: false,
         meta: { className: "max-lg:hidden whitespace-nowrap" },
       },
+      ...(showHb
+        ? [
+            {
+              id: "last_hb",
+              accessorFn: (r: PatientHit) => r.last_hb ?? undefined,
+              sortUndefined: "last" as const,
+              header: "Last Hb",
+              meta: { numeric: true, className: "whitespace-nowrap" },
+              cell: ({ row: { original: r } }) =>
+                r.last_hb != null ? (
+                  <div className="leading-tight">
+                    <div className="tabular-nums">{r.last_hb}</div>
+                    {r.last_hb_on && (
+                      <div className="text-sm text-muted-foreground">
+                        {formatDate(r.last_hb_on)}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <span className="text-muted-foreground">Not recorded</span>
+                ),
+            } satisfies ColumnDef<PatientHit, unknown>,
+          ]
+        : []),
       {
         id: "next_due",
         // Stopped and unbooked children sort after every real date.
@@ -308,7 +356,7 @@ export function PatientCare({
         ),
       },
     ],
-    [canDelete, canRecord, select, today],
+    [canDelete, canRecord, select, today, showHb],
   );
 
   if (id) {
@@ -328,12 +376,13 @@ export function PatientCare({
         select={select}
         removed={() => select("")}
         visit={visit}
+        book={book}
       />
     );
   }
   const filtered = !!q.trim() || !!status || !!place;
   return (
-    <div className="mx-auto grid max-w-6xl gap-4">
+    <div className="grid gap-4">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="min-w-0">
           <h1 className="text-display font-semibold tracking-tight text-foreground">
@@ -376,6 +425,15 @@ export function PatientCare({
             ))}
           </TabsList>
         </Tabs>
+        <label className="flex items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            className="size-4 accent-primary"
+            checked={showHb}
+            onChange={(e) => toggleHb(e.target.checked)}
+          />
+          Show last Hb
+        </label>
         {place && (
           <p className="flex items-center gap-2 text-sm text-muted-foreground">
             Children from {place.name}

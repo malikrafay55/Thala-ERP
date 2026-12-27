@@ -11,7 +11,7 @@ export const bloodGroups: Choice[] = [
   "O-",
   "AB+",
   "AB-",
-].map((g) => [g, g]);
+].map((g) => [g, g.replace("-", "\u2212")]);
 export const genders: Choice[] = [
   ["male", "Male"],
   ["female", "Female"],

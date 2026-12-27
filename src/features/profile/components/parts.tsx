@@ -204,7 +204,8 @@ export function infectionWarnings(warnings: string[]) {
 /**
  * Allergies (and positive infection tests) above everything else on the profile and in
  * Record visit. Red when there is an allergy, a quiet line when the parent said none,
- * amber "Not recorded" with an Add action when nobody asked yet.
+ * and a muted "not recorded" line with an Add action when nobody asked yet, so the
+ * warning colour keeps its meaning.
  */
 export function AllergyNotice({
   allergies,
@@ -246,10 +247,7 @@ export function AllergyNotice({
           )}
           {s.kind === "none-known" && <p>No known allergies</p>}
           {s.kind === "not-recorded" && (
-            <p>
-              <span className="font-semibold text-warn">Allergies:</span> Not
-              recorded
-            </p>
+            <p className="text-muted-foreground">Allergies not recorded</p>
           )}
           {extra}
         </div>
@@ -267,15 +265,12 @@ export function AllergyNotice({
       role="note"
       aria-label="Allergies"
       className={cn(
-        "flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-warn-border bg-warn-surface px-3 py-2 text-body",
+        "flex flex-wrap items-center gap-x-3 gap-y-1 text-body text-muted-foreground",
         className,
       )}
     >
       <span>
-        <span className="font-semibold text-warn">
-          Allergies: Not recorded.
-        </span>{" "}
-        Ask the parent and add them before the next transfusion.
+        Allergies not recorded. Ask the parent before the next transfusion.
       </span>
       {action}
     </div>

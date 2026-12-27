@@ -22,7 +22,12 @@ import {
 } from "../../../shared/ui/Filters";
 import { Tabs, TabsList, TabsTrigger } from "../../../shared/ui/tabs";
 import { labelOf, type Choice } from "../../../shared/ui/vocab";
-import { formatDate, plural } from "../../../shared/format";
+import {
+  formatDate,
+  groupText,
+  phoneText,
+  plural,
+} from "../../../shared/format";
 import { cn } from "../../../shared/ui/utils";
 import type {
   DemandRow,
@@ -47,7 +52,7 @@ export function busiest(rows: DemandRow[]) {
   );
 }
 
-type Num = Exclude<keyof DemandRow, "group" | "shortage">;
+type Num = Exclude<keyof DemandRow, "group" | "shortage" | "by_day">;
 /** Columns of the demand table: field, header, and what the header means. */
 const COLUMNS: [Num, string, string][] = [
   ["active", "Children", "Active children with this blood group"],
@@ -120,10 +125,10 @@ export function Grid({
                     className="w-14 justify-start font-semibold hover:bg-transparent hover:underline"
                     onClick={() => choose(r.group)}
                   >
-                    {r.group}
+                    {groupText(r.group)}
                   </Button>
                 ) : (
-                  r.group
+                  groupText(r.group)
                 )}
               </th>
               {COLUMNS.map(([k]) => (
@@ -165,6 +170,116 @@ export function Grid({
         )}
       </EmbeddedTable>
     </div>
+  );
+}
+
+/**
+ * Each group as one line: bags arranged against bags needed as a bar, ready donors, and one
+ * Arrange action that opens the group's children below. Groups with no active child are left out.
+ */
+export function GroupBars({
+  rows,
+  choose,
+  selected,
+}: {
+  rows: DemandRow[];
+  choose: (v: string) => void;
+  selected?: string;
+}) {
+  const shown = rows
+    .filter((r) => r.active > 0)
+    .sort(
+      (a, b) =>
+        Number(b.shortage) - Number(a.shortage) ||
+        b.remaining_bags - a.remaining_bags,
+    );
+  if (!shown.length) return null;
+  const max = Math.max(1, ...shown.map((r) => r.gross_bags));
+  return (
+    <ul
+      aria-label="Bags arranged by blood group"
+      className="grid gap-0 rounded-lg border bg-card"
+    >
+      {shown.map((r, i) => {
+        const arranged = r.gross_bags - r.remaining_bags;
+        const share = (n: number) =>
+          (r.gross_bags ? (n / r.gross_bags) * 100 : 0) + "%";
+        return (
+          <li
+            key={r.group}
+            className={cn(
+              "grid grid-cols-[48px_minmax(0,1fr)_minmax(150px,auto)_112px] items-center gap-4 border-t px-4 py-2.5 first:border-t-0 max-md:grid-cols-[48px_minmax(0,1fr)_96px]",
+              r.group === selected && "bg-accent/60",
+            )}
+          >
+            <span className={cn("font-bold", r.shortage && "text-danger")}>
+              {groupText(r.group)}
+            </span>
+            <div className="grid gap-1">
+              {/* Arranged bags in teal, the bags still to arrange in red (short of
+                  donors) or amber, so a group with nothing arranged still shows. */}
+              <div
+                className="flex h-2.5 gap-px overflow-hidden rounded bg-off-surface"
+                aria-hidden
+                style={{ width: (r.gross_bags / max) * 100 + "%" }}
+              >
+                {arranged > 0 && (
+                  <span
+                    className="h-full bg-primary"
+                    style={{ width: share(arranged) }}
+                  />
+                )}
+                {r.remaining_bags > 0 && (
+                  <span
+                    className={cn(
+                      "h-full flex-1",
+                      r.shortage ? "bg-danger/75" : "bg-warn/75",
+                    )}
+                  />
+                )}
+              </div>
+              <span className="text-caption text-muted-foreground">
+                {r.gross_bags
+                  ? arranged +
+                    " of " +
+                    plural(r.gross_bags, "bag", "bags") +
+                    " arranged"
+                  : "No bags needed in this window"}
+              </span>
+            </div>
+            <span
+              className={cn(
+                "text-sm max-md:hidden",
+                r.shortage
+                  ? "font-semibold text-danger"
+                  : "text-muted-foreground",
+              )}
+            >
+              {r.shortage
+                ? "Short, " + plural(r.ready, "ready donor", "ready donors")
+                : plural(r.ready, "ready donor", "ready donors")}
+            </span>
+            <span className="text-right">
+              {r.remaining_bags > 0 ? (
+                <Button
+                  size="sm"
+                  // One filled Arrange on the screen: the group most short of donors.
+                  variant={i === 0 && r.shortage ? "default" : "outline"}
+                  aria-label={"Arrange " + groupText(r.group)}
+                  onClick={() => choose(r.group)}
+                >
+                  Arrange
+                </Button>
+              ) : (
+                <span className="text-sm text-ok">
+                  {r.gross_bags ? "Covered" : ""}
+                </span>
+              )}
+            </span>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
@@ -239,7 +354,7 @@ export function Board({ p }: { p: Access }) {
     supported_only: !!support,
   };
   return (
-    <div className="mx-auto grid max-w-6xl gap-5">
+    <div className="grid gap-5">
       <PageHeader
         title="Blood demand"
         description="How many bags each blood group needs, and which donors can cover them."
@@ -311,11 +426,34 @@ export function Board({ p }: { p: Access }) {
         </Tabs>
       </div>
       {grid.error}
-      <Grid rows={grid.rows} choose={pick} selected={group} />
-      <section className="grid gap-4" aria-label={group + " arrangements"}>
+      <GroupBars
+        rows={grid.rows}
+        selected={group}
+        choose={(g) => {
+          pick(g);
+          requestAnimationFrame(() =>
+            document
+              .getElementById("demand-arrangements")
+              ?.scrollIntoView({ block: "start" }),
+          );
+        }}
+      />
+      <details className="group/numbers">
+        <summary className="cursor-pointer text-sm font-medium text-link">
+          All numbers by group
+        </summary>
+        <div className="mt-3">
+          <Grid rows={grid.rows} choose={pick} selected={group} />
+        </div>
+      </details>
+      <section
+        id="demand-arrangements"
+        className="grid scroll-mt-20 gap-4"
+        aria-label={groupText(group) + " arrangements"}
+      >
         <div className="flex flex-wrap items-end gap-x-6 gap-y-3 border-b pb-3">
           <h2 className="mr-auto text-title font-semibold">
-            {group} arrangements
+            {groupText(group)} arrangements
           </h2>
           <FilterSelect
             label="Due"
@@ -351,7 +489,7 @@ export function Board({ p }: { p: Access }) {
             {kids.error}
             {!child && (
               <p className="text-sm text-muted-foreground">
-                No {group} children need blood in this period.
+                No {groupText(group)} children need blood in this period.
               </p>
             )}
             <ul className="border-t">
@@ -445,8 +583,8 @@ export function Board({ p }: { p: Access }) {
             {pool.error}
             {!pool.error && !pool.rows.length && (
               <p className="text-sm text-muted-foreground">
-                No {group} donors are free. Every eligible donor may already be
-                assigned.
+                No {groupText(group)} donors are free. Every eligible donor may
+                already be assigned.
               </p>
             )}
             <ul className="border-t">
@@ -461,10 +599,11 @@ export function Board({ p }: { p: Access }) {
                     </div>
                     {x.blood_group !== group && (
                       <div className="font-medium text-warn">
-                        Blood group {x.blood_group}, compatible with {group}
+                        Blood group {groupText(x.blood_group)}, compatible with{" "}
+                        {groupText(group)}
                       </div>
                     )}
-                    <div className="tabular-nums">{x.phone}</div>
+                    <div className="tabular-nums">{phoneText(x.phone)}</div>
                     <div className="text-muted-foreground">{x.area}</div>
                   </div>
                   <div className="flex flex-wrap items-center justify-end gap-2">
@@ -501,11 +640,11 @@ export function Board({ p }: { p: Access }) {
           description={
             other.name +
             " is " +
-            other.blood_group +
+            groupText(other.blood_group) +
             " and " +
             child.name +
             " needs " +
-            group +
+            groupText(group) +
             ". The groups are compatible. Write why this donor is used; the note is kept in the audit log."
           }
           submitLabel="Assign to child"

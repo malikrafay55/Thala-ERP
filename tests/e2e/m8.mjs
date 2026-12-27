@@ -1,4 +1,4 @@
-// Dashboard and shell screens (0.1.7 M8): the summary sentence and money sentences match the
+// Reports and shell screens (0.1.7 M8, Reports since 0.1.10): the money sentences match the
 // API, the report switcher draws one chart and a table with zero rows and a Total, Download CSV
 // shows a toast, the boot screen, the no-access screen, the backup indicator's unavailable and
 // waiting states, and a lock that survives a reload. Runs in the UI mode after exerciseM5,
@@ -28,7 +28,6 @@ const pkr = (paisa) => {
     (cents ? "." + String(cents).padStart(2, "0") : "")
   );
 };
-const count = (n, one, many) => n + " " + (n === 1 ? one : many);
 
 export async function exerciseM8({ page, browser }) {
   await page.setViewportSize(SIZES[0]);
@@ -38,9 +37,11 @@ export async function exerciseM8({ page, browser }) {
     const value = r.headers().authorization;
     if (value?.startsWith("Bearer ")) bearer = value;
   });
-  await navTo(page, "Dashboard");
-  await page.getByRole("heading", { name: "Dashboard", exact: true }).waitFor();
-  await page.locator("[data-summary]").waitFor();
+  await navTo(page, "Reports");
+  await page
+    .getByRole("heading", { level: 1, name: "Reports", exact: true })
+    .waitFor();
+  await page.locator("[data-report-tables]").waitFor();
   await page.waitForLoadState("networkidle");
   const base = await page.evaluate(() => window.__CLINIC__.url);
   const call = async (method, path, data) => {
@@ -60,32 +61,8 @@ export async function exerciseM8({ page, browser }) {
   const today = karachiToday();
   const month = today.slice(0, 7);
 
-  // The summary sentence and the money sentences say what the API says.
+  // The money sentences say what the API says.
   const overview = await call("GET", "/dashboard?month=" + month);
-  const alerts = await call("GET", "/alerts");
-  const overdue = alerts.filter(
-    (x) =>
-      x.patient_id &&
-      !["lab_order", "consultation"].includes(x.source.kind) &&
-      x.bucket === "overdue",
-  ).length;
-  const low = alerts.filter((x) => x.bucket === "low").length;
-  const short = overview.demand.filter((d) => d.shortage).length;
-  const summary = (await page.locator("[data-summary]").textContent())
-    .replace(/\s+/g, " ")
-    .toLowerCase();
-  for (const part of [
-    count(overview.active, "active child", "active children") + ".",
-    overdue
-      ? overdue + " overdue for transfusion"
-      : "no child overdue for transfusion",
-    low ? count(low, "medicine low", "medicines low") : "no medicine low",
-    short
-      ? count(short, "blood group short", "blood groups short")
-      : "every blood group covered",
-    count(overview.transfusions, "transfusion", "transfusions") + " given in ",
-  ])
-    assert(summary.includes(part.toLowerCase()), part + " in: " + summary);
   const balances = await call("GET", "/balances?as_of=" + today);
   const held = balances.reduce((n, b) => n + b.balance_paisa, 0);
   assert.equal(await page.locator("[data-held]").textContent(), pkr(held));
@@ -118,21 +95,8 @@ export async function exerciseM8({ page, browser }) {
     .getByRole("table", { name: /^Balance in each account and fund on / })
     .getByRole("row", { name: /^All accounts/ })
     .waitFor();
-  // Blood needed and things needing action sit side by side.
-  const left = await page
-    .getByRole("region", { name: "Blood needed in the next 30 days" })
-    .boundingBox();
-  const right = await page
-    .getByRole("region", { name: "Needs action" })
-    .boundingBox();
-  assert(left && right && Math.abs(left.y - right.y) < 2 && left.x < right.x);
-  // A number opens its screen.
-  await page.locator("[data-figure=patients]").click();
-  await page.getByRole("heading", { name: "Patients", exact: true }).waitFor();
-  await navTo(page, "Dashboard");
-  await page.locator("[data-summary]").waitFor();
   console.log(
-    "PASS dashboard summary and money sentences match the API, balance table, blood and action lists side by side, linked numbers",
+    "PASS reports open on the report picker, money sentences match the API, balance table",
   );
 
   // Report switcher: one chart and a table with every blood group, zero rows kept, and a Total.
@@ -151,10 +115,14 @@ export async function exerciseM8({ page, browser }) {
     );
   assert.deepEqual(
     body.map((r) => r[0]),
-    ["A+", "A-", "B+", "B-", "O+", "O-", "AB+", "AB-"],
+    ["A+", "A\u2212", "B+", "B\u2212", "O+", "O\u2212", "AB+", "AB\u2212"],
   );
   const api = await call("GET", "/reports/blood-groups?month=" + month);
-  assert.deepEqual(body, api.rows.slice(0, 8));
+  // The screen writes the minus sign; the report data and CSV keep "B-".
+  assert.deepEqual(
+    body,
+    api.rows.slice(0, 8).map(([g, n]) => [g.replace("-", "\u2212"), n]),
+  );
   const total = await groups.locator("tfoot [data-total] td").allTextContents();
   assert.equal(total[0], "Total");
   assert.equal(
@@ -229,7 +197,7 @@ export async function exerciseM8({ page, browser }) {
     await scheme(page, mode);
     for (const size of SIZES) {
       await page.setViewportSize(size);
-      for (const screen of ["Dashboard", "Data import and export"]) {
+      for (const screen of ["Reports", "Data import and export"]) {
         await navTo(page, screen);
         await page.locator("main h1").first().waitFor();
         await page.waitForLoadState("networkidle");
@@ -241,7 +209,7 @@ export async function exerciseM8({ page, browser }) {
         if (shots) {
           const dir = join(shots, mode);
           await mkdir(dir, { recursive: true });
-          const slug = screen === "Dashboard" ? "dashboard" : "data";
+          const slug = screen === "Reports" ? "dashboard" : "data";
           await page.screenshot({
             path: join(dir, slug + "-" + size.width + ".png"),
           });
@@ -343,26 +311,34 @@ export async function exerciseM8({ page, browser }) {
   await page.unroute(me);
   await page.getByRole("button", { name: "Try again" }).click();
   await page.locator("[data-boot]").waitFor({ state: "detached" });
-  await page.getByRole("heading", { name: /^(Today|Patients)$/ }).waitFor();
+  await page
+    .getByRole("heading", {
+      name: /^(Patients|(Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day, \d{1,2} [A-Z][a-z]{2} \d{4})$/,
+    })
+    .waitFor();
   console.log(
     "PASS boot screen while the session is checked, failure with Try again and Sign out, recovers",
   );
 
   // A lock survives a reload: the password is asked again before any screen shows.
-  await navTo(page, "Dashboard");
-  await page.locator("[data-summary]").waitFor();
+  await navTo(page, "Reports");
+  await page.locator("[data-report-tables]").waitFor();
   await userMenu(page, "Lock screen");
   const lock = page.getByRole("dialog", { name: "Screen locked" });
   await lock.waitFor();
   await page.reload();
   await lock.waitFor();
-  assert.equal(await page.locator("[data-summary]").count(), 0);
+  assert.equal(await page.locator("[data-report-tables]").count(), 0);
   assert.equal(await page.locator("main h1").count(), 0);
   await shot("lock-after-reload");
   await lock.locator("#lock-password").fill(PASSWORD);
   await lock.getByRole("button", { name: "Continue" }).click();
   await lock.waitFor({ state: "hidden" });
-  await page.getByRole("heading", { name: /^(Today|Patients)$/ }).waitFor();
+  await page
+    .getByRole("heading", {
+      name: /^(Patients|(Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day, \d{1,2} [A-Z][a-z]{2} \d{4})$/,
+    })
+    .waitFor();
   console.log("PASS lock survives a reload and unlocks with the password");
 
   // Theme review: the main screens in light and dark for the screenshot set.
@@ -426,15 +402,28 @@ export async function exerciseM8({ page, browser }) {
     await page.evaluate(() => window.__CLINIC__),
   );
   await other.goto(ORIGIN);
-  // Sign-in: the edition is named, the password can be shown, Caps Lock is warned about,
-  // and Forgot password? opens the recovery-key form with plain errors.
-  await other
-    .locator("[data-edition]")
-    .getByText(/^Thalas, live clinic records$/)
-    .waitFor();
-  await other
-    .getByText(/Thalas and Thalas Review each keep their own accounts/)
-    .waitFor();
+  // Sign-in: the edition is named in the title with no line above it, the password can be
+  // shown, Caps Lock is warned about, and Forgot password? opens the recovery-key form with
+  // plain errors.
+  await other.getByRole("heading", { name: "Sign in to Thalas" }).waitFor();
+  assert.equal(
+    await other
+      .locator("main")
+      .getByText(/live clinic records/)
+      .count(),
+    0,
+  );
+  assert.equal(
+    await other.locator("[data-edition]").textContent(),
+    "Use your own username and password for this computer.",
+  );
+  // The edition note lives in Help, not on the sign-in form.
+  assert.equal(
+    await other
+      .getByText(/Thalas and Thalas Review each keep their own accounts/)
+      .count(),
+    0,
+  );
   await shot("login", other);
   const secret = other.locator('[name="password"]');
   await secret.fill(PASSWORD);
@@ -470,6 +459,10 @@ export async function exerciseM8({ page, browser }) {
       name + " button outside the 768 px window: " + JSON.stringify(box),
     );
   }
+  const tall = await other.evaluate(
+    () => document.documentElement.scrollHeight,
+  );
+  assert(tall <= SIZES[0].height, "recover page scrolls: " + tall);
   console.log("PASS recover card fits 1366x768 with both buttons in view");
   await other.locator('[name="username"]').fill("m8-no-access");
   await other.locator('[name="recovery_key"]').fill("not a key");

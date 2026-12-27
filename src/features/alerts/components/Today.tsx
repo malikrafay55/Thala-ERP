@@ -121,7 +121,7 @@ export function Today({
   ];
   const shown = sections.filter(([, , r]) => r.length);
   return (
-    <div className="mx-auto grid max-w-5xl gap-8">
+    <div className="grid max-w-5xl gap-8">
       <PageHeader
         title="Today"
         description={weekday(today)}

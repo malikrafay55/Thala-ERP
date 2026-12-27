@@ -302,8 +302,8 @@ async function run({ page, browser, out, kept }) {
   }
   // A viral screening report: on the complete file, never on the donor copy.
   const viral =
-    types.find((t) => t.name === "Viral Screening") ??
-    (await call("POST", "/lab-test-types", { name: "Viral Screening" }));
+    types.find((t) => t.name === "Viral screening") ??
+    (await call("POST", "/lab-test-types", { name: "Viral screening" }));
   const hbsag = await call("POST", "/lab-metrics", {
     test_type_id: viral.id,
     name: "HBsAg",
@@ -502,10 +502,13 @@ async function run({ page, browser, out, kept }) {
     [2, 6],
     stem(CHILD.name, child.reg_no, "Complete File", today),
   );
-  for (const v of [CHILD.bform, CHILD.phone, "Mohalla Printwala"])
+  // Prints write phones as 0345 1239876.
+  const spaced = (p) => p.slice(0, 4) + " " + p.slice(4);
+  for (const v of [CHILD.bform, spaced(CHILD.phone), "Mohalla Printwala"])
     assert(full.includes(v), "full copy shows " + v);
   assert.match(full, /Positive/, "full copy shows screening results");
   assert.match(full, /HBsAg/, "full copy shows the viral screening report");
+  assert.match(full, /Booked by mistake/, "full copy shows the cancel reason");
   await shot("complete-file");
   await dialog.getByRole("checkbox", { name: /^Donor copy/ }).click();
   await dialog.locator('.paper.doc[data-copy="donor_safe"]').waitFor();
@@ -529,9 +532,15 @@ async function run({ page, browser, out, kept }) {
   assert.doesNotMatch(safe, /Negative/, "donor copy hides screening results");
   assert.doesNotMatch(
     safe,
-    /HBsAg|Viral Screening/,
+    /HBsAg|Viral screening(?! lab results)/,
     "donor copy hides the viral screening report",
   );
+  assert.doesNotMatch(
+    safe,
+    /Booked by mistake/,
+    "donor copy hides cancel reasons",
+  );
+  assert.match(safe, /cancelled on/, "donor copy keeps the cancelled booking");
   assert.doesNotMatch(safe, /Monthly income|33,000/, "household income");
   assert.doesNotMatch(safe, /Verified at a home visit/, "verification notes");
   // Clinical minimum: no screening rows, family details or document index.
@@ -541,7 +550,7 @@ async function run({ page, browser, out, kept }) {
   assert(safe.includes(CHILD.name) && safe.includes(child.reg_no));
   await shot("complete-file-donor-safe");
   console.log(
-    "PASS donor copy PDF omits screening results and the viral screening report, B-Form, CNIC, phone, street address and income; paper stays white in dark mode",
+    "PASS donor copy PDF omits screening results and the viral screening report, booking cancel reasons, B-Form, CNIC, phone, street address and income; paper stays white in dark mode",
   );
   // The date range filters the history.
   await dialog.getByRole("checkbox", { name: /^Donor copy/ }).click();
@@ -780,7 +789,7 @@ async function run({ page, browser, out, kept }) {
     assert(weekly.includes(h), "weekly sheet shows " + h);
   await shot("weekly-blood-sheet");
   await close(dialog);
-  await navTo(page, "Dashboard");
+  await navTo(page, "Reports");
   const reports = page.locator("select[name=report]");
   await reports.selectOption("blood-groups");
   await page.waitForLoadState("networkidle");

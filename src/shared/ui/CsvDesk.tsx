@@ -84,7 +84,7 @@ export function CsvDesk({ permissions }: { permissions: Access }) {
     "h-10 cursor-pointer py-1.5 file:mr-3 file:h-7 file:rounded-md file:border file:border-input file:bg-card file:px-3";
   return (
     <div
-      className="csv-desk mx-auto grid max-w-5xl gap-6"
+      className="csv-desk grid gap-6"
       aria-labelledby="csv-desk-title"
       role="region"
     >
@@ -187,16 +187,18 @@ export function CsvDesk({ permissions }: { permissions: Access }) {
             </h2>
             <ul className="grid max-w-3xl list-disc gap-1 pl-5 text-body">
               <li>
-                Save the file as UTF-8 CSV. Format phone numbers, CNICs and
-                registration numbers as text so leading zeros stay.
+                In Excel choose Save As, then CSV UTF-8. Format phone numbers,
+                CNICs and registration numbers as text so leading zeros stay.
               </li>
               <li>
-                Replace the example row. Give each new row its own source_ref
-                and keep it the same if you import the file again.
+                Replace the example row. The first column is the record number:
+                give each new row its own, and keep it unchanged if you import
+                the file again.
               </li>
               <li>
-                Write dates as YYYY-MM-DD, yes or no as true or false, and money
-                in whole paisa. Separate reference parts with “ / ”.
+                Write dates as 2026-12-28, yes or no as true or false, and
+                amounts in rupees, such as 2500 or 2500.50. Separate reference
+                parts with “ / ”.
               </li>
               <li>
                 Import the records others refer to first. Each new patient row
@@ -204,7 +206,7 @@ export function CsvDesk({ permissions }: { permissions: Access }) {
               </li>
             </ul>
             <p className="max-w-3xl text-sm break-words text-muted-foreground">
-              Required columns:{" "}
+              Columns that must be filled in:{" "}
               {header(s)
                 .filter((_, i) => !i || !s.fields[i - 1].endsWith("?"))
                 .join(", ")}
@@ -250,7 +252,9 @@ export function CsvDesk({ permissions }: { permissions: Access }) {
                     if (file)
                       void run(async () => {
                         if (file.size > 2_000_000)
-                          throw Error("Choose a UTF-8 CSV under 2 MB.");
+                          throw Error(
+                            "Choose a CSV file under 2 MB, saved as CSV UTF-8.",
+                          );
                         const data = await preview(
                           s,
                           decodeCsv(await file.arrayBuffer()),
@@ -397,7 +401,7 @@ export function CsvDesk({ permissions }: { permissions: Access }) {
           "min-h-6 text-body",
           /^(Saved|Import complete|Unsaved rows exported)/.test(notice)
             ? "text-ok"
-            : /^Stopped|not saved|Choose a UTF-8|Invalid/.test(notice)
+            : /^Stopped|not saved|Choose a CSV|Invalid/.test(notice)
               ? "text-danger"
               : "text-muted-foreground",
         )}
@@ -411,7 +415,7 @@ export function CsvDesk({ permissions }: { permissions: Access }) {
 /** The desk in read-only emergency mode: nothing can be imported or exported. */
 export function CsvDeskOff() {
   return (
-    <div className="mx-auto grid max-w-5xl gap-6">
+    <div className="grid gap-6">
       <div className="min-w-0">
         <h1 className="text-display font-semibold tracking-tight text-foreground">
           Data import and export

@@ -857,11 +857,10 @@ async fn visits_and_followups() {
 }
 #[tokio::test]
 async fn lab_defaults_and_metric_lifecycle() {
+    // Setup seeds the 008 defaults and then gives them sentence-case names. 008 is not replayed
+    // here any more: after the rename its INSERT OR IGNORE would add the four old-name categories
+    // back, and no path runs 008 after setup (the migration runs once, before any user exists).
     let (c, _dir, _, db) = Client::fixture().await;
-    sqlx::raw_sql(include_str!("../migrations/008_lab_defaults.sql"))
-        .execute(&db)
-        .await
-        .unwrap();
     let panels = c.get("lab-test-types", 200).await;
     let names: Vec<_> = panels
         .as_array()
@@ -876,6 +875,21 @@ async fn lab_defaults_and_metric_lifecycle() {
             && names.contains(&"RFTs")
             && !names.contains(&"LFT/RFT")
     );
+    // A new clinic's default categories and readings are in sentence case, with "and" for "&".
+    for name in [
+        "Serum ferritin",
+        "Calcium and endocrine",
+        "Hb electrophoresis",
+        "Viral screening",
+    ] {
+        assert!(names.contains(&name), "{name} in {names:?}");
+    }
+    assert!(
+        names
+            .iter()
+            .all(|n| !n.contains('&') && *n != "Serum Ferritin"),
+        "{names:?}"
+    );
     let audited:i64=sqlx::query_scalar("SELECT COUNT(DISTINCT record_id) FROM audit_logs WHERE module='labs' AND action='CREATE' AND reason='initial defaults'").fetch_one(&db).await.unwrap();
     assert_eq!(audited, 30);
     let rows = c.get("lab-metrics?limit=100", 200).await;
@@ -883,6 +897,14 @@ async fn lab_defaults_and_metric_lifecycle() {
     assert_eq!(metrics.len(), 22);
     let hb = metrics.iter().find(|m| m["name"] == "Hb").unwrap();
     assert_eq!(hb["unit"], "g/dL");
+    for name in [
+        "Serum ferritin",
+        "Total bilirubin",
+        "Fasting blood sugar",
+        "HCT / PCV",
+    ] {
+        assert!(metrics.iter().any(|m| m["name"] == name), "{name}");
+    }
     let path = format!("lab-metrics/{}", key(hb));
     let changed = c
         .send(
@@ -1331,6 +1353,55 @@ async fn m4_final_unit_wal() {
     final_unit(true).await
 }
 #[tokio::test]
+async fn m4_days_left_from_the_issue_rate() {
+    let (c, _dir, p, _db) = Client::fixture().await;
+    let m = c.item("Rate", 1).await;
+    let b = c.receive(&m, 120, 100, "purchased").await;
+    assert!(c.get("stock", 200).await[0]["days_left"].is_null());
+    c.post("issues", issue(&p, &b, 9), 201).await;
+    // The rate is read from the first issue, over at least 7 days: 9 units in 7 days, so 91 left
+    // lasts 70 days (well before the batch expires in 120).
+    let row = &c.get("stock", 200).await[0];
+    assert_eq!(row["remaining"], 91);
+    assert_eq!(row["days_left"], 70);
+    c.post("issues", issue(&p, &b, 91), 201).await;
+    assert_eq!(c.get("stock", 200).await[0]["days_left"], 0);
+}
+/// Review loop 2 #6: a legacy issue with a garbled date does not become the medicine's first issue,
+/// so its days left still shows; on Home it is left out of Follow up and counted.
+#[tokio::test]
+async fn garbled_issue_dates_are_counted_not_first() {
+    let (c, _dir, p, db) = Client::fixture().await;
+    let m = c.item("Rate", 1).await;
+    let b = c.receive(&m, 120, 100, "purchased").await;
+    c.post("issues", issue(&p, &b, 9), 201).await;
+    let x = c.post("issues", issue(&p, &b, 9), 201).await;
+    sqlx::query("UPDATE medicine_issuances SET issued_on='12/01/2025' WHERE id=?")
+        .bind(key(&x))
+        .execute(&db)
+        .await
+        .unwrap();
+    assert!(c.get("stock", 200).await[0]["days_left"].is_number());
+    let d = c
+        .post(
+            "medicines",
+            json!({"name":"Deferasirox","strength":"500 mg","unit":"tablet","low_threshold":0}),
+            201,
+        )
+        .await;
+    let db2 = c.receive(&d, 400, 200, "purchased").await;
+    let mut v = issue(&p, &db2, 30);
+    v["duration_days"] = json!(30);
+    let y = c.post("issues", v, 201).await;
+    assert_eq!(c.get("home/follow-up", 200).await["left_out"], 0);
+    sqlx::query("UPDATE medicine_issuances SET issued_on='31-12-2025' WHERE id=?")
+        .bind(key(&y))
+        .execute(&db)
+        .await
+        .unwrap();
+    assert_eq!(c.get("home/follow-up", 200).await["left_out"], 1);
+}
+#[tokio::test]
 async fn m4_repeat_boundary_and_atomicity() {
     let (c, _dir, p, _db) = Client::fixture().await;
     let m = c.item("Repeat", 1).await;
@@ -1360,6 +1431,113 @@ async fn m4_repeat_boundary_and_atomicity() {
     c.post(&url, json!({"month":"2024-01","items":items}), 400)
         .await;
     c.get(&format!("{url}-preview?month=2024-13"), 400).await;
+}
+/// Review loop 3 #3: a legacy issue with a garbled date ("31/12/2025" sorts ahead of "2026-…" as
+/// text) is skipped by the usual medicines, which list the readable issue; with only garbled
+/// issues the list is empty, not an error.
+#[tokio::test]
+async fn usual_medicines_skip_garbled_issue_dates() {
+    let (c, _dir, p, db) = Client::fixture().await;
+    let url = format!("patients/{p}/usual-medicines");
+    let bad = c.item("Garbled", 1).await;
+    let good = c.item("Readable", 1).await;
+    let b1 = c.receive(&bad, 120, 20, "purchased").await;
+    let b2 = c.receive(&good, 120, 20, "purchased").await;
+    let x = c.post("issues", issue(&p, &b1, 2), 201).await;
+    sqlx::query("UPDATE medicine_issuances SET issued_on='31/12/2025' WHERE id=?")
+        .bind(key(&x))
+        .execute(&db)
+        .await
+        .unwrap();
+    assert_eq!(c.get(&url, 200).await, json!([]));
+    c.post("issues", issue(&p, &b2, 3), 201).await;
+    let list = c.get(&url, 200).await;
+    let rows = list.as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["medicine_id"], key(&good));
+    assert_eq!(rows[0]["last_issued_on"], day(0));
+}
+#[tokio::test]
+async fn m4_usual_medicines_prefill_and_issue_together() {
+    let (c, _dir, p, _db) = Client::fixture().await;
+    let url = format!("patients/{p}/usual-medicines");
+    assert_eq!(c.get(&url, 200).await, json!([]));
+    let chelator = c.item("Chelator", 1).await;
+    let folic = c.item("Folic", 1).await;
+    let old = c.item("Stopped long ago", 1).await;
+    let late = c.receive(&chelator, 200, 50, "purchased").await;
+    let soon = c.receive(&chelator, 30, 5, "purchased").await;
+    let gift = c.receive(&folic, 90, 20, "in_kind").await;
+    let spent = c.receive(&old, 90, 10, "purchased").await;
+    // An issue more than 90 days before the latest one is not "usual" any more.
+    let mut v = issue(&p, &spent, 1);
+    v["issued_on"] = json!(day(-120));
+    c.post("issues", v, 201).await;
+    let mut v = issue(&p, &late, 4);
+    v["issued_on"] = json!(day(-40));
+    v["dosage"] = json!("Old dose");
+    c.post("issues", v, 201).await;
+    let mut v = issue(&p, &late, 6);
+    v["issued_on"] = json!(day(-10));
+    v["dosage"] = json!("2 tablets daily");
+    c.post("issues", v, 201).await;
+    let mut v = issue(&p, &gift, 3);
+    v["funding"] = json!("in_kind");
+    v["issued_on"] = json!(day(-10));
+    c.post("issues", v, 201).await;
+    let usual = c.get(&url, 200).await;
+    let rows = usual.as_array().unwrap();
+    assert_eq!(rows.len(), 2, "{usual}");
+    let chel = rows.iter().find(|x| x["name"] == "Chelator").unwrap();
+    // The newest dose, with the batch that expires first and the stock across batches.
+    assert_eq!(chel["dosage"], "2 tablets daily");
+    assert_eq!(chel["quantity"], 6);
+    assert_eq!(chel["last_issued_on"], day(-10));
+    assert_eq!(chel["batch_id"], key(&soon));
+    assert_eq!(chel["batch_remaining"], 5);
+    assert_eq!(chel["remaining"], 50 - 10 + 5);
+    assert_eq!(chel["funding"], "general");
+    let fol = rows.iter().find(|x| x["name"] == "Folic").unwrap();
+    assert_eq!(fol["funding"], "in_kind");
+    assert_eq!(fol["batch_id"], key(&gift));
+    // One line short of stock refuses the whole save.
+    let line = |b: &Value, n: i32, funding: &str| {
+        let mut v = issue(&p, b, n);
+        v["funding"] = json!(funding);
+        v
+    };
+    c.post(
+        &url,
+        json!({"items":[line(&late, 2, "general"), line(&soon, 6, "general")]}),
+        409,
+    )
+    .await;
+    assert_eq!(c.get("issues", 200).await.as_array().unwrap().len(), 4);
+    // Lines must be for this child; an empty save is refused.
+    c.post(&url, json!({"items":[]}), 400).await;
+    let mut other = line(&late, 1, "general");
+    other["patient_id"] = json!(id());
+    c.post(&url, json!({"items":[other]}), 400).await;
+    let body = json!({"items":[line(&soon, 5, "general"), line(&gift, 3, "in_kind")]});
+    let k = id();
+    let r = c.keyed(&url, &body, &k).await;
+    assert_eq!(r.0, 200, "{}", r.1);
+    assert_eq!(r.1["data"].as_array().unwrap().len(), 2);
+    // A retry answers the first save and issues nothing more.
+    assert_eq!(c.keyed(&url, &body, &k).await.1["data"], r.1["data"]);
+    assert_eq!(c.get("issues", 200).await.as_array().unwrap().len(), 6);
+    let after = c.get(&url, 200).await;
+    let chel = after
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["name"] == "Chelator")
+        .unwrap();
+    // The short batch is used up, so the next prefill moves to the later one.
+    assert_eq!(chel["batch_id"], key(&late));
+    assert_eq!(chel["quantity"], 5);
+    c.get(&format!("patients/{}/usual-medicines", id()), 404)
+        .await;
 }
 fn payment(p: &str, account: &str) -> Value {
     // The fixture household is partly supported, so Zakat needs a reason (0.1.8).
@@ -2022,6 +2200,7 @@ async fn m6_donation_retries_pledges_and_statements() {
     limited.get("donations", 403).await;
     limited.get("staff", 403).await;
     assert!(limited.get("dashboard", 200).await["finance_paisa"].is_null());
+    assert!(limited.get("dashboard/money", 200).await["finance_paisa"].is_null());
     limited
         .send("POST", &path, json!({"reason":"test"}), rev(v), 403)
         .await;
@@ -4061,6 +4240,10 @@ async fn zakat_eligibility_unposted_aid_overdraft_and_reversal_stay_visible() {
         c.get("dashboard", 200).await["finance_paisa"]["Zakat Balance (PKR)"],
         -49380
     );
+    // Review loop 2 #9: Reports reads only the money, with the same figures.
+    let money = c.get("dashboard/money", 200).await;
+    assert_eq!(money["finance_paisa"]["Zakat Balance (PKR)"], -49380);
+    assert!(money["demand"].is_null() && money["active"].is_null());
     assert_eq!(
         report("utilization").await["totals_paisa"]["Expense"],
         49380
@@ -5269,6 +5452,18 @@ async fn donor_copy_keeps_the_clinical_minimum_only() {
     let family = c.get(&format!("patients/{p}"), 200).await["patient"]["family_id"].clone();
     c.post("patients", json!({"patient":{"full_name":"Synthetic Brother","dob":"2016-05-01","gender":"male","blood_group":"A+","address":"Synthetic","village_id":village,"phone":"0300-0000000","lifecycle_status":"active","status_date":"2025-01-01","diagnosis":"Synthetic"},"family":{"id":family},"support":{"effective_on":"2025-01-01","reason":"Initial","free_medicines":true,"free_lab_tests":false,"blood_transfusion_support":true,"financial_assistance":false},"media_ids":[]}), 201).await;
     c.post("transfusions", json!({"patient_id":p,"performed_on":day(-3),"facility":"Demo","transfused_group":"A+","pre_hb":8,"quantity":1,"unit":"units","reaction":"mild","reaction_notes":"Synthetic rash note"}), 201).await;
+    // A cancelled booking whose reason is staff free text.
+    let booking = c
+        .post("transfusions", json!({"patient_id":p,"due_on":day(4)}), 201)
+        .await;
+    c.send(
+        "POST",
+        &format!("transfusions/{}/cancel", key(&booking)),
+        json!({"reason":"other","note":"Synthetic cancel remark"}),
+        rev(&booking),
+        200,
+    )
+    .await;
     c.post("consultations", json!({"patient_id":p,"scheduled_on":day(-2),"completed_on":day(-2),"status":"completed","doctor":"Dr. Synthetic","facility":"Demo OPD","purpose":"Synthetic viral follow-up","weight_kg":18.5,"height_cm":112.0,"instructions":"Synthetic home advice","treatment":"Synthetic private plan"}), 201).await;
     // A viral screening report with an open order, and a custom HBsAg reading recorded beside an
     // ordinary reading in another category.
@@ -5277,11 +5472,11 @@ async fn donor_copy_keeps_the_clinical_minimum_only() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|t| t["name"] == "Viral Screening")
+        .find(|t| t["name"] == "Viral screening")
     {
         Some(t) => t["id"].clone(),
         None => c
-            .post("lab-test-types", json!({"name":"Viral Screening"}), 201)
+            .post("lab-test-types", json!({"name":"Viral screening"}), 201)
             .await["id"]
             .clone(),
     };
@@ -5423,9 +5618,13 @@ async fn donor_copy_keeps_the_clinical_minimum_only() {
     assert!(sections["assistance"].is_null());
     let visits = sections["transfusions"].as_array().unwrap();
     assert!(!visits.is_empty());
+    assert!(visits.iter().all(|t| t["reaction_notes"].is_null()
+        && t["mismatch_reason"].is_null()
+        && t["cancel_reason"].is_null()));
+    // The cancelled booking stays on the copy, without its reason.
     assert!(visits
         .iter()
-        .all(|t| t["reaction_notes"].is_null() && t["mismatch_reason"].is_null()));
+        .any(|t| t["id"] == booking["id"] && t["cancelled_at"].is_string()));
     let checkups = sections["consultations"].as_array().unwrap();
     assert_eq!(checkups.len(), 1);
     assert_eq!(checkups[0]["status"], "completed");
@@ -5454,6 +5653,7 @@ async fn donor_copy_keeps_the_clinical_minimum_only() {
         "Synthetic home advice",
         "Synthetic private plan",
         "Synthetic rash note",
+        "Synthetic cancel remark",
         "synthetic\\\":\\\"extra",
         "positive",
     ] {
@@ -5462,7 +5662,8 @@ async fn donor_copy_keeps_the_clinical_minimum_only() {
     // Viral screening: no screening category, reading, report or order is left on the copy.
     for gone in [
         "Synthetic viral lab",
-        "Viral Screening",
+        // The category name as a value; the hidden list's "Viral screening lab results" is expected.
+        "\"Viral screening\"",
         "Anti-HCV",
         "Anti-HBs",
         "HBeAg",
@@ -6730,33 +6931,70 @@ async fn donor_age_cooldown_same_day_and_replacement_round_trip() {
         "DONATION_SAME_DAY"
     );
     assert!(!theirs["id"].is_null());
-    // Moving a donation to a donor outside 18 to 60 on that donation date is refused.
+    // Corrections record what happened (owner default 0.1.10): a corrected date of birth that
+    // puts a recorded donation outside 18 to 60 is kept with its reason and an audit note.
+    let b_edit = c.get(&format!("blood-donors/{}", key(&b)), 200).await;
+    let b_fixed = c
+        .send(
+            "PATCH",
+            &format!("blood-donors/{}", key(&b)),
+            json!({"dob":years_ago(18),"reason":"Real date of birth from the CNIC"}),
+            rev(&b_edit),
+            200,
+        )
+        .await;
+    assert_eq!(b_fixed["dob"], json!(years_ago(18)));
     assert_eq!(
-        c.refused(
+        audit_reason(
+            &db,
+            key(&b),
+            "Real date of birth from the CNIC (donor was 17 on %, outside 18 to 60)"
+        )
+        .await,
+        1
+    );
+    // A correction without a reason is still refused.
+    c.send(
+        "PATCH",
+        &format!("blood-donors/{}", key(&b)),
+        json!({"dob":years_ago(19),"reason":"  "}),
+        rev(&b_fixed),
+        400,
+    )
+    .await;
+    // Moving a donation to the donor who really gave is kept when that donor was outside 18 to
+    // 60 on the day, with a note on the new donor's audit row.
+    let moved_young = c
+        .send(
             "POST",
             &format!("blood-donations/{}/replace", key(&mine)),
             json!({"donor_id":key(&young),"reason":"Wrong donor picked"}),
             rev(&mine),
-            422
+            200,
+        )
+        .await;
+    assert_eq!(moved_young["donor_id"], young["id"]);
+    assert_eq!(
+        audit_reason(
+            &db,
+            key(&young),
+            "Donation moved to%Wrong donor picked%(donor was 17 on %, outside 18 to 60)"
         )
         .await,
-        "DONOR_AGE"
+        1
     );
-    // Editing dob so an existing donation falls outside 18 to 60 is refused too.
-    let mut b_edit = c.get(&format!("blood-donors/{}", key(&b)), 200).await;
+    // A new donation from before the donor turned 18 is still refused.
     assert_eq!(
         c.refused(
-            "PATCH",
-            &format!("blood-donors/{}", key(&b)),
-            json!({"dob":years_ago(18),"reason":"Typo check"}),
-            rev(&b_edit),
+            "POST",
+            "blood-donations",
+            json!({"donor_id":key(&young),"donated_on":day(-200)}),
+            "",
             422
         )
         .await,
         "DONOR_AGE"
     );
-    b_edit = c.get(&format!("blood-donors/{}", key(&b)), 200).await;
-    assert_ne!(b_edit["dob"], json!(years_ago(18)));
     // Editing last_donation_date within 90 days does not bypass cooldown with an edit reason alone.
     let fresh = c.get(&format!("blood-donors/{}", key(&other)), 200).await;
     assert_eq!(
@@ -7964,4 +8202,989 @@ async fn the_profile_summary_carries_counts_and_prints_keep_everything() {
             .len(),
         130
     );
+}
+
+/// A manager with no access except the listed grants.
+async fn only(c: &Client, grants: &[(&str, &str)]) -> Client {
+    let mut all: Vec<(&str, &str)> = thalas::core::rbac::MODULES
+        .iter()
+        .map(|m| (*m, "none"))
+        .collect();
+    all.extend_from_slice(grants);
+    c.restricted(&all).await
+}
+
+/// 0.1.10 Home: a booked child arrives, starts in the chair and finishes; each step is audited,
+/// refused out of order, on a stale revision or without edit rights, and undone only with a reason.
+#[tokio::test]
+async fn home_queue_arrive_start_undo_and_donor_arrival() {
+    let (c, _dir, p, db) = Client::fixture().await;
+    let today = c.get("home/today", 200).await;
+    assert_eq!(today["date"], day(0));
+    assert_eq!(today["counts"]["booked"], 0);
+    assert!(today["next_booking"].is_null());
+    let later = c
+        .post("transfusions", json!({"patient_id":p,"due_on":day(3)}), 201)
+        .await;
+    assert_eq!(
+        c.get("home/today", 200).await["next_booking"],
+        json!({"date":day(3),"count":1})
+    );
+    // A booking can still be corrected (the clinic-day times are not part of a correction).
+    let later = c
+        .send(
+            "PATCH",
+            &format!("transfusions/{}", key(&later)),
+            json!({"due_on":day(4),"reason":"Moved a day"}),
+            rev(&later),
+            200,
+        )
+        .await;
+    assert_eq!(later["due_on"], day(4));
+    // A booking for today puts the child on the queue as not here yet; a cancelled one is not listed.
+    c.send(
+        "POST",
+        &format!("transfusions/{}/cancel", key(&later)),
+        json!({"reason":"booked_by_mistake"}),
+        rev(&later),
+        200,
+    )
+    .await;
+    assert!(c.get("home/today", 200).await["next_booking"].is_null());
+    let booking = c
+        .post("transfusions", json!({"patient_id":p,"due_on":day(0)}), 201)
+        .await;
+    let row = &c.get("home/today", 200).await["rows"][0];
+    assert_eq!(row["state"], "not_here");
+    assert_eq!(row["transfusion_id"], booking["id"]);
+    let url = |step: &str| format!("transfusions/{}/{step}", key(&booking));
+    // A start needs an arrival; stale revisions and view-only accounts are refused.
+    c.send("POST", &url("start"), json!({}), rev(&booking), 409)
+        .await;
+    c.send("POST", &url("arrive"), json!({}), "old", 412).await;
+    let clerk = only(&c, &[("transfusions", "view")]).await;
+    clerk
+        .send("POST", &url("arrive"), json!({}), rev(&booking), 403)
+        .await;
+    assert_eq!(clerk.get("home/today", 200).await["counts"]["booked"], 1);
+    c.send(
+        "POST",
+        &url("arrive"),
+        json!({"extra":1}),
+        rev(&booking),
+        400,
+    )
+    .await;
+    let here = c
+        .send("POST", &url("arrive"), json!({}), rev(&booking), 200)
+        .await;
+    assert!(here["arrived_at"].is_string());
+    c.send("POST", &url("arrive"), json!({}), rev(&here), 409)
+        .await;
+    let today = c.get("home/today", 200).await;
+    assert_eq!(today["counts"]["waiting"], 1);
+    assert_eq!(today["rows"][0]["state"], "waiting");
+    // Undo needs a reason; an arrival cannot be undone after the start.
+    c.send(
+        "POST",
+        &url("arrive"),
+        json!({"undo":true}),
+        rev(&here),
+        400,
+    )
+    .await;
+    let chair = c
+        .send("POST", &url("start"), json!({}), rev(&here), 200)
+        .await;
+    assert!(chair["started_at"].is_string());
+    assert_eq!(c.get("home/today", 200).await["counts"]["in_chair"], 1);
+    c.send(
+        "POST",
+        &url("arrive"),
+        json!({"undo":true,"reason":"Wrong child"}),
+        rev(&chair),
+        409,
+    )
+    .await;
+    let back = c
+        .send(
+            "POST",
+            &url("start"),
+            json!({"undo":true,"reason":"Tapped too early"}),
+            rev(&chair),
+            200,
+        )
+        .await;
+    assert!(back["started_at"].is_null());
+    assert!(back["arrived_at"].is_string());
+    // Donor arrival needs a committed donor and edit on demand.
+    c.send("POST", &url("donor-arrived"), json!({}), rev(&back), 409)
+        .await;
+    let d = c.donor(&p, "A+").await;
+    assert_eq!(c.reserve(key(&booking), rev(&back), key(&d)).await, 200);
+    let held = c.get(&format!("transfusions/{}", key(&booking)), 200).await;
+    let desk = only(&c, &[("transfusions", "edit"), ("demand", "view")]).await;
+    desk.send("POST", &url("donor-arrived"), json!({}), rev(&held), 403)
+        .await;
+    let donor_here = c
+        .send("POST", &url("donor-arrived"), json!({}), rev(&held), 200)
+        .await;
+    assert!(donor_here["donor_arrived_at"].is_string());
+    let row = &c.get("home/today", 200).await["rows"][0];
+    assert_eq!(row["assigned_donor_name"], "Synthetic donor");
+    assert!(row["donor_arrived_at"].is_string());
+    // Without donor view the donor's name and arrival are left out.
+    assert!(clerk.get("home/today", 200).await["rows"][0]["assigned_donor_name"].is_null());
+    // Finished: the row moves to done with the Hb series; no further steps on a completed visit.
+    let started = c
+        .send("POST", &url("start"), json!({}), rev(&donor_here), 200)
+        .await;
+    let done = c
+        .send(
+            "POST",
+            &url("complete"),
+            json!({"performed_on":day(0),"facility":"Demo","transfused_group":"A+","pre_hb":7.2,"quantity":1,"unit":"units","reaction":"none"}),
+            rev(&started),
+            200,
+        )
+        .await;
+    assert!(done["arrived_at"].is_string() && done["started_at"].is_string());
+    c.send(
+        "POST",
+        &url("arrive"),
+        json!({"undo":true,"reason":"x"}),
+        rev(&done),
+        409,
+    )
+    .await;
+    let today = c.get("home/today", 200).await;
+    assert_eq!(today["counts"]["done"], 1);
+    assert_eq!(today["rows"][0]["state"], "done");
+    assert_eq!(today["rows"][0]["hb_recent"], json!([7.2]));
+    assert_eq!(
+        count(&db, &format!("SELECT count(*) FROM audit_logs WHERE record_id='{}' AND action='STATUS_CHANGE' AND reason IN ('Arrived','Started in the chair','Started in the chair undone: Tapped too early','Donor arrived')", key(&booking))).await,
+        5
+    );
+    // The schema refuses a start without an arrival even outside the service.
+    let other = c
+        .post("transfusions", json!({"patient_id":p,"due_on":day(5)}), 201)
+        .await;
+    assert!(
+        sqlx::query("UPDATE transfusions SET started_at='x' WHERE id=?")
+            .bind(key(&other))
+            .execute(&db)
+            .await
+            .is_err()
+    );
+}
+
+/// 0.1.10 Home: settings for the Hb band and ferritin interval, chelation running out, days of
+/// stock cover, the 7-day demand by day, the month so far, pledges due and the setup checklist.
+#[tokio::test]
+async fn home_follow_up_month_setup_and_settings() {
+    let (c, _dir, p, _db) = Client::fixture().await;
+    let put = |s: Value| json!({"settings":s,"reason":"Doctors' guide"});
+    for bad in [
+        json!({"hb_target_low_g_dl":"10.5","hb_target_high_g_dl":"9"}),
+        json!({"hb_target_low_g_dl":"abc"}),
+        json!({"ferritin_every_months":"0"}),
+        json!({"ferritin_every_months":"25"}),
+        json!({"ferritin_every_months":"three"}),
+    ] {
+        c.send("PUT", "clinic-settings", put(bad), "", 400).await;
+    }
+    let viewer = only(&c, &[("alerts", "view"), ("transfusions", "view")]).await;
+    viewer
+        .send(
+            "PUT",
+            "clinic-settings",
+            put(json!({"ferritin_every_months":"3"})),
+            "",
+            403,
+        )
+        .await;
+    let set = c
+        .send(
+            "PUT",
+            "clinic-settings",
+            put(json!({"hb_target_low_g_dl":"9","hb_target_high_g_dl":"10.5"})),
+            "",
+            200,
+        )
+        .await;
+    assert_eq!(set["hb_target_high_g_dl"], "10.5");
+    assert!(set["ferritin_every_months"].is_null());
+    // A chelator issued 25 days ago for 30 days runs out in 5 days; another medicine is not listed.
+    let chel = c
+        .post(
+            "medicines",
+            json!({"name":"Deferasirox","strength":"360 mg","unit":"tablet","low_threshold":100}),
+            201,
+        )
+        .await;
+    let batch = c.receive(&chel, 200, 120, "purchased").await;
+    let mut v = issue(&p, &batch, 30);
+    v["issued_on"] = json!(day(-25));
+    v["duration_days"] = json!(30);
+    c.post("issues", v, 201).await;
+    let folic = c.item("Folic acid", 0).await;
+    let fb = c.receive(&folic, 200, 10, "purchased").await;
+    let mut v = issue(&p, &fb, 1);
+    v["issued_on"] = json!(day(-30));
+    v["duration_days"] = json!(30);
+    c.post("issues", v, 201).await;
+    let rows = c.get("home/follow-up", 200).await["rows"].clone();
+    let due: Vec<_> = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["source"]["kind"] == "medicine_due")
+        .collect();
+    assert_eq!(due.len(), 1);
+    assert_eq!(due[0]["due_on"], day(5));
+    assert_eq!(due[0]["bucket"], "next_7");
+    assert_eq!(due[0]["label"], "Deferasirox 360 mg runs out");
+    // 90 left after issuing 30 over the 26 days since the first issue: 78 days of cover; low at 100.
+    let low = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["bucket"] == "low" && r["medicine_id"] == chel["id"])
+        .unwrap();
+    assert_eq!(low["days_cover"], 78);
+    // Medicines hidden without view; ferritin rows only once the interval is set, from registration.
+    assert!(viewer.get("home/follow-up", 200).await["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["source"]["kind"] != "medicine_due" && r["bucket"] != "low"));
+    let ferritin = |rows: &Value| {
+        rows["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["source"]["kind"] == "lab_interval")
+            .count()
+    };
+    assert_eq!(ferritin(&c.get("home/follow-up", 200).await), 0);
+    c.send(
+        "PUT",
+        "clinic-settings",
+        put(json!({"ferritin_every_months":"1"})),
+        "",
+        200,
+    )
+    .await;
+    // Registered today, so the first test falls due in a month: not yet listed.
+    assert_eq!(ferritin(&c.get("home/follow-up", 200).await), 0);
+    // Demand for the next 7 days, by day; other windows carry no days.
+    c.post("transfusions", json!({"patient_id":p,"due_on":day(2)}), 201)
+        .await;
+    let week = c.get("demand?window=7", 200).await;
+    let a = week
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["group"] == "A+")
+        .unwrap();
+    assert_eq!(a["by_day"].as_array().unwrap().len(), 7);
+    assert_eq!(a["by_day"][0]["date"], day(0));
+    assert_eq!(a["by_day"][2]["bags"], a["gross_bags"]);
+    assert_eq!(a["by_day"][2]["arranged"], 0);
+    assert!(c.get("demand", 200).await[0]["by_day"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    // Month so far: each part only with view on its module.
+    let m = c.get("home/month", 200).await;
+    assert_eq!(m["month"], day(0)[..7]);
+    assert_eq!(m["weekly"].as_array().unwrap().len(), 8);
+    assert_eq!(m["hb_mix"]["guide_low"], 9.0);
+    assert!(m["active"].as_u64().unwrap() >= 1);
+    let vm = viewer.get("home/month", 200).await;
+    assert!(vm["transfusions"].is_number());
+    assert!(vm["active"].is_null() && vm["spent_paisa"].is_null());
+    // Pledges due: window bounded, empty without monthly pledges.
+    c.get("pledges/due?days=63", 400).await;
+    c.get("pledges/due?days=-1", 400).await;
+    assert!(c
+        .get("pledges/due", 200)
+        .await
+        .as_array()
+        .unwrap()
+        .is_empty());
+    viewer.get("pledges/due", 403).await;
+    // Setup checklist: seven steps in order, a child and a Super Admin exist in the fixture.
+    let steps = c.get("home/setup", 200).await;
+    let names: Vec<_> = steps
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["step"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "admin",
+            "branding",
+            "backup",
+            "clinic",
+            "staff",
+            "medicines",
+            "child"
+        ]
+    );
+    assert_eq!(steps[0]["done"], true);
+    assert_eq!(steps[3]["done"], true);
+    assert_eq!(steps[5]["done"], true);
+    assert_eq!(steps[6]["done"], true);
+    // Home's queue needs view on transfusions; follow-ups need view on alerts.
+    let cashier = only(&c, &[("accounting", "view")]).await;
+    cashier.get("home/today", 403).await;
+    cashier.get("home/follow-up", 403).await;
+    assert!(cashier.get("home/month", 200).await["spent_paisa"].is_number());
+}
+
+/// Review loop 2 #11: bookings for the next 7 days are offered to the Who has arrived picker, and a
+/// child who walks in early is moved to today and then marked arrived.
+#[tokio::test]
+async fn early_walk_in_moves_to_today_and_arrives() {
+    let (c, _dir, p, _db) = Client::fixture().await;
+    let b = c
+        .post("transfusions", json!({"patient_id":p,"due_on":day(3)}), 201)
+        .await;
+    let id = key(&b).to_string();
+    let early = c.get("home/early", 200).await;
+    let rows = early.as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["transfusion_id"], id.as_str());
+    assert_eq!(rows[0]["state"], "early");
+    assert_eq!(rows[0]["due_on"], day(3));
+    let moved = c
+        .send(
+            "PATCH",
+            &format!("transfusions/{id}"),
+            json!({"due_on":day(0),"reason":"Came early"}),
+            rows[0]["updated_at"].as_str().unwrap(),
+            200,
+        )
+        .await;
+    c.send(
+        "POST",
+        &format!("transfusions/{id}/arrive"),
+        json!({}),
+        rev(&moved),
+        200,
+    )
+    .await;
+    assert!(c
+        .get("home/early", 200)
+        .await
+        .as_array()
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        c.get("home/today", 200).await["rows"][0]["state"],
+        "waiting"
+    );
+}
+
+/// Review loop 2 #2: the donor step waits for the booked day, as the child's arrival does.
+#[tokio::test]
+async fn donor_arrival_waits_for_the_booked_day() {
+    let (c, _dir, p, _db) = Client::fixture().await;
+    let b = c
+        .post("transfusions", json!({"patient_id":p,"due_on":day(3)}), 201)
+        .await;
+    let id = key(&b).to_string();
+    let d = c.donor(&p, "A+").await;
+    assert_eq!(c.reserve(&id, rev(&b), key(&d)).await, 200);
+    let held = c.get(&format!("transfusions/{id}"), 200).await;
+    c.send(
+        "POST",
+        &format!("transfusions/{id}/donor-arrived"),
+        json!({}),
+        rev(&held),
+        409,
+    )
+    .await;
+}
+
+/// Review loop 2 #1: Follow up's reschedule (also used by the Call sheet) follows the same rule as
+/// the booking form: a child here today stays here when the date moves to today, and the times are
+/// cleared once the booking moves to a later day.
+#[tokio::test]
+async fn follow_up_reschedule_clears_times_only_for_a_later_day() {
+    let (c, _dir, p, db) = Client::fixture().await;
+    let b = c
+        .post("transfusions", json!({"patient_id":p,"due_on":day(0)}), 201)
+        .await;
+    let id = key(&b).to_string();
+    sqlx::query("UPDATE transfusions SET due_on=?1 WHERE id=?2")
+        .bind(day(-3))
+        .bind(&id)
+        .execute(&db)
+        .await
+        .unwrap();
+    let old = c.get(&format!("transfusions/{id}"), 200).await;
+    let here = c
+        .send(
+            "POST",
+            &format!("transfusions/{id}/arrive"),
+            json!({}),
+            rev(&old),
+            200,
+        )
+        .await;
+    let today = c
+        .send(
+            "POST",
+            "alerts/reschedule",
+            json!({"source":{"kind":"transfusion","id":id},"due_on":day(0),"reason":"Here today"}),
+            rev(&here),
+            200,
+        )
+        .await;
+    assert!(today["arrived_at"].is_string());
+    assert_eq!(
+        c.get("home/today", 200).await["rows"][0]["state"],
+        "waiting"
+    );
+    sqlx::query("UPDATE transfusions SET due_on=?1 WHERE id=?2")
+        .bind(day(-1))
+        .bind(&id)
+        .execute(&db)
+        .await
+        .unwrap();
+    let old = c.get(&format!("transfusions/{id}"), 200).await;
+    let later = c
+        .send(
+            "POST",
+            "alerts/reschedule",
+            json!({"source":{"kind":"transfusion","id":id},"due_on":day(4),"reason":"Went home"}),
+            rev(&old),
+            200,
+        )
+        .await;
+    assert!(later["arrived_at"].is_null());
+    assert_eq!(
+        count(
+            &db,
+            &format!("SELECT count(*) FROM audit_logs WHERE record_id='{id}' AND reason='Arrival times cleared: the booking moved to a later day'")
+        )
+        .await,
+        1
+    );
+}
+
+/// 0.1.10 loop 3 #2: a booking moved to another day keeps its committed donor (the clinic owner's
+/// choice), and the history says which day the donor agreed to, by the booking form and by Follow up.
+#[tokio::test]
+async fn moved_booking_keeps_its_committed_donor_with_a_note() {
+    let (c, _dir, p, db) = Client::fixture().await;
+    let g = c.get(&format!("patients/{p}"), 200).await["patient"]["blood_group"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let d = c.donor(&p, &g).await;
+    let b = c
+        .post("transfusions", json!({"patient_id":p,"due_on":day(1)}), 201)
+        .await;
+    let id = key(&b).to_string();
+    let notes = || {
+        format!("SELECT count(*) FROM audit_logs WHERE record_id='{id}' AND reason LIKE 'Donor stayed committed%'")
+    };
+    // No committed donor: a move writes no such note.
+    let b = c
+        .send(
+            "PATCH",
+            &format!("transfusions/{id}"),
+            json!({"due_on":day(2),"reason":"Moved"}),
+            rev(&b),
+            200,
+        )
+        .await;
+    assert_eq!(count(&db, &notes()).await, 0);
+    assert_eq!(c.reserve(&id, rev(&b), key(&d)).await, 200);
+    let old = c.get(&format!("transfusions/{id}"), 200).await;
+    let moved = c
+        .send(
+            "PATCH",
+            &format!("transfusions/{id}"),
+            json!({"due_on":day(0),"reason":"Came early"}),
+            rev(&old),
+            200,
+        )
+        .await;
+    assert_eq!(moved["arrangement_status"], "donor_committed");
+    assert_eq!(moved["assigned_donor_id"], key(&d));
+    let note = |on: &str| {
+        format!("SELECT count(*) FROM audit_logs WHERE record_id='{id}' AND action='STATUS_CHANGE' AND reason='Donor stayed committed: the commitment was for {on}'")
+    };
+    let text_day = |n: i64| {
+        let d: chrono::NaiveDate = day(n).parse().unwrap();
+        d.format("%-d %b %Y").to_string()
+    };
+    assert_eq!(count(&db, &note(&text_day(2))).await, 1);
+    let later = c
+        .send(
+            "POST",
+            "alerts/reschedule",
+            json!({"source":{"kind":"transfusion","id":id},"due_on":day(3),"reason":"Rebooked on a call"}),
+            rev(&moved),
+            200,
+        )
+        .await;
+    assert_eq!(later["arrangement_status"], "donor_committed");
+    assert_eq!(count(&db, &note(&text_day(0))).await, 1);
+    assert_eq!(count(&db, &notes()).await, 2);
+}
+
+/// 0.1.10 Home: the clinic-day times belong to the day they were written. An arrival is refused on a
+/// booking for a later day, an undo keeps its reason in the audit, a booking moved to a later day
+/// loses its times (by the booking form or Follow up) while one moved to today keeps them, a booking left from an earlier day reads as overdue and can be marked arrived
+/// again, and a change of donor clears the donor's arrival.
+#[tokio::test]
+async fn home_queue_times_belong_to_their_clinic_day() {
+    let (c, _dir, p, db) = Client::fixture().await;
+    let audited = |reason: &str, id: &str| {
+        format!("SELECT count(*) FROM audit_logs WHERE record_id='{id}' AND action='STATUS_CHANGE' AND reason='{reason}'")
+    };
+    let b = c
+        .post("transfusions", json!({"patient_id":p,"due_on":day(2)}), 201)
+        .await;
+    let id = key(&b).to_string();
+    let url = |step: &str| format!("transfusions/{id}/{step}");
+    // Not until the booked day.
+    c.send("POST", &url("arrive"), json!({}), rev(&b), 409)
+        .await;
+    let b = c
+        .send(
+            "PATCH",
+            &format!("transfusions/{id}"),
+            json!({"due_on":day(0),"reason":"Came early"}),
+            rev(&b),
+            200,
+        )
+        .await;
+    let here = c
+        .send("POST", &url("arrive"), json!({}), rev(&b), 200)
+        .await;
+    // Undo with a reason: audited with it, and the child reads as not here again.
+    let gone = c
+        .send(
+            "POST",
+            &url("arrive"),
+            json!({"undo":true,"reason":"Wrong child"}),
+            rev(&here),
+            200,
+        )
+        .await;
+    assert!(gone["arrived_at"].is_null());
+    assert_eq!(
+        count(&db, &audited("Arrived undone: Wrong child", &id)).await,
+        1
+    );
+    assert_eq!(
+        c.get("home/today", 200).await["rows"][0]["state"],
+        "not_here"
+    );
+    let here = c
+        .send("POST", &url("arrive"), json!({}), rev(&gone), 200)
+        .await;
+    // Moved to tomorrow: the times go with the old day.
+    let moved = c
+        .send(
+            "PATCH",
+            &format!("transfusions/{id}"),
+            json!({"due_on":day(1),"reason":"Moved a day"}),
+            rev(&here),
+            200,
+        )
+        .await;
+    assert!(moved["arrived_at"].is_null());
+    assert_eq!(
+        count(
+            &db,
+            &audited(
+                "Arrival times cleared: the booking moved to a later day",
+                &id
+            )
+        )
+        .await,
+        1
+    );
+    // Booked for yesterday, marked arrived on an earlier day and never finished: overdue today,
+    // not counted as booked, and it can be marked arrived again.
+    sqlx::query(
+        "UPDATE transfusions SET due_on=?1,arrived_at='2020-01-01T05:00:00.000000Z' WHERE id=?2",
+    )
+    .bind(day(-1))
+    .bind(&id)
+    .execute(&db)
+    .await
+    .unwrap();
+    let today = c.get("home/today", 200).await;
+    assert_eq!(today["rows"][0]["state"], "overdue");
+    // Review loop 2 #2: the earlier day's time is not sent as if it were live.
+    assert!(today["rows"][0]["arrived_at"].is_null());
+    assert_eq!(today["counts"]["overdue"], 1);
+    assert_eq!(today["counts"]["booked"], 0);
+    let old = c.get(&format!("transfusions/{id}"), 200).await;
+    c.send("POST", &url("start"), json!({}), rev(&old), 409)
+        .await;
+    let again = c
+        .send("POST", &url("arrive"), json!({}), rev(&old), 200)
+        .await;
+    assert_ne!(again["arrived_at"], "2020-01-01T05:00:00.000000Z");
+    assert_eq!(
+        count(
+            &db,
+            &audited("Arrived (times from an earlier day cleared)", &id)
+        )
+        .await,
+        1
+    );
+    assert_eq!(
+        c.get("home/today", 200).await["rows"][0]["state"],
+        "waiting"
+    );
+    // Review loop 2 #1: tidying the date to today keeps a child who is here today waiting.
+    let again = c
+        .send(
+            "PATCH",
+            &format!("transfusions/{id}"),
+            json!({"due_on":day(0),"reason":"Date tidied"}),
+            rev(&again),
+            200,
+        )
+        .await;
+    assert!(again["arrived_at"].is_string());
+    assert_eq!(
+        c.get("home/today", 200).await["rows"][0]["state"],
+        "waiting"
+    );
+    // Blood arranged from the same donor keeps the donor's arrival; releasing the donor clears it,
+    // so the next donor starts without one.
+    let d = c.donor(&p, "A+").await;
+    assert_eq!(c.reserve(&id, rev(&again), key(&d)).await, 200);
+    let held = c.get(&format!("transfusions/{id}"), 200).await;
+    let donor_here = c
+        .send("POST", &url("donor-arrived"), json!({}), rev(&held), 200)
+        .await;
+    let arrangement = format!("demand/{id}/arrangement");
+    c.send(
+        "POST",
+        &arrangement,
+        json!({"arrangement_status":"blood_arranged"}),
+        rev(&donor_here),
+        200,
+    )
+    .await;
+    let kept = c.get(&format!("transfusions/{id}"), 200).await;
+    assert!(kept["donor_arrived_at"].is_string());
+    c.send(
+        "POST",
+        &arrangement,
+        json!({"arrangement_status":"pending","reason":"Donor could not give"}),
+        rev(&kept),
+        200,
+    )
+    .await;
+    let released = c.get(&format!("transfusions/{id}"), 200).await;
+    assert!(released["donor_arrived_at"].is_null());
+    assert_eq!(
+        count(
+            &db,
+            &audited("Donor arrival cleared: the donor changed", &id)
+        )
+        .await,
+        1
+    );
+    let v = &c.get(&format!("patients/{p}"), 200).await["patient"]["village_id"];
+    let other = c
+        .post("blood-donors", json!({"name":"Second synthetic donor","village_id":v,"blood_group":"A+","phone":"00000000001","gender":"male","dob":"1991-01-01","status":"eligible"}), 201)
+        .await;
+    assert_eq!(c.reserve(&id, rev(&released), key(&other)).await, 200);
+    let swapped = c.get(&format!("transfusions/{id}"), 200).await;
+    assert!(swapped["donor_arrived_at"].is_null());
+    assert_eq!(swapped["assigned_donor_id"], other["id"]);
+}
+
+/// 0.1.10 Home: chelation is read from the newest issue of each drug, a brand and its generic are
+/// one drug, and a newer issue of another chelator is a switch, not a second drug running out.
+#[tokio::test]
+async fn home_chelation_newest_per_drug_and_switch() {
+    let (c, _dir, p, _db) = Client::fixture().await;
+    let give = |name: &'static str, on: i64| {
+        let c = &c;
+        let p = p.clone();
+        async move {
+            let m = c
+                .post(
+                    "medicines",
+                    json!({"name":name,"strength":"500 mg","unit":"tablet","low_threshold":0}),
+                    201,
+                )
+                .await;
+            let b = c.receive(&m, 400, 200, "purchased").await;
+            let mut v = issue(&p, &b, 30);
+            v["issued_on"] = json!(day(on));
+            v["duration_days"] = json!(30);
+            c.post("issues", v, 201).await;
+        }
+    };
+    let due = |rows: Value| {
+        rows["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["source"]["kind"] == "medicine_due")
+            .map(|r| {
+                (
+                    r["label"].as_str().unwrap().to_string(),
+                    r["due_on"].clone(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    // Deferasirox ran out 10 days ago, then Exjade (the same drug) was issued and runs out in 5.
+    give("Deferasirox", -40).await;
+    give("Exjade", -25).await;
+    assert_eq!(
+        due(c.get("home/follow-up", 200).await),
+        [("Exjade 500 mg runs out".to_string(), json!(day(5)))]
+    );
+    // Yesterday the child moved to Kelfer for 30 days: Exjade is no longer running out.
+    give("Kelfer", -1).await;
+    assert!(due(c.get("home/follow-up", 200).await).is_empty());
+}
+
+/// Review loop 2 #7: a child on two chelators together keeps the one running out on Follow up when
+/// the other is a drug they already had, and a local deferasirox brand counts as deferasirox.
+#[tokio::test]
+async fn home_chelation_combination_is_not_a_switch() {
+    let (c, _dir, p, _db) = Client::fixture().await;
+    let give = |name: &'static str, on: i64, days: i64| {
+        let c = &c;
+        let p = p.clone();
+        async move {
+            let m = c
+                .post(
+                    "medicines",
+                    json!({"name":name,"strength":"500 mg","unit":"tablet","low_threshold":0}),
+                    201,
+                )
+                .await;
+            let b = c.receive(&m, 400, 200, "purchased").await;
+            let mut v = issue(&p, &b, 30);
+            v["issued_on"] = json!(day(on));
+            v["duration_days"] = json!(days);
+            c.post("issues", v, 201).await;
+            m
+        }
+    };
+    let kelfer = give("Kelfer", -60, 30).await;
+    give("Desirox", -25, 30).await;
+    // Kelfer again this week: the child has been on it since before Desirox, so Desirox (running
+    // out in 5 days) is still due.
+    let b = c.receive(&kelfer, 400, 200, "purchased").await;
+    let mut v = issue(&p, &b, 30);
+    v["issued_on"] = json!(day(-2));
+    v["duration_days"] = json!(60);
+    c.post("issues", v, 201).await;
+    let rows = c.get("home/follow-up", 200).await;
+    let due = rows["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["source"]["kind"] == "medicine_due")
+        .map(|r| r["label"].as_str().unwrap().to_string())
+        .collect::<Vec<_>>();
+    assert_eq!(due, ["Desirox 500 mg runs out"]);
+}
+
+/// 0.1.10 Home: a ferritin reading recorded under another test counts as the last ferritin result,
+/// and an open order of that test counts as ordered.
+#[tokio::test]
+async fn home_ferritin_by_reading_under_another_test() {
+    let (c, _dir, p, _db) = Client::fixture().await;
+    c.send(
+        "PUT",
+        "clinic-settings",
+        json!({"settings":{"ferritin_every_months":"1"},"reason":"Synthetic interval"}),
+        "",
+        200,
+    )
+    .await;
+    let rows = |v: Value| {
+        v["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["source"]["kind"] == "lab_interval")
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    // Registered today: nothing due yet.
+    assert!(rows(c.get("home/follow-up", 200).await).is_empty());
+    let types = c.get("lab-test-types", 200).await;
+    let panel = types
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| {
+            !t["name"]
+                .as_str()
+                .unwrap()
+                .to_lowercase()
+                .contains("ferritin")
+        })
+        .unwrap()["id"]
+        .clone();
+    let metric = c
+        .post(
+            "lab-metrics",
+            json!({"test_type_id":panel,"name":"Serum ferritin","unit":"ng/mL"}),
+            201,
+        )
+        .await["id"]
+        .clone();
+    let media = c.upload("lab_report", "report").await;
+    c.post("lab-reports", json!({"patient_id":p,"test_type_id":panel,"test_date":day(-40),"lab_name":"Synthetic lab","media_ids":[media],"values":[{"metric_id":metric,"value":1450}]}), 201).await;
+    // 40 days since the reading, with a one-month interval: due, with the reading as the last result.
+    let due = rows(c.get("home/follow-up", 200).await);
+    assert_eq!(due.len(), 1);
+    assert_eq!(due[0]["source"]["id"], p);
+    assert_eq!(due[0]["last_result"], 1450.0);
+    // An open order of the test that records the reading counts as ordered.
+    c.post(
+        "lab-orders",
+        json!({"patient_id":p,"test_type_id":panel,"due_on":day(3)}),
+        201,
+    )
+    .await;
+    assert!(rows(c.get("home/follow-up", 200).await).is_empty());
+}
+
+/// 0.1.10 Home: a pledge due says what is owed for every open month by the window's end, and a
+/// donor whose pledge dates cannot be read is left out instead of failing the list.
+#[tokio::test]
+async fn pledges_due_owed_in_all_and_bad_legacy_rows() {
+    let (c, _dir, _, db) = Client::fixture().await;
+    let d = c.post("financial-donors",json!({"name":"Synthetic pledge","kind":"monthly","pledge_paisa":10000,"pledge_start":"2024-01-31","pledge_end":"2024-04-30"}),201).await;
+    let cash = &c.get("payment-accounts", 200).await[0];
+    c.post("donations", json!({"donor_id":key(&d),"amount_paisa":12000,"fund":"general","method":"cash","received_on":"2024-02-29","account_id":key(cash)}), 201).await;
+    let legacy = c.post("financial-donors",json!({"name":"Synthetic legacy pledge","kind":"monthly","pledge_paisa":5000,"pledge_start":"2024-01-31"}),201).await;
+    sqlx::query("UPDATE financial_donors SET pledge_start='31/01/2024' WHERE id=?")
+        .bind(key(&legacy))
+        .execute(&db)
+        .await
+        .unwrap();
+    let due = c.get("pledges/due?days=0", 200).await;
+    let rows = due.as_array().unwrap();
+    assert_eq!(rows.len(), 1, "the unreadable legacy pledge is left out");
+    // January is paid and February part paid; February, March and April are open.
+    assert_eq!(rows[0]["donor_id"], d["id"]);
+    assert_eq!(rows[0]["due_on"], "2024-02-29");
+    assert_eq!(rows[0]["amount_paisa"], 8000);
+    assert_eq!(rows[0]["owed_paisa"], 28000);
+    assert_eq!(rows[0]["months"], 3);
+}
+
+/// GET /patients/matches (0.1.10, Register child): the same child and father's name, the same
+/// father's CNIC or the same phone (last ten digits) is a possible match; a name alone is not.
+/// Needs registration edit; unknown parameters and over-long values are refused.
+#[tokio::test]
+async fn patient_matches_before_registration() {
+    let (c, _dir, patient, _db) = Client::fixture().await;
+    let hits = |v: Value| v.as_array().unwrap().clone();
+    let one = hits(
+        c.get(
+            "patients/matches?full_name=%20demo%20%20CHILD&father_name=demo%20father",
+            200,
+        )
+        .await,
+    );
+    assert_eq!(one.len(), 1);
+    assert_eq!(one[0]["id"], json!(patient));
+    assert_eq!(one[0]["reason"], "name_and_father");
+    assert!(one[0]["reg_no"].as_str().unwrap().starts_with("REG-"));
+    assert_eq!(one[0]["father_name"], "Demo Father");
+    // Phones and CNICs never travel back in the match.
+    assert!(one[0].get("phone").is_none() && one[0].get("father_cnic").is_none());
+    let none = c
+        .get(
+            "patients/matches?full_name=Demo%20Child&father_name=Someone%20Else",
+            200,
+        )
+        .await;
+    assert!(hits(none).is_empty(), "a name alone is not a match");
+    let cnic = hits(
+        c.get("patients/matches?father_cnic=00000-0000000-0", 200)
+            .await,
+    );
+    assert_eq!(cnic[0]["reason"], "cnic");
+    let phone = hits(
+        c.get("patients/matches?phone=%2B92%20300%200000000", 200)
+            .await,
+    );
+    assert_eq!(phone.len(), 1);
+    assert_eq!(phone[0]["reason"], "phone");
+    assert!(hits(c.get("patients/matches?phone=0000000", 200).await).is_empty());
+    assert!(hits(c.get("patients/matches", 200).await).is_empty());
+    // The strongest reason wins when several hold.
+    let all = hits(
+        c.get(
+            "patients/matches?full_name=Demo%20Child&father_name=Demo%20Father&phone=03000000000",
+            200,
+        )
+        .await,
+    );
+    assert_eq!(
+        (all.len(), all[0]["reason"].as_str()),
+        (1, Some("name_and_father"))
+    );
+    assert_eq!(
+        c.refused("GET", "patients/matches?village=V", Value::Null, "", 400)
+            .await,
+        "INVALID_INPUT"
+    );
+    let long = "a".repeat(101);
+    assert_eq!(
+        c.refused(
+            "GET",
+            &format!("patients/matches?full_name={long}"),
+            Value::Null,
+            "",
+            400
+        )
+        .await,
+        "INVALID_INPUT"
+    );
+    let viewer = c.restricted(&[("registration", "view")]).await;
+    assert_eq!(
+        viewer
+            .refused(
+                "GET",
+                "patients/matches?phone=03000000000",
+                Value::Null,
+                "",
+                403
+            )
+            .await,
+        "FORBIDDEN"
+    );
+    // An archived child is not offered.
+    c.send(
+        "DELETE",
+        &format!("patients/{patient}"),
+        json!({"reason":"Synthetic archive"}),
+        c.get(&format!("patients/{patient}"), 200).await["patient"]["updated_at"]
+            .as_str()
+            .unwrap(),
+        200,
+    )
+    .await;
+    assert!(hits(c.get("patients/matches?phone=03000000000", 200).await).is_empty());
 }

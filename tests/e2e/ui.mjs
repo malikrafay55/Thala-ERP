@@ -85,6 +85,25 @@ async function run({ page, browser, button, credentials, out }) {
         .trim()
         .slice(0, 120);
     });
+  // Waits for focus to land on an element whose name matches: a dialog hands focus back in a
+  // task after it closes, so the check after a close must wait, not read at once.
+  const focusOn = async (re, what) => {
+    await page
+      .waitForFunction(
+        (src) => {
+          const el = document.activeElement;
+          const name =
+            !el || el === document.body
+              ? "(body)"
+              : (el.getAttribute("aria-label") ?? el.textContent ?? "").trim();
+          return new RegExp(src).test(name.slice(0, 120));
+        },
+        re.source,
+        { timeout: 2000 },
+      )
+      .catch(() => {});
+    assert.match(await focused(), re, what);
+  };
   // Presses Tab until the focused element matches, like a keyboard user.
   const tabTo = async (match, limit = 80) => {
     for (let i = 0; i < limit; i++) {
@@ -181,7 +200,7 @@ async function run({ page, browser, button, credentials, out }) {
     });
 
   // Any screen load carries the session token the seeding calls reuse.
-  await go("Dashboard");
+  await go("Reports");
   await page.waitForLoadState("networkidle");
   assert(bearer, "session token seen");
   // Synthetic data with long fields, through the same API the screens use.
@@ -438,16 +457,18 @@ async function run({ page, browser, button, credentials, out }) {
   for (const viewport of [WIDE, NARROW]) {
     await page.setViewportSize(viewport);
     const tag = viewport.width + "px";
-    // Six destinations; every screen fits the width; the header with search,
+    // Seven destinations; every screen fits the width; the header with search,
     // alerts and backup status stays pinned at the top after scrolling.
     if (viewport === NARROW) {
       await openNav(page);
-      assert.match(await focused(), /^Today$/, "menu takes focus");
+      assert.match(await focused(), /^Home$/, "menu takes focus");
       await closeNav();
     }
     const { groups, screens } = await listScreens(page);
     assert.deepEqual(groups, GROUPS, tag);
     assert(screens.length >= 19, tag + " screens " + screens.length);
+    // Every screen title starts at the same left edge (one page container).
+    const titleX = {};
     for (const screen of screens) {
       await go(screen);
       await page.locator("main h1, main h2").first().waitFor();
@@ -460,6 +481,9 @@ async function run({ page, browser, button, credentials, out }) {
         );
       });
       assert.equal(await overflow(), "", screen + " fits " + tag);
+      titleX[screen] = Math.round(
+        (await page.locator("main h1").first().boundingBox())?.x ?? -1,
+      );
       await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
       const search = await page
         .getByRole("button", { name: /^(Search patients|Go to a screen)/ })
@@ -469,17 +493,23 @@ async function run({ page, browser, button, credentials, out }) {
         .getByRole("button", { name: /^Backup status/ })
         .boundingBox();
       assert(backups && backups.y < 80, screen + " backup status " + tag);
-      if (/Patient list|Dashboard|Cash book|Salaries/.test(screen))
+      if (/Home|Patient list|Reports|Cash book|Salaries/.test(screen))
         await page.screenshot({
           path: join(out, tag + "-" + screen.replace(/\W+/g, "-") + ".png"),
         });
     }
+    const edges = [...new Set(Object.values(titleX))];
+    assert.equal(
+      edges.length,
+      1,
+      tag + " title left edges differ: " + JSON.stringify(titleX),
+    );
     console.log(
       "PASS " +
         tag +
-        ": six destinations, " +
+        ": seven destinations, " +
         screens.length +
-        " screens without horizontal overflow, search and backup status pinned",
+        " screens without horizontal overflow, one title left edge, search and backup status pinned",
     );
 
     // Keyboard only: Ctrl+K search, open the child, open and leave a dialog.
@@ -515,9 +545,15 @@ async function run({ page, browser, button, credentials, out }) {
       await drawer.evaluate((d) => d.contains(document.activeElement)),
       "focus moves into the dialog",
     );
+    // Detached, not just hidden: an alertdialog above it marks the sheet aria-hidden, which the
+    // role query already reads as hidden.
+    const drawerGone = () =>
+      page
+        .getByRole("dialog", { name: /transfusion/i, includeHidden: true })
+        .waitFor({ state: "detached" });
     await page.keyboard.press("Escape");
-    await drawer.waitFor({ state: "hidden" });
-    assert.match(await focused(), /^Schedule transfusion$/, "focus returns");
+    await drawerGone();
+    await focusOn(/^Schedule transfusion$/, "focus returns");
     // A dirty dialog asks before Escape discards it.
     await page.keyboard.press("Enter");
     await drawer.waitFor();
@@ -543,8 +579,8 @@ async function run({ page, browser, button, credentials, out }) {
     await discard.waitFor();
     await tabTo(/^Discard$/, 4);
     await page.keyboard.press("Enter");
-    await drawer.waitFor({ state: "hidden" });
-    assert.match(await focused(), /^Schedule transfusion$/);
+    await drawerGone();
+    await focusOn(/^Schedule transfusion$/, "Discard returns focus");
     console.log(
       "PASS " +
         tag +
@@ -706,6 +742,20 @@ async function run({ page, browser, button, credentials, out }) {
   await go("Stock");
   await page.getByRole("alert").first().waitFor();
   await page.unroute("**/api/v1/medicines?**");
+  // A local server that does not answer at all: worded for staff, not the
+  // browser's "Failed to fetch".
+  await page.route("**/api/v1/medicines?**", (r) => r.abort("failed"));
+  await go("Patients");
+  await go("Stock");
+  await page
+    .getByText(
+      "Thalas could not reach its records on this computer. Try again. If it keeps happening, close and reopen Thalas.",
+    )
+    .first()
+    .waitFor();
+  assert.equal(await page.getByText("Failed to fetch").count(), 0);
+  await page.unroute("**/api/v1/medicines?**");
+  console.log("PASS an unreachable server shows the worded message");
   await page.route("**/api/v1/alerts?**", async (r) => {
     const body = await (await r.fetch()).json();
     body.data.push({
@@ -738,19 +788,19 @@ async function run({ page, browser, button, credentials, out }) {
     await page.getByText("This screen could not be displayed").count(),
     0,
   );
-  await page.route("**/api/v1/dashboard?**", async (r) => {
+  await page.route("**/api/v1/reports/**", async (r) => {
     const body = await (await r.fetch()).json();
-    body.data.demand = { broken: true };
+    body.data.rows = { broken: true };
     await r.fulfill({ json: body });
   });
-  await go("Dashboard");
+  await go("Reports");
   await page.getByText("This screen could not be displayed").waitFor();
-  await page.unroute("**/api/v1/dashboard?**");
+  await page.unroute("**/api/v1/reports/**");
   assert(
     await page.getByRole("button", { name: /^Search patients/ }).isVisible(),
   );
   await page.getByRole("button", { name: "Try this screen again" }).click();
-  await page.getByText("Blood needed in the next 30 days").waitFor();
+  await page.locator("[data-report-tables] [data-report]").waitFor();
   console.log(
     "PASS empty search and failed list show text; unknown alert bucket renders; a failing screen is contained and recovers",
   );
@@ -944,6 +994,47 @@ async function run({ page, browser, button, credentials, out }) {
   await openPatient(page, "Muhammad Abdul");
   console.log(
     "PASS Ctrl+K: finds a child and opens the profile, Go to opens a screen, Escape returns focus",
+  );
+
+  // "/" goes to the list search, Ctrl+Enter submits the open drawer, and both
+  // are listed under Keyboard shortcuts and help in the account menu.
+  await go("Patient list");
+  await page.getByLabel("Filter patient list").waitFor();
+  await page.evaluate(() => document.activeElement?.blur?.());
+  await page.keyboard.press("/");
+  assert.equal(
+    await page.evaluate(() =>
+      document.activeElement?.getAttribute("aria-label"),
+    ),
+    "Filter patient list",
+  );
+  await page.keyboard.type("zz");
+  assert.equal(await page.getByLabel("Filter patient list").inputValue(), "zz");
+  await page.getByLabel("Filter patient list").fill("");
+  await go("Stock");
+  await page
+    .getByRole("button", { name: /^Add item$/ })
+    .first()
+    .click();
+  const drawer = page.locator("[data-form-sheet]");
+  await drawer.waitFor();
+  await page.keyboard.press("Control+Enter");
+  await drawer.locator("[aria-invalid=true]").first().waitFor();
+  await page.keyboard.press("Escape");
+  await drawer.waitFor({ state: "hidden" });
+  await userMenu(page, "Keyboard shortcuts and help");
+  const help = page.getByRole("dialog", {
+    name: "Keyboard shortcuts and help",
+  });
+  for (const keys of ["Ctrl+K", "/", "Ctrl+Enter"])
+    await help.getByText(keys, { exact: true }).waitFor();
+  await help
+    .getByText(/Thalas and Thalas Review each keep their own accounts/)
+    .waitFor();
+  await page.keyboard.press("Escape");
+  await help.waitFor({ state: "hidden" });
+  console.log(
+    "PASS / focuses the list search, Ctrl+Enter submits a drawer, both listed in Keyboard shortcuts and help",
   );
 
   const raw = (method, path, options = {}) =>

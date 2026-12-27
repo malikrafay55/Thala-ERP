@@ -59,6 +59,7 @@ import { plural } from "../format/text";
 import { CommandSearch } from "./Search";
 import { BackupStatus } from "./BackupIndicator";
 import { hasScreens, type Group, type Screen } from "./navigation";
+import { cn } from "../ui/utils";
 
 export type Crumb = { label: string; go?: () => void };
 
@@ -202,9 +203,11 @@ const themeItems: { value: ThemePref; label: string; icon: typeof Sun }[] = [
 ];
 
 import { Appearance, useAppearance } from "../appearance";
-import { Type } from "lucide-react";
+import { CircleHelp, Type } from "lucide-react";
+import { Help, listSearch, wantsListSearch } from "./Help";
 function UserMenu({
   appearance,
+  help,
   username,
   role,
   password,
@@ -212,6 +215,7 @@ function UserMenu({
   signOut,
 }: {
   appearance: () => void;
+  help: () => void;
   username: string;
   role: string;
   password: () => void;
@@ -291,6 +295,10 @@ function UserMenu({
           <DropdownMenuItem onSelect={then(appearance)}>
             <Type className="size-4" aria-hidden /> Appearance
           </DropdownMenuItem>
+          <DropdownMenuItem onSelect={then(help)}>
+            <CircleHelp className="size-4" aria-hidden /> Keyboard shortcuts and
+            help
+          </DropdownMenuItem>
           <DropdownMenuItem onSelect={then(lock)}>
             <Lock className="size-4" aria-hidden />
             Lock screen
@@ -354,7 +362,7 @@ function AppSidebar({
                       <g.icon aria-hidden />
                       <span>{g.name}</span>
                     </SidebarMenuButton>
-                    {g.name === "Today" && attention > 0 && (
+                    {g.name === "Home" && attention > 0 && (
                       <SidebarMenuBadge
                         className="font-semibold text-danger peer-data-[active=true]/menu-button:text-danger"
                         aria-hidden
@@ -364,30 +372,32 @@ function AppSidebar({
                     )}
                     {listed && active && (
                       <SidebarMenuSub>
-                        {g.items.map((i) => (
-                          <SidebarMenuSubItem key={i.id}>
-                            <SidebarMenuSubButton
-                              asChild
-                              isActive={current === i.id}
-                              className="h-8 text-sm"
-                            >
-                              <button
-                                type="button"
-                                data-nav-screen={i.id}
-                                aria-current={
-                                  current === i.id ? "page" : undefined
-                                }
-                                className="w-full"
-                                onClick={() => {
-                                  navigate(i.id);
-                                  setOpenMobile(false);
-                                }}
+                        {g.items
+                          .filter((i) => !i.unlisted || i.id === current)
+                          .map((i) => (
+                            <SidebarMenuSubItem key={i.id}>
+                              <SidebarMenuSubButton
+                                asChild
+                                isActive={current === i.id}
+                                className="h-8 text-sm"
                               >
-                                {i.label}
-                              </button>
-                            </SidebarMenuSubButton>
-                          </SidebarMenuSubItem>
-                        ))}
+                                <button
+                                  type="button"
+                                  data-nav-screen={i.id}
+                                  aria-current={
+                                    current === i.id ? "page" : undefined
+                                  }
+                                  className="w-full"
+                                  onClick={() => {
+                                    navigate(i.id);
+                                    setOpenMobile(false);
+                                  }}
+                                >
+                                  {i.label}
+                                </button>
+                              </SidebarMenuSubButton>
+                            </SidebarMenuSubItem>
+                          ))}
                         {g.name === "Settings" && (
                           <SidebarMenuSubItem>
                             <SidebarMenuSubButton
@@ -488,12 +498,28 @@ export function Shell({
   children: ReactNode;
 }) {
   const preferences = useAppearance(userId);
+  // The breadcrumb only adds wayfinding below a list (Patients > Ayesha Bibi): a
+  // top-level screen keeps just its own title, which the sidebar already shows.
+  const crumbs =
+    trail.length > 0 && !trail[trail.length - 1].go
+      ? trail.filter((c, i) => c.go || i === trail.length - 1)
+      : [];
   const [show, setShow] = useState(false);
+  const [helping, setHelping] = useState(false);
   const [palette, setPalette] = useState(false);
   const enabled = groups.some((g) => g.items.some((i) => i.id === "alerts"));
   const summary = useAlerts(enabled, current);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (wantsListSearch(e)) {
+        const box = listSearch();
+        if (box) {
+          e.preventDefault();
+          box.focus();
+          box.select();
+        }
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setPalette((o) => !o);
@@ -515,16 +541,18 @@ export function Shell({
   return (
     <SidebarProvider>
       <Appearance open={show} onOpenChange={setShow} {...preferences} />
+      <Help open={helping} onOpenChange={setHelping} />
       <AppSidebar
         appearance={() => setShow(true)}
         brand={brand}
         groups={groups}
         current={current}
         navigate={navigate}
-        attention={enabled ? (summary?.total_count ?? 0) : 0}
+        attention={enabled ? (summary?.critical_count ?? 0) : 0}
         user={
           <UserMenu
             appearance={() => setShow(true)}
+            help={() => setHelping(true)}
             username={username}
             role={role}
             password={password}
@@ -540,20 +568,21 @@ export function Shell({
         <header className="app-header sticky top-0 z-20 flex h-14 shrink-0 items-center gap-3 border-b bg-background px-4">
           <NavTrigger />
           <Separator orientation="vertical" className="h-5!" />
-          {trail.length > 0 && (
+          {crumbs.length > 0 && (
             <Breadcrumb className="min-w-0 flex-1 max-lg:hidden">
               <BreadcrumbList className="flex-nowrap">
-                {trail.map((c, i) => (
+                {crumbs.map((c, i) => [
+                  // The separator is its own list item beside the crumb, not inside it.
+                  i > 0 && <BreadcrumbSeparator key={"s" + i} />,
                   <BreadcrumbItem
                     key={i}
                     className={
-                      i === trail.length - 1
+                      i === crumbs.length - 1
                         ? "min-w-0"
                         : "shrink-0 whitespace-nowrap"
                     }
                   >
-                    {i > 0 && <BreadcrumbSeparator />}
-                    {i === trail.length - 1 ? (
+                    {i === crumbs.length - 1 ? (
                       <BreadcrumbPage className="truncate">
                         {c.label}
                       </BreadcrumbPage>
@@ -566,8 +595,8 @@ export function Shell({
                     ) : (
                       <span className="truncate">{c.label}</span>
                     )}
-                  </BreadcrumbItem>
-                ))}
+                  </BreadcrumbItem>,
+                ])}
               </BreadcrumbList>
             </Breadcrumb>
           )}
@@ -581,9 +610,9 @@ export function Shell({
             <span className="flex-1 truncate">
               {search ? "Search patients" : "Go to a screen"}
             </span>
-            <kbd className="hidden rounded border bg-background px-1.5 py-0.5 font-sans text-xs text-muted-foreground sm:inline-block">
-              Ctrl K
-            </kbd>
+            <span className="hidden text-caption text-muted-foreground sm:inline">
+              Ctrl+K
+            </span>
           </button>
           <div className="ml-auto flex items-center gap-1 lg:ml-0">
             {enabled && <AlertsBell summary={summary} review={review} />}
@@ -598,7 +627,13 @@ export function Shell({
         </header>
         <div className="app-strips">{strips}</div>
         <div className="contents">
-          <main className="workspace-main mx-auto w-full max-w-[1540px] min-w-0 flex-1 px-[4%] py-[clamp(24px,4vw,60px)] max-md:px-4 max-md:py-[26px]">
+          <main
+            className={cn(
+              "workspace-main w-full min-w-0 flex-1 px-8 pt-6 pb-12 max-md:px-4 max-md:pt-4",
+              // Home is a dashboard of side-by-side cards and uses the full width.
+              current === "home" ? "max-w-none" : "max-w-6xl",
+            )}
+          >
             {back && (
               <Button variant="outline" className="mb-4" onClick={back.go}>
                 <ChevronLeft aria-hidden />

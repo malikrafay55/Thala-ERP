@@ -277,6 +277,16 @@ pub async fn reschedule(s: &App, h: &HeaderMap, v: Reschedule) -> Result<serde_j
         serde_json::to_value(r).map_err(|_| INTERNAL)?
     } else {
         repo::reschedule(&mut tx, &v).await?;
+        if v.source.kind == "transfusion" {
+            crate::modules::transfusions::service::moved(
+                &mut tx,
+                &a.id,
+                &v.source.id,
+                Some(&old.due_on),
+                Some(&v.due_on),
+            )
+            .await?;
+        }
         if v.source.kind == "lab_order" {
             serde_json::to_value(
                 crate::modules::labs::service::get_lab_order(&mut tx, &a, &v.source.id).await?,

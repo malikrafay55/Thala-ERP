@@ -26,18 +26,26 @@ import { Label } from "./shared/ui/label";
 import { ApiError, authorize, bearer, pause } from "./shared/api/client";
 import { PasswordInput } from "./shared/ui/PasswordInput";
 import { can, edit as canEdit } from "./shared/ui/Operations";
-import { Today } from "./features/alerts/components/Today";
 import { lazy, Suspense } from "react";
-// Screens other than Today, Patients and Registration load when first opened, so the
-// first screen does not wait for charts, the map, money, staff or settings code.
+// Screens other than Patients and Registration load when first opened, so the first screen
+// does not wait for charts, the map, money, staff or settings code. Home, the landing screen,
+// is its own chunk, fetched at start while the sign-in screen shows.
+const homeChunk = import("./features/home");
+const Home = lazy(async () => ({ default: (await homeChunk).Home }));
+const Today = lazy(async () => ({
+  default: (await import("./features/alerts/components/Today")).Today,
+}));
 const AreaMap = lazy(async () => ({
   default: (await import("./features/locations")).AreaMap,
 }));
-const Dashboard = lazy(async () => ({
-  default: (await import("./features/dashboard")).Dashboard,
+const Reports = lazy(async () => ({
+  default: (await import("./features/reports")).Reports,
 }));
 const Queues = lazy(async () => ({
   default: (await import("./features/alerts")).Queues,
+}));
+const CallSheet = lazy(async () => ({
+  default: (await import("./features/alerts")).CallSheet,
 }));
 const Board = lazy(async () => ({
   default: (await import("./features/demand")).Board,
@@ -93,6 +101,8 @@ type Place = {
   patient?: string;
   /** Open the profile straight on Record visit (transfusion form). */
   visit?: boolean;
+  /** Open the profile straight on Schedule transfusion (after Register and book). */
+  book?: boolean;
   medicine?: string;
   /** Stock: open the receive form for `medicine` (else just show it). */
   receive?: boolean;
@@ -111,6 +121,7 @@ import { privateSession } from "./shared/api/privateSession";
 import type { Region } from "./shared/ui/Operations";
 import { ScreenBoundary } from "./shared/ui/ScreenBoundary";
 import { leaveThen } from "./shared/ui/leave";
+import { QuickActions } from "./features/actions/QuickActions";
 const workspace =
   "thalas:" +
   (window.__CLINIC__?.review ? "review:" : "clinic:") +
@@ -215,11 +226,10 @@ export default function App() {
     return () => window.removeEventListener("open-stock", stock);
   }, []);
   useEffect(() => {
-    // The landing screen has no `screen` set (a reload, a fresh sign-in), so Today drawn as the
-    // landing takes the bell's target too; another landing screen does not read `alert`.
+    // The bell opens Today's list (or Alerts) and then names the row to focus there.
     const focus = (e: Event) =>
       go((prev) =>
-        !prev.screen || prev.screen === "alerts" || prev.screen === "today"
+        prev.screen === "alerts" || prev.screen === "today"
           ? { ...prev, alert: (e as CustomEvent).detail }
           : prev,
       );
@@ -388,17 +398,19 @@ export default function App() {
       setTitle("");
       go({ screen: s });
     });
-  const trail: Crumb[] = found
-    ? found.item.label === found.group.name
-      ? [{ label: found.item.label, go: () => navigate(found.item.id) }]
-      : [
-          { label: found.group.name },
-          {
-            label: found.item.label,
-            go: () => navigate(found.item.id),
-          },
-        ]
-    : [];
+  // Home carries its date as its title; a one-word trail above it would only repeat the sidebar.
+  const trail: Crumb[] =
+    found && screen !== "home"
+      ? found.item.label === found.group.name
+        ? [{ label: found.item.label, go: () => navigate(found.item.id) }]
+        : [
+            { label: found.group.name },
+            {
+              label: found.item.label,
+              go: () => navigate(found.item.id),
+            },
+          ]
+      : [];
   let back: Crumb | undefined;
   if (screen === "patients" && place.patient) {
     // The profile carries its own "Patients" link above its header (prototype 12, 62).
@@ -415,10 +427,12 @@ export default function App() {
         leaveThen(() => go({ screen: "patients", patient: place.from })),
     };
   }
-  const openPatient = (id: string, visit?: boolean) => {
+  const openPatient = (id: string, visit?: boolean, book?: boolean) => {
     titleFor(id);
     go(
-      id ? { screen: "patients", patient: id, visit } : { screen: "patients" },
+      id
+        ? { screen: "patients", patient: id, visit, book }
+        : { screen: "patients" },
     );
   };
   const register = (family?: string, from?: string) =>
@@ -441,6 +455,7 @@ export default function App() {
             edit={canEdit(p, "registration")}
             record={canEdit(p, "transfusions")}
             visit={!!place.visit}
+            book={!!place.book}
             remove={superAdmin || p.registration === "full_void"}
             start={(family) => register(family, place.patient)}
             title={setTitle}
@@ -455,9 +470,9 @@ export default function App() {
             family={place.family ?? ""}
             locations={can(p, "locations")}
             addVillages={canEdit(p, "locations")}
-            finish={(id) =>
+            finish={(id, book) =>
               id
-                ? openPatient(id)
+                ? openPatient(id, false, book)
                 : place.from
                   ? openPatient(place.from)
                   : navigate("patients")
@@ -473,18 +488,34 @@ export default function App() {
             edit={canEdit(p, "medicines")}
           />
         );
-      case "dashboard":
+      case "home":
         return (
-          <Dashboard
+          <Home
             p={p}
+            superAdmin={superAdmin}
             allowed={allowed}
-            go={(s, alert) =>
+            go={(s) =>
               leaveThen(() => {
                 setTitle("");
-                go({ screen: s, alert });
+                go({ screen: s });
               })
             }
-            open={(id) => leaveThen(() => openPatient(id))}
+            open={openPatient}
+            stock={stock}
+            register={canEdit(p, "registration") ? () => register() : undefined}
+          />
+        );
+      case "dashboard":
+        return (
+          <Reports
+            p={p}
+            allowed={allowed}
+            go={(s) =>
+              leaveThen(() => {
+                setTitle("");
+                go({ screen: s });
+              })
+            }
           />
         );
       case "today":
@@ -508,6 +539,8 @@ export default function App() {
             stock={stock}
           />
         );
+      case "calls":
+        return <CallSheet p={p} open={openPatient} />;
       case "demand":
         return <Board p={p} />;
       case "blood_donors":
@@ -784,6 +817,7 @@ export default function App() {
             }}
           >
             {session.user.role === "super_admin" && <UpdateNotice />}
+            <QuickActions p={p} emergency={emergency} />
             <ScreenBoundary
               key={screen + ":" + (place.patient ?? "") + ":" + place.family}
             >

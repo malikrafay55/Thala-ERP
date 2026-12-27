@@ -1,13 +1,9 @@
 import { NativeSelect as FormSelect } from "@/shared/ui/native-select";
 import { useEffect, useMemo, useState } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
-import {
-  ChevronDown,
-  ChevronRight,
-  FileText,
-  MoreHorizontal,
-} from "lucide-react";
+import { FileText, MoreHorizontal, Plus } from "lucide-react";
 import { toast } from "sonner";
+import { recordToast } from "../../../shared/ui/recordToast";
 import { Button } from "../../../shared/ui/button";
 import { Input } from "../../../shared/ui/input";
 import { Label } from "../../../shared/ui/label";
@@ -45,6 +41,7 @@ import { DataTable } from "../../../shared/ui/DataTable";
 import { FormSheet } from "../../../shared/ui/FormSheet";
 import { ImageViewer, type ViewerItem } from "../../../shared/ui/ImageViewer";
 import { ScreenHeader, Notice } from "../../../shared/ui/ScreenHeader";
+import { quick, useQuick } from "../../actions/QuickActions";
 import { usePrintPreview } from "../../../shared/ui/PrintPreview";
 import { useEmergency } from "../../../shared/ui/License";
 import { field, today, val } from "../../../shared/ui/Care";
@@ -67,7 +64,15 @@ import type {
   Voucher,
   VoucherInput,
 } from "../../../shared/api/generated";
-import { cashMonth, fundBalances, type Line } from "../cashbook";
+import {
+  cashMonth,
+  fundBalances,
+  fundFlows,
+  shares,
+  type Line,
+} from "../cashbook";
+import { AddAccountSheet } from "./PaymentSetup";
+import { MoneySummary, SummaryRow } from "../../../shared/ui/MoneySummary";
 
 const FUNDS: [string, string][] = [
   ["general", "General"],
@@ -75,6 +80,19 @@ const FUNDS: [string, string][] = [
   ["zakat", "Zakat"],
 ];
 const fundName = (f: string) => FUNDS.find(([v]) => v === f)?.[1] ?? f;
+/** What each fund may pay for, in one line. */
+const FUND_RULE: Record<string, string> = {
+  general: "For any running cost: rent, bills, salaries, medicines.",
+  sadaqah: "For patient care and the centre's general needs.",
+  zakat:
+    "Only for care of eligible patients. Never for rent, bills or salaries.",
+};
+/** Solid colours for each fund's mark and its part of the share bar. */
+const FUND_COLOUR: Record<string, string> = {
+  general: "bg-chart-1",
+  sadaqah: "bg-info",
+  zakat: "bg-chart-4",
+};
 const ALL = "all";
 
 const isIn = (v: Voucher) =>
@@ -116,11 +134,14 @@ function describe(v: Voucher): { main: string; sub: string } {
     };
   }
   if (v.kind === "income")
-    return { main: joinParts(["Donation", v.payee, v.notes]), sub: "" };
+    return {
+      main: joinParts([v.payee, v.notes]) || "Donation",
+      sub: "Donation",
+    };
   if (v.kind === "noncash")
     return {
-      main: joinParts(["Donation in kind", v.payee, v.notes]),
-      sub: "Not counted in any account",
+      main: joinParts([v.payee, v.notes]) || "Donation in kind",
+      sub: "Donation in kind, not counted in any account",
     };
   return { main: joinParts([v.payee, v.notes]), sub: v.category ?? "" };
 }
@@ -180,13 +201,14 @@ function BillThumb({
 /** Cash book: one ledger for the month with the balance after each entry. */
 export function Ledger({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
   const emergency = useEmergency();
+  const desk = useQuick();
   const now = today();
   const thisMonth = now.slice(0, 7);
   const [month, setMonth] = useState(thisMonth);
   const [account, setAccount] = useState(ALL);
   const [fund, setFund] = useState(ALL);
   const [open, setOpen] = useState<"" | "add" | "move">("");
-  const [showBalances, setShowBalances] = useState(false);
+  const [addingAccount, setAddingAccount] = useState(false);
   const [cancelling, setCancelling] = useState<Voucher>();
   const [viewer, setViewer] = useState<{ v: Voucher; index: number }>();
   const [mimes, setMimes] = useState<Record<string, string>>({});
@@ -195,15 +217,21 @@ export function Ledger({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
   const accountId = account === ALL ? "" : account;
   const fundId = fund === ALL ? "" : fund;
 
-  const vouchers = useList<Voucher[]>(
-    "/vouchers" +
-      query({
-        from: first,
-        to: last,
-        account_id: accountId,
-        fund: fundId,
-        sort: "date",
-      }),
+  // The whole month is read once: the summary covers every account and fund, and the
+  // entries list narrows it to the account and fund chosen above it.
+  const monthAll = useList<Voucher[]>(
+    "/vouchers" + query({ from: first, to: last, sort: "date" }),
+  );
+  const vouchers = useMemo(
+    () => ({
+      ...monthAll,
+      data: monthAll.data?.filter(
+        (v) =>
+          (!accountId || v.account_id === accountId) &&
+          (!fundId || v.fund === fundId),
+      ),
+    }),
+    [monthAll, accountId, fundId],
   );
   const opening = useList<Balance[]>("/balances?as_of=" + before, false);
   // Balances at the end of the month shown (today while it is still running).
@@ -218,11 +246,17 @@ export function Ledger({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
   const canCancel = p.accounting === "full_void" && !emergency;
 
   function refresh() {
-    vouchers.refresh();
+    monthAll.refresh();
     opening.refresh();
     closing.refresh();
     current.refresh();
   }
+  // A donation received from the Receive donation drawer is money in on this book.
+  useEffect(() => {
+    const again = () => refresh();
+    window.addEventListener("donation-saved", again);
+    return () => window.removeEventListener("donation-saved", again);
+  });
 
   const pick = (rows: Balance[] | undefined) =>
     (rows ?? [])
@@ -234,20 +268,24 @@ export function Ledger({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
       .reduce((n, b) => n + b.balance_paisa, 0);
   const start = pick(opening.data);
 
-  const { lines, received, spent, movedIn, movedOut, end } = useMemo(
+  const { lines } = useMemo(
     () => cashMonth(vouchers.data ?? [], start, first),
     [vouchers.data, start, first],
   );
-  // With every fund shown, the balance mixes General, Sadaqah and Zakat: each fund's own
-  // balance is listed right under it.
-  const perFund =
-    fundId === ""
-      ? fundBalances(
-          closing.data,
-          FUNDS.map(([f]) => f),
-          accountId,
-        )
-      : [];
+  // A brought-forward line of 0 says nothing, so it is left out.
+  const shown = lines.filter((l) => l.v || l.balance !== 0);
+  // The summary: every account and fund together.
+  const centreStart = (opening.data ?? []).reduce(
+    (n, b) => n + b.balance_paisa,
+    0,
+  );
+  const centre = useMemo(
+    () => cashMonth(monthAll.data ?? [], centreStart, first),
+    [monthAll.data, centreStart, first],
+  );
+  const fundIds = FUNDS.map(([f]) => f);
+  const perFund = fundBalances(closing.data, fundIds);
+  const flows = fundFlows(monthAll.data ?? [], fundIds);
 
   const negatives = (current.data ?? []).filter((b) => b.balance_paisa < 0);
   const accountRows = accounts.data ?? [];
@@ -273,7 +311,7 @@ export function Ledger({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
         id: "details",
         header: "Details",
         enableSorting: false,
-        meta: { className: "px-3 min-w-48" },
+        meta: { className: "px-3 min-w-40" },
         cell: ({ row: { original: l } }) => {
           if (!l.v)
             return (
@@ -307,7 +345,7 @@ export function Ledger({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
       },
       {
         id: "account",
-        header: "Account",
+        header: "Account and fund",
         enableSorting: false,
         meta: { className: "px-3 whitespace-nowrap" },
         cell: ({ row: { original: l } }) =>
@@ -470,7 +508,7 @@ export function Ledger({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
   );
 
   const loadError =
-    vouchers.error ||
+    monthAll.error ||
     opening.error ||
     closing.error ||
     current.error ||
@@ -494,17 +532,31 @@ export function Ledger({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
     })) ?? [];
 
   return (
-    <div className="mx-auto grid max-w-6xl gap-4">
+    <div className="grid gap-4">
       <ScreenHeader
         title="Cash book"
         description="Every rupee in and out, with the balance after each entry."
         actions={
-          canAdd && (
+          (canAdd || desk.donation) && (
             <>
-              <Button variant="outline" onClick={() => setOpen("move")}>
-                Move money between accounts
-              </Button>
-              <Button onClick={() => setOpen("add")}>Add money spent</Button>
+              {desk.donation && (
+                <Button
+                  variant="outline"
+                  onClick={() => quick({ kind: "receive-donation" })}
+                >
+                  Receive donation
+                </Button>
+              )}
+              {canAdd && (
+                <>
+                  <Button variant="outline" onClick={() => setOpen("move")}>
+                    Move money between accounts
+                  </Button>
+                  <Button onClick={() => setOpen("add")}>
+                    Add money spent
+                  </Button>
+                </>
+              )}
             </>
           )
         }
@@ -523,151 +575,242 @@ export function Ledger({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
           </ul>
         </Notice>
       )}
-      <div className="flex flex-wrap items-center gap-2">
-        <Select value={account} onValueChange={setAccount}>
-          <SelectTrigger className="w-48" aria-label="Account">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value={ALL}>All accounts</SelectItem>
-            {accountRows.map((a) => (
-              <SelectItem key={a.id} value={a.id}>
-                {a.name}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <Select value={fund} onValueChange={setFund}>
-          <SelectTrigger className="w-40" aria-label="Fund">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value={ALL}>All funds</SelectItem>
-            {FUNDS.map(([v, t]) => (
-              <SelectItem key={v} value={v}>
-                {t} fund
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <Select value={month} onValueChange={setMonth}>
-          <SelectTrigger className="w-48" aria-label="Month">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {recentMonths(thisMonth).map((m) => (
-              <SelectItem key={m} value={m}>
-                {formatMonth(m)}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </div>
       {loadError && (
         <p role="alert" className="text-danger">
           {loadError}
         </p>
       )}
-      <div className="grid gap-1">
-        <p className="text-body text-muted-foreground" data-cash-summary>
-          {vouchers.data && opening.data ? (
-            <>
-              Started {month === thisMonth ? "the month" : monthName} with{" "}
-              <span className="font-medium text-foreground">
-                {rupees(start)}
-              </span>
-              , received{" "}
-              <span className="font-medium text-foreground">
-                {rupees(received)}
-              </span>
-              , spent{" "}
-              <span className="font-medium text-foreground">
-                {rupees(spent)}
-              </span>
-              {movedIn + movedOut > 0 && (
-                <span data-cash-moved>
-                  , moved between accounts{" "}
-                  <span className="font-medium text-foreground">
-                    {rupees(movedIn)}
-                  </span>{" "}
-                  in and{" "}
-                  <span className="font-medium text-foreground">
-                    {rupees(movedOut)}
-                  </span>{" "}
-                  out
-                </span>
-              )}
-              , balance {month === thisMonth ? "now" : "at the end"}
-              {fundId === "" ? ", all funds together, " : " "}
-              <span
+      <MoneySummary
+        label={"Money summary for " + monthName}
+        data-cash-summary
+        header={
+          <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+            <div className="flex flex-wrap items-center gap-3">
+              <h2 className="text-body font-medium" id="cash-summary-title">
+                Money summary for
+              </h2>
+              <Select value={month} onValueChange={setMonth}>
+                <SelectTrigger className="w-44" aria-label="Month">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {recentMonths(thisMonth).map((m) => (
+                    <SelectItem key={m} value={m}>
+                      {formatMonth(m)}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <p className="text-sm text-muted-foreground">
+              Figures below and the entries list follow this month.
+            </p>
+          </div>
+        }
+        footer={
+          <BalanceGrid
+            rows={closing.data}
+            accounts={accountRows}
+            day={closingDay}
+            add={canAdd ? () => setAddingAccount(true) : undefined}
+          />
+        }
+      >
+        <div className="grid content-start gap-4 p-5">
+          <div>
+            <h3 className="text-title font-semibold">
+              {month === thisMonth
+                ? "Money the centre has now"
+                : "Money the centre had at the end of " +
+                  monthName.split(" ")[0]}
+            </h3>
+            {closing.data ? (
+              <p
                 className={cn(
-                  "font-semibold text-foreground",
-                  end < 0 && "text-danger",
+                  "mt-2 text-3xl font-semibold tabular-nums",
+                  centre.end < 0 && "text-danger",
                 )}
+                data-cash-now
               >
-                {rupees(end)}
-              </span>
-              . Zakat is spent on eligible patient care only.
-            </>
-          ) : (
-            "Loading the month…"
-          )}
-        </p>
-        {perFund.length > 0 && closing.data && (
-          <p className="text-body text-muted-foreground" data-fund-balances>
-            By fund on {formatDate(closingDay)}:{" "}
-            {perFund.map((x, i) => (
-              <span key={x.fund}>
-                {i > 0 && (i === perFund.length - 1 ? " and " : ", ")}
-                {fundName(x.fund)}{" "}
-                <span
-                  className={cn(
-                    "font-medium text-foreground",
-                    x.balance < 0 && "text-danger",
-                  )}
-                >
-                  {rupees(x.balance)}
-                </span>
-              </span>
-            ))}
-            .
-          </p>
-        )}
-        <div>
-          <button
-            type="button"
-            onClick={() => setShowBalances((s) => !s)}
-            aria-expanded={showBalances}
-            className="inline-flex items-center gap-1 rounded text-sm font-medium text-primary hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-          >
-            {showBalances ? (
-              <ChevronDown className="size-4" aria-hidden />
+                {rupees(closing.data.reduce((n, b) => n + b.balance_paisa, 0))}
+              </p>
             ) : (
-              <ChevronRight className="size-4" aria-hidden />
+              <p className="mt-2 text-muted-foreground">Loading…</p>
             )}
-            Balance in each account and fund
-          </button>
+            <p className="text-sm text-muted-foreground">
+              On {formatDate(closingDay)}, all accounts and funds together.
+            </p>
+          </div>
+          {monthAll.data && opening.data ? (
+            <div className="border-t pt-3" data-cash-month>
+              <h3 className="mb-1 font-medium">In and out this month</h3>
+              <dl className="grid gap-1">
+                <SummaryRow
+                  label="Money at the start of the month"
+                  value={rupees(centreStart)}
+                />
+                <SummaryRow
+                  label="Money received"
+                  value={rupees(centre.received)}
+                  tone="ok"
+                />
+                <SummaryRow label="Money spent" value={rupees(centre.spent)} />
+                <div className="border-t pt-1">
+                  <SummaryRow
+                    label={
+                      month === thisMonth
+                        ? "Money now"
+                        : "Money at the end of the month"
+                    }
+                    value={rupees(centre.end)}
+                    strong
+                    tone={centre.end < 0 ? "danger" : undefined}
+                  />
+                </div>
+              </dl>
+              {centre.movedIn > 0 && (
+                <p className="mt-2 text-sm text-muted-foreground">
+                  {rupees(centre.movedIn)} was moved between accounts. It is
+                  neither received nor spent.
+                </p>
+              )}
+            </div>
+          ) : (
+            <p className="text-body text-muted-foreground">
+              Loading the month…
+            </p>
+          )}
+        </div>
+        <div className="grid content-start gap-3 p-5" data-fund-balances>
+          <div>
+            <h3 className="text-title font-semibold">
+              Which fund the money belongs to
+            </h3>
+            <p className="text-sm text-muted-foreground">
+              Each rupee is given for a purpose. Spend it only from the fund it
+              was given to.
+            </p>
+          </div>
+          <div
+            className="flex h-2 overflow-hidden rounded-sm bg-muted"
+            aria-hidden
+          >
+            {shares(perFund).map((x) => (
+              <div
+                key={x.fund}
+                className={FUND_COLOUR[x.fund]}
+                style={{ width: `${(x.share * 100).toFixed(2)}%` }}
+              />
+            ))}
+          </div>
+          <ul className="grid">
+            {perFund.map((x) => {
+              const flow = flows.find((f) => f.fund === x.fund);
+              return (
+                <li
+                  key={x.fund}
+                  className="grid gap-x-4 border-t py-2 sm:grid-cols-[1fr_auto]"
+                  data-fund={x.fund}
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 font-semibold">
+                      <span
+                        className={cn(
+                          "size-2.5 shrink-0 rounded-sm",
+                          FUND_COLOUR[x.fund],
+                        )}
+                        aria-hidden
+                      />
+                      {fundName(x.fund)} fund
+                    </div>
+                    <p className="text-sm text-muted-foreground">
+                      {FUND_RULE[x.fund]}
+                    </p>
+                  </div>
+                  <div className="sm:text-right">
+                    <div
+                      className={cn(
+                        "font-semibold tabular-nums",
+                        x.balance < 0 && "text-danger",
+                      )}
+                    >
+                      {rupees(x.balance)}
+                    </div>
+                    <div className="text-sm whitespace-nowrap text-muted-foreground tabular-nums">
+                      In {figure(flow?.received ?? 0)}, out{" "}
+                      {figure(flow?.spent ?? 0)}
+                    </div>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      </MoneySummary>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="text-title font-semibold" id="entries-title">
+          Entries in {monthName}
+        </h2>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-sm text-muted-foreground">
+            {vouchers.data
+              ? `${vouchers.data.length} ${vouchers.data.length === 1 ? "entry" : "entries"}, amounts in PKR`
+              : "Amounts in PKR"}
+          </span>
+          <Select value={account} onValueChange={setAccount}>
+            <SelectTrigger className="w-48" aria-label="Account">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={ALL}>All accounts</SelectItem>
+              {accountRows.map((a) => (
+                <SelectItem key={a.id} value={a.id}>
+                  {a.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Select value={fund} onValueChange={setFund}>
+            <SelectTrigger className="w-40" aria-label="Fund">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={ALL}>All funds</SelectItem>
+              {FUNDS.map(([v, t]) => (
+                <SelectItem key={v} value={v}>
+                  {t} fund
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </div>
       </div>
-      {showBalances && (
-        <Balances rows={closing.data} day={closingDay} accounts={accountRows} />
-      )}
       <DataTable
         label={"Cash book, " + monthName}
         columns={columns}
-        data={vouchers.data && opening.data ? lines : undefined}
+        data={vouchers.data && opening.data ? shown : undefined}
         getRowId={(l) => l.id}
-        loading={vouchers.loading || opening.loading}
+        loading={monthAll.loading || opening.loading}
         pageSize={50}
       />
       <p className="text-sm text-muted-foreground">
         {lines.length === 1 && vouchers.data
           ? `No entries in ${monthName} yet. `
           : ""}
-        Amounts in PKR. Cancelled entries stay in the book crossed out and do
-        not count.
+        Cancelled entries stay in the book crossed out and do not count. Zakat
+        is spent on eligible patient care only.
       </p>
 
+      {addingAccount && (
+        <AddAccountSheet
+          close={() => setAddingAccount(false)}
+          saved={() => {
+            setAddingAccount(false);
+            accounts.refresh();
+            refresh();
+          }}
+        />
+      )}
       {open === "add" && (
         <FormSheet
           title="Add money spent"
@@ -686,9 +829,22 @@ export function Ledger({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
               amount_paisa: paisa(f, "amount"),
               media_ids,
             } satisfies VoucherInput);
-            toast.success("Saved", {
-              description: `${r.data.voucher_no.trim()}, ${rupees(r.data.amount_paisa)} to ${r.data.payee ?? ""}, is in the cash book.`,
-            });
+            const receipt = r.data.voucher_no.trim();
+            recordToast(
+              "Saved",
+              `${receipt}, ${rupees(r.data.amount_paisa)} to ${r.data.payee ?? ""}, is in the cash book.`,
+              print.available
+                ? {
+                    label: "Open",
+                    run: () =>
+                      void print.open(
+                        "voucher",
+                        r.data.id,
+                        "Receipt " + receipt,
+                      ),
+                  }
+                : undefined,
+            );
             setOpen("");
             refresh();
           }}
@@ -734,7 +890,7 @@ export function Ledger({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
               amount_pkr: val(f, "amount"),
               notes: val(f, "notes") || null,
             });
-            toast.success("Saved", { description: "The money is moved." });
+            recordToast("Saved", "The money is moved.");
             setOpen("");
             refresh();
           }}
@@ -815,7 +971,88 @@ function NativeSelect({
   );
 }
 
-/** Balance of every account in every fund, with totals, at the end of the month shown. */
+/** Where the money is kept: each account's balance in each fund, with totals. */
+function BalanceGrid({
+  rows,
+  accounts,
+  day,
+  add,
+}: {
+  rows: Balance[] | undefined;
+  accounts: LedgerAccount[];
+  day: string;
+  add?: () => void;
+}) {
+  const head = "h-9 px-3 text-sm font-medium text-muted-foreground";
+  const at = (id: string | undefined, f: string | undefined) =>
+    (rows ?? [])
+      .filter((b) => (!id || b.account_id === id) && (!f || b.fund === f))
+      .reduce((n, b) => n + b.balance_paisa, 0);
+  const cell = (key: string, n: number, strong = false) => (
+    <TableCell
+      key={key}
+      className={cn(
+        "px-3 py-2 text-right tabular-nums",
+        strong && "font-semibold",
+        n < 0 && "text-danger",
+      )}
+    >
+      {figure(n)}
+    </TableCell>
+  );
+  return (
+    <div className="grid gap-3 p-5" data-balance-grid>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h3 className="text-title font-semibold">Where the money is kept</h3>
+          <p className="text-sm text-muted-foreground">
+            Each account by fund on {formatDate(day)}. Amounts in PKR.
+          </p>
+        </div>
+        {add && (
+          <Button variant="outline" size="sm" onClick={add}>
+            <Plus className="size-4" aria-hidden />
+            Add account
+          </Button>
+        )}
+      </div>
+      <div className="overflow-x-auto rounded-md border">
+        <Table
+          aria-label={"Money in each account and fund on " + formatDate(day)}
+        >
+          <TableHeader className="bg-muted/50">
+            <TableRow className="hover:bg-transparent">
+              <TableHead className={head}>Account</TableHead>
+              {FUNDS.map(([v, t]) => (
+                <TableHead key={v} className={cn(head, "text-right")}>
+                  {t}
+                </TableHead>
+              ))}
+              <TableHead className={cn(head, "text-right")}>Total</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {accounts.map((a) => (
+              <TableRow key={a.id} className="hover:bg-transparent">
+                <TableCell className="px-3 py-2">{a.name}</TableCell>
+                {FUNDS.map(([f]) => cell(f, at(a.id, f)))}
+                {cell("total", at(a.id, undefined), true)}
+              </TableRow>
+            ))}
+            <TableRow className="bg-muted/30 hover:bg-muted/30">
+              <TableCell className="px-3 py-2 font-semibold">
+                All accounts
+              </TableCell>
+              {FUNDS.map(([f]) => cell(f, at(undefined, f), true))}
+              {cell("total", at(undefined, undefined), true)}
+            </TableRow>
+          </TableBody>
+        </Table>
+      </div>
+    </div>
+  );
+}
+
 /** Balance in each account and fund on one day, with totals (also on the dashboard). */
 export function Balances({
   rows,

@@ -18,7 +18,13 @@ export async function finance({
   };
   const row = (text) => page.locator("main tbody tr").filter({ hasText: text });
   // Open a row's More menu and pick an item.
+  // Record toasts stay 6 s and pause while the pointer is over them, so move the
+  // pointer away and let them close before reaching a row they may cover.
   const menu = async (rowLocator, item) => {
+    await page.mouse.move(0, 0);
+    await page.waitForFunction(
+      () => !document.querySelector("[data-sonner-toast]"),
+    );
     await rowLocator.getByRole("button", { name: /^More for / }).click();
     await page.getByRole("menuitem", { name: item, exact: true }).click();
   };
@@ -89,9 +95,18 @@ export async function finance({
   );
   await click("Back to all donors");
   await page.getByRole("heading", { name: "Donors", exact: true }).waitFor();
+  // The pledge behind is in the summary with a shortcut, and on the donor's list row.
   await page
-    .getByRole("table", { name: "Pledges behind" })
-    .getByText("Synthetic donor")
+    .locator("[data-donor-pledges]")
+    .getByText("Synthetic donor", { exact: true })
+    .waitFor();
+  await page
+    .locator("[data-donor-pledges]")
+    .getByRole("button", { name: "Receive from Synthetic donor" })
+    .waitFor();
+  await page
+    .getByRole("row", { name: "Open Synthetic donor" })
+    .getByText(/^PKR [\d,.]+ behind$/)
     .waitFor();
 
   // Cash book: the donation is money in; a move between accounts and its cancellation.
@@ -161,6 +176,15 @@ export async function finance({
   await uploadClinical();
   await saveRecord();
   await row("Synthetic staff").locator("img").waitFor();
+  // The saved toast offers Change, which opens the record again.
+  await page
+    .locator("[data-sonner-toast]")
+    .filter({ hasText: "Synthetic staff added" })
+    .getByRole("button", { name: "Change" })
+    .click();
+  await page.getByRole("dialog", { name: "Edit Synthetic staff" }).waitFor();
+  await page.keyboard.press("Escape");
+  await page.getByRole("dialog").waitFor({ state: "hidden" });
   await click("Attendance");
   const day = page
     .locator('button[aria-label^="Synthetic staff, "]:enabled')
@@ -209,7 +233,7 @@ export async function finance({
     .filter({ hasText: /^5,200$/ })
     .waitFor();
   await page.screenshot({ path: ".tools/m6-ledger.png", fullPage: true });
-  await click("Dashboard");
+  await click("Reports");
   await page.locator("[name=report]").selectOption("income-expense");
   await page
     .getByText(/2,500.55/)

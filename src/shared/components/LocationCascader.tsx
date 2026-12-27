@@ -51,6 +51,7 @@ export function LocationCascader({
   required = true,
   defaultDistrict,
   allowCreate = false,
+  search = false,
 }: {
   value: Region;
   change: (v: Region) => void;
@@ -58,8 +59,14 @@ export function LocationCascader({
   /** District name to preselect on a new record, e.g. "Kotli". */
   defaultDistrict?: string;
   allowCreate?: boolean;
+  /**
+   * Open on one Village search over every village ("Khuiratta, Kotli, Kotli") that fills the
+   * tehsil and district with it; "Choose by district" switches to the three lists.
+   */
+  search?: boolean;
 }) {
-  const [places, setPlaces] = useState<Places>(),
+  const [byDistrict, setByDistrict] = useState(!search),
+    [places, setPlaces] = useState<Places>(),
     [counts, setCounts] = useState(new Map<string, Counts>()),
     [loadError, setLoadError] = useState(""),
     [error, setError] = useState(""),
@@ -145,6 +152,72 @@ export function LocationCascader({
     } else void add(name, null);
   }
   const option = (x: Location): ComboOption => ({ value: x.id, label: x.name });
+  const hidden = (
+    <>
+      <input type="hidden" name="district_id" value={value.district_id} />
+      <input type="hidden" name="tehsil_id" value={value.tehsil_id} />
+      <input type="hidden" name="village_id" value={value.village_id} />
+    </>
+  );
+  const toggle = (label: string, to: boolean) =>
+    search && (
+      <Button
+        type="button"
+        variant="link"
+        className="mt-1 h-auto justify-self-start p-0 text-sm font-normal"
+        onClick={() => {
+          setPrompt(undefined);
+          setByDistrict(to);
+        }}
+      >
+        {label}
+      </Button>
+    );
+  if (!byDistrict) {
+    const tehsilOf = new Map((places?.tehsils ?? []).map((t) => [t.id, t])),
+      districtOf = new Map((places?.districts ?? []).map((d) => [d.id, d]));
+    const options = (places?.villages ?? []).flatMap((v) => {
+      const t = tehsilOf.get(v.tehsil_id ?? "");
+      const d = districtOf.get(t?.district_id ?? "");
+      return t && d
+        ? [
+            {
+              value: v.id,
+              label: villageLabel(v) + ", " + t.name + ", " + d.name,
+              hint: usage(counts.get(v.id)),
+              region: {
+                district_id: d.id,
+                tehsil_id: t.id,
+                village_id: v.id,
+              },
+            },
+          ]
+        : [];
+    });
+    return (
+      <>
+        <div className="grid min-w-0 content-start">
+          <Combobox
+            label="Village"
+            required={required}
+            options={options}
+            value={value.village_id}
+            placeholder={places ? "Type the village name" : "Loading…"}
+            empty={
+              allowCreate
+                ? "No village by that name. Choose by district to add it."
+                : "No village by that name."
+            }
+            change={(id) =>
+              change(options.find((o) => o.value === id)?.region ?? noRegion)
+            }
+          />
+          {toggle("Choose by district", true)}
+        </div>
+        {hidden}
+      </>
+    );
+  }
   return (
     <>
       <Combobox
@@ -162,7 +235,7 @@ export function LocationCascader({
         label="Tehsil"
         required={required}
         disabled={!value.district_id}
-        disabledText="Select a District first"
+        disabledText="Choose a district first"
         options={tehsils.map(option)}
         value={value.tehsil_id}
         placeholder="Search tehsils"
@@ -172,34 +245,37 @@ export function LocationCascader({
           change({ ...value, tehsil_id: id, village_id: "" });
         }}
       />
-      <Combobox
-        label="Village"
-        required={required}
-        disabled={!value.tehsil_id}
-        disabledText="Select a Tehsil first"
-        options={villages.map((v) => ({
-          value: v.id,
-          label: villageLabel(v),
-          hint: usage(counts.get(v.id)),
-        }))}
-        value={value.village_id}
-        placeholder={
-          allowCreate ? "Search or add a village" : "Search villages"
-        }
-        empty={
-          allowCreate
-            ? "Type a name to add it"
-            : "No villages yet. Ask an administrator to add one."
-        }
-        create={allowCreate ? create : undefined}
-        createText={(q, exists) =>
-          exists ? `Add another village named "${q}"` : `Add "${q}"`
-        }
-        change={(id) => {
-          setPrompt(undefined);
-          change({ ...value, village_id: id });
-        }}
-      />
+      <div className="grid min-w-0 content-start">
+        <Combobox
+          label="Village"
+          required={required}
+          disabled={!value.tehsil_id}
+          disabledText="Choose a tehsil first"
+          options={villages.map((v) => ({
+            value: v.id,
+            label: villageLabel(v),
+            hint: usage(counts.get(v.id)),
+          }))}
+          value={value.village_id}
+          placeholder={
+            allowCreate ? "Search or add a village" : "Search villages"
+          }
+          empty={
+            allowCreate
+              ? "Type a name to add it"
+              : "No villages yet. Ask an administrator to add one."
+          }
+          create={allowCreate ? create : undefined}
+          createText={(q, exists) =>
+            exists ? `Add another village named "${q}"` : `Add "${q}"`
+          }
+          change={(id) => {
+            setPrompt(undefined);
+            change({ ...value, village_id: id });
+          }}
+        />
+        {toggle("Search by village name", false)}
+      </div>
       {prompt && (
         <section
           className="grid gap-2.5 rounded-lg border border-warn-border bg-warn-surface p-4 [&_h4]:font-semibold col-span-full"
@@ -269,9 +345,7 @@ export function LocationCascader({
           {error && <p role="alert">{error}</p>}
         </section>
       )}
-      <input type="hidden" name="district_id" value={value.district_id} />
-      <input type="hidden" name="tehsil_id" value={value.tehsil_id} />
-      <input type="hidden" name="village_id" value={value.village_id} />
+      {hidden}
     </>
   );
 }

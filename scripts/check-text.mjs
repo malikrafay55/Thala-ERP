@@ -14,6 +14,8 @@ const SKIP = new Set(["node_modules", "dist", "generated"]);
 const MOJIBAKE =
   /\u00e2\u20ac|\u00c3[\u0080-\u00bf\u2018-\u203a]|\u00c2[\u00a0-\u00bf]/;
 const MIDDLE_DOT = /\u00b7/;
+// Native date inputs follow the browser locale (mm/dd/yyyy on en-US); forms use DateField.
+const NATIVE_DATE = /type=["']date["']|type:\s*["']date["']/;
 const EM_DASH = /\u2014/g;
 const EM_DASH_ALLOWLIST = {};
 
@@ -36,6 +38,10 @@ for (const top of ["src", "tests"]) {
       if (MOJIBAKE.test(line))
         problems.push(
           `${rel}:${i + 1}: garbled characters (mojibake): ${line.trim()}`,
+        );
+      if (top === "src" && NATIVE_DATE.test(line))
+        problems.push(
+          `${rel}:${i + 1}: native date input; use DateField (dd/mm/yyyy)`,
         );
       if (top === "src" && MIDDLE_DOT.test(line))
         problems.push(

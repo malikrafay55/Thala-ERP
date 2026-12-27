@@ -60,3 +60,28 @@ export function fundBalances(
       .reduce((n, b) => n + b.balance_paisa, 0),
   }));
 }
+
+/** Money received and spent in each fund over the vouchers given (moves between accounts and
+ * in-kind gifts left out, cancelled entries do not count). */
+export function fundFlows(vouchers: Voucher[], funds: readonly string[]) {
+  return funds.map((fund) => {
+    let received = 0,
+      spent = 0;
+    for (const v of vouchers) {
+      if (v.fund !== fund || isTransfer(v)) continue;
+      const d = delta(v);
+      if (d > 0) received += d;
+      else spent -= d;
+    }
+    return { fund, received, spent };
+  });
+}
+
+/** Each fund's share of the money, for a proportion bar: below-zero funds take no room. */
+export function shares(balances: { fund: string; balance: number }[]) {
+  const total = balances.reduce((n, b) => n + Math.max(0, b.balance), 0);
+  return balances.map((b) => ({
+    fund: b.fund,
+    share: total > 0 ? Math.max(0, b.balance) / total : 0,
+  }));
+}

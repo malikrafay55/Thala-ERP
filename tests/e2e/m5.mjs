@@ -88,9 +88,25 @@ export async function exerciseM5({ page, browser }) {
   assert.equal(one.donor_id, donors[0].id);
   await go("Donors");
   await page
-    .getByRole("table", { name: "Pledges behind" })
-    .getByText("Synthetic pledge donor two")
+    .locator("[data-donor-pledges]")
+    .getByText("Synthetic pledge donor two", { exact: true })
     .waitFor();
+  // Behind on pledge keeps only donors who are behind; Everyone brings the rest back.
+  await page.getByRole("combobox", { name: "Show donors" }).click();
+  await page.getByRole("option", { name: "Behind on pledge" }).click();
+  await page
+    .getByRole("row", { name: "Open Synthetic pledge donor two" })
+    .waitFor();
+  const listed = await page
+    .getByRole("table", { name: "Donors" })
+    .locator("tbody tr")
+    .allInnerTexts();
+  assert(
+    listed.every((t) => /behind/.test(t)),
+    "only donors behind on a pledge: " + listed.join(" | "),
+  );
+  await page.getByRole("combobox", { name: "Show donors" }).click();
+  await page.getByRole("option", { name: "Everyone" }).click();
   await page
     .getByRole("row", { name: "Open Synthetic pledge donor one" })
     .first()
@@ -114,7 +130,7 @@ export async function exerciseM5({ page, browser }) {
   );
 
   // Attendance, previous month (every day is past): Fill marks the weekly off
-  // day as OFF and working days as P; a date column becomes a public holiday
+  // day as Off and working days as P; a date column becomes a public holiday
   // in one action; saved totals match GET /attendance/summary.
   await go("Attendance");
   await page
@@ -202,7 +218,91 @@ export async function exerciseM5({ page, browser }) {
     )
     .waitFor({ state: "attached" });
   console.log(
-    "PASS attendance: Fill writes OFF on the weekly off day, a date column becomes a public holiday, unsaved marks ask before a month change or leaving, saved totals match the summary API",
+    "PASS attendance: Fill writes Off on the weekly off day, a date column becomes a public holiday, unsaved marks ask before a month change or leaving, saved totals match the summary API",
+  );
+
+  // Mark today: one large choice per person; P, A, H and L choose and move
+  // down, arrows move between people; the month grid below follows. Leaving and
+  // coming back opens the screen on this month again.
+  // The clinic day (Asia/Karachi), as the screen uses it.
+  const now = karachiToday();
+  const dayName = weekdays[new Date(now + "T00:00:00Z").getUTCDay()];
+  const settings = await call("GET", "/clinic-settings");
+  if (dayName === (settings.weekly_off ?? "sunday")) {
+    // On the weekly off day Mark today gives way to a line saying so; move the off day to check
+    // the marking itself, and put it back after.
+    await go("Salaries");
+    await go("Attendance");
+    await page.locator("[data-off-today]").waitFor();
+    assert.equal(await page.locator("[data-today-row]").count(), 0);
+    await call("PUT", "/clinic-settings", {
+      settings: {
+        weekly_off: weekdays[(weekdays.indexOf(dayName) + 1) % 7],
+        slip_reminder: settings.slip_reminder ?? "",
+      },
+      reason: "Synthetic check of Mark today",
+    });
+  }
+  await go("Salaries");
+  await go("Attendance");
+  const todayRows = page.locator("[data-today-row]");
+  await todayRows.first().waitFor();
+  const firstName = await todayRows.first().getAttribute("data-today-staff");
+  const secondName = await todayRows.nth(1).getAttribute("data-today-staff");
+  await todayRows.first().focus();
+  await page.keyboard.press("a");
+  // Focus moved to the next person, who is marked Half day with H.
+  await page.keyboard.press("h");
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("ArrowRight");
+  const todayCell = (name) =>
+    page.locator(`tr[data-staff="${name}"] button[data-date="${now}"]`);
+  // A then Right on the first person: Absent moves on to Half day.
+  assert.match(
+    await todayCell(firstName).getAttribute("aria-label"),
+    /Half day$/,
+  );
+  assert.match(
+    await todayCell(secondName).getAttribute("aria-label"),
+    /Half day$/,
+  );
+  await todayRows.first().getByRole("radio", { name: "Leave" }).click();
+  assert.equal(
+    await todayRows
+      .first()
+      .getByRole("radio", { name: "Leave" })
+      .getAttribute("aria-checked"),
+    "true",
+  );
+  assert.match(
+    await todayCell(firstName).getAttribute("aria-label"),
+    /Paid leave$/,
+  );
+  await page.getByRole("button", { name: "Save attendance" }).click();
+  await page.getByText("Attendance saved").waitFor();
+  const marked = await call("GET", "/attendance?month=" + now.slice(0, 7));
+  const byName = (n) => staff.find((s) => s.name === n)?.id;
+  assert.equal(
+    marked.find((m) => m.staff_id === byName(firstName) && m.work_date === now)
+      ?.status,
+    "paid_leave",
+  );
+  assert.equal(
+    marked.find((m) => m.staff_id === byName(secondName) && m.work_date === now)
+      ?.status,
+    "half_day",
+  );
+  if (dayName === (settings.weekly_off ?? "sunday"))
+    await call("PUT", "/clinic-settings", {
+      settings: {
+        weekly_off: settings.weekly_off ?? "sunday",
+        slip_reminder: settings.slip_reminder ?? "",
+      },
+      reason: "Synthetic check of Mark today",
+    });
+  console.log(
+    "PASS attendance: Mark today sets one person with a key or a click, moves with the arrows and saves today's marks; on the weekly off day it says so instead",
   );
 
   // Approve the previous month: attendance locks with the owner's message;
@@ -256,9 +356,16 @@ export async function exerciseM5({ page, browser }) {
     .locator("main tbody tr")
     .filter({ has: page.getByText(target.name, { exact: true }) });
   await runRow.getByText(/Check pay for 1 half day/).waitFor();
+  // Adjustment columns that are 0 for everyone are left out, so find Net pay by its header.
+  const netIndex = await page
+    .locator("main thead th")
+    .evaluateAll((ths) =>
+      ths.findIndex((th) => th.textContent.trim() === "Net pay"),
+    );
+  assert(netIndex >= 0, "Net pay column shown");
   const align = await runRow
     .locator("td")
-    .nth(5)
+    .nth(netIndex)
     .evaluate((el) => getComputedStyle(el).textAlign);
   assert.equal(align, "right", "net pay right aligned");
   const me = await call("GET", "/auth/me");
@@ -367,17 +474,86 @@ export async function exerciseM5({ page, browser }) {
   };
   const summaryText = () => page.locator("[data-cash-summary]").innerText();
   assert.equal(await lastBalance(), figure(await closing()));
-  assert(
-    (await summaryText()).includes(
-      "balance now, all funds together, PKR " + figure(await closing()),
-    ),
+  // One summary panel: money now, the month's statement, funds and the account grid.
+  await page
+    .getByRole("region", { name: /^Money summary for \w+ \d{4}$/ })
+    .waitFor();
+  assert.equal(
+    await page.locator("[data-cash-now]").innerText(),
+    "PKR " + figure(await closing()),
     await summaryText(),
   );
-  // With every fund shown, each fund's own balance sits right under it.
-  assert.match(
-    await page.locator("[data-fund-balances]").innerText(),
-    /^By fund on .*: General PKR [-\d,.]+, Sadaqah PKR [-\d,.]+ and Zakat PKR [-\d,.]+\.$/,
+  const statement = await page.locator("[data-cash-month] dt").allInnerTexts();
+  assert.deepEqual(statement, [
+    "Money at the start of the month",
+    "Money received",
+    "Money spent",
+    "Money now",
+  ]);
+  assert.equal(
+    await page
+      .locator("[data-cash-month] div")
+      .filter({ hasText: "Money now" })
+      .last()
+      .locator("dd")
+      .innerText(),
+    "PKR " + figure(await closing()),
   );
+  // Each fund with its balance and rule; Zakat never pays running costs.
+  for (const f of ["general", "sadaqah", "zakat"])
+    await page.locator(`[data-fund=${f}]`).waitFor();
+  await page
+    .locator("[data-fund=zakat]")
+    .getByText(
+      "Only for care of eligible patients. Never for rent, bills or salaries.",
+    )
+    .waitFor();
+  // Where the money is kept: one row per account by fund, then all accounts.
+  const grid = page.getByRole("table", {
+    name: /^Money in each account and fund on /,
+  });
+  const accountNames = (await call("GET", "/accounts")).map((a) => a.name);
+  for (const name of accountNames)
+    await grid
+      .getByRole("row", {
+        name: new RegExp("^" + name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")),
+      })
+      .first()
+      .waitFor();
+  assert.deepEqual(await grid.locator("thead th").allInnerTexts(), [
+    "Account",
+    "General",
+    "Sadaqah",
+    "Zakat",
+    "Total",
+  ]);
+  assert.equal(
+    await grid.locator("tbody tr").last().locator("td").last().innerText(),
+    figure(await closing()),
+  );
+  await page.getByRole("heading", { name: /^Entries in \w+ \d{4}$/ }).waitFor();
+  assert.equal(
+    await page.getByRole("columnheader", { name: "Account and fund" }).count(),
+    1,
+  );
+  // A brought-forward line is shown only when it is not 0.
+  const startedWith = await page
+    .locator("[data-cash-month] div")
+    .filter({ hasText: "Money at the start of the month" })
+    .last()
+    .locator("dd")
+    .innerText();
+  assert.equal(
+    await page.getByText(/^Balance brought forward from/).count(),
+    startedWith === "PKR 0" ? 0 : 1,
+    "brought forward shown only when not 0",
+  );
+  // Add account opens the Payment setup form from the cash book.
+  await page.getByRole("button", { name: "Add account" }).click();
+  const addAccount = page.getByRole("dialog", { name: "Add account" });
+  await addAccount.getByLabel("Account name").waitFor();
+  await page.keyboard.press("Escape");
+  await addAccount.waitFor({ state: "hidden" });
   // Spend far more than there is: allowed, and flagged.
   const accounts = await call("GET", "/accounts");
   const rent = (await call("GET", "/expense-categories")).find(
@@ -436,7 +612,10 @@ export async function exerciseM5({ page, browser }) {
 /** The table scroller on the screen when it is wider than its box, else "". */
 async function sideways(page) {
   return page.evaluate(() => {
-    const box = document.querySelector("main table")?.parentElement;
+    const box = (
+      document.querySelector('main table[aria-label^="Cash book"]') ??
+      document.querySelector("main table")
+    )?.parentElement;
     return box && box.scrollWidth > box.clientWidth + 1
       ? box.scrollWidth + " > " + box.clientWidth
       : "";
@@ -475,13 +654,6 @@ async function screenshots({ page, go }) {
     await go("Cash book");
     await settle();
     await shot("cash-book");
-    await page
-      .getByRole("button", { name: "Balance in each account and fund" })
-      .click();
-    await shot("cash-book-balances");
-    await page
-      .getByRole("button", { name: "Balance in each account and fund" })
-      .click();
     await page
       .locator("main tbody tr")
       .filter({ hasText: "Synthetic printers" })

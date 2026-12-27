@@ -177,9 +177,43 @@ pub struct PatientHit {
     pub next_due: Option<String>,
     /// True when the child is no longer active, so no next transfusion is shown.
     pub stopped: bool,
+    /// Hb before the latest recorded transfusion, and its day. Null without transfusions
+    /// view access, or when no transfusion with an Hb is recorded.
+    pub last_hb: Option<f64>,
+    pub last_hb_on: Option<String>,
     /// The child's current photo (GET /media/{id}); null when none was saved or the
     /// caller may not view registration records.
     pub photo_id: Option<String>,
+}
+/// What a new registration is checked against before it is saved (GET /patients/matches).
+/// Every field is optional; a blank one is not compared.
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct MatchQuery {
+    pub full_name: Option<String>,
+    pub father_name: Option<String>,
+    pub father_cnic: Option<String>,
+    pub phone: Option<String>,
+}
+/// A registered child who may be the one being registered again.
+#[derive(Serialize, TS, sqlx::FromRow)]
+pub struct PatientMatch {
+    pub id: String,
+    pub reg_no: String,
+    pub full_name: String,
+    pub father_name: String,
+    /// Why it matched: `name_and_father`, `cnic` or `phone` (the strongest first).
+    #[sqlx(skip)]
+    pub reason: String,
+    #[serde(skip)]
+    #[ts(skip)]
+    pub phone: String,
+    #[serde(skip)]
+    #[ts(skip)]
+    pub secondary_phone: Option<String>,
+    #[serde(skip)]
+    #[ts(skip)]
+    pub father_cnic: Option<String>,
 }
 #[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]

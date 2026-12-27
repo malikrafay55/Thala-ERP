@@ -235,14 +235,20 @@ pub async fn overdue(s: &App, h: &HeaderMap, f: Filters) -> Result<Vec<Pledge>> 
         let Some(start) = d.pledge_start else {
             continue;
         };
-        let begin = reg::event_date(&start, "1900-01-01", false)?;
-        let last = d
+        // A donor whose pledge dates cannot be read (legacy data) is left out, not the list.
+        let Ok(begin) = reg::event_date(&start, "1900-01-01", false) else {
+            continue;
+        };
+        let end = match d
             .pledge_end
             .as_ref()
             .map(|e| reg::event_date(e, &start, false))
-            .transpose()?
-            .unwrap_or(cutoff)
-            .min(cutoff.pred_opt().ok_or(INVALID)?);
+        {
+            Some(Err(_)) => continue,
+            Some(Ok(e)) => e,
+            None => cutoff,
+        };
+        let last = end.min(cutoff.pred_opt().ok_or(INVALID)?);
         if last < begin {
             continue;
         }
@@ -259,6 +265,99 @@ pub async fn overdue(s: &App, h: &HeaderMap, f: Filters) -> Result<Vec<Pledge>> 
             })
         }
     }
+    Ok(rows)
+}
+
+/// Monthly pledges with a payment due by `days` from today (default 14), the earliest first.
+/// A pledge month falls due on its last day; payments count as in [`overdue`], through today.
+/// `amount_paisa` is what is still owed for the first month they do not cover, `owed_paisa` and
+/// `months` what is owed for every month falling due by the window's end. A donor whose pledge
+/// dates cannot be read (legacy data) is left out rather than failing the list.
+pub async fn due(s: &App, h: &HeaderMap, w: DueWindow) -> Result<Vec<PledgeDue>> {
+    use chrono::Datelike;
+    let (mut tx, _) = auth::access(s, h, MODULE, false).await?;
+    let days = w.days.unwrap_or(14);
+    if !(0..=62).contains(&days) {
+        return Err(INVALID);
+    }
+    let today = reg::today();
+    let until = today + chrono::Duration::days(days);
+    let month_end = |d: chrono::NaiveDate| {
+        d.with_day(1)
+            .and_then(|f| f.checked_add_months(chrono::Months::new(1)))
+            .and_then(|n| n.pred_opt())
+    };
+    let paid: std::collections::HashMap<String, i64> =
+        repo::pledge_paid(&mut tx, &today.to_string())
+            .await?
+            .into_iter()
+            .collect();
+    let mut rows = vec![];
+    for d in repo::directory(&mut tx, None).await? {
+        let Some(start) = d.pledge_start.as_deref() else {
+            continue;
+        };
+        if d.pledge_paisa <= 0 {
+            continue;
+        }
+        let Ok(begin) = reg::event_date(start, "1900-01-01", false) else {
+            continue;
+        };
+        let last = match d
+            .pledge_end
+            .as_deref()
+            .map(|e| reg::event_date(e, start, false))
+        {
+            Some(Err(_)) => continue,
+            Some(Ok(e)) => e.min(until),
+            None => until,
+        };
+        if last < begin {
+            continue;
+        }
+        let months = i64::from(
+            12 * (last.year() - begin.year()) + last.month() as i32 - begin.month() as i32 + 1,
+        );
+        let given = paid.get(&d.id).copied().unwrap_or(0);
+        let covered = given / d.pledge_paisa;
+        if covered >= months {
+            continue;
+        }
+        let Some(first_open) = begin
+            .with_day(1)
+            .and_then(|b| b.checked_add_months(chrono::Months::new(covered as u32)))
+        else {
+            continue;
+        };
+        let Some(due_on) = month_end(first_open) else {
+            continue;
+        };
+        if due_on > until {
+            continue;
+        }
+        // Months from the first open one whose last day falls by the window's end.
+        let mut open = 0i64;
+        let mut m = first_open;
+        while open < months - covered {
+            match month_end(m) {
+                Some(e) if e <= until => open += 1,
+                _ => break,
+            }
+            let Some(n) = m.checked_add_months(chrono::Months::new(1)) else {
+                break;
+            };
+            m = n;
+        }
+        rows.push(PledgeDue {
+            donor_id: d.id,
+            name: d.name,
+            due_on: due_on.to_string(),
+            amount_paisa: (covered + 1) * d.pledge_paisa - given,
+            owed_paisa: (covered + open) * d.pledge_paisa - given,
+            months: open as u32,
+        })
+    }
+    rows.sort_by(|a, b| a.due_on.cmp(&b.due_on).then(a.name.cmp(&b.name)));
     Ok(rows)
 }
 

@@ -197,7 +197,7 @@ for (const [value, ok] of [
 }
 lists["/payment-accounts"] = [{ id: "a1", name: "Cash in Hand" }];
 lists["/patients"] = [{ id: "p1", reg_no: "REG-2025-0001" }];
-for (const amount of ["-10000", "0", "10.5"]) {
+for (const amount of ["-10000", "0", "10.555", "1,000"]) {
   const [r] = await preview(
     spec("aid"),
     row("aid", [
@@ -219,6 +219,80 @@ for (const amount of ["-10000", "0", "10.5"]) {
   assert(r.error, amount);
 }
 console.log("PASS negative, zero, fractional and malformed amounts refused");
+
+// Amounts are written in rupees and sent in paisa.
+assert(header(spec("aid")).includes("amount_rupees"));
+assert(!header(spec("aid")).some((h) => h.endsWith("_paisa")));
+for (const [amount, paisa] of [
+  ["2500", 250000],
+  ["2500.5", 250050],
+  ["2500.50", 250050],
+]) {
+  const [r] = await preview(
+    spec("aid"),
+    row("aid", [
+      "aid-rupees-" + amount,
+      "REG-2025-0001",
+      "2025-01-01",
+      "ration_other",
+      amount,
+      "general",
+      "cash",
+      "Cash in Hand",
+      "Example",
+      "",
+      "false",
+      "",
+    ]),
+    "",
+  );
+  assert.equal(r.error, undefined, amount);
+  assert.equal(r.body.amount_paisa, paisa, amount);
+}
+console.log("PASS amounts in rupees are converted to paisa on import");
+
+// A file exported before the rupees change has *_paisa headers and paisa values.
+{
+  const cellsOf = (ref, amount) => [
+    ref,
+    "REG-2025-0001",
+    "2025-01-01",
+    "ration_other",
+    amount,
+    "general",
+    "cash",
+    "Cash in Hand",
+    "Example",
+    "",
+    "false",
+    "",
+  ];
+  const old = header(spec("aid")).map((h) => h.replace(/_rupees$/, "_paisa"));
+  const text = (cells) =>
+    [old, cells].map((r) => r.join(",")).join("\r\n") + "\r\n";
+  const [r] = await preview(
+    spec("aid"),
+    text(cellsOf("aid-old-1", "250050")),
+    "",
+  );
+  assert.equal(r.error, undefined);
+  assert.equal(r.body.amount_paisa, 250050);
+  assert.equal(r.cells[4], "2500.50");
+  for (const bad of ["2500.50", "-5", "12a"]) {
+    const [e] = await preview(spec("aid"), text(cellsOf("aid-old-x", bad)), "");
+    assert.match(e.error ?? "", /older file gives whole paisa/, bad);
+  }
+  // Mixed or unknown names are still refused.
+  await assert.rejects(
+    preview(
+      spec("aid"),
+      text(cellsOf("aid-old-2", "100")).replace("amount_paisa", "amount_pkr"),
+      "",
+    ),
+    /column 5 should be amount_rupees/,
+  );
+}
+console.log("PASS files with the older paisa headers still import");
 
 // Zakat for a family that is not Zakat eligible needs a reason: the aid and medicine
 // templates carry a zakat_reason column, sent to the server with the row.
@@ -291,7 +365,7 @@ assert.deepEqual(
   [
     [true, "Already imported", undefined],
     [false, undefined, undefined],
-    [false, undefined, "Duplicate source_ref in this file"],
+    [false, undefined, "This record number is used twice in this file"],
   ],
 );
 lists["/medicines"] = [];

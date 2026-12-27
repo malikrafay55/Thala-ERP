@@ -13,6 +13,17 @@ pub struct DemandRow {
     pub ready: u32,
     pub unassigned: u32,
     pub shortage: bool,
+    /// With `window=7` only: bags needed and bags arranged on each of the next 7 days, today first.
+    /// Overdue bookings count on today.
+    #[serde(default)]
+    pub by_day: Vec<DayDemand>,
+}
+#[derive(serde::Serialize, serde::Deserialize, ts_rs::TS, Clone, Default)]
+#[serde(deny_unknown_fields)]
+pub struct DayDemand {
+    pub date: String,
+    pub bags: u32,
+    pub arranged: u32,
 }
 #[derive(serde::Serialize, serde::Deserialize, ts_rs::TS, Clone, sqlx::FromRow)]
 #[serde(deny_unknown_fields)]
