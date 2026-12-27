@@ -23,7 +23,7 @@ import type {
 } from "../../shared/api/generated";
 import { formatDate, formatMonth, isoToday } from "../../shared/format/date";
 import { rupees } from "../../shared/format/figures";
-import { plural, spaceUnits } from "../../shared/format/text";
+import { pledgeOwed, plural, spaceUnits } from "../../shared/format/text";
 import { Button } from "../../shared/ui/button";
 import { ConfirmDialog } from "../../shared/ui/ConfirmDialog";
 import {
@@ -1470,7 +1470,7 @@ export function BalancesCard({
                   {"Due " + shortDay(p.due_on)}
                 </td>
                 <td className={cn(td, "text-right tabular-nums")}>
-                  {rupees(p.amount_paisa)}
+                  {owedText(p)}
                 </td>
               </tr>
             ))}
@@ -1479,6 +1479,13 @@ export function BalancesCard({
       )}
     </Card>
   );
+}
+
+/** What a pledge donor owes on the due date: one month's amount, or the total and the months when
+ * more than one month is open (review loop 2 #3). */
+export function owedText(p: PledgeDue): string {
+  const o = pledgeOwed(p);
+  return rupees(o.paisa) + (o.months > 1 ? " for " + o.months + " months" : "");
 }
 
 const STEPS: Record<string, { title: string; detail: string; action: string }> =

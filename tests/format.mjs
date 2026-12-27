@@ -138,3 +138,16 @@ console.log(
   assert.equal(shortClinicDay("2027-01-02", "2026-12-31"), "Sat 2 Jan 2027");
   console.log("PASS next clinic day skips the weekly off day");
 }
+
+{
+  const { pledgeOwed } = await import("../src/shared/format/text.ts");
+  assert.deepEqual(
+    pledgeOwed({ amount_paisa: 500000, owed_paisa: 2800000, months: 3 }),
+    { paisa: 2800000, months: 3 },
+  );
+  assert.deepEqual(
+    pledgeOwed({ amount_paisa: 500000, owed_paisa: 500000, months: 1 }),
+    { paisa: 500000, months: 1 },
+  );
+  console.log("PASS a pledge owed for several months shows the total");
+}

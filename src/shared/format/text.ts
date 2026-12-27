@@ -81,3 +81,15 @@ export function labUnit(unit: string | null | undefined): string {
       "×10" + Array.from(p, (d) => SUPERSCRIPT[Number(d)]).join(""),
   );
 }
+
+/** What a pledge donor owes on the due date: one month's amount, or the total over every open month
+ * when more than one is open (review loop 2 #3). */
+export function pledgeOwed(p: {
+  amount_paisa: number;
+  owed_paisa: number;
+  months: number;
+}): { paisa: number; months: number } {
+  return p.months > 1
+    ? { paisa: p.owed_paisa, months: p.months }
+    : { paisa: p.amount_paisa, months: 1 };
+}

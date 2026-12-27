@@ -52,6 +52,7 @@ import {
   QueueCard,
   SetupCard,
   StockCard,
+  owedText,
   UndoDialog,
 } from "./cards";
 import {
@@ -723,11 +724,14 @@ export function Home({
         action,
         null,
         "Also for you today",
-        (due.data ?? []).slice(0, 2).map((d) => ({
-          tone: "warn" as const,
-          lead: "Pledge due " + shortDay(d.due_on),
-          rest: "from " + d.name + ", " + rupees(d.amount_paisa) + ".",
-        })),
+        (due.data ?? [])
+          .filter((d) => !latePledges.some((x) => x.donor_id === d.donor_id))
+          .slice(0, 2)
+          .map((d) => ({
+            tone: "warn" as const,
+            lead: "Pledge due " + shortDay(d.due_on),
+            rest: "from " + d.name + ", " + owedText(d) + ".",
+          })),
       );
     }
   }
