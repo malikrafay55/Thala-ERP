@@ -40,13 +40,13 @@ pub async fn stock_batches(tx: &mut Tx<'_>, key: Option<&str>) -> Result<Vec<Bat
 }
 /// Units issued per medicine on days from `since` to `until`, both included.
 /// For each medicine ever issued up to `until`: units issued from `since` to `until`, and the day
-/// of its first issue.
+/// of its first issue; a legacy date that is not YYYY-MM-DD does not count as the first issue.
 pub async fn usage(
     tx: &mut Tx<'_>,
     since: &str,
     until: &str,
-) -> Result<Vec<(String, i64, String)>> {
-    Ok(sqlx::query_as("SELECT b.medicine_id,coalesce(sum(CASE WHEN m.issued_on>=?1 THEN m.quantity END),0),min(m.issued_on) FROM medicine_issuances m JOIN medicine_stock_batches b ON b.id=m.batch_id WHERE m.deleted_at IS NULL AND m.issued_on<=?2 GROUP BY b.medicine_id").bind(since).bind(until).fetch_all(&mut **tx).await?)
+) -> Result<Vec<(String, i64, Option<String>)>> {
+    Ok(sqlx::query_as("SELECT b.medicine_id,coalesce(sum(CASE WHEN m.issued_on>=?1 THEN m.quantity END),0),min(CASE WHEN m.issued_on GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' THEN m.issued_on END) FROM medicine_issuances m JOIN medicine_stock_batches b ON b.id=m.batch_id WHERE m.deleted_at IS NULL AND m.issued_on<=?2 GROUP BY b.medicine_id").bind(since).bind(until).fetch_all(&mut **tx).await?)
 }
 pub async fn insert_stock_batches(
     tx: &mut Tx<'_>,

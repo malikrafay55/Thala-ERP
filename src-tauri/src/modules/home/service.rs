@@ -221,7 +221,7 @@ pub async fn follow_up(s: &App, h: &HeaderMap) -> Result<FollowUp> {
         _ => None,
     };
     if !can("medicines") && ferritin.is_none() {
-        return Ok(FollowUp { rows });
+        return Ok(FollowUp { rows, left_out: 0 });
     }
     let kids: std::collections::HashMap<String, repo::Child> = repo::children(&mut tx)
         .await?
@@ -260,6 +260,7 @@ pub async fn follow_up(s: &App, h: &HeaderMap) -> Result<FollowUp> {
             ..AlertRow::blank()
         }
     };
+    let mut left_out = 0u32;
     if can("medicines") {
         let names = CHELATORS.iter().map(|(n, _)| *n).collect::<Vec<_>>();
         // The newest issue of each name, then of each generic, so a brand and its generic count
@@ -270,8 +271,9 @@ pub async fn follow_up(s: &App, h: &HeaderMap) -> Result<FollowUp> {
             let Some(generic) = chelator(&i.name) else {
                 continue;
             };
-            // One unreadable legacy date leaves that issue out, not the whole card.
+            // One unreadable legacy date leaves that issue out, not the whole card; it is counted.
             let Ok(on) = i.issued_on.parse::<NaiveDate>() else {
+                left_out += 1;
                 continue;
             };
             let child = newest.entry(i.patient_id.clone()).or_default();
@@ -324,11 +326,13 @@ pub async fn follow_up(s: &App, h: &HeaderMap) -> Result<FollowUp> {
             if f.ordered {
                 continue;
             }
-            // A child whose last date cannot be read is left out rather than failing the card.
+            // A child whose last date cannot be read is left out rather than failing the card, and
+            // counted.
             let Some(due) = day(f.last_on.as_deref().unwrap_or(&c.registered_on))
                 .ok()
                 .and_then(|b| b.checked_add_months(chrono::Months::new(months)))
             else {
+                left_out += 1;
                 continue;
             };
             if (due - today).num_days() > 7 {
@@ -339,7 +343,7 @@ pub async fn follow_up(s: &App, h: &HeaderMap) -> Result<FollowUp> {
             rows.push(r);
         }
     }
-    Ok(FollowUp { rows })
+    Ok(FollowUp { rows, left_out })
 }
 
 fn month_start(d: NaiveDate) -> Result<NaiveDate> {

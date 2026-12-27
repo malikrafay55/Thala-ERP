@@ -884,11 +884,14 @@ export function FollowCard({
   act,
   can,
   all,
+  leftOut = 0,
 }: {
   rows: AlertRow[];
   today: string;
   open?: (x: AlertRow) => void;
   act: (x: AlertRow) => void;
+  /** Records with an unreadable date that Follow up left out; shown to a manager only. */
+  leftOut?: number;
   /** What this account may do, which decides each row's action. */
   can?: { arrange?: boolean; checkup?: boolean };
   all?: () => void;
@@ -999,6 +1002,14 @@ export function FollowCard({
             </p>
           )}
         </div>
+      )}
+      {leftOut > 0 && (
+        <p className="px-4 pb-3 text-caption text-muted-foreground">
+          {plural(leftOut, "record is", "records are")} left out because a date
+          on {leftOut === 1 ? "it" : "them"} cannot be read. Correct the date on
+          the child's file or medicine issue to bring{" "}
+          {leftOut === 1 ? "it" : "them"} back.
+        </p>
       )}
     </Card>
   );

@@ -200,7 +200,7 @@ pub async fn rates(
     {
         // A legacy issue with an unreadable date leaves its medicine without a rate, not the
         // whole list without figures.
-        let Ok(first) = first.parse::<chrono::NaiveDate>() else {
+        let Some(Ok(first)) = first.map(|f| f.parse::<chrono::NaiveDate>()) else {
             continue;
         };
         let days = ((today - first).num_days() + 1).clamp(MIN_RATE_DAYS, RATE_DAYS);

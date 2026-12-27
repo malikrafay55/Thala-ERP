@@ -1000,6 +1000,9 @@ export function Home({
             act={followAct}
             can={{ arrange, checkup: doctor }}
             all={link("alerts")}
+            leftOut={
+              superAdmin || write("administration") ? follow.data.left_out : 0
+            }
           />
         )
       )

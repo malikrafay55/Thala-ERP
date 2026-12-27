@@ -66,6 +66,9 @@ pub struct QueueRow {
 #[serde(deny_unknown_fields)]
 pub struct FollowUp {
     pub rows: Vec<AlertRow>,
+    /// Records left out because a date on them cannot be read (legacy data): chelator issues and
+    /// children whose last ferritin or registration date is unreadable. Home tells a manager.
+    pub left_out: u32,
 }
 /// `GET /home/month`: the month so far. Each part is null without view on its module.
 #[derive(Serialize, Deserialize, TS, Clone, Default)]

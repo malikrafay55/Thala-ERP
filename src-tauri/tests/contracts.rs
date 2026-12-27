@@ -1367,6 +1367,40 @@ async fn m4_days_left_from_the_issue_rate() {
     c.post("issues", issue(&p, &b, 91), 201).await;
     assert_eq!(c.get("stock", 200).await[0]["days_left"], 0);
 }
+/// Review loop 2 #6: a legacy issue with a garbled date does not become the medicine's first issue,
+/// so its days left still shows; on Home it is left out of Follow up and counted.
+#[tokio::test]
+async fn garbled_issue_dates_are_counted_not_first() {
+    let (c, _dir, p, db) = Client::fixture().await;
+    let m = c.item("Rate", 1).await;
+    let b = c.receive(&m, 120, 100, "purchased").await;
+    c.post("issues", issue(&p, &b, 9), 201).await;
+    let x = c.post("issues", issue(&p, &b, 9), 201).await;
+    sqlx::query("UPDATE medicine_issuances SET issued_on='12/01/2025' WHERE id=?")
+        .bind(key(&x))
+        .execute(&db)
+        .await
+        .unwrap();
+    assert!(c.get("stock", 200).await[0]["days_left"].is_number());
+    let d = c
+        .post(
+            "medicines",
+            json!({"name":"Deferasirox","strength":"500 mg","unit":"tablet","low_threshold":0}),
+            201,
+        )
+        .await;
+    let db2 = c.receive(&d, 400, 200, "purchased").await;
+    let mut v = issue(&p, &db2, 30);
+    v["duration_days"] = json!(30);
+    let y = c.post("issues", v, 201).await;
+    assert_eq!(c.get("home/follow-up", 200).await["left_out"], 0);
+    sqlx::query("UPDATE medicine_issuances SET issued_on='31-12-2025' WHERE id=?")
+        .bind(key(&y))
+        .execute(&db)
+        .await
+        .unwrap();
+    assert_eq!(c.get("home/follow-up", 200).await["left_out"], 1);
+}
 #[tokio::test]
 async fn m4_repeat_boundary_and_atomicity() {
     let (c, _dir, p, _db) = Client::fixture().await;
