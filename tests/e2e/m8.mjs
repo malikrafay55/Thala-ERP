@@ -436,12 +436,18 @@ export async function exerciseM8({ page, browser }) {
     await page.evaluate(() => window.__CLINIC__),
   );
   await other.goto(ORIGIN);
-  // Sign-in: the edition is named, the password can be shown, Caps Lock is warned about,
-  // and Forgot password? opens the recovery-key form with plain errors.
-  await other
-    .locator("[data-edition]")
-    .getByText(/^Thalas, live clinic records$/)
-    .waitFor();
+  // Sign-in: the edition is named in the title with no line above it, the password can be
+  // shown, Caps Lock is warned about, and Forgot password? opens the recovery-key form with
+  // plain errors.
+  await other.getByRole("heading", { name: "Sign in to Thalas" }).waitFor();
+  assert.equal(
+    await other.locator("main").getByText(/live clinic records/).count(),
+    0,
+  );
+  assert.equal(
+    await other.locator("[data-edition]").textContent(),
+    "Use your own username and password for this computer.",
+  );
   // The edition note lives in Help, not on the sign-in form.
   assert.equal(
     await other

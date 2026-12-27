@@ -326,23 +326,16 @@ export function Login({
           <Brand />
         </div>
         <div className="rounded-lg border bg-card p-6 text-card-foreground shadow-sm sm:p-8">
-          <p className="text-sm font-medium text-muted-foreground" data-edition>
-            {review ? (
-              <>
-                <span className="text-info">Thalas Review</span>, synthetic test
-                data only
-              </>
-            ) : (
-              "Thalas, live clinic records"
-            )}
-          </p>
           <h1
             id="login-title"
-            className="mt-2 text-display leading-tight font-semibold"
+            className="text-display leading-tight font-semibold"
           >
             {heading}
           </h1>
-          <p className="mt-2 mb-6 text-body text-muted-foreground">{lead}</p>
+          <p className="mt-2 mb-6 text-body text-muted-foreground" data-edition>
+            {lead}
+            {review && " This edition holds synthetic test data only."}
+          </p>
           {view === "recover" ? recoverForm : signIn}
         </div>
       </div>
