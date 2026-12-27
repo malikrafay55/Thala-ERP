@@ -553,7 +553,7 @@ export function AttendanceGrid({
                             !v &&
                               can &&
                               !off &&
-                              "outline-1 -outline-offset-[7px] outline-input outline-dashed dark:outline-muted-foreground/60",
+                              "outline-1 -outline-offset-[7px] outline-input outline-dashed dark:outline-muted-foreground",
                             v && STYLE[v],
                             changed &&
                               "underline decoration-2 underline-offset-2",
