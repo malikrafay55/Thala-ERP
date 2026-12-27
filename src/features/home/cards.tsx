@@ -21,7 +21,12 @@ import type {
   QueueRow,
   SetupStep,
 } from "../../shared/api/generated";
-import { formatDate, formatMonth, isoToday } from "../../shared/format/date";
+import {
+  formatDate,
+  formatMonth,
+  isoToday,
+  keepDates,
+} from "../../shared/format/date";
 import { rupees } from "../../shared/format/figures";
 import { pledgeOwed, plural, spaceUnits } from "../../shared/format/text";
 import { Button } from "../../shared/ui/button";
@@ -1734,9 +1739,9 @@ export function Blockers({
           />
           <div>
             <b className={b.tone === "danger" ? "text-danger" : "text-warn"}>
-              {b.lead}
+              {keepDates(b.lead)}
             </b>{" "}
-            {b.rest}
+            {keepDates(b.rest)}
           </div>
           {b.action && <Go onClick={b.action.run}>{b.action.label}</Go>}
         </div>
