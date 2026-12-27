@@ -1027,10 +1027,10 @@ function DonorSummary({
           </p>
         </div>
         <dl className="grid gap-1 border-t pt-3">
-          {FUNDS.map(([f, t]) => (
+          {["general", "sadaqah", "zakat"].map((f) => (
             <SummaryRow
               key={f}
-              label={`To the ${t} fund`}
+              label={`To the ${word(FUNDS, f)} fund`}
               value={rupees(m.byFund[f] ?? 0)}
             />
           ))}
