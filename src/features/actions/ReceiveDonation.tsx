@@ -27,6 +27,8 @@ import { Input } from "../../shared/ui/input";
 import { usePrintPreview } from "../../shared/ui/PrintPreview";
 import { FUNDS, METHODS } from "../donations/vocab";
 
+/** A phone as its digits, so "0300-1234567" and "03001234567" read as the same number. */
+const digitsOf = (phone?: string | null) => (phone ?? "").replace(/\D/g, "");
 /** How many donors the typeahead lists under the name box. */
 const SHOWN = 6;
 
@@ -58,7 +60,8 @@ export function ReceiveDonation({
     if (print.preview) shown.current = true;
     else if (shown.current) close();
   }, [print.preview, close]);
-  // A walk-in donor saved before the donation was refused: a second Save reuses them.
+  // A walk-in donor saved before the donation was refused: a second Save reuses them, with any
+  // name or phone corrected since. Leaving keeps them as a donor with no gift (harmless).
   const created = useRef<FinancialDonor | undefined>(undefined);
   const donorKey = useRef(crypto.randomUUID());
   const chosen = donors.data?.find((x) => x.id === picked);
@@ -82,19 +85,19 @@ export function ReceiveDonation({
   async function save(f: FormData) {
     let who = chosen;
     if (adding) {
+      const v: FinancialDonorInput = {
+        name: val(f, "donor_name"),
+        phone: val(f, "donor_phone") || null,
+        email: null,
+        city: null,
+        country: null,
+        kind: "one_time",
+        pledge_paisa: 0,
+        pledge_start: null,
+        pledge_end: null,
+      };
       who = created.current;
-      if (!who) {
-        const v: FinancialDonorInput = {
-          name: val(f, "donor_name"),
-          phone: val(f, "donor_phone") || null,
-          email: null,
-          city: null,
-          country: null,
-          kind: "one_time",
-          pledge_paisa: 0,
-          pledge_start: null,
-          pledge_end: null,
-        };
+      if (!who)
         who = (
           await request<FinancialDonor>(
             "/financial-donors",
@@ -104,8 +107,21 @@ export function ReceiveDonation({
             donorKey.current,
           )
         ).data;
-        created.current = who;
-      }
+      else if (
+        who.name.trim() !== v.name.trim() ||
+        digitsOf(who.phone) !== digitsOf(v.phone)
+      )
+        // The donation was refused after the donor was added, and the clerk then corrected the
+        // name or phone: the donor just added takes the correction (review loop 3 #5).
+        who = (
+          await request<FinancialDonor>(
+            "/financial-donors/" + who.id,
+            "PATCH",
+            { ...v, reason: "Corrected while receiving a donation" },
+            who.updated_at,
+          )
+        ).data;
+      created.current = who;
     }
     if (!who) throw Error("Choose the donor, or add a new donor.");
     const r = await request<Donation>(

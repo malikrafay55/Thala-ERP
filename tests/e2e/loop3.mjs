@@ -230,4 +230,78 @@ export async function exerciseLoop3({ page }) {
   console.log(
     "PASS Close the day: a booking rebooked with a committed donor keeps the donor and the message asks to check they can come on the new day",
   );
+
+  // 4. Receive donation: the walk-in donor added before a refused save takes a corrected name --
+  await page.keyboard.press("Escape");
+  const accounts = await api("GET", "/payment-accounts");
+  const cash = accounts.find((a) => a.kind === "cash_in_hand");
+  await page.keyboard.press("Control+k");
+  await box.waitFor();
+  await box.fill("receive donation");
+  await page
+    .getByRole("group", { name: "Donations" })
+    .getByRole("option", { name: /^Receive donation/ })
+    .first()
+    .click();
+  const receive = page.getByRole("dialog").filter({
+    has: page.getByRole("heading", { name: "Receive donation", exact: true }),
+  });
+  await receive.waitFor();
+  await receive
+    .getByRole("textbox", { name: "Donor" })
+    .fill("Nargis Retry Synthetic");
+  await receive
+    .getByRole("button", { name: 'New donor "Nargis Retry Synthetic"' })
+    .click();
+  await receive
+    .getByRole("textbox", { name: "Phone (optional)" })
+    .fill("03215550601");
+  await receive.locator('[name="amount"]').fill("1500");
+  await receive.locator('[name="account_id"]').selectOption(cash.id);
+  // The first donation save is refused after the donor was added.
+  let refused = 0;
+  const gifts = (url) => new URL(url).pathname.endsWith("/donations");
+  const refuse = async (route) => {
+    if (route.request().method() !== "POST" || refused) return route.fallback();
+    refused++;
+    return route.fulfill({
+      status: 409,
+      contentType: "application/json",
+      body: JSON.stringify({
+        error: { code: "CONFLICT", message: "Synthetic refusal" },
+      }),
+    });
+  };
+  await page.route(gifts, refuse);
+  try {
+    await receive.getByRole("button", { name: "Save donation" }).click();
+    for (let i = 0; i < 50 && !refused; i++) await page.waitForTimeout(100);
+    assert.equal(refused, 1, "the first save was refused");
+    await receive
+      .getByRole("button", { name: "Save donation" })
+      .and(page.locator(":enabled"))
+      .waitFor();
+    await receive
+      .getByRole("textbox", { name: "Donor name" })
+      .fill("Nargis Retried Synthetic");
+    await receive.getByRole("button", { name: "Save donation" }).click();
+    const saved = page.getByRole("dialog", { name: "Donation saved" });
+    await saved.getByText(/from Nargis Retried Synthetic\.$/).waitFor();
+    await saved.getByRole("button", { name: "Done" }).click();
+    await saved.waitFor({ state: "hidden" });
+  } finally {
+    await page.unroute(gifts, refuse);
+  }
+  const donors = await api("GET", "/financial-donors?sort=name");
+  const fixed = donors.filter((d) => /^Nargis Retr/.test(d.name));
+  assert.deepEqual(
+    fixed.map((d) => d.name),
+    ["Nargis Retried Synthetic"],
+    "one donor, with the corrected name",
+  );
+  const given = await api("GET", "/donations?donor_id=" + fixed[0].id);
+  assert.equal(given.length, 1);
+  console.log(
+    "PASS Receive donation: after a refused save, a corrected walk-in name updates the donor just added and the donation saves once",
+  );
 }
