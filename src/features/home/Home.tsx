@@ -872,7 +872,7 @@ export function Home({
     ? []
     : [followCard, side === stockCard ? null : stockCard].filter(Boolean);
   return (
-    <div className="grid w-full gap-4">
+    <div className="@container grid w-full gap-4">
       <div className="flex flex-wrap items-center gap-4">
         <div className="min-w-0 flex-1 basis-[20rem]">
           <h1 className="text-title leading-tight font-semibold">
@@ -902,7 +902,7 @@ export function Home({
           className={cn(
             "grid items-start gap-4",
             top.length > 1
-              ? "grid-cols-[minmax(0,1fr)_368px] max-[1100px]:grid-cols-1"
+              ? "grid-cols-[minmax(0,1fr)_344px] @max-[1000px]:grid-cols-1"
               : "grid-cols-1",
           )}
         >
@@ -916,7 +916,7 @@ export function Home({
           className={cn(
             "grid items-start gap-4",
             low.length > 1
-              ? "grid-cols-[minmax(0,1fr)_368px] max-[1100px]:grid-cols-1"
+              ? "grid-cols-[minmax(0,1fr)_344px] @max-[1000px]:grid-cols-1"
               : "grid-cols-1",
           )}
         >

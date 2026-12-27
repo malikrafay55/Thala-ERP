@@ -122,8 +122,8 @@ export function Card({
 }
 
 const th =
-  "border-y px-1.5 py-1.5 text-left text-caption font-medium whitespace-nowrap text-muted-foreground first:pl-4 last:pr-4";
-const td = "border-b px-1.5 py-[7px] align-middle first:pl-4 last:pr-4";
+  "border-y px-[5px] py-1.5 text-left text-caption font-medium whitespace-nowrap text-muted-foreground first:pl-4 last:pr-4";
+const td = "border-b px-[5px] py-[7px] align-middle first:pl-4 last:pr-4";
 
 /** Today's queue: waiting, in the chair, not here yet and done, each with one action. */
 export function QueueCard({
@@ -211,14 +211,16 @@ export function QueueCard({
         <td className={td}>
           <Go
             onClick={open ? () => open(r) : undefined}
-            className="block text-left font-semibold text-foreground"
+            className="block max-w-[8.5rem] truncate text-left font-semibold text-foreground"
             label={"Open " + r.name + "'s profile"}
           >
             {r.name}
           </Go>
-          <small className="block text-caption text-muted-foreground">
-            <span className="whitespace-nowrap">{r.reg_no + ","}</span>{" "}
-            <span className="whitespace-nowrap">{r.place.split(", ")[0]}</span>
+          <small
+            className="block max-w-[8.5rem] truncate text-caption text-muted-foreground"
+            title={r.reg_no + ", " + r.place.split(", ")[0]}
+          >
+            {r.reg_no + ", " + r.place.split(", ")[0]}
           </small>
         </td>
         <td className={cn(td, "font-bold")}>{groupName(r.blood_group)}</td>
@@ -240,15 +242,17 @@ export function QueueCard({
         <td className={cn(td, "leading-snug")}>
           <span
             className={cn(
+              "block max-w-[8.5rem] truncate",
               blood.tone === "danger" && "font-semibold text-danger",
             )}
+            title={blood.main}
           >
             {blood.main}
           </span>
           {blood.sub && (
             <small
               className={cn(
-                "block text-caption",
+                "block max-w-[8.5rem] truncate text-caption",
                 blood.tone === "warn" ? "text-warn" : "text-muted-foreground",
               )}
             >
@@ -321,7 +325,7 @@ export function QueueCard({
               <th className={th}>Wait</th>
               <th className={th}>Child</th>
               <th className={th}>Group</th>
-              <th className={th}>Hb before, last 6 visits</th>
+              <th className={th}>Hb, last 6 visits</th>
               <th className={th}>Blood</th>
               <th className={th}>
                 <span className="sr-only">Action</span>
@@ -1423,7 +1427,7 @@ export function HomeSkeleton() {
     <Skeleton className={cn("motion-reduce:animate-none", c)} />
   );
   return (
-    <div role="status" className="grid w-full gap-4">
+    <div role="status" className="@container grid w-full gap-4">
       <span className="sr-only">Loading Home</span>
       <div className="flex items-center gap-4">
         <div className="grid gap-2">
@@ -1451,7 +1455,7 @@ export function HomeSkeleton() {
           {sk("h-3.5 w-[75%]")}
         </div>
       </section>
-      <div className="grid grid-cols-[minmax(0,1fr)_368px] items-start gap-4 max-[1100px]:grid-cols-1">
+      <div className="grid grid-cols-[minmax(0,1fr)_344px] items-start gap-4 @max-[1000px]:grid-cols-1">
         <Card
           title="Today's queue"
           busy
