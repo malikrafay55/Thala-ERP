@@ -936,7 +936,7 @@ export function Registration({
           )}
         </div>
 
-        <footer className="sticky bottom-0 z-10 mt-8 -mb-2 flex items-center justify-between gap-3 border-t bg-background py-3">
+        <footer className="sticky bottom-0 z-10 mt-8 -mx-3 -mb-2 flex items-center justify-between gap-3 border-t bg-card px-3 py-3 shadow-[0_-6px_12px_-8px_rgb(0_0_0/0.18)]">
           <Button
             type="button"
             variant="ghost"
