@@ -8,7 +8,7 @@ import {
   X,
 } from "lucide-react";
 import { Dialog as DialogPrimitive } from "radix-ui";
-import { toast } from "@/shared/ui/toast";
+import { toast } from "sonner";
 import { request } from "../api/client";
 import { useMedia } from "./Attachments";
 import { Button } from "./button";

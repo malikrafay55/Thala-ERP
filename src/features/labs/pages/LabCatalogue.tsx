@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { ChevronRight, MoreHorizontal, Plus } from "lucide-react";
-import { toast } from "@/shared/ui/toast";
+import { toast } from "sonner";
 import {
   addRecord,
   all,

@@ -18,7 +18,7 @@ import { FormSheet } from "../../../shared/ui/FormSheet";
 import { field, today, val } from "../../../shared/ui/Care";
 import type { MedicineInput, BatchInput } from "../../../shared/api/generated";
 import { addRecord, request, revivedNote } from "../../../shared/api/client";
-import { toast } from "@/shared/ui/toast";
+import { toast } from "sonner";
 import { formatDate, plural, searchKey } from "../../../shared/format";
 import { type Item, label, source, strength, useItems, whole } from "./shared";
 /** Stock level in words, never a badge. Only low and empty stock is coloured. */

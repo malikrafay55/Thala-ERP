@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronLeft, MoreHorizontal } from "lucide-react";
-import { toast } from "@/shared/ui/toast";
+import { toast } from "sonner";
 import { Medicines } from "../../medicines/components/Medicines";
 import { Assistance } from "../../aid";
 import { Labs } from "../../labs";

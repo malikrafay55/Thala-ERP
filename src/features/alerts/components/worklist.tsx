@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { request } from "../../../shared/api/client";
-import { toast } from "@/shared/ui/toast";
+import { toast } from "sonner";
 import type { AlertRow } from "../../../shared/api/generated";
 import {
   formatDate,

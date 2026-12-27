@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { MoreHorizontal } from "lucide-react";
-import { toast } from "@/shared/ui/toast";
+import { toast } from "sonner";
 import { Button } from "../../../shared/ui/button";
 import {
   Select,

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { CalendarCheck, ListFilter, MoreHorizontal } from "lucide-react";
-import { toast } from "@/shared/ui/toast";
+import { toast } from "sonner";
 import { request } from "../../../shared/api/client";
 import type { AlertRow, PrintData } from "../../../shared/api/generated";
 import { isoToday } from "../../../shared/format";

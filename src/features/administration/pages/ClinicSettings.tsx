@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { toast } from "@/shared/ui/toast";
+import { toast } from "sonner";
 import { request } from "../../../shared/api/client";
 import type {
   ClinicSettings as Settings,

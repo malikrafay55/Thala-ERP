@@ -11,7 +11,7 @@ import {
   type Preview,
 } from "../api/csv";
 import { Button } from "./button";
-import { toast } from "@/shared/ui/toast";
+import { toast } from "sonner";
 import { today } from "./Care";
 import { Input } from "./input";
 import { Label } from "./label";

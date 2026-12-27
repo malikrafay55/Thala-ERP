@@ -27,7 +27,7 @@ import {
 } from "../src/shared/format/exportName.ts";
 
 assert.equal(formatDate("2026-12-22"), "22 Dec 2026");
-// Toasts keep a written date on one line; other spaces stay ordinary.
+// Home keeps a written date on one line; other spaces stay ordinary.
 assert.equal(
   keepDates("Check Ali can come on 28 Dec 2026."),
   "Check Ali can come on 28\u00a0Dec\u00a02026.",

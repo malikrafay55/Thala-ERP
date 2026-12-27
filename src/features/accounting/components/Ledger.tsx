@@ -7,7 +7,7 @@ import {
   FileText,
   MoreHorizontal,
 } from "lucide-react";
-import { toast } from "@/shared/ui/toast";
+import { toast } from "sonner";
 import { recordToast } from "../../../shared/ui/recordToast";
 import { Button } from "../../../shared/ui/button";
 import { Input } from "../../../shared/ui/input";

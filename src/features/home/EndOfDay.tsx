@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { toast } from "@/shared/ui/toast";
+import { toast } from "sonner";
 import { request } from "../../shared/api/client";
 import type { QueueRow } from "../../shared/api/generated";
 import { formatDate, phoneText, placeName, plural } from "../../shared/format";

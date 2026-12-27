@@ -1,7 +1,7 @@
 import { Table as EmbeddedTable } from "@/shared/ui/table";
 import { useEffect, useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { toast } from "@/shared/ui/toast";
+import { toast } from "sonner";
 import { Button } from "../../../shared/ui/button";
 import {
   DropdownMenu,
