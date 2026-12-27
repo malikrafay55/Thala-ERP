@@ -1398,6 +1398,88 @@ async fn m4_repeat_boundary_and_atomicity() {
         .await;
     c.get(&format!("{url}-preview?month=2024-13"), 400).await;
 }
+#[tokio::test]
+async fn m4_usual_medicines_prefill_and_issue_together() {
+    let (c, _dir, p, _db) = Client::fixture().await;
+    let url = format!("patients/{p}/usual-medicines");
+    assert_eq!(c.get(&url, 200).await, json!([]));
+    let chelator = c.item("Chelator", 1).await;
+    let folic = c.item("Folic", 1).await;
+    let old = c.item("Stopped long ago", 1).await;
+    let late = c.receive(&chelator, 200, 50, "purchased").await;
+    let soon = c.receive(&chelator, 30, 5, "purchased").await;
+    let gift = c.receive(&folic, 90, 20, "in_kind").await;
+    let spent = c.receive(&old, 90, 10, "purchased").await;
+    // An issue more than 90 days before the latest one is not "usual" any more.
+    let mut v = issue(&p, &spent, 1);
+    v["issued_on"] = json!(day(-120));
+    c.post("issues", v, 201).await;
+    let mut v = issue(&p, &late, 4);
+    v["issued_on"] = json!(day(-40));
+    v["dosage"] = json!("Old dose");
+    c.post("issues", v, 201).await;
+    let mut v = issue(&p, &late, 6);
+    v["issued_on"] = json!(day(-10));
+    v["dosage"] = json!("2 tablets daily");
+    c.post("issues", v, 201).await;
+    let mut v = issue(&p, &gift, 3);
+    v["funding"] = json!("in_kind");
+    v["issued_on"] = json!(day(-10));
+    c.post("issues", v, 201).await;
+    let usual = c.get(&url, 200).await;
+    let rows = usual.as_array().unwrap();
+    assert_eq!(rows.len(), 2, "{usual}");
+    let chel = rows.iter().find(|x| x["name"] == "Chelator").unwrap();
+    // The newest dose, with the batch that expires first and the stock across batches.
+    assert_eq!(chel["dosage"], "2 tablets daily");
+    assert_eq!(chel["quantity"], 6);
+    assert_eq!(chel["last_issued_on"], day(-10));
+    assert_eq!(chel["batch_id"], key(&soon));
+    assert_eq!(chel["batch_remaining"], 5);
+    assert_eq!(chel["remaining"], 50 - 10 + 5);
+    assert_eq!(chel["funding"], "general");
+    let fol = rows.iter().find(|x| x["name"] == "Folic").unwrap();
+    assert_eq!(fol["funding"], "in_kind");
+    assert_eq!(fol["batch_id"], key(&gift));
+    // One line short of stock refuses the whole save.
+    let line = |b: &Value, n: i32, funding: &str| {
+        let mut v = issue(&p, b, n);
+        v["funding"] = json!(funding);
+        v
+    };
+    c.post(
+        &url,
+        json!({"items":[line(&late, 2, "general"), line(&soon, 6, "general")]}),
+        409,
+    )
+    .await;
+    assert_eq!(c.get("issues", 200).await.as_array().unwrap().len(), 4);
+    // Lines must be for this child; an empty save is refused.
+    c.post(&url, json!({"items":[]}), 400).await;
+    let mut other = line(&late, 1, "general");
+    other["patient_id"] = json!(id());
+    c.post(&url, json!({"items":[other]}), 400).await;
+    let body = json!({"items":[line(&soon, 5, "general"), line(&gift, 3, "in_kind")]});
+    let k = id();
+    let r = c.keyed(&url, &body, &k).await;
+    assert_eq!(r.0, 200, "{}", r.1);
+    assert_eq!(r.1["data"].as_array().unwrap().len(), 2);
+    // A retry answers the first save and issues nothing more.
+    assert_eq!(c.keyed(&url, &body, &k).await.1["data"], r.1["data"]);
+    assert_eq!(c.get("issues", 200).await.as_array().unwrap().len(), 6);
+    let after = c.get(&url, 200).await;
+    let chel = after
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["name"] == "Chelator")
+        .unwrap();
+    // The short batch is used up, so the next prefill moves to the later one.
+    assert_eq!(chel["batch_id"], key(&late));
+    assert_eq!(chel["quantity"], 5);
+    c.get(&format!("patients/{}/usual-medicines", id()), 404)
+        .await;
+}
 fn payment(p: &str, account: &str) -> Value {
     // The fixture household is partly supported, so Zakat needs a reason (0.1.8).
     json!({"patient_id":p,"paid_on":"2024-02-29","kind":"stipend","fund":"zakat","amount_paisa":12345,"method":"cash","account_id":account,"recipient":"Demo recipient","zakat_reason":"Synthetic committee approval"})

@@ -387,6 +387,98 @@ pub async fn preview(
         })
         .collect())
 }
+/// The child's usual medicines: the newest issue of each medicine given within 90 days of their
+/// latest issue, newest first, each with the usable batch that expires soonest.
+pub async fn usual(s: &App, h: &HeaderMap, patient: &str) -> Result<Vec<UsualMedicine>> {
+    let (mut tx, a) = auth::access(s, h, MODULE, false).await?;
+    reg::patient(&mut tx, patient).await?;
+    let given = issues(&mut tx, &a, None, Some(patient)).await?;
+    let Some(latest) = given.first().map(|x| x.issued_on.clone()) else {
+        return Ok(vec![]);
+    };
+    let from = latest
+        .parse::<NaiveDate>()
+        .map_err(|_| INTERNAL)?
+        .checked_sub_days(chrono::Days::new(90))
+        .ok_or(INTERNAL)?
+        .to_string();
+    let day = reg::today().to_string();
+    let batches = stock_batches(&mut tx, &a, None).await?;
+    let mut seen = std::collections::HashSet::new();
+    let mut out = vec![];
+    for x in given {
+        if x.issued_on < from || !seen.insert(x.medicine_id.clone()) {
+            continue;
+        }
+        // Ordered by expiry: the first usable batch is the one that runs out of date soonest.
+        let usable: Vec<&Batch> = batches
+            .iter()
+            .filter(|b| b.medicine_id == x.medicine_id && b.remaining > 0 && b.expires_on >= day)
+            .collect();
+        let pick = usable.first();
+        let funding = match pick {
+            Some(b) if b.source == "in_kind" => "in_kind".to_string(),
+            Some(_) if x.funding == "in_kind" => "general".to_string(),
+            _ => x.funding.clone(),
+        };
+        out.push(UsualMedicine {
+            medicine_id: x.medicine_id,
+            name: x.name,
+            strength: x.strength,
+            unit: x.unit,
+            last_issued_on: x.issued_on,
+            dosage: x.dosage,
+            quantity: x.quantity,
+            duration_days: x.duration_days,
+            funding,
+            batch_id: pick.map(|b| b.id.clone()),
+            batch_no: pick.map(|b| b.batch_no.clone()),
+            expires_on: pick.map(|b| b.expires_on.clone()),
+            batch_remaining: pick.map_or(0, |b| b.remaining.into()),
+            remaining: usable.iter().map(|b| i64::from(b.remaining)).sum(),
+        });
+    }
+    Ok(out)
+}
+/// Issues every line in one transaction: one refused line (stock, fund, date) issues none.
+/// A retry with the same idempotency key returns the first answer.
+pub async fn issue_usual(
+    s: &App,
+    h: &HeaderMap,
+    patient: &str,
+    v: IssueUsual,
+) -> Result<Vec<Issue>> {
+    let (mut tx, a) = auth::access(s, h, MODULE, true).await?;
+    let key = http::key(h)?;
+    if v.items.is_empty() || v.items.iter().any(|x| x.patient_id != patient) {
+        return Err(INVALID);
+    }
+    let mut rows = vec![];
+    if audit::replay(&mut tx, &a.id, MODULE, &key, "usual", &v).await? {
+        for k in repo::repeat_keys(&mut tx, &key).await? {
+            rows.push(one_issues(&mut tx, &a, &k).await?)
+        }
+    } else {
+        for (i, item) in v.items.iter().enumerate() {
+            let k = if i == 0 { key.clone() } else { id() };
+            dispense(&mut tx, &a, &k, item).await?;
+            if i != 0 {
+                audit::log(
+                    &mut tx,
+                    &a.id,
+                    MODULE,
+                    &k,
+                    "CREATE",
+                    Some(&format!("repeat:{key}")),
+                )
+                .await?;
+            }
+            rows.push(one_issues(&mut tx, &a, &k).await?);
+        }
+    }
+    tx.commit().await?;
+    Ok(rows)
+}
 pub async fn repeat(s: &App, h: &HeaderMap, patient: &str, v: Repeat) -> Result<Vec<Issue>> {
     let (mut tx, a) = auth::access(s, h, MODULE, true).await?;
     let key = http::key(h)?;
