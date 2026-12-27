@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type {
   Donation,
   DonationInput,
@@ -51,6 +51,13 @@ export function ReceiveDonation({
   const [q, search] = useState("");
   const [method, pay] = useState("cash");
   const [done, setDone] = useState<{ gift: Donation; name: string }>();
+  // Print receipt hands over to the print preview; going Back from it ends the action.
+  const [printing, setPrinting] = useState(false);
+  const shown = useRef(false);
+  useEffect(() => {
+    if (print.preview) shown.current = true;
+    else if (shown.current) close();
+  }, [print.preview, close]);
   // A walk-in donor saved before the donation was refused: a second Save reuses them.
   const created = useRef<FinancialDonor | undefined>(undefined);
   const donorKey = useRef(crypto.randomUUID());
@@ -124,7 +131,10 @@ export function ReceiveDonation({
     const receipt = done.gift.receipt_no.trim();
     return (
       <>
-        <Dialog open onOpenChange={(o) => !o && close()}>
+        <Dialog
+          open={!printing || !!print.error}
+          onOpenChange={(o) => !o && close()}
+        >
           <DialogContent className="sm:max-w-md">
             <DialogHeader>
               <DialogTitle>Donation saved</DialogTitle>
@@ -145,13 +155,14 @@ export function ReceiveDonation({
               {print.available && (
                 <Button
                   autoFocus
-                  onClick={() =>
+                  onClick={() => {
+                    setPrinting(true);
                     void print.open(
                       "receipt",
                       done.gift.id,
                       "Receipt " + receipt,
-                    )
-                  }
+                    );
+                  }}
                 >
                   Print receipt
                 </Button>
@@ -290,18 +301,13 @@ export function ReceiveDonation({
       </div>
       {method !== "in_kind" && (
         <ChoiceField
-          key={method + (accounts.data ? ":ready" : "")}
+          key={method}
           name="account_id"
           label="Received into"
           placeholder="Choose account"
           items={(accounts.data ?? [])
             .filter((x) => (method === "cash") === (x.kind === "cash_in_hand"))
             .map(opt)}
-          value={
-            method === "cash"
-              ? (accounts.data ?? []).find((x) => x.kind === "cash_in_hand")?.id
-              : undefined
-          }
         />
       )}
       {method !== "cash" &&

@@ -188,6 +188,8 @@ try {
       await exerciseM8({ page, browser });
       const { exerciseM7 } = await import("./m7.mjs");
       await exerciseM7({ page, browser });
+      const { exerciseLoop2a } = await import("./loop2a.mjs");
+      await exerciseLoop2a({ page });
       await exerciseHome({ page, browser });
       break workflows;
     }
