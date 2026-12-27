@@ -226,6 +226,12 @@ export function Ledger({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
     closing.refresh();
     current.refresh();
   }
+  // A donation received from the Receive donation drawer is money in on this book.
+  useEffect(() => {
+    const again = () => refresh();
+    window.addEventListener("donation-saved", again);
+    return () => window.removeEventListener("donation-saved", again);
+  });
 
   const pick = (rows: Balance[] | undefined) =>
     (rows ?? [])

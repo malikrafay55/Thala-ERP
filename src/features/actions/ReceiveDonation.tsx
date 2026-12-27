@@ -124,6 +124,7 @@ export function ReceiveDonation({
       undefined,
       val(f, "submission_id"),
     );
+    window.dispatchEvent(new Event("donation-saved"));
     setDone({ gift: r.data, name: who.name });
   }
 
