@@ -146,10 +146,13 @@ pub async fn follow_up(s: &App, h: &HeaderMap) -> Result<FollowUp> {
     let today = reg::today();
     let can = |m| rbac::check(&a.grants, m, false).is_ok();
     let identity = can("registration");
+    // Each child once, however many of their bookings are listed.
     let children = rows
         .iter()
         .filter(|r| r.source.kind == "transfusion")
         .filter_map(|r| r.patient_id.as_deref())
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
         .collect::<Vec<_>>();
     let last = repo::hb_recent(&mut tx, &children, 1).await?;
     let bookings = rows

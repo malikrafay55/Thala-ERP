@@ -8483,24 +8483,35 @@ async fn home_queue_times_belong_to_their_clinic_day() {
         c.get("home/today", 200).await["rows"][0]["state"],
         "waiting"
     );
-    // A change of donor clears the first donor's arrival; the same donor kept keeps it.
+    // Blood arranged from the same donor keeps the donor's arrival; releasing the donor clears it,
+    // so the next donor starts without one.
     let d = c.donor(&p, "A+").await;
     assert_eq!(c.reserve(&id, rev(&again), key(&d)).await, 200);
     let held = c.get(&format!("transfusions/{id}"), 200).await;
     let donor_here = c
         .send("POST", &url("donor-arrived"), json!({}), rev(&held), 200)
         .await;
-    assert_eq!(c.reserve(&id, rev(&donor_here), key(&d)).await, 200);
+    let arrangement = format!("demand/{id}/arrangement");
+    c.send(
+        "POST",
+        &arrangement,
+        json!({"arrangement_status":"blood_arranged"}),
+        rev(&donor_here),
+        200,
+    )
+    .await;
     let kept = c.get(&format!("transfusions/{id}"), 200).await;
     assert!(kept["donor_arrived_at"].is_string());
-    let v = &c.get(&format!("patients/{p}"), 200).await["patient"]["village_id"];
-    let other = c
-        .post("blood-donors", json!({"name":"Second synthetic donor","village_id":v,"blood_group":"A+","phone":"00000000001","gender":"male","dob":"1991-01-01","status":"eligible"}), 201)
-        .await;
-    assert_eq!(c.reserve(&id, rev(&kept), key(&other)).await, 200);
-    let swapped = c.get(&format!("transfusions/{id}"), 200).await;
-    assert!(swapped["donor_arrived_at"].is_null());
-    assert_eq!(swapped["assigned_donor_id"], other["id"]);
+    c.send(
+        "POST",
+        &arrangement,
+        json!({"arrangement_status":"pending","reason":"Donor could not give"}),
+        rev(&kept),
+        200,
+    )
+    .await;
+    let released = c.get(&format!("transfusions/{id}"), 200).await;
+    assert!(released["donor_arrived_at"].is_null());
     assert_eq!(
         count(
             &db,
@@ -8509,6 +8520,14 @@ async fn home_queue_times_belong_to_their_clinic_day() {
         .await,
         1
     );
+    let v = &c.get(&format!("patients/{p}"), 200).await["patient"]["village_id"];
+    let other = c
+        .post("blood-donors", json!({"name":"Second synthetic donor","village_id":v,"blood_group":"A+","phone":"00000000001","gender":"male","dob":"1991-01-01","status":"eligible"}), 201)
+        .await;
+    assert_eq!(c.reserve(&id, rev(&released), key(&other)).await, 200);
+    let swapped = c.get(&format!("transfusions/{id}"), 200).await;
+    assert!(swapped["donor_arrived_at"].is_null());
+    assert_eq!(swapped["assigned_donor_id"], other["id"]);
 }
 
 /// 0.1.10 Home: chelation is read from the newest issue of each drug, a brand and its generic are
@@ -8558,4 +8577,92 @@ async fn home_chelation_newest_per_drug_and_switch() {
     // Yesterday the child moved to Kelfer for 30 days: Exjade is no longer running out.
     give("Kelfer", -1).await;
     assert!(due(c.get("home/follow-up", 200).await).is_empty());
+}
+
+/// 0.1.10 Home: a ferritin reading recorded under another test counts as the last ferritin result,
+/// and an open order of that test counts as ordered.
+#[tokio::test]
+async fn home_ferritin_by_reading_under_another_test() {
+    let (c, _dir, p, _db) = Client::fixture().await;
+    c.send(
+        "PUT",
+        "clinic-settings",
+        json!({"settings":{"ferritin_every_months":"1"},"reason":"Synthetic interval"}),
+        "",
+        200,
+    )
+    .await;
+    let rows = |v: Value| {
+        v["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["source"]["kind"] == "lab_interval")
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    // Registered today: nothing due yet.
+    assert!(rows(c.get("home/follow-up", 200).await).is_empty());
+    let types = c.get("lab-test-types", 200).await;
+    let panel = types
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| {
+            !t["name"]
+                .as_str()
+                .unwrap()
+                .to_lowercase()
+                .contains("ferritin")
+        })
+        .unwrap()["id"]
+        .clone();
+    let metric = c
+        .post(
+            "lab-metrics",
+            json!({"test_type_id":panel,"name":"Serum ferritin","unit":"ng/mL"}),
+            201,
+        )
+        .await["id"]
+        .clone();
+    let media = c.upload("lab_report", "report").await;
+    c.post("lab-reports", json!({"patient_id":p,"test_type_id":panel,"test_date":day(-40),"lab_name":"Synthetic lab","media_ids":[media],"values":[{"metric_id":metric,"value":1450}]}), 201).await;
+    // 40 days since the reading, with a one-month interval: due, with the reading as the last result.
+    let due = rows(c.get("home/follow-up", 200).await);
+    assert_eq!(due.len(), 1);
+    assert_eq!(due[0]["source"]["id"], p);
+    assert_eq!(due[0]["last_result"], 1450.0);
+    // An open order of the test that records the reading counts as ordered.
+    c.post(
+        "lab-orders",
+        json!({"patient_id":p,"test_type_id":panel,"due_on":day(3)}),
+        201,
+    )
+    .await;
+    assert!(rows(c.get("home/follow-up", 200).await).is_empty());
+}
+
+/// 0.1.10 Home: a pledge due says what is owed for every open month by the window's end, and a
+/// donor whose pledge dates cannot be read is left out instead of failing the list.
+#[tokio::test]
+async fn pledges_due_owed_in_all_and_bad_legacy_rows() {
+    let (c, _dir, _, db) = Client::fixture().await;
+    let d = c.post("financial-donors",json!({"name":"Synthetic pledge","kind":"monthly","pledge_paisa":10000,"pledge_start":"2024-01-31","pledge_end":"2024-04-30"}),201).await;
+    let cash = &c.get("payment-accounts", 200).await[0];
+    c.post("donations", json!({"donor_id":key(&d),"amount_paisa":12000,"fund":"general","method":"cash","received_on":"2024-02-29","account_id":key(cash)}), 201).await;
+    let legacy = c.post("financial-donors",json!({"name":"Synthetic legacy pledge","kind":"monthly","pledge_paisa":5000,"pledge_start":"2024-01-31"}),201).await;
+    sqlx::query("UPDATE financial_donors SET pledge_start='31/01/2024' WHERE id=?")
+        .bind(key(&legacy))
+        .execute(&db)
+        .await
+        .unwrap();
+    let due = c.get("pledges/due?days=0", 200).await;
+    let rows = due.as_array().unwrap();
+    assert_eq!(rows.len(), 1, "the unreadable legacy pledge is left out");
+    // January is paid and February part paid; February, March and April are open.
+    assert_eq!(rows[0]["donor_id"], d["id"]);
+    assert_eq!(rows[0]["due_on"], "2024-02-29");
+    assert_eq!(rows[0]["amount_paisa"], 8000);
+    assert_eq!(rows[0]["owed_paisa"], 28000);
+    assert_eq!(rows[0]["months"], 3);
 }
