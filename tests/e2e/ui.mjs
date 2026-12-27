@@ -788,19 +788,19 @@ async function run({ page, browser, button, credentials, out }) {
     await page.getByText("This screen could not be displayed").count(),
     0,
   );
-  await page.route("**/api/v1/dashboard?**", async (r) => {
+  await page.route("**/api/v1/reports/**", async (r) => {
     const body = await (await r.fetch()).json();
-    body.data.demand = { broken: true };
+    body.data.rows = { broken: true };
     await r.fulfill({ json: body });
   });
   await go("Reports");
   await page.getByText("This screen could not be displayed").waitFor();
-  await page.unroute("**/api/v1/dashboard?**");
+  await page.unroute("**/api/v1/reports/**");
   assert(
     await page.getByRole("button", { name: /^Search patients/ }).isVisible(),
   );
   await page.getByRole("button", { name: "Try this screen again" }).click();
-  await page.getByText("Blood needed in the next 30 days").waitFor();
+  await page.locator("[data-report-tables] [data-report]").waitFor();
   console.log(
     "PASS empty search and failed list show text; unknown alert bucket renders; a failing screen is contained and recovers",
   );

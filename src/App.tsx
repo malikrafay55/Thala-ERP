@@ -38,8 +38,8 @@ const Today = lazy(async () => ({
 const AreaMap = lazy(async () => ({
   default: (await import("./features/locations")).AreaMap,
 }));
-const Dashboard = lazy(async () => ({
-  default: (await import("./features/dashboard")).Dashboard,
+const Reports = lazy(async () => ({
+  default: (await import("./features/reports")).Reports,
 }));
 const Queues = lazy(async () => ({
   default: (await import("./features/alerts")).Queues,
@@ -498,16 +498,15 @@ export default function App() {
         );
       case "dashboard":
         return (
-          <Dashboard
+          <Reports
             p={p}
             allowed={allowed}
-            go={(s, alert) =>
+            go={(s) =>
               leaveThen(() => {
                 setTitle("");
-                go({ screen: s, alert });
+                go({ screen: s });
               })
             }
-            open={(id) => leaveThen(() => openPatient(id))}
           />
         );
       case "today":

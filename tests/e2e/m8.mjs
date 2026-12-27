@@ -1,4 +1,4 @@
-// Dashboard and shell screens (0.1.7 M8): the summary sentence and money sentences match the
+// Reports and shell screens (0.1.7 M8, Reports since 0.1.10): the money sentences match the
 // API, the report switcher draws one chart and a table with zero rows and a Total, Download CSV
 // shows a toast, the boot screen, the no-access screen, the backup indicator's unavailable and
 // waiting states, and a lock that survives a reload. Runs in the UI mode after exerciseM5,
@@ -28,7 +28,6 @@ const pkr = (paisa) => {
     (cents ? "." + String(cents).padStart(2, "0") : "")
   );
 };
-const count = (n, one, many) => n + " " + (n === 1 ? one : many);
 
 export async function exerciseM8({ page, browser }) {
   await page.setViewportSize(SIZES[0]);
@@ -42,7 +41,7 @@ export async function exerciseM8({ page, browser }) {
   await page
     .getByRole("heading", { level: 1, name: "Reports", exact: true })
     .waitFor();
-  await page.locator("[data-summary]").waitFor();
+  await page.locator("[data-report-tables]").waitFor();
   await page.waitForLoadState("networkidle");
   const base = await page.evaluate(() => window.__CLINIC__.url);
   const call = async (method, path, data) => {
@@ -62,32 +61,8 @@ export async function exerciseM8({ page, browser }) {
   const today = karachiToday();
   const month = today.slice(0, 7);
 
-  // The summary sentence and the money sentences say what the API says.
+  // The money sentences say what the API says.
   const overview = await call("GET", "/dashboard?month=" + month);
-  const alerts = await call("GET", "/alerts");
-  const overdue = alerts.filter(
-    (x) =>
-      x.patient_id &&
-      !["lab_order", "consultation"].includes(x.source.kind) &&
-      x.bucket === "overdue",
-  ).length;
-  const low = alerts.filter((x) => x.bucket === "low").length;
-  const short = overview.demand.filter((d) => d.shortage).length;
-  const summary = (await page.locator("[data-summary]").textContent())
-    .replace(/\s+/g, " ")
-    .toLowerCase();
-  for (const part of [
-    count(overview.active, "active child", "active children") + ".",
-    overdue
-      ? overdue + " overdue for transfusion"
-      : "no child overdue for transfusion",
-    low ? count(low, "medicine low", "medicines low") : "no medicine low",
-    short
-      ? count(short, "blood group short", "blood groups short")
-      : "every blood group covered",
-    count(overview.transfusions, "transfusion", "transfusions") + " given in ",
-  ])
-    assert(summary.includes(part.toLowerCase()), part + " in: " + summary);
   const balances = await call("GET", "/balances?as_of=" + today);
   const held = balances.reduce((n, b) => n + b.balance_paisa, 0);
   assert.equal(await page.locator("[data-held]").textContent(), pkr(held));
@@ -120,21 +95,8 @@ export async function exerciseM8({ page, browser }) {
     .getByRole("table", { name: /^Balance in each account and fund on / })
     .getByRole("row", { name: /^All accounts/ })
     .waitFor();
-  // Blood needed and things needing action sit side by side.
-  const left = await page
-    .getByRole("region", { name: "Blood needed in the next 30 days" })
-    .boundingBox();
-  const right = await page
-    .getByRole("region", { name: "Needs action" })
-    .boundingBox();
-  assert(left && right && Math.abs(left.y - right.y) < 2 && left.x < right.x);
-  // A number opens its screen.
-  await page.locator("[data-figure=patients]").click();
-  await page.getByRole("heading", { name: "Patients", exact: true }).waitFor();
-  await navTo(page, "Reports");
-  await page.locator("[data-summary]").waitFor();
   console.log(
-    "PASS dashboard summary and money sentences match the API, balance table, blood and action lists side by side, linked numbers",
+    "PASS reports open on the report picker, money sentences match the API, balance table",
   );
 
   // Report switcher: one chart and a table with every blood group, zero rows kept, and a Total.
@@ -356,13 +318,13 @@ export async function exerciseM8({ page, browser }) {
 
   // A lock survives a reload: the password is asked again before any screen shows.
   await navTo(page, "Reports");
-  await page.locator("[data-summary]").waitFor();
+  await page.locator("[data-report-tables]").waitFor();
   await userMenu(page, "Lock screen");
   const lock = page.getByRole("dialog", { name: "Screen locked" });
   await lock.waitFor();
   await page.reload();
   await lock.waitFor();
-  assert.equal(await page.locator("[data-summary]").count(), 0);
+  assert.equal(await page.locator("[data-report-tables]").count(), 0);
   assert.equal(await page.locator("main h1").count(), 0);
   await shot("lock-after-reload");
   await lock.locator("#lock-password").fill(PASSWORD);
