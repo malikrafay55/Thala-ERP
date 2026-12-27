@@ -263,14 +263,24 @@ export async function exerciseLoop3({ page }) {
   await page.keyboard.press("Escape");
   const accounts = await api("GET", "/payment-accounts");
   const cash = accounts.find((a) => a.kind === "cash_in_hand");
+  // The quick search from step 3 must be gone before it opens again.
+  await page.waitForFunction(
+    () =>
+      !document.querySelector(
+        '[role="dialog"], [data-state="open"][aria-modal="true"]',
+      ),
+    null,
+    { timeout: 10_000 },
+  );
   await page.keyboard.press("Control+k");
   await box.waitFor();
   await box.fill("receive donation");
-  await page
+  const receiveOption = page
     .getByRole("group", { name: "Donations" })
     .getByRole("option", { name: /^Receive donation/ })
-    .first()
-    .click();
+    .first();
+  await receiveOption.waitFor();
+  await receiveOption.click();
   const receive = page.getByRole("dialog").filter({
     has: page.getByRole("heading", { name: "Receive donation", exact: true }),
   });
