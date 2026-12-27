@@ -28,8 +28,8 @@ const Toaster = ({ ...props }: ToasterProps) => {
           "--normal-text": "var(--popover-foreground)",
           "--normal-border": "var(--border)",
           "--border-radius": "var(--radius)",
-          // Wider than Sonner's 356 px, so a record line with a name and a date fits.
-          "--width": "420px",
+          // 380 px: room for a name and a date, and little more of the page covered than Sonner's 356 px.
+          "--width": "380px",
         } as React.CSSProperties
       }
       toastOptions={{
