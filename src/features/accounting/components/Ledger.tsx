@@ -311,7 +311,7 @@ export function Ledger({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
         id: "details",
         header: "Details",
         enableSorting: false,
-        meta: { className: "px-3 min-w-48" },
+        meta: { className: "px-3 min-w-40" },
         cell: ({ row: { original: l } }) => {
           if (!l.v)
             return (
