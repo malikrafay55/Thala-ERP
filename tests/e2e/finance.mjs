@@ -170,7 +170,7 @@ export async function finance({
   // The saved toast offers Change, which opens the record again.
   await page
     .locator("[data-sonner-toast]")
-    .filter({ hasText: "Synthetic staff is saved." })
+    .filter({ hasText: "Synthetic staff added" })
     .getByRole("button", { name: "Change" })
     .click();
   await page.getByRole("dialog", { name: "Edit Synthetic staff" }).waitFor();

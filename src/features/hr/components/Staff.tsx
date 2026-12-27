@@ -231,7 +231,7 @@ export function Team({ write }: { write: boolean }) {
                   old.updated_at,
                 )
               : await post<Staff>("/staff", f, v);
-            recordToast("Saved", v.name + " is saved.", {
+            recordToast(v.name + (old ? " updated" : " added"), "", {
               label: "Change",
               run: () => start(r.data),
             });
