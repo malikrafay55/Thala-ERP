@@ -886,7 +886,9 @@ async fn lab_defaults_and_metric_lifecycle() {
         assert!(names.contains(&name), "{name} in {names:?}");
     }
     assert!(
-        names.iter().all(|n| !n.contains('&') && *n != "Serum Ferritin"),
+        names
+            .iter()
+            .all(|n| !n.contains('&') && *n != "Serum Ferritin"),
         "{names:?}"
     );
     let audited:i64=sqlx::query_scalar("SELECT COUNT(DISTINCT record_id) FROM audit_logs WHERE module='labs' AND action='CREATE' AND reason='initial defaults'").fetch_one(&db).await.unwrap();
@@ -896,7 +898,12 @@ async fn lab_defaults_and_metric_lifecycle() {
     assert_eq!(metrics.len(), 22);
     let hb = metrics.iter().find(|m| m["name"] == "Hb").unwrap();
     assert_eq!(hb["unit"], "g/dL");
-    for name in ["Serum ferritin", "Total bilirubin", "Fasting blood sugar", "HCT / PCV"] {
+    for name in [
+        "Serum ferritin",
+        "Total bilirubin",
+        "Fasting blood sugar",
+        "HCT / PCV",
+    ] {
         assert!(metrics.iter().any(|m| m["name"] == name), "{name}");
     }
     let path = format!("lab-metrics/{}", key(hb));
