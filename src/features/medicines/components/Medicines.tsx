@@ -10,7 +10,12 @@ import type {
   Repeat,
 } from "../../../shared/api/generated";
 import { request } from "../../../shared/api/client";
-import { formatDate, formatMonth, plural } from "../../../shared/format";
+import {
+  formatDate,
+  formatMonth,
+  plural,
+  spaceUnits,
+} from "../../../shared/format";
 import { SectionTitle, SimpleTable } from "../../profile/components/parts";
 import { type Item, label, source, useItems, whole } from "./shared";
 export function IssueLog({ p }: { p: Profile }) {
@@ -22,7 +27,7 @@ export function IssueLog({ p }: { p: Profile }) {
           key={r.id}
         >
           <strong>
-            {r.issued_on}: {r.name} {r.strength}
+            {formatDate(r.issued_on)}: {r.name} {spaceUnits(r.strength)}
           </strong>
           <p>
             {r.quantity} {r.unit} from batch {r.batch_no}, {r.dosage} for{" "}
@@ -245,7 +250,7 @@ export function Medicines({ p, add, close, saved }: Props) {
         rowKeys={issued.map((r) => r.id)}
         rows={issued.map((r) => [
           <span>
-            {r.name} {r.strength}
+            {r.name} {spaceUnits(r.strength)}
             <span className="block text-sm text-muted-foreground">
               Batch {r.batch_no}, given by {r.issuer}
             </span>

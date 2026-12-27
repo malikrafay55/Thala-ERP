@@ -31,7 +31,7 @@ import {
 } from "../../../shared/ui/table";
 import { EmptyState, ErrorState, LoadingRows } from "../../../shared/ui/states";
 import { useEmergency } from "../../../shared/ui/License";
-import { plural } from "../../../shared/format";
+import { labUnit, plural } from "../../../shared/format";
 import {
   FieldRow,
   Note,
@@ -239,7 +239,7 @@ export function LabCatalogue({ edit }: { edit: boolean }) {
                               <TableCell className="font-medium">
                                 {m.name}
                               </TableCell>
-                              <TableCell>{m.unit}</TableCell>
+                              <TableCell>{labUnit(m.unit)}</TableCell>
                               {editable && (
                                 <TableCell className="text-right">
                                   <DropdownMenu>
