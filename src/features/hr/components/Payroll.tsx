@@ -208,7 +208,7 @@ export function Payroll({
     : [];
   const loadError = runs.error || accounts.error || items.error || print.error;
   return (
-    <div className="grid max-w-5xl gap-4">
+    <div className="grid gap-4">
       <ScreenHeader
         title="Salaries"
         description="Make a draft for the month, check each salary, then approve it to post it to the cash book."
