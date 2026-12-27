@@ -857,11 +857,10 @@ async fn visits_and_followups() {
 }
 #[tokio::test]
 async fn lab_defaults_and_metric_lifecycle() {
+    // Setup seeds the 008 defaults and then gives them sentence-case names. 008 is not replayed
+    // here any more: after the rename its INSERT OR IGNORE would add the four old-name categories
+    // back, and no path runs 008 after setup (the migration runs once, before any user exists).
     let (c, _dir, _, db) = Client::fixture().await;
-    sqlx::raw_sql(include_str!("../migrations/008_lab_defaults.sql"))
-        .execute(&db)
-        .await
-        .unwrap();
     let panels = c.get("lab-test-types", 200).await;
     let names: Vec<_> = panels
         .as_array()
@@ -5516,7 +5515,8 @@ async fn donor_copy_keeps_the_clinical_minimum_only() {
     // Viral screening: no screening category, reading, report or order is left on the copy.
     for gone in [
         "Synthetic viral lab",
-        "Viral screening",
+        // The category name as a value; the hidden list's "Viral screening lab results" is expected.
+        "\"Viral screening\"",
         "Anti-HCV",
         "Anti-HBs",
         "HBeAg",
