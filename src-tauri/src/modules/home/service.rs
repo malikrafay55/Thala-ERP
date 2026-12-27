@@ -11,21 +11,27 @@ use axum::http::HeaderMap;
 use chrono::{Datelike, Duration, NaiveDate};
 
 /// Medicines Home treats as iron chelators, matched on the name in any case: the generic names
-/// and the brand names sold in Pakistan. A chelation issue lists the child when it runs out.
-pub const CHELATORS: [&str; 9] = [
-    "deferasirox",
-    "deferoxamine",
-    "desferrioxamine",
-    "desferal",
-    "deferiprone",
-    "exjade",
-    "jadenu",
-    "kelfer",
-    "asunra",
+/// and the brand names sold in Pakistan, each with its generic. A chelation issue lists the child
+/// when it runs out.
+pub const CHELATORS: [(&str, &str); 10] = [
+    ("deferasirox", "deferasirox"),
+    ("exjade", "deferasirox"),
+    ("jadenu", "deferasirox"),
+    ("asunra", "deferasirox"),
+    ("deferoxamine", "deferoxamine"),
+    ("desferrioxamine", "deferoxamine"),
+    ("desferal", "deferoxamine"),
+    ("deferiprone", "deferiprone"),
+    ("kelfer", "deferiprone"),
+    ("ferriprox", "deferiprone"),
 ];
-pub fn chelator(name: &str) -> bool {
+/// The generic name of a chelator, or None when the medicine is not one.
+pub fn chelator(name: &str) -> Option<&'static str> {
     let n = name.to_lowercase();
-    CHELATORS.iter().any(|c| n.contains(c))
+    CHELATORS
+        .iter()
+        .find(|(c, _)| n.contains(c))
+        .map(|(_, generic)| *generic)
 }
 /// A chelation issue is listed from 7 days before it runs out until this many days after.
 pub const CHELATION_LATE_DAYS: i64 = 60;
@@ -33,13 +39,22 @@ pub const CHELATION_LATE_DAYS: i64 = 60;
 fn day(v: &str) -> Result<NaiveDate> {
     v.parse::<NaiveDate>().map_err(|_| INVALID)
 }
-fn state(r: &QueueRow) -> &'static str {
+/// Where a booking stands on the clinic day `today`. Arrival and start times count only on the
+/// clinic day they were written; an open booking from an earlier day reads as overdue.
+fn state(r: &QueueRow, today: NaiveDate) -> &'static str {
+    let on = |t: &Option<String>| {
+        t.as_deref()
+            .and_then(reg::clinic_day)
+            .is_some_and(|d| d >= today)
+    };
     if r.performed_on.is_some() {
         "done"
-    } else if r.started_at.is_some() {
+    } else if on(&r.started_at) && on(&r.arrived_at) {
         "in_chair"
-    } else if r.arrived_at.is_some() {
+    } else if on(&r.arrived_at) {
         "waiting"
+    } else if r.due_on.as_deref() < Some(&today.to_string()) {
+        "overdue"
     } else {
         "not_here"
     }
@@ -49,18 +64,25 @@ fn rank(s: &str) -> u8 {
         "waiting" => 0,
         "in_chair" => 1,
         "not_here" => 2,
-        _ => 3,
+        "overdue" => 3,
+        _ => 4,
     }
 }
+/// How many days late an open booking may be and still be listed on the queue, so a child who
+/// walks in up to two weeks after the booked day can be marked arrived from Home.
+pub const OVERDUE_DAYS: i64 = 14;
 /// Today's queue: waiting children by arrival, then in the chair by start, then not here yet by
-/// registration number, then done. Needs view on transfusions; the photo and phone need view on
-/// registration, the donor's name and arrival view on blood donors.
+/// registration number, then bookings from the last [`OVERDUE_DAYS`] days not here today (latest
+/// first), then done. `counts.booked` counts the bookings due today. Needs view on transfusions; the
+/// photo and phone need view on registration, the donor's name and arrival view on blood donors.
 pub async fn today(s: &App, h: &HeaderMap) -> Result<HomeToday> {
     let (mut tx, a) = auth::access(s, h, "transfusions", false).await?;
-    let date = reg::today().to_string();
+    let day = reg::today();
+    let date = day.to_string();
+    let since = (day - Duration::days(OVERDUE_DAYS)).to_string();
     let identity = rbac::check(&a.grants, "registration", false).is_ok();
     let donors = rbac::check(&a.grants, "blood_donors", false).is_ok();
-    let mut rows = repo::queue(&mut tx, &date).await?;
+    let mut rows = repo::queue(&mut tx, &date, &since).await?;
     let ids = rows
         .iter()
         .map(|r| r.patient_id.as_str())
@@ -68,12 +90,16 @@ pub async fn today(s: &App, h: &HeaderMap) -> Result<HomeToday> {
     let mut hb = repo::hb_recent(&mut tx, &ids, 6).await?;
     let mut counts = QueueCounts::default();
     for r in &mut rows {
-        r.state = state(r).into();
+        r.state = state(r, day).into();
         match r.state.as_str() {
             "done" => counts.done += 1,
             "in_chair" => counts.in_chair += 1,
             "waiting" => counts.waiting += 1,
+            "overdue" => counts.overdue += 1,
             _ => counts.not_here += 1,
+        }
+        if r.due_on.as_deref() == Some(date.as_str()) {
+            counts.booked += 1;
         }
         r.hb_recent = hb.remove(&r.patient_id).unwrap_or_default();
         if !identity {
@@ -85,15 +111,21 @@ pub async fn today(s: &App, h: &HeaderMap) -> Result<HomeToday> {
             r.donor_arrived_at = None;
         }
     }
-    counts.booked = rows.len() as u32;
     rows.sort_by(|x, y| {
         let key = |r: &QueueRow| match r.state.as_str() {
             "waiting" => r.arrived_at.clone(),
             "in_chair" => r.started_at.clone(),
-            "not_here" => Some(r.reg_no.clone()),
+            "not_here" | "overdue" => Some(r.reg_no.clone()),
             _ => Some(r.updated_at.clone()),
         };
-        (rank(&x.state), key(x)).cmp(&(rank(&y.state), key(y)))
+        let by = rank(&x.state).cmp(&rank(&y.state));
+        // Overdue: the latest booking first, then by registration number.
+        let late = if x.state == "overdue" {
+            y.due_on.cmp(&x.due_on)
+        } else {
+            std::cmp::Ordering::Equal
+        };
+        by.then(late).then_with(|| key(x).cmp(&key(y)))
     });
     let next_booking = repo::next_booking(&mut tx, &date).await?;
     Ok(HomeToday {
@@ -120,14 +152,20 @@ pub async fn follow_up(s: &App, h: &HeaderMap) -> Result<FollowUp> {
         .filter_map(|r| r.patient_id.as_deref())
         .collect::<Vec<_>>();
     let last = repo::hb_recent(&mut tx, &children, 1).await?;
-    let since = (today - Duration::days(30)).to_string();
-    let used = if rows.iter().any(|r| r.bucket == "low") {
-        repo::issued_since(&mut tx, &since, &today.to_string()).await?
+    let bookings = rows
+        .iter()
+        .filter(|r| r.source.kind == "transfusion")
+        .map(|r| r.source.id.as_str())
+        .collect::<Vec<_>>();
+    let arranged = repo::arrangements(&mut tx, &bookings).await?;
+    let cover = if rows.iter().any(|r| r.bucket == "low") {
+        crate::modules::medicines::service::cover(&mut tx, today).await?
     } else {
         Default::default()
     };
     for r in &mut rows {
         if r.source.kind == "transfusion" {
+            r.arrangement_status = arranged.get(&r.source.id).cloned();
             r.last_hb = r
                 .patient_id
                 .as_ref()
@@ -135,12 +173,10 @@ pub async fn follow_up(s: &App, h: &HeaderMap) -> Result<FollowUp> {
                 .and_then(|v| v.last().copied());
         }
         if r.bucket == "low" {
-            r.days_cover = match (
-                r.remaining,
-                r.medicine_id.as_ref().and_then(|m| used.get(m)),
-            ) {
-                (Some(left), Some(&n)) if n > 0 => Some(left.max(0) * 30 / n),
-                _ => None,
+            // The same figure as Stock's days left; nothing left reads as 0 days.
+            r.days_cover = match r.remaining {
+                Some(left) if left <= 0 => Some(0),
+                _ => r.medicine_id.as_ref().and_then(|m| cover.get(m).copied()),
             };
         }
     }
@@ -189,17 +225,41 @@ pub async fn follow_up(s: &App, h: &HeaderMap) -> Result<FollowUp> {
         }
     };
     if can("medicines") {
-        let mut seen = std::collections::HashSet::new();
-        for i in repo::issues(&mut tx).await? {
-            if !chelator(&i.name) || !seen.insert((i.patient_id.clone(), i.name.to_lowercase())) {
+        let names = CHELATORS.iter().map(|(n, _)| *n).collect::<Vec<_>>();
+        // The newest issue of each name, then of each generic, so a brand and its generic count
+        // as one drug.
+        let mut newest =
+            std::collections::HashMap::<String, Vec<(repo::Issue, &str, NaiveDate)>>::new();
+        for i in repo::issues(&mut tx, &names).await? {
+            let Some(generic) = chelator(&i.name) else {
                 continue;
+            };
+            // One unreadable legacy date leaves that issue out, not the whole card.
+            let Ok(on) = i.issued_on.parse::<NaiveDate>() else {
+                continue;
+            };
+            let child = newest.entry(i.patient_id.clone()).or_default();
+            if !child.iter().any(|(_, g, _)| *g == generic) {
+                child.push((i, generic, on));
             }
+        }
+        let mut newest = newest.into_values().collect::<Vec<_>>();
+        newest.sort_by(|a, b| a[0].0.patient_id.cmp(&b[0].0.patient_id));
+        for (i, generic, on, group) in newest
+            .iter()
+            .flat_map(|g| g.iter().map(move |(i, x, on)| (i, x, on, g)))
+        {
             let Some(c) = kids.get(&i.patient_id) else {
                 continue;
             };
-            let runs_out = day(&i.issued_on)? + Duration::days(i.duration_days);
+            let runs_out = *on + Duration::days(i.duration_days.max(0));
+            // A later issue of another chelator from a week before this one runs out is a switch
+            // of drug, not a second drug running out.
+            let switched = group
+                .iter()
+                .any(|(_, g, d)| g != generic && *d >= runs_out - Duration::days(7));
             let days = (runs_out - today).num_days();
-            if !(-CHELATION_LATE_DAYS..=7).contains(&days) {
+            if switched || !(-CHELATION_LATE_DAYS..=7).contains(&days) {
                 continue;
             }
             let strength = i.strength.trim();
@@ -211,12 +271,12 @@ pub async fn follow_up(s: &App, h: &HeaderMap) -> Result<FollowUp> {
             let mut r = row(
                 c,
                 "medicine_due",
-                i.id,
+                i.id.clone(),
                 runs_out,
                 format!("{name} runs out"),
             );
-            r.medicine_id = Some(i.medicine_id);
-            r.updated_at = i.updated_at;
+            r.medicine_id = Some(i.medicine_id.clone());
+            r.updated_at = i.updated_at.clone();
             rows.push(r);
         }
     }
@@ -228,10 +288,13 @@ pub async fn follow_up(s: &App, h: &HeaderMap) -> Result<FollowUp> {
             if f.ordered {
                 continue;
             }
-            let base = day(f.last_on.as_deref().unwrap_or(&c.registered_on))?;
-            let due = base
-                .checked_add_months(chrono::Months::new(months))
-                .ok_or(INVALID)?;
+            // A child whose last date cannot be read is left out rather than failing the card.
+            let Some(due) = day(f.last_on.as_deref().unwrap_or(&c.registered_on))
+                .ok()
+                .and_then(|b| b.checked_add_months(chrono::Months::new(months)))
+            else {
+                continue;
+            };
             if (due - today).num_days() > 7 {
                 continue;
             }
@@ -290,11 +353,8 @@ pub async fn month(s: &App, h: &HeaderMap) -> Result<MonthSoFar> {
         out.transfusions = Some(this);
         out.transfusions_prev_to_date = Some(before);
         out.weekly = Some(weeks);
-        let guide_low = setting(&mut tx, "hb_target_low_g_dl")
-            .await?
-            .and_then(|v| v.parse::<f64>().ok())
-            .filter(|v| *v > 8.0)
-            .unwrap_or(9.0);
+        let (guide_low, _, _) =
+            crate::modules::administration::service::read_hb_guide(&mut tx).await?;
         let mut mix = HbMix {
             guide_low,
             ..Default::default()
@@ -359,6 +419,26 @@ pub async fn setup(s: &App, h: &HeaderMap) -> Result<Vec<SetupStep>> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn hb_guide_is_the_band_then_the_reference_then_nine() {
+        use crate::modules::administration::service::hb_guide;
+        assert_eq!(hb_guide(Some("9"), Some("10.5"), None), (9.0, 10.5, true));
+        assert_eq!(
+            hb_guide(Some("8"), Some("10"), Some("9.5")),
+            (8.0, 10.0, true)
+        );
+        // An unusable band falls back to the reference line, then to 9.
+        assert_eq!(
+            hb_guide(Some("10.5"), Some("9"), Some("9.5")),
+            (9.5, 9.5, false)
+        );
+        assert_eq!(hb_guide(Some("9"), None, Some("9.5")), (9.5, 9.5, false));
+        assert_eq!(hb_guide(None, None, None), (9.0, 9.0, false));
+        assert_eq!(
+            hb_guide(Some("abc"), Some("x"), Some("0")),
+            (9.0, 9.0, false)
+        );
+    }
+    #[test]
     fn chelators_match_generic_and_brand_names_in_any_case() {
         for n in [
             "Deferasirox",
@@ -367,10 +447,13 @@ mod tests {
             "Kelfer 500",
             "Jadenu",
         ] {
-            assert!(super::chelator(n), "{n}");
+            assert!(super::chelator(n).is_some(), "{n}");
         }
+        assert_eq!(super::chelator("Desferal 500"), Some("deferoxamine"));
+        assert_eq!(super::chelator("Asunra 400 mg"), Some("deferasirox"));
+        assert_eq!(super::chelator("Kelfer"), Some("deferiprone"));
         for n in ["Folic acid", "Paracetamol syrup", "Deferred"] {
-            assert!(!super::chelator(n), "{n}");
+            assert!(super::chelator(n).is_none(), "{n}");
         }
     }
 }

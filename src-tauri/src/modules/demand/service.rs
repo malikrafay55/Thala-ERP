@@ -8,12 +8,35 @@ use axum::http::HeaderMap;
 const MODULE: &str = "demand";
 use crate::modules::blood_donors::service as donors;
 use http::Filters;
+/// [`repo::set`], with an audit note when it cleared a donor's arrival time.
+async fn set(
+    tx: &mut Tx<'_>,
+    actor: &str,
+    key: &str,
+    status: &str,
+    assigned: Option<&str>,
+) -> Result<Transfusion> {
+    let before = repo::donor_arrived(tx, key).await?;
+    let row = repo::set(tx, key, status, assigned).await?;
+    if before.is_some() && row.donor_arrived_at.is_none() {
+        audit::log(
+            tx,
+            actor,
+            MODULE,
+            key,
+            "STATUS_CHANGE",
+            Some("Donor arrival cleared: the donor changed"),
+        )
+        .await?;
+    }
+    Ok(row)
+}
 pub async fn release(tx: &mut Tx<'_>, actor: &str, id: &str, patient: bool) -> Result<()> {
     for row in repo::links(tx, id, patient).await? {
         if !patient && row.arrangement_status == "blood_arranged" {
             continue;
         }
-        repo::set(tx, &row.id, "pending", None).await?;
+        set(tx, actor, &row.id, "pending", None).await?;
         audit::change(tx, actor, MODULE, &row.id, "availability changed", &row).await?
     }
     Ok(())
@@ -23,7 +46,7 @@ pub async fn release(tx: &mut Tx<'_>, actor: &str, id: &str, patient: bool) -> R
 /// an arranged booking (see [`release`]).
 pub async fn release_donor(tx: &mut Tx<'_>, actor: &str, donor: &str, reason: &str) -> Result<()> {
     for row in repo::links(tx, donor, false).await? {
-        repo::set(tx, &row.id, "pending", None).await?;
+        set(tx, actor, &row.id, "pending", None).await?;
         audit::change(tx, actor, MODULE, &row.id, reason, &row).await?
     }
     Ok(())
@@ -266,7 +289,7 @@ pub async fn arrange(s: &App, h: &HeaderMap, key: &str, v: Arrangement) -> Resul
         }
         _ => return Err(CONFLICT),
     };
-    let mut row = repo::set(&mut tx, key, &v.arrangement_status, assigned).await?;
+    let mut row = set(&mut tx, &a.id, key, &v.arrangement_status, assigned).await?;
     audit::change(
         &mut tx,
         &a.id,

@@ -5,17 +5,19 @@ const PHOTO: &str = "(SELECT m.id FROM media m WHERE m.patient_id=p.id AND m.pur
 fn ids(list: &[&str]) -> Result<String> {
     serde_json::to_string(list).map_err(|_| INTERNAL)
 }
-/// Open bookings of active children due today, open bookings from earlier days whose child has
-/// come in, and every visit performed today.
-pub async fn queue(tx: &mut Tx<'_>, today: &str) -> Result<Vec<QueueRow>> {
-    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT t.id transfusion_id,p.id patient_id,p.full_name name,p.reg_no,v.name||', '||tt.name place,p.blood_group,
+/// Open bookings of active children due from `since` to `today`, and every visit performed today.
+/// Two arms so each reads by its own index: the open one by `ix_transfusions_open_due`.
+pub async fn queue(tx: &mut Tx<'_>, today: &str, since: &str) -> Result<Vec<QueueRow>> {
+    let cols = format!("t.id transfusion_id,p.id patient_id,p.full_name name,p.reg_no,v.name||', '||tt.name place,p.blood_group,
         t.due_on,t.arrived_at,t.started_at,t.performed_on,t.arrangement_status,
         (SELECT b.name FROM blood_donors b WHERE b.id=t.assigned_donor_id) assigned_donor_name,t.donor_arrived_at,t.updated_at,{PHOTO} photo_id,p.phone
-        FROM transfusions t JOIN patients p ON p.id=t.patient_id JOIN villages v ON v.id=p.village_id JOIN tehsils tt ON tt.id=v.tehsil_id
-        WHERE t.deleted_at IS NULL AND p.deleted_at IS NULL AND (t.performed_on=?1 OR (t.performed_on IS NULL AND t.cancelled_at IS NULL
-          AND p.lifecycle_status='active' AND (t.due_on=?1 OR (t.due_on<?1 AND t.arrived_at IS NOT NULL))))
-        ORDER BY p.reg_no,t.id")))
-        .bind(today).fetch_all(&mut **tx).await?)
+        FROM transfusions t JOIN patients p ON p.id=t.patient_id JOIN villages v ON v.id=p.village_id JOIN tehsils tt ON tt.id=v.tehsil_id");
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {cols}
+        WHERE t.performed_on IS NULL AND t.deleted_at IS NULL AND t.cancelled_at IS NULL AND t.due_on<=?1 AND t.due_on>=?2
+          AND p.deleted_at IS NULL AND p.lifecycle_status='active'
+        UNION ALL SELECT {cols} WHERE t.performed_on=?1 AND t.deleted_at IS NULL AND p.deleted_at IS NULL
+        ORDER BY reg_no,transfusion_id")))
+        .bind(today).bind(since).fetch_all(&mut **tx).await?)
 }
 /// The last `limit` pre-transfusion Hb values of each listed child, oldest first.
 pub async fn hb_recent(
@@ -33,6 +35,15 @@ pub async fn hb_recent(
     }
     Ok(out)
 }
+/// The arrangement status of each listed booking.
+pub async fn arrangements(
+    tx: &mut Tx<'_>,
+    bookings: &[&str],
+) -> Result<std::collections::HashMap<String, String>> {
+    let rows: Vec<(String, String)> = sqlx::query_as("SELECT id,arrangement_status FROM transfusions WHERE id IN (SELECT value FROM json_each(?1))")
+        .bind(ids(bookings)?).fetch_all(&mut **tx).await?;
+    Ok(rows.into_iter().collect())
+}
 /// The first day after `today` with open bookings of active children, and how many.
 pub async fn next_booking(tx: &mut Tx<'_>, today: &str) -> Result<Option<NextBooking>> {
     let row: Option<(String, u32)> = sqlx::query_as("SELECT t.due_on,count(*) FROM transfusions t JOIN patients p ON p.id=t.patient_id
@@ -40,17 +51,6 @@ pub async fn next_booking(tx: &mut Tx<'_>, today: &str) -> Result<Option<NextBoo
         GROUP BY t.due_on ORDER BY t.due_on LIMIT 1")
         .bind(today).fetch_optional(&mut **tx).await?;
     Ok(row.map(|(date, count)| NextBooking { date, count }))
-}
-/// Units of each medicine issued on or after `since`.
-pub async fn issued_since(
-    tx: &mut Tx<'_>,
-    since: &str,
-    today: &str,
-) -> Result<std::collections::HashMap<String, i64>> {
-    let rows: Vec<(String, i64)> = sqlx::query_as("SELECT b.medicine_id,sum(i.quantity) FROM medicine_issuances i JOIN medicine_stock_batches b ON b.id=i.batch_id
-        WHERE i.deleted_at IS NULL AND i.issued_on>=?1 AND i.issued_on<=?2 GROUP BY b.medicine_id")
-        .bind(since).bind(today).fetch_all(&mut **tx).await?;
-    Ok(rows.into_iter().collect())
 }
 #[derive(sqlx::FromRow)]
 pub struct Child {
@@ -82,13 +82,17 @@ pub struct Issue {
     pub duration_days: i64,
     pub updated_at: String,
 }
-/// Every live medicine issue to an active child, newest first.
-pub async fn issues(tx: &mut Tx<'_>) -> Result<Vec<Issue>> {
-    Ok(sqlx::query_as("SELECT i.id,i.patient_id,m.id medicine_id,m.name,m.strength,i.issued_on,i.duration_days,i.updated_at
+/// The newest live issue of each medicine name (in any case) to each active child, for names that
+/// contain one of `names` (lower case), newest first.
+pub async fn issues(tx: &mut Tx<'_>, names: &[&str]) -> Result<Vec<Issue>> {
+    Ok(sqlx::query_as("SELECT id,patient_id,medicine_id,name,strength,issued_on,duration_days,updated_at FROM (
+        SELECT i.id,i.patient_id,m.id medicine_id,m.name,m.strength,i.issued_on,i.duration_days,i.updated_at,
+          ROW_NUMBER() OVER (PARTITION BY i.patient_id,lower(m.name) ORDER BY i.issued_on DESC,i.created_at DESC,i.id) n
         FROM medicine_issuances i JOIN medicine_stock_batches b ON b.id=i.batch_id JOIN medicines m ON m.id=b.medicine_id JOIN patients p ON p.id=i.patient_id
         WHERE i.deleted_at IS NULL AND p.deleted_at IS NULL AND p.lifecycle_status='active'
-        ORDER BY i.issued_on DESC,i.created_at DESC,i.id")
-        .fetch_all(&mut **tx).await?)
+          AND EXISTS(SELECT 1 FROM json_each(?1) c WHERE instr(lower(m.name),c.value)>0))
+        WHERE n=1 ORDER BY issued_on DESC,id")
+        .bind(ids(names)?).fetch_all(&mut **tx).await?)
 }
 #[derive(sqlx::FromRow)]
 pub struct Ferritin {
@@ -97,15 +101,20 @@ pub struct Ferritin {
     pub last_value: Option<f64>,
     pub ordered: bool,
 }
-/// For each active child: the last ferritin test (any test or metric whose name holds
-/// "ferritin"), its value, and whether a ferritin test is already ordered.
+/// For each active child: the day of the last ferritin result (a report of a test type, or holding
+/// a reading, whose name holds "ferritin"), its value, and whether a ferritin test is already
+/// ordered (an open order of such a test type, or of one that records a ferritin reading).
 pub async fn ferritin(tx: &mut Tx<'_>) -> Result<Vec<Ferritin>> {
-    Ok(sqlx::query_as("SELECT p.id patient_id,
-        (SELECT max(r.test_date) FROM lab_reports r JOIN lab_test_types y ON y.id=r.test_type_id WHERE r.patient_id=p.id AND r.deleted_at IS NULL AND lower(y.name) LIKE '%ferritin%') last_on,
-        (SELECT v.value FROM lab_report_values v JOIN lab_reports r ON r.id=v.report_id JOIN lab_metrics mt ON mt.id=v.metric_id
-          WHERE r.patient_id=p.id AND r.deleted_at IS NULL AND v.deleted_at IS NULL AND lower(mt.name) LIKE '%ferritin%' ORDER BY r.test_date DESC,r.created_at DESC LIMIT 1) last_value,
-        EXISTS(SELECT 1 FROM lab_orders o JOIN lab_test_types y ON y.id=o.test_type_id WHERE o.patient_id=p.id AND o.report_id IS NULL AND o.deleted_at IS NULL AND lower(y.name) LIKE '%ferritin%') ordered
-        FROM patients p WHERE p.deleted_at IS NULL AND p.lifecycle_status='active'")
+    Ok(sqlx::query_as("WITH f AS (SELECT r.patient_id,r.test_date,r.created_at,
+          (SELECT v.value FROM lab_report_values v JOIN lab_metrics mt ON mt.id=v.metric_id WHERE v.report_id=r.id AND v.deleted_at IS NULL AND lower(mt.name) LIKE '%ferritin%' LIMIT 1) value,
+          lower(y.name) LIKE '%ferritin%' named
+        FROM lab_reports r JOIN lab_test_types y ON y.id=r.test_type_id WHERE r.deleted_at IS NULL),
+        last AS (SELECT patient_id,test_date,value,ROW_NUMBER() OVER (PARTITION BY patient_id ORDER BY test_date DESC,created_at DESC) n FROM f WHERE named OR value IS NOT NULL)
+        SELECT p.id patient_id,l.test_date last_on,
+        (SELECT f.value FROM f WHERE f.patient_id=p.id AND f.value IS NOT NULL ORDER BY f.test_date DESC,f.created_at DESC LIMIT 1) last_value,
+        EXISTS(SELECT 1 FROM lab_orders o JOIN lab_test_types y ON y.id=o.test_type_id WHERE o.patient_id=p.id AND o.report_id IS NULL AND o.deleted_at IS NULL
+          AND (lower(y.name) LIKE '%ferritin%' OR EXISTS(SELECT 1 FROM lab_metrics mt WHERE mt.test_type_id=y.id AND mt.deleted_at IS NULL AND lower(mt.name) LIKE '%ferritin%'))) ordered
+        FROM patients p LEFT JOIN last l ON l.patient_id=p.id AND l.n=1 WHERE p.deleted_at IS NULL AND p.lifecycle_status='active'")
         .fetch_all(&mut **tx).await?)
 }
 /// Dates of visits performed from `since` to `until`, inclusive.

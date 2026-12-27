@@ -350,6 +350,19 @@ pub async fn patch_transfusion(
         return Err(CONFLICT);
     }
     save(&mut tx, &a, key, &v, Some(&old)).await?;
+    // The clinic-day times belong to the day the booking was for; a booking moved to another day
+    // starts that day afresh.
+    if v.due_on != old.due_on && repo::clear_times(&mut tx, key).await? {
+        audit::log(
+            &mut tx,
+            &a.id,
+            MODULE,
+            key,
+            "STATUS_CHANGE",
+            Some("Arrival times cleared: the booking moved to another day"),
+        )
+        .await?;
+    }
     let mut row = get_transfusion(&mut tx, &a, key).await?;
     if carry {
         let actual = row.actual_donor_id.clone().ok_or(INVALID)?;
@@ -472,9 +485,12 @@ pub enum Step {
     Donor,
 }
 /// Sets (or, with `undo` and a reason, clears) one clinic-day time on an open booking.
-/// Revision-checked and audited in one transaction. Refused on a cancelled or completed booking,
-/// a start before an arrival, an undo of an arrival after the start, and a donor arrival on a
-/// booking with no committed donor. A donor arrival needs edit on demand, the others on transfusions.
+/// Revision-checked and audited in one transaction. The times belong to the clinic day they were
+/// written on: one from an earlier day no longer counts, so the child can be marked arrived again
+/// (which clears that day's start and donor arrival too). Refused on a cancelled or completed
+/// booking, an arrival on a booking due on a later day, a start without an arrival today, an undo
+/// of an arrival after the start, and a donor arrival on a booking with no committed donor.
+/// A donor arrival needs edit on demand and view on blood donors, the others edit on transfusions.
 pub async fn stage(s: &App, h: &HeaderMap, key: &str, step: Step, v: Stage) -> Result<Transfusion> {
     let owner = if step == Step::Donor {
         "demand"
@@ -482,7 +498,10 @@ pub async fn stage(s: &App, h: &HeaderMap, key: &str, step: Step, v: Stage) -> R
         MODULE
     };
     let (mut tx, a) = auth::access(s, h, owner, true).await?;
-    rbac::check(&a.grants, MODULE, false)?;
+    if step == Step::Donor {
+        rbac::check(&a.grants, MODULE, false)?;
+        rbac::check(&a.grants, "blood_donors", false)?;
+    }
     let old = repo::transfusions(&mut tx, Some(key), None)
         .await?
         .pop()
@@ -496,16 +515,39 @@ pub async fn stage(s: &App, h: &HeaderMap, key: &str, step: Step, v: Stage) -> R
     if old.performed_on.is_some() || old.cancelled_at.is_some() {
         return Err(CONFLICT);
     }
-    let (column, current, label) = match step {
-        Step::Arrive => ("arrived_at", &old.arrived_at, "Arrived"),
-        Step::Start => ("started_at", &old.started_at, "Started in the chair"),
-        Step::Donor => ("donor_arrived_at", &old.donor_arrived_at, "Donor arrived"),
+    let today = reg::today();
+    let live = |t: &Option<String>| {
+        t.as_deref()
+            .is_some_and(|t| reg::clinic_day(t).is_some_and(|d| d >= today))
     };
+    // What still counts today; a time from an earlier clinic day reads as not set.
+    let was = repo::Times {
+        arrived_at: old.arrived_at.clone().filter(|_| live(&old.arrived_at)),
+        started_at: old.started_at.clone().filter(|_| live(&old.started_at)),
+        donor_arrived_at: old
+            .donor_arrived_at
+            .clone()
+            .filter(|_| live(&old.donor_arrived_at)),
+    };
+    let stale = old.arrived_at.is_some() && was.arrived_at.is_none()
+        || old.started_at.is_some() && was.started_at.is_none()
+        || old.donor_arrived_at.is_some() && was.donor_arrived_at.is_none();
+    let (current, label) = match step {
+        Step::Arrive => (&was.arrived_at, "Arrived"),
+        Step::Start => (&was.started_at, "Started in the chair"),
+        Step::Donor => (&was.donor_arrived_at, "Donor arrived"),
+    };
+    let later = old
+        .due_on
+        .as_deref()
+        .and_then(|d| d.parse::<chrono::NaiveDate>().ok())
+        .is_some_and(|d| d > today);
     let allowed = match (step, undo) {
         (_, false) if current.is_some() => false,
         (_, true) if current.is_none() => false,
-        (Step::Arrive, true) => old.started_at.is_none(),
-        (Step::Start, false) => old.arrived_at.is_some(),
+        (Step::Arrive, false) => !later,
+        (Step::Arrive, true) => was.started_at.is_none(),
+        (Step::Start, false) => was.arrived_at.is_some(),
         (Step::Donor, false) => {
             old.arrangement_status != "pending" && old.assigned_donor_id.is_some()
         }
@@ -514,12 +556,23 @@ pub async fn stage(s: &App, h: &HeaderMap, key: &str, step: Step, v: Stage) -> R
     if !allowed {
         return Err(CONFLICT);
     }
-    repo::stage(&mut tx, key, column, (!undo).then(now), &old.updated_at).await?;
-    let note = match (undo, reason) {
+    // Times from an earlier day are dropped with this step.
+    let mut next = was.clone();
+    let value = (!undo).then(now);
+    match step {
+        Step::Arrive => next.arrived_at = value,
+        Step::Start => next.started_at = value,
+        Step::Donor => next.donor_arrived_at = value,
+    }
+    repo::stage(&mut tx, key, &next, &old.updated_at).await?;
+    let mut note = match (undo, reason) {
         (true, Some(r)) => format!("{label} undone: {r}"),
         (false, Some(r)) => format!("{label}: {r}"),
         _ => label.to_string(),
     };
+    if stale {
+        note.push_str(" (times from an earlier day cleared)");
+    }
     audit::status(&mut tx, &a.id, MODULE, key, &note, &old).await?;
     let row = get_transfusion(&mut tx, &a, key).await?;
     tx.commit().await?;

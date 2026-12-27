@@ -743,6 +743,32 @@ pub async fn setting(tx: &mut Tx<'_>, key: &str) -> Result<Option<String>> {
             .filter(|v| !v.trim().is_empty()),
     )
 }
+/// The clinic's Hb guide, the one rule Home and the charts use (the client's `hbGuide` is the
+/// same): the target band when both ends are set and low is under high, else the reference line,
+/// else 9 g/dL. Returns (low, high, band).
+pub fn hb_guide(
+    low: Option<&str>,
+    high: Option<&str>,
+    reference: Option<&str>,
+) -> (f64, f64, bool) {
+    let n = |v: Option<&str>| {
+        v.and_then(|v| v.trim().parse::<f64>().ok())
+            .filter(|x| x.is_finite() && *x > 0.0)
+    };
+    match (n(low), n(high), n(reference)) {
+        (Some(l), Some(h), _) if l < h => (l, h, true),
+        (_, _, r) => (r.unwrap_or(9.0), r.unwrap_or(9.0), false),
+    }
+}
+/// [`hb_guide`] from the saved settings.
+pub async fn read_hb_guide(tx: &mut Tx<'_>) -> Result<(f64, f64, bool)> {
+    let s = read_settings(tx).await?;
+    Ok(hb_guide(
+        s.hb_target_low_g_dl.as_deref(),
+        s.hb_target_high_g_dl.as_deref(),
+        s.hb_reference_g_dl.as_deref(),
+    ))
+}
 async fn read_settings(tx: &mut Tx<'_>) -> Result<ClinicSettings> {
     Ok(ClinicSettings {
         weekly_off: setting(tx, "weekly_off").await?,

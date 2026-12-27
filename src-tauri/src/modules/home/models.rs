@@ -15,10 +15,14 @@ pub struct HomeToday {
 #[derive(Serialize, Deserialize, TS, Clone, Default, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct QueueCounts {
+    /// Bookings due today, whatever their state.
     pub booked: u32,
     pub waiting: u32,
     pub in_chair: u32,
+    /// Due today and not here yet.
     pub not_here: u32,
+    /// Due on one of the last 14 days and not here today.
+    pub overdue: u32,
     pub done: u32,
 }
 #[derive(Serialize, Deserialize, TS, Clone, Default, Debug, PartialEq)]
@@ -27,7 +31,8 @@ pub struct NextBooking {
     pub date: String,
     pub count: u32,
 }
-/// One booking on today's queue. `state` is `waiting`, `in_chair`, `not_here` or `done`.
+/// One booking on today's queue. `state` is `waiting`, `in_chair`, `not_here`, `overdue` (an
+/// earlier day's booking not here today) or `done`.
 #[derive(Serialize, Deserialize, TS, Clone, Default, sqlx::FromRow)]
 #[serde(deny_unknown_fields)]
 pub struct QueueRow {

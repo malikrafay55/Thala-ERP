@@ -13,13 +13,28 @@ LEFT JOIN transfusions r ON r.patient_id=p.id AND r.performed_on IS NULL AND r.d
 LEFT JOIN transfusions last ON last.id=(SELECT id FROM transfusions WHERE patient_id=p.id AND performed_on IS NOT NULL AND deleted_at IS NULL ORDER BY performed_on DESC,created_at DESC,id LIMIT 1)
 WHERE p.deleted_at IS NULL AND p.lifecycle_status='active' ORDER BY r.due_on,p.id"#))).bind(today).fetch_all(&mut **tx).await?)
 }
+/// Sets a booking's arrangement; the donor's arrival time is kept only while the donor stays.
 pub async fn set(
     tx: &mut Tx<'_>,
     key: &str,
     status: &str,
     assigned: Option<&str>,
 ) -> Result<Transfusion> {
-    Ok(sqlx::query_as("UPDATE transfusions SET updated_at=?,arrangement_status=?,assigned_donor_id=? WHERE id=? AND deleted_at IS NULL AND performed_on IS NULL AND cancelled_at IS NULL RETURNING *").bind(now()).bind(status).bind(assigned).bind(key).fetch_one(&mut **tx).await?)
+    // The donor's arrival belongs to the donor it was recorded for: a change of donor, or no donor,
+    // clears it (SET reads the row as it was before the update).
+    Ok(sqlx::query_as("UPDATE transfusions SET updated_at=?1,arrangement_status=?2,assigned_donor_id=?3,
+        donor_arrived_at=CASE WHEN ?3 IS NOT NULL AND assigned_donor_id IS ?3 THEN donor_arrived_at END
+        WHERE id=?4 AND deleted_at IS NULL AND performed_on IS NULL AND cancelled_at IS NULL RETURNING *").bind(now()).bind(status).bind(assigned).bind(key).fetch_one(&mut **tx).await?)
+}
+/// When the booking's committed donor came in, if recorded.
+pub async fn donor_arrived(tx: &mut Tx<'_>, key: &str) -> Result<Option<String>> {
+    Ok(
+        sqlx::query_scalar("SELECT donor_arrived_at FROM transfusions WHERE id=?")
+            .bind(key)
+            .fetch_optional(&mut **tx)
+            .await?
+            .flatten(),
+    )
 }
 pub async fn links(tx: &mut Tx<'_>, key: &str, patient: bool) -> Result<Vec<Transfusion>> {
     Ok(sqlx::query_as("SELECT * FROM transfusions WHERE performed_on IS NULL AND deleted_at IS NULL AND cancelled_at IS NULL AND arrangement_status!='pending' AND CASE WHEN ? THEN patient_id ELSE assigned_donor_id END=?").bind(patient).bind(key).fetch_all(&mut **tx).await?)
