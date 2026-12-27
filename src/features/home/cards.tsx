@@ -947,9 +947,12 @@ export function FollowCard({
               {shown.map((x) => {
                 const tone = followTone(x, today);
                 const days = x.due_on ? daysTo(x.due_on, today) : 0;
-                // Each part keeps its words together ("Hb 8.0", "Dr Saima Rafiq"); the line
-                // breaks only between parts.
-                const parts = followText(x, today).split(", ");
+                // Each short part keeps its words together ("Hb 8.0", "Dr Saima Rafiq"); the line
+                // breaks between parts. A long part ("Deferasirox 360 mg runs out Tue 29 Dec")
+                // wraps between words but keeps a number with its unit.
+                const parts = followText(x, today)
+                  .split(", ")
+                  .map((t) => t.replace(/(\d) (?=[A-Za-z×µ])/g, "$1\u00a0"));
                 return (
                   <tr key={x.source.kind + x.source.id}>
                     <td className={cn(td, "py-2 leading-snug break-words")}>
@@ -966,7 +969,11 @@ export function FollowCard({
                     >
                       {parts.map((t, i) => (
                         <Fragment key={i}>
-                          <span className="whitespace-nowrap">
+                          <span
+                            className={cn(
+                              t.length <= 24 && "whitespace-nowrap",
+                            )}
+                          >
                             {t}
                             {i < parts.length - 1 ? "," : ""}
                           </span>
