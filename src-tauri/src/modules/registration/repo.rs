@@ -270,3 +270,28 @@ pub async fn close_checkups(tx: &mut Tx<'_>, uid: &str) -> Result<Vec<String>> {
     Ok(sqlx::query_scalar("UPDATE doctor_consultations SET deleted_at=?1,updated_at=?1 WHERE patient_id=?2 AND deleted_at IS NULL AND status='scheduled' RETURNING id")
         .bind(now()).bind(uid).fetch_all(&mut **tx).await?)
 }
+/// Children (archived ones left out) with the same name and father, the same father's CNIC or
+/// the same phone. Names arrive normalized (single spaces, lowercase); CNIC and phone as digits,
+/// phone compared on its last ten digits so 0300 and +92 300 numbers meet.
+pub async fn matches(
+    tx: &mut Tx<'_>,
+    name: &str,
+    father: &str,
+    cnic: &str,
+    phone: &str,
+) -> Result<Vec<PatientMatch>> {
+    Ok(sqlx::query_as(
+        "SELECT p.id,p.reg_no,p.full_name,f.father_name,p.phone,p.secondary_phone,f.father_cnic
+        FROM patients p JOIN families f ON f.id=p.family_id WHERE p.deleted_at IS NULL AND (
+        (?1<>'' AND ?2<>'' AND lower(trim(p.full_name))=?1 AND lower(trim(f.father_name))=?2)
+        OR (?3<>'' AND f.father_cnic=?3)
+        OR (length(?4)>=10 AND (substr(p.phone,-10)=?4 OR substr(coalesce(p.secondary_phone,''),-10)=?4)))
+        ORDER BY p.reg_no LIMIT 20",
+    )
+    .bind(name)
+    .bind(father)
+    .bind(cnic)
+    .bind(phone)
+    .fetch_all(&mut **tx)
+    .await?)
+}

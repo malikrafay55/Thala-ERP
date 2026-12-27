@@ -571,7 +571,9 @@ export function Shell({
           {crumbs.length > 0 && (
             <Breadcrumb className="min-w-0 flex-1 max-lg:hidden">
               <BreadcrumbList className="flex-nowrap">
-                {crumbs.map((c, i) => (
+                {crumbs.map((c, i) => [
+                  // The separator is its own list item beside the crumb, not inside it.
+                  i > 0 && <BreadcrumbSeparator key={"s" + i} />,
                   <BreadcrumbItem
                     key={i}
                     className={
@@ -580,7 +582,6 @@ export function Shell({
                         : "shrink-0 whitespace-nowrap"
                     }
                   >
-                    {i > 0 && <BreadcrumbSeparator />}
                     {i === crumbs.length - 1 ? (
                       <BreadcrumbPage className="truncate">
                         {c.label}
@@ -594,8 +595,8 @@ export function Shell({
                     ) : (
                       <span className="truncate">{c.label}</span>
                     )}
-                  </BreadcrumbItem>
-                ))}
+                  </BreadcrumbItem>,
+                ])}
               </BreadcrumbList>
             </Breadcrumb>
           )}

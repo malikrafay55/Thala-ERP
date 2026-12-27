@@ -19,6 +19,7 @@ export const SCREENS = {
   "Register child": "Patients",
   "Today's list": "Patients",
   "Alerts and reminders": "Patients",
+  "Call sheet": "Patients",
   "Blood demand": "Blood bank",
   "Blood donors": "Blood bank",
   "Area map": "Blood bank",

@@ -85,6 +85,7 @@ export function PatientCare({
   edit,
   record = false,
   visit = false,
+  book = false,
   remove,
   start,
   title,
@@ -97,6 +98,8 @@ export function PatientCare({
   record?: boolean;
   /** Open the profile on the new transfusion form. */
   visit?: boolean;
+  /** Open the profile on Schedule transfusion (a child just registered). */
+  book?: boolean;
   /** Full void on registration or Super Admin: may delete (archive) a child. */
   remove: boolean;
   start: (family?: string) => void;
@@ -373,6 +376,7 @@ export function PatientCare({
         select={select}
         removed={() => select("")}
         visit={visit}
+        book={book}
       />
     );
   }

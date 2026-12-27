@@ -13,6 +13,7 @@ use axum::{
 pub fn router() -> Router<App> {
     Router::new()
         .route("/patients", post(add))
+        .route("/patients/matches", get(matches))
         .route(
             "/patients/{id}",
             axum::routing::patch(correct).delete(archive),
@@ -163,4 +164,11 @@ async fn restore(
     Json(v): Json<crate::core::audit::ArchiveInput>,
 ) -> Result<Json<Envelope<Patient>>> {
     Ok(ok(service::restore(&s, &h, &id, &v.reason).await?))
+}
+async fn matches(
+    State(s): State<App>,
+    h: HeaderMap,
+    Query(q): Query<MatchQuery>,
+) -> Result<Json<Envelope<Vec<PatientMatch>>>> {
+    Ok(ok(service::matches(&s, &h, q).await?))
 }

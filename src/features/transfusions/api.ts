@@ -32,7 +32,10 @@ export function cancelReasons() {
   return reasons;
 }
 
-export const cancelBooking = (b: Transfusion, body: CancelBooking) =>
+export const cancelBooking = (
+  b: Pick<Transfusion, "id" | "updated_at">,
+  body: CancelBooking,
+) =>
   request<Transfusion>(
     "/transfusions/" + b.id + "/cancel",
     "POST",

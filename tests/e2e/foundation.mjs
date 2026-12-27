@@ -191,6 +191,8 @@ try {
       const { exerciseLoop2a } = await import("./loop2a.mjs");
       await exerciseLoop2a({ page });
       await exerciseHome({ page, browser });
+      const { exerciseLoop2b } = await import("./loop2b.mjs");
+      await exerciseLoop2b({ page });
       break workflows;
     }
     if (process.env.TEST_ALL_CSV) {
@@ -431,7 +433,8 @@ try {
         await fill("dob", "2018-05-10");
         await page.locator('[name="gender"]').selectOption("female");
         await page.locator('[name="blood_group"]').selectOption("B+");
-        // District defaults to Kotli.
+        // The three lists are the fallback behind Choose by district; District defaults to Kotli.
+        await click("Choose by district");
         assert.equal(
           await page.getByRole("combobox", { name: "District" }).inputValue(),
           "Kotli",

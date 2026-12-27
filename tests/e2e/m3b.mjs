@@ -536,7 +536,7 @@ export async function exerciseM3b({ page, browser, api, raw, village }) {
   await page.locator('[data-date-for="dob"]').fill("14/06/2021");
   await page.locator("[name=gender]").selectOption("female");
   await page.locator("[name=blood_group]").selectOption("O+");
-  await pickCombo(page, "Tehsil", "Kotli");
+  // One village search fills the tehsil and district with the village.
   await pickCombo(page, "Village", village.name);
   await page.locator("[name=address]").fill("Synthetic lane");
   await page.locator("[name=phone]").fill("03140000000");

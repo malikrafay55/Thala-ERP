@@ -19,6 +19,7 @@ export type Screen =
   | "medicines"
   | "dashboard"
   | "alerts"
+  | "calls"
   | "demand"
   | "blood_donors"
   | "area_map"
@@ -102,6 +103,12 @@ export const groups: Group[] = [
       {
         id: "alerts",
         label: "Alerts and reminders",
+        allowed: (a) => view(a, "alerts"),
+      },
+      {
+        // Parents to ring for overdue transfusions, missed checkups and ferritin tests.
+        id: "calls",
+        label: "Call sheet",
         allowed: (a) => view(a, "alerts"),
       },
     ],

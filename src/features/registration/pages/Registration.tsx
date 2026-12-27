@@ -4,7 +4,9 @@ import { privateSession } from "../../../shared/api/privateSession";
 import type {
   Document as Doc,
   PatientHit,
+  PatientMatch,
 } from "../../../shared/api/generated";
+import { request } from "../../../shared/api/client";
 import { values } from "../components/fields";
 import { RegisterPhoto } from "../components/RegisterPhoto";
 import { useRef, useState, useEffect, type ReactNode } from "react";
@@ -186,7 +188,8 @@ export function Registration({
   locations: boolean;
   /** Can add a missing village inline. */
   addVillages: boolean;
-  finish: (id: string) => void;
+  /** Leaves the form: the new child's profile (on Schedule transfusion with `book`), or back. */
+  finish: (id: string, book?: boolean) => void;
 }) {
   const key = owner + ":registration:" + family;
   type Draft = {
@@ -224,7 +227,15 @@ export function Registration({
     [step, setStep] = useState(draft?.step ?? 1),
     [done, setDone] = useState([false, false, false]),
     [name, setName] = useState(""),
-    [twins, setTwins] = useState<PatientHit[]>([]);
+    [twins, setTwins] = useState<PatientHit[]>([]),
+    [typed, setTyped] = useState({
+      father_name: "",
+      father_cnic: "",
+      phone: "",
+    }),
+    [matches, setMatches] = useState<PatientMatch[]>([]);
+  // "Register and book first transfusion" saves, then opens Schedule transfusion on the profile.
+  const book = useRef(false);
   const pending = photoBusy || papersBusy;
 
   // The linked family (a sibling's, or one restored from a draft) is read by its id; the
@@ -372,6 +383,49 @@ export function Registration({
   }, [name]);
 
   const shared = linked && linked.id === f ? linked : undefined;
+
+  // Possible match before saving: the same child and father's name, the father's CNIC or the
+  // phone. A brother or sister shares the family's CNIC and often its phone, so with a linked
+  // family only the child and father's name are compared.
+  const fatherName = shared ? shared.father_name : typed.father_name;
+  useEffect(() => {
+    const ask: Record<string, string> = {};
+    if (name.trim().length >= 3 && fatherName.trim().length >= 3) {
+      ask.full_name = name;
+      ask.father_name = fatherName;
+    }
+    if (!f) {
+      if (typed.father_cnic.replace(/\D/g, "").length === 13)
+        ask.father_cnic = typed.father_cnic;
+      if (typed.phone.replace(/\D/g, "").length >= 10) ask.phone = typed.phone;
+    }
+    if (!Object.keys(ask).length) return setMatches([]);
+    const stop = new AbortController();
+    const t = setTimeout(
+      () =>
+        request<PatientMatch[]>(
+          "/patients/matches?" + new URLSearchParams(ask),
+          "GET",
+          undefined,
+          undefined,
+          undefined,
+          stop.signal,
+        )
+          .then((r) => setMatches(r.data))
+          .catch(() => undefined),
+      350,
+    );
+    return () => {
+      clearTimeout(t);
+      stop.abort();
+    };
+  }, [name, fatherName, typed.father_cnic, typed.phone, f]);
+  const why = (m: PatientMatch) =>
+    m.reason === "name_and_father"
+      ? "same name and father"
+      : m.reason === "cnic"
+        ? "same father's CNIC"
+        : "same phone";
   const sibling = !!family;
   const years = dates.dob
     ? Number(today().slice(0, 4)) -
@@ -466,8 +520,10 @@ export function Registration({
         onInput={(e) => {
           dirty.current = true;
           clearError(e.target as Element);
-          if ((e.target as HTMLInputElement).name === "full_name")
-            setName((e.target as HTMLInputElement).value);
+          const input = e.target as HTMLInputElement;
+          if (input.name === "full_name") setName(input.value);
+          if (["father_name", "father_cnic", "phone"].includes(input.name))
+            setTyped((t) => ({ ...t, [input.name]: input.value }));
         }}
         onSubmit={async (e) => {
           e.preventDefault();
@@ -495,8 +551,10 @@ export function Registration({
             };
             const saved = (await submit(body)).data.id;
             discard();
-            finish(saved);
+            finish(saved, book.current);
           } catch (e) {
+            // Enter after a refused save registers without booking unless that button is pressed again.
+            book.current = false;
             fail((e as Error).message);
           } finally {
             wait(false);
@@ -598,6 +656,7 @@ export function Registration({
               }}
               defaultDistrict="Kotli"
               allowCreate={addVillages}
+              search
             />
           ) : (
             <p className="sm:col-span-2" role="alert">
@@ -937,7 +996,43 @@ export function Registration({
           )}
         </div>
 
-        <footer className="sticky bottom-0 z-10 mt-8 -mx-3 -mb-2 flex items-center justify-between gap-3 border-t bg-card px-3 py-3 shadow-[0_-6px_12px_-8px_rgb(0_0_0/0.18)]">
+        <footer className="sticky bottom-0 z-10 mt-8 -mx-3 -mb-2 flex flex-wrap items-center justify-between gap-3 border-t bg-card px-3 py-3 shadow-[0_-6px_12px_-8px_rgb(0_0_0/0.18)]">
+          {/* In the sticky bar, so it is on screen while the phone or names are typed. */}
+          {matches.length > 0 && (
+            <section
+              aria-label="Possible match"
+              className="grid basis-full gap-1 rounded-md border border-warn-border bg-warn-surface px-3 py-2 text-body"
+            >
+              {matches.slice(0, 3).map((m) => (
+                <p
+                  key={m.id}
+                  className="flex flex-wrap items-center gap-x-3 gap-y-1"
+                >
+                  <span>
+                    <span className="font-semibold text-warn">
+                      Possible match:
+                    </span>{" "}
+                    {m.reg_no}, {m.full_name}, father {m.father_name}, {why(m)}.
+                  </span>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    aria-label={"Open " + m.reg_no}
+                    onClick={() => finish(m.id)}
+                  >
+                    Open
+                  </Button>
+                </p>
+              ))}
+              {matches.length > 3 && (
+                <p className="text-muted-foreground">
+                  {plural(matches.length - 3, "more match", "more matches")}.
+                  Search the patient list to see them all.
+                </p>
+              )}
+            </section>
+          )}
           <Button
             type="button"
             variant="ghost"
@@ -965,16 +1060,33 @@ export function Registration({
               {step === 1 ? "Next: Family" : "Next: Medical"}
             </Button>
           ) : (
-            <Button
-              type="submit"
-              disabled={busy || pending || (!!f && !shared)}
-            >
-              {busy
-                ? "Saving…"
-                : sibling
-                  ? "Register sibling"
-                  : "Register child"}
-            </Button>
+            <span className="flex flex-wrap justify-end gap-2">
+              <Button
+                type="submit"
+                variant="outline"
+                disabled={busy || pending || (!!f && !shared)}
+                onClick={() => {
+                  book.current = false;
+                }}
+              >
+                {busy && !book.current
+                  ? "Saving…"
+                  : sibling
+                    ? "Register sibling"
+                    : "Register child"}
+              </Button>
+              <Button
+                type="submit"
+                disabled={busy || pending || (!!f && !shared)}
+                onClick={() => {
+                  book.current = true;
+                }}
+              >
+                {busy && book.current
+                  ? "Saving…"
+                  : "Register and book first transfusion"}
+              </Button>
+            </span>
           )}
         </footer>
       </form>
