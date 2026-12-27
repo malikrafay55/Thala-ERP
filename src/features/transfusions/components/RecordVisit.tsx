@@ -24,6 +24,7 @@ import {
 import { AllergyNotice } from "../../profile/components/parts";
 import { clinicSettings, grams, openBooking, suggestion } from "../api";
 import { CancelBookingDialog } from "./CancelBooking";
+import { firstClinicDay } from "../../../shared/format/clinicDay";
 
 const GROUPS = ["A+", "A-", "B+", "B-", "O+", "O-", "AB+", "AB-"];
 const NOT_BOOKED = "none";
@@ -469,6 +470,17 @@ export function ScheduleTransfusion({
   close: () => void;
   saved: () => Promise<void>;
 }) {
+  // The first date offered is a clinic day: on the weekly off day it is the next one.
+  const [start, setStart] = useState<string>();
+  useEffect(() => {
+    let on = true;
+    clinicSettings()
+      .then((c) => on && setStart(firstClinicDay(today(), c.weekly_off)))
+      .catch(() => on && setStart(today()));
+    return () => {
+      on = false;
+    };
+  }, []);
   return (
     <FormSheet
       title="Schedule transfusion"
@@ -495,7 +507,9 @@ export function ScheduleTransfusion({
         await saved();
       }}
     >
-      {field("due_on", "Due date", "date", false, today())}
+      <div key={start ?? "loading"} className="contents">
+        {field("due_on", "Due date", "date", false, start ?? today())}
+      </div>
       {field("facility", "Hospital or blood centre", "text", true)}
     </FormSheet>
   );

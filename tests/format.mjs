@@ -179,3 +179,15 @@ console.log(
   assert.equal(after(), true);
   console.log("PASS a Home read started before a step is dropped");
 }
+
+{
+  const { firstClinicDay } = await import("../src/shared/format/clinicDay.ts");
+  // Sun 27 Dec 2026 with Sunday off: a new booking starts on Monday; on Monday it stays Monday.
+  assert.equal(firstClinicDay("2026-12-27", "sunday"), "2026-12-28");
+  assert.equal(firstClinicDay("2026-12-28", "sunday"), "2026-12-28");
+  assert.equal(firstClinicDay("2026-12-27", "none"), "2026-12-27");
+  assert.equal(firstClinicDay("2026-12-27", null), "2026-12-27");
+  console.log(
+    "PASS a new booking on the weekly off day starts on the next clinic day",
+  );
+}

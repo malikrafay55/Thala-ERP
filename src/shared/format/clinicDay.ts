@@ -39,3 +39,11 @@ export function shortClinicDay(iso: string, today: string) {
     (iso.slice(0, 4) === today.slice(0, 4) ? "" : " " + iso.slice(0, 4))
   );
 }
+
+/** `iso` itself when the clinic is open that day, otherwise the next clinic day: the first date a
+ * new booking can take (Register and book on the weekly off day starts on the next clinic day). */
+export function firstClinicDay(iso: string, off?: string | null) {
+  return off && DAYS[new Date(iso + "T00:00:00Z").getUTCDay()] === off
+    ? nextClinicDay(iso, off)
+    : iso;
+}
