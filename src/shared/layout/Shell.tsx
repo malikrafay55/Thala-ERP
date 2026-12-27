@@ -375,28 +375,28 @@ function AppSidebar({
                         {g.items
                           .filter((i) => !i.unlisted || i.id === current)
                           .map((i) => (
-                          <SidebarMenuSubItem key={i.id}>
-                            <SidebarMenuSubButton
-                              asChild
-                              isActive={current === i.id}
-                              className="h-8 text-sm"
-                            >
-                              <button
-                                type="button"
-                                data-nav-screen={i.id}
-                                aria-current={
-                                  current === i.id ? "page" : undefined
-                                }
-                                className="w-full"
-                                onClick={() => {
-                                  navigate(i.id);
-                                  setOpenMobile(false);
-                                }}
+                            <SidebarMenuSubItem key={i.id}>
+                              <SidebarMenuSubButton
+                                asChild
+                                isActive={current === i.id}
+                                className="h-8 text-sm"
                               >
-                                {i.label}
-                              </button>
-                            </SidebarMenuSubButton>
-                          </SidebarMenuSubItem>
+                                <button
+                                  type="button"
+                                  data-nav-screen={i.id}
+                                  aria-current={
+                                    current === i.id ? "page" : undefined
+                                  }
+                                  className="w-full"
+                                  onClick={() => {
+                                    navigate(i.id);
+                                    setOpenMobile(false);
+                                  }}
+                                >
+                                  {i.label}
+                                </button>
+                              </SidebarMenuSubButton>
+                            </SidebarMenuSubItem>
                           ))}
                         {g.name === "Settings" && (
                           <SidebarMenuSubItem>

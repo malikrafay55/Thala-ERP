@@ -174,8 +174,14 @@ export function Home({
     moneyView ? "/balances?as_of=" + day : "",
     false,
   );
-  const overdue = useLive<Pledge[]>(givingView ? "/pledges/overdue" : "", false);
-  const due = useLive<PledgeDue[]>(givingView ? "/pledges/due?days=14" : "", false);
+  const overdue = useLive<Pledge[]>(
+    givingView ? "/pledges/overdue" : "",
+    false,
+  );
+  const due = useLive<PledgeDue[]>(
+    givingView ? "/pledges/due?days=14" : "",
+    false,
+  );
   const payroll = useLive<PayrollRun[]>(
     can(p, "hr") && accounts ? "/payroll-runs?limit=6" : "",
     false,
@@ -564,7 +570,10 @@ export function Home({
         "Nobody is waiting yet",
         <>
           {notHere.length === 1
-            ? r.name + " is booked today, group " + groupName(r.blood_group) + "."
+            ? r.name +
+              " is booked today, group " +
+              groupName(r.blood_group) +
+              "."
             : plural(notHere.length, "child is", "children are") +
               " booked today and not here yet, " +
               r.name +
@@ -886,8 +895,7 @@ export function Home({
         retry={today.retry}
       />
     ) : firstRun ||
-      (today.data &&
-        !today.data.rows.some((r) => r.state !== "overdue")) ? (
+      (today.data && !today.data.rows.some((r) => r.state !== "overdue")) ? (
       <EmptyQueue
         first={firstRun}
         nextDay={today.data?.next_booking}
@@ -1008,10 +1016,7 @@ export function Home({
     : (queueCard ?? balancesCard);
   const side = bloodCard ?? (lead ? stockCard : null);
   const columns: [ReactNode, string][][] = firstRun
-    ? [
-        [[setupCard, ""]],
-        [[queueCard, ""]],
-      ]
+    ? [[[setupCard, ""]], [[queueCard, ""]]]
     : [
         [
           [lead, "order-1"],
@@ -1091,8 +1096,16 @@ export function Home({
           const r = rowOf(undo.id);
           if (!r) return null;
           const what = {
-            arrive: ["Undo " + r.name + "'s arrival?", "Undo arrival", "arrival"],
-            start: ["Undo the start of " + r.name + "'s visit?", "Undo start", "start"],
+            arrive: [
+              "Undo " + r.name + "'s arrival?",
+              "Undo arrival",
+              "arrival",
+            ],
+            start: [
+              "Undo the start of " + r.name + "'s visit?",
+              "Undo start",
+              "start",
+            ],
             "donor-arrived": [
               "Undo the donor's arrival for " + r.name + "?",
               "Undo donor arrival",
@@ -1107,7 +1120,10 @@ export function Home({
               run={async (reason) => {
                 const latest = rowOf(undo.id) ?? r;
                 const t = await step(latest, undo.step, { undo: true, reason });
-                if (t) toast.success("The " + what[2] + " is undone for " + r.name + ".");
+                if (t)
+                  toast.success(
+                    "The " + what[2] + " is undone for " + r.name + ".",
+                  );
                 return !!t;
               }}
             />

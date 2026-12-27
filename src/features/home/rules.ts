@@ -180,7 +180,8 @@ export function followAction(
 ): string {
   switch (x.source.kind) {
     case "transfusion":
-      if (x.bucket === "overdue") return x.phone ? "Call parent" : "Open profile";
+      if (x.bucket === "overdue")
+        return x.phone ? "Call parent" : "Open profile";
       if (x.arrangement_status === "pending" && can.arrange)
         return "Arrange blood";
       return x.phone ? "Remind parent" : "Open profile";

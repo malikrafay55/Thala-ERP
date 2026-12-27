@@ -241,11 +241,7 @@ export function QueueCard({
             {m} min
           </b>
           <small className="text-caption text-muted-foreground">
-            {since(
-              from,
-              today.date,
-              r.state === "waiting" ? "since" : "from",
-            )}
+            {since(from, today.date, r.state === "waiting" ? "since" : "from")}
           </small>
         </>
       );
@@ -445,7 +441,11 @@ export function QueueCard({
                     .filter(Boolean)
                     .join(", ") + "."}
                   <Go onClick={() => setAll(true)} className="ml-3">
-                    {"Show all " + (notHere.length + done.length + waiting.length + chair.length)}
+                    {"Show all " +
+                      (notHere.length +
+                        done.length +
+                        waiting.length +
+                        chair.length)}
                   </Go>
                 </td>
               </tr>
@@ -651,9 +651,7 @@ export function EmptyQueue({
           <p className="max-w-[52ch] text-muted-foreground">
             {plural(late.count, "booking", "bookings")} from the last two weeks{" "}
             {late.count === 1 ? "is" : "are"} still open.{" "}
-            {late.mark && (
-              <Go onClick={late.mark}>Mark a child arrived</Go>
-            )}
+            {late.mark && <Go onClick={late.mark}>Mark a child arrived</Go>}
           </p>
         )}
         <div className="mt-2 flex flex-wrap items-center gap-x-3.5 gap-y-2">
