@@ -8677,6 +8677,69 @@ async fn follow_up_reschedule_clears_times_only_for_a_later_day() {
     );
 }
 
+/// 0.1.10 loop 3 #2: a booking moved to another day keeps its committed donor (the clinic owner's
+/// choice), and the history says which day the donor agreed to, by the booking form and by Follow up.
+#[tokio::test]
+async fn moved_booking_keeps_its_committed_donor_with_a_note() {
+    let (c, _dir, p, db) = Client::fixture().await;
+    let g = c.get(&format!("patients/{p}"), 200).await["patient"]["blood_group"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let d = c.donor(&p, &g).await;
+    let b = c
+        .post("transfusions", json!({"patient_id":p,"due_on":day(1)}), 201)
+        .await;
+    let id = key(&b).to_string();
+    let notes = || {
+        format!("SELECT count(*) FROM audit_logs WHERE record_id='{id}' AND reason LIKE 'Donor stayed committed%'")
+    };
+    // No committed donor: a move writes no such note.
+    let b = c
+        .send(
+            "PATCH",
+            &format!("transfusions/{id}"),
+            json!({"due_on":day(2),"reason":"Moved"}),
+            rev(&b),
+            200,
+        )
+        .await;
+    assert_eq!(count(&db, &notes()).await, 0);
+    assert_eq!(c.reserve(&id, rev(&b), key(&d)).await, 200);
+    let old = c.get(&format!("transfusions/{id}"), 200).await;
+    let moved = c
+        .send(
+            "PATCH",
+            &format!("transfusions/{id}"),
+            json!({"due_on":day(0),"reason":"Came early"}),
+            rev(&old),
+            200,
+        )
+        .await;
+    assert_eq!(moved["arrangement_status"], "donor_committed");
+    assert_eq!(moved["assigned_donor_id"], key(&d));
+    let note = |on: &str| {
+        format!("SELECT count(*) FROM audit_logs WHERE record_id='{id}' AND action='STATUS_CHANGE' AND reason='Donor stayed committed: the commitment was for {on}'")
+    };
+    let text_day = |n: i64| {
+        let d: chrono::NaiveDate = day(n).parse().unwrap();
+        d.format("%-d %b %Y").to_string()
+    };
+    assert_eq!(count(&db, &note(&text_day(2))).await, 1);
+    let later = c
+        .send(
+            "POST",
+            "alerts/reschedule",
+            json!({"source":{"kind":"transfusion","id":id},"due_on":day(3),"reason":"Rebooked on a call"}),
+            rev(&moved),
+            200,
+        )
+        .await;
+    assert_eq!(later["arrangement_status"], "donor_committed");
+    assert_eq!(count(&db, &note(&text_day(0))).await, 1);
+    assert_eq!(count(&db, &notes()).await, 2);
+}
+
 /// 0.1.10 Home: the clinic-day times belong to the day they were written. An arrival is refused on a
 /// booking for a later day, an undo keeps its reason in the audit, a booking moved to a later day
 /// loses its times (by the booking form or Follow up) while one moved to today keeps them, a booking left from an earlier day reads as overdue and can be marked arrived

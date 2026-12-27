@@ -3,7 +3,11 @@ import { toast } from "sonner";
 import { request } from "../../shared/api/client";
 import type { QueueRow } from "../../shared/api/generated";
 import { formatDate, phoneText, placeName, plural } from "../../shared/format";
-import { nextClinicDay, shortClinicDay } from "../../shared/format/clinicDay";
+import {
+  donorCheck,
+  nextClinicDay,
+  shortClinicDay,
+} from "../../shared/format/clinicDay";
 import { Button } from "../../shared/ui/button";
 import { CancelBookingDialog } from "../transfusions/components/CancelBooking";
 
@@ -47,6 +51,8 @@ export function EndOfDay({
   async function rebook(list: QueueRow[]) {
     setBusy(list.map((r) => r.transfusion_id));
     const failed: string[] = [];
+    // A committed donor stays committed on the new day: staff check each one can come.
+    const checks: string[] = [];
     for (const r of list) {
       try {
         await request(
@@ -55,6 +61,8 @@ export function EndOfDay({
           { due_on: next, reason },
           r.updated_at,
         );
+        const check = donorCheck(r, next);
+        if (check) checks.push(check);
       } catch (e) {
         failed.push(r.name + ": " + (e as Error).message);
       }
@@ -69,6 +77,7 @@ export function EndOfDay({
           " rebooked for " +
           formatDate(next) +
           ".",
+        checks.length ? { description: checks.join(" ") } : undefined,
       );
     if (failed.length) toast.error(failed.join(" "));
     changed();

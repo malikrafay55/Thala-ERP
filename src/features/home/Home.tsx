@@ -20,6 +20,7 @@ import type {
 } from "../../shared/api/generated";
 import { ApiError, request } from "../../shared/api/client";
 import { formatDate, formatMonth, isoToday } from "../../shared/format/date";
+import { donorCheck } from "../../shared/format/clinicDay";
 import { rupees } from "../../shared/format/figures";
 import { plural } from "../../shared/format/text";
 import { useShortcuts, type Shortcuts } from "../../shared/hooks/useShortcuts";
@@ -327,7 +328,8 @@ export function Home({
     return t;
   }
   /** A child booked for a later day walks in: the booking moves to today, then the child is marked
-   * arrived. Moving it keeps nothing from another day, so it starts afresh. */
+   * arrived. Moving it keeps nothing from another day, so it starts afresh. A committed donor stays
+   * committed (the clinic owner's choice), so the toast asks staff to check they can come today. */
   async function arriveEarly(r: QueueRow) {
     const id = r.transfusion_id;
     if (inFlight.current.has(id) || movingEarly.current.has(id)) return;
@@ -359,7 +361,7 @@ export function Home({
         today.retry();
         return;
       }
-      const check = "";
+      const check = donorCheck(r, day);
       setPending((p) => p.filter((x) => x !== id));
       const t = await arrive(
         { ...r, due_on: day, updated_at: moved.updated_at, state: "not_here" },

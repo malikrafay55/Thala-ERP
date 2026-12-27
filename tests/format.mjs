@@ -139,6 +139,33 @@ console.log(
   console.log("PASS next clinic day skips the weekly off day");
 }
 
+// Review loop 3 #2: a moved booking with a committed donor asks staff to check the donor.
+{
+  const { donorCheck } = await import("../src/shared/format/clinicDay.ts");
+  assert.equal(
+    donorCheck(
+      {
+        arrangement_status: "donor_committed",
+        assigned_donor_name: "Ali Raza",
+      },
+      "2026-12-28",
+    ),
+    "Check Ali Raza can come on 28 Dec 2026.",
+  );
+  assert.equal(
+    donorCheck({ arrangement_status: "donor_committed" }, "2027-01-02"),
+    "Check the donor can come on 2 Jan 2027.",
+  );
+  assert.equal(
+    donorCheck({ arrangement_status: "blood_arranged" }, "2026-12-28"),
+    "",
+  );
+  assert.equal(donorCheck({ arrangement_status: "pending" }, "2026-12-28"), "");
+  console.log(
+    "PASS a moved booking with a committed donor asks to check the donor",
+  );
+}
+
 {
   const { pledgeOwed } = await import("../src/shared/format/text.ts");
   assert.deepEqual(

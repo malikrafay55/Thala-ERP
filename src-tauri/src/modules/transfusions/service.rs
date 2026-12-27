@@ -311,7 +311,19 @@ pub async fn moved(
     old_due: Option<&str>,
     new_due: Option<&str>,
 ) -> Result<()> {
-    if old_due == new_due || !clears_times(new_due, reg::today()) {
+    if old_due == new_due {
+        return Ok(());
+    }
+    // A donor committed for the old day stays committed (the clinic owner's choice): the history
+    // says so, and the screen that moved it tells staff to check the donor can come.
+    if let (Some(was), true) = (old_due, repo::donor_committed(tx, key).await?) {
+        let note = format!(
+            "Donor stayed committed: the commitment was for {}",
+            text::date(was)
+        );
+        audit::log(tx, actor, MODULE, key, "STATUS_CHANGE", Some(&note)).await?;
+    }
+    if !clears_times(new_due, reg::today()) {
         return Ok(());
     }
     if repo::clear_times(tx, key).await? {

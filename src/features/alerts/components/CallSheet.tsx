@@ -15,7 +15,7 @@ import {
   placeName,
   plural,
 } from "../../../shared/format";
-import { nextClinicDay } from "../../../shared/format/clinicDay";
+import { donorCheck, nextClinicDay } from "../../../shared/format/clinicDay";
 import { Button } from "../../../shared/ui/button";
 import { DateField } from "../../../shared/ui/DateField";
 import { PageHeader } from "../../../shared/ui/Filters";
@@ -117,9 +117,14 @@ export function CallSheet({
     let source = x.source;
     let revision = x.updated_at;
     let moved = false;
+    // A committed donor stays committed on the new day: staff check they can come.
+    let check = "";
     try {
       if (outcome === "rebooked" && on !== x.due_on) {
-        const r = await request<{ updated_at: string }>(
+        const r = await request<{
+          updated_at: string;
+          arrangement_status?: string;
+        }>(
           "/alerts/reschedule",
           "POST",
           {
@@ -130,6 +135,7 @@ export function CallSheet({
           x.updated_at,
         );
         moved = true;
+        check = donorCheck(r.data, on);
         if (x.source.kind === "consultation") {
           // A rescheduled checkup is replaced by a new visit: the call is noted on that visit,
           // and the history still reads it with the earlier one.
@@ -160,6 +166,7 @@ export function CallSheet({
       ]);
       setAsking(undefined);
       toast.success(x.name + ": " + notes + ".", {
+        description: check || undefined,
         action:
           outcome === "wrong_number" && profile
             ? { label: "Open profile", onClick: () => open(x.patient_id!) }
@@ -175,7 +182,8 @@ export function CallSheet({
             " is rebooked for " +
             formatDate(on) +
             ", but the call was not noted: " +
-            (e as Error).message,
+            (e as Error).message +
+            (check ? " " + check : ""),
         );
         refresh();
       } else toast.error((e as Error).message);

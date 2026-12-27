@@ -179,4 +179,55 @@ export async function exerciseLoop3({ page }) {
   console.log(
     "PASS Call sheet: Reached and rebooked on the day a ferritin order is already due saves one parent contact and no error",
   );
+
+  // 2. Close the day: a committed donor moves with the booking, and staff are asked to check ----
+  const dname = "Sobia Donor Synthetic";
+  const did = await child(
+    dname,
+    "Synthetic Donor Father",
+    "03115550502",
+    day(0),
+  );
+  const giver = await api("POST", "/blood-donors", {
+    name: "Faisal Loop3 Donor",
+    phone: "03115550503",
+    gender: "male",
+    dob: "1990-01-01",
+    blood_group: "A+",
+    village_id: village.id,
+    status: "eligible",
+    reason: null,
+    last_donation_date: null,
+  });
+  const booking = await openBooking(did);
+  await api(
+    "POST",
+    "/demand/" + booking.id + "/arrangement",
+    { arrangement_status: "donor_committed", assigned_donor_id: giver.id },
+    booking.updated_at,
+  );
+  await navTo(page, "Home");
+  await page.reload();
+  await waitHome(page);
+  const end = main.getByRole("region", { name: "Close the day" });
+  if (!(await end.isVisible()))
+    await main.getByRole("button", { name: /^Close the day/ }).click();
+  await end
+    .getByRole("list", { name: "Did not come" })
+    .getByRole("listitem", { name: dname })
+    .getByRole("button", { name: /^Rebook for / })
+    .click();
+  const moved = toast(dname + " is rebooked for " + fmt(next));
+  await moved.waitFor();
+  await moved
+    .getByText("Check Faisal Loop3 Donor can come on " + fmt(next) + ".")
+    .waitFor();
+  await shot("l3-close-the-day-toast");
+  const after = await openBooking(did);
+  assert.equal(after.due_on, next);
+  assert.equal(after.arrangement_status, "donor_committed", "donor kept");
+  assert.equal(after.assigned_donor_id, giver.id);
+  console.log(
+    "PASS Close the day: a booking rebooked with a committed donor keeps the donor and the message asks to check they can come on the new day",
+  );
 }

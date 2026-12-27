@@ -47,3 +47,34 @@ export function firstClinicDay(iso: string, off?: string | null) {
     ? nextClinicDay(iso, off)
     : iso;
 }
+
+/** "28 Dec 2026", as the app writes a date. */
+const longDay = (iso: string) => {
+  const d = new Date(iso + "T00:00:00Z");
+  const months = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
+  return (
+    d.getUTCDate() + " " + months[d.getUTCMonth()] + " " + d.getUTCFullYear()
+  );
+};
+
+/**
+ * The line a move adds to its toast when the booking held a committed donor: the donor stays
+ * committed (the clinic owner's choice), so staff check they can come on the new day. Empty for
+ * any other booking. The name is left out where the account cannot see it.
+ */
+export function donorCheck(
+  r: {
+    arrangement_status?: string | null;
+    assigned_donor_name?: string | null;
+  },
+  on: string,
+) {
+  if (r.arrangement_status !== "donor_committed") return "";
+  return (
+    "Check " +
+    (r.assigned_donor_name || "the donor") +
+    " can come on " +
+    longDay(on) +
+    "."
+  );
+}

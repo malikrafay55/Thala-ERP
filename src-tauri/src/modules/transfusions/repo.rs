@@ -114,6 +114,11 @@ pub async fn clear_times(tx: &mut Tx<'_>, key: &str) -> Result<bool> {
         .bind(key).execute(&mut **tx).await?;
     Ok(r.rows_affected() == 1)
 }
+/// True when an open booking holds a donor committed (not yet blood arranged).
+pub async fn donor_committed(tx: &mut Tx<'_>, key: &str) -> Result<bool> {
+    Ok(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM transfusions WHERE id=?1 AND arrangement_status='donor_committed' AND assigned_donor_id IS NOT NULL AND performed_on IS NULL AND cancelled_at IS NULL AND deleted_at IS NULL")
+        .bind(key).fetch_one(&mut **tx).await? > 0)
+}
 pub async fn deferred_donors(tx: &mut Tx<'_>, ids: &[&str]) -> Result<Vec<String>> {
     Ok(sqlx::query_scalar("SELECT id FROM blood_donors WHERE status<>'eligible' AND id IN (SELECT value FROM json_each(?))")
         .bind(serde_json::to_string(ids).map_err(|_| INTERNAL)?).fetch_all(&mut **tx).await?)
