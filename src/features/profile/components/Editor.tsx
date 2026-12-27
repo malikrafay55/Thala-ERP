@@ -11,6 +11,7 @@ import { decimalPkr } from "../../../shared/api/money";
 import { Attachments } from "../../../shared/ui/Attachments";
 import { FormSheet } from "../../../shared/ui/FormSheet";
 import { DateField } from "../../../shared/ui/DateField";
+import { isoToday } from "../../../shared/format/date";
 import { values } from "../../registration";
 import {
   ChoiceField,
@@ -42,7 +43,7 @@ const titles = {
   documents: "Add documents",
   child: "Edit child details",
 };
-const today = () => new Date(Date.now() + 18000000).toISOString().slice(0, 10);
+const today = () => isoToday();
 const text = (d: FormData, k: string) => String(d.get(k) ?? "").trim() || null;
 
 export function Editor({

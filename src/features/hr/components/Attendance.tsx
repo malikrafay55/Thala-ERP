@@ -342,7 +342,13 @@ export function AttendanceGrid({
           {loadError}
         </p>
       )}
-      {write && month === thisMonth && marks.data && (
+      {write && month === thisMonth && marks.data && weekday(now) === offDay ? (
+        // The weekly off day is already marked off for everyone; nobody is asked to mark it.
+        <p className="text-muted-foreground" data-off-today>
+          Today is the weekly off day. Staff who came in can be marked in the
+          grid below.
+        </p>
+      ) : write && month === thisMonth && marks.data && (
         <MarkToday
           day={now}
           people={people.filter((x) => editable(x, now))}

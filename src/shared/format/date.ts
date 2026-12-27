@@ -30,7 +30,8 @@ const MONTH_NAMES = [
   "November",
   "December",
 ];
-const KARACHI_MS = 5 * 60 * 60 * 1000;
+/** Karachi is UTC+5 all year (Pakistan keeps no daylight saving). */
+export const KARACHI_MS = 5 * 60 * 60 * 1000;
 
 function validDay(y: number, m: number, d: number) {
   const t = new Date(Date.UTC(y, m - 1, d));
@@ -92,6 +93,16 @@ export function formatDateTime(value: string | null | undefined): string {
   const hour = hour24 % 12 || 12;
   const minute = String(local.getUTCMinutes()).padStart(2, "0");
   return `${formatDate(local.toISOString())}, ${hour}:${minute} ${hour24 < 12 ? "am" : "pm"}`;
+}
+
+/** "9:15 am" in Karachi time for a stored UTC stamp; "" when it cannot be read. */
+export function clockTime(value: string | null | undefined): string {
+  const t = value ? instant(value) : undefined;
+  if (t === undefined) return "";
+  const local = new Date(t + KARACHI_MS);
+  const hour24 = local.getUTCHours();
+  const minute = String(local.getUTCMinutes()).padStart(2, "0");
+  return `${hour24 % 12 || 12}:${minute} ${hour24 < 12 ? "am" : "pm"}`;
 }
 
 /** "2026-12" to "December 2026". Other text is returned unchanged. */
