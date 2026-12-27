@@ -325,6 +325,6 @@ export async function exerciseLoop2a({ page }) {
   console.log(
     "PASS Receive donation: Ctrl+K and the cash book open one drawer, a walk-in donor by name and phone, the receipt offered after the save",
   );
+  // Ends on the cash book: the next test's first visit to Home reads afresh.
   page.off("request", watch);
-  await navTo(page, "Home");
 }
