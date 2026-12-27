@@ -315,10 +315,10 @@ export function Login({
         : "Use your own username and password for this computer.";
 
   return (
-    <main className="flex min-h-dvh flex-col items-center bg-background px-6 py-8 text-foreground">
+    <main className="flex min-h-dvh flex-col items-center bg-background px-6 py-6 text-foreground">
       <div
         className={cn(
-          "my-auto grid w-full gap-6",
+          "my-auto grid w-full gap-5",
           view === "recover" ? "max-w-md" : "max-w-sm",
         )}
       >

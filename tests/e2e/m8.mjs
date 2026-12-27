@@ -474,6 +474,10 @@ export async function exerciseM8({ page, browser }) {
       name + " button outside the 768 px window: " + JSON.stringify(box),
     );
   }
+  const tall = await other.evaluate(
+    () => document.documentElement.scrollHeight,
+  );
+  assert(tall <= SIZES[0].height, "recover page scrolls: " + tall);
   console.log("PASS recover card fits 1366x768 with both buttons in view");
   await other.locator('[name="username"]').fill("m8-no-access");
   await other.locator('[name="recovery_key"]').fill("not a key");
