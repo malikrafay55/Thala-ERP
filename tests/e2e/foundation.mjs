@@ -193,6 +193,8 @@ try {
       await exerciseHome({ page, browser });
       const { exerciseLoop2b } = await import("./loop2b.mjs");
       await exerciseLoop2b({ page });
+      const { exerciseLoop2Review } = await import("./loop2m.mjs");
+      await exerciseLoop2Review({ page });
       break workflows;
     }
     if (process.env.TEST_ALL_CSV) {
