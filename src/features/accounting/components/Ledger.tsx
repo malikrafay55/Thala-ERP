@@ -46,6 +46,7 @@ import { DataTable } from "../../../shared/ui/DataTable";
 import { FormSheet } from "../../../shared/ui/FormSheet";
 import { ImageViewer, type ViewerItem } from "../../../shared/ui/ImageViewer";
 import { ScreenHeader, Notice } from "../../../shared/ui/ScreenHeader";
+import { quick, useQuick } from "../../actions/QuickActions";
 import { usePrintPreview } from "../../../shared/ui/PrintPreview";
 import { useEmergency } from "../../../shared/ui/License";
 import { field, today, val } from "../../../shared/ui/Care";
@@ -181,6 +182,7 @@ function BillThumb({
 /** Cash book: one ledger for the month with the balance after each entry. */
 export function Ledger({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
   const emergency = useEmergency();
+  const desk = useQuick();
   const now = today();
   const thisMonth = now.slice(0, 7);
   const [month, setMonth] = useState(thisMonth);
@@ -224,6 +226,12 @@ export function Ledger({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
     closing.refresh();
     current.refresh();
   }
+  // A donation received from the Receive donation drawer is money in on this book.
+  useEffect(() => {
+    const again = () => refresh();
+    window.addEventListener("donation-saved", again);
+    return () => window.removeEventListener("donation-saved", again);
+  });
 
   const pick = (rows: Balance[] | undefined) =>
     (rows ?? [])
@@ -502,12 +510,26 @@ export function Ledger({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
         title="Cash book"
         description="Every rupee in and out, with the balance after each entry."
         actions={
-          canAdd && (
+          (canAdd || desk.donation) && (
             <>
-              <Button variant="outline" onClick={() => setOpen("move")}>
-                Move money between accounts
-              </Button>
-              <Button onClick={() => setOpen("add")}>Add money spent</Button>
+              {desk.donation && (
+                <Button
+                  variant="outline"
+                  onClick={() => quick({ kind: "receive-donation" })}
+                >
+                  Receive donation
+                </Button>
+              )}
+              {canAdd && (
+                <>
+                  <Button variant="outline" onClick={() => setOpen("move")}>
+                    Move money between accounts
+                  </Button>
+                  <Button onClick={() => setOpen("add")}>
+                    Add money spent
+                  </Button>
+                </>
+              )}
             </>
           )
         }

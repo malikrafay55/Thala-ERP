@@ -116,6 +116,7 @@ import { privateSession } from "./shared/api/privateSession";
 import type { Region } from "./shared/ui/Operations";
 import { ScreenBoundary } from "./shared/ui/ScreenBoundary";
 import { leaveThen } from "./shared/ui/leave";
+import { QuickActions } from "./features/actions/QuickActions";
 const workspace =
   "thalas:" +
   (window.__CLINIC__?.review ? "review:" : "clinic:") +
@@ -806,6 +807,7 @@ export default function App() {
             }}
           >
             {session.user.role === "super_admin" && <UpdateNotice />}
+            <QuickActions p={p} emergency={emergency} />
             <ScreenBoundary
               key={screen + ":" + (place.patient ?? "") + ":" + place.family}
             >

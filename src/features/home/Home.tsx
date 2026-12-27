@@ -31,6 +31,7 @@ import { ErrorState } from "../../shared/ui/states";
 import { cn } from "../../shared/ui/utils";
 import type { Screen } from "../../shared/layout/navigation";
 import { callParent } from "../alerts/components/worklist";
+import { quick, useQuick } from "../actions/QuickActions";
 import { profile as loadProfile } from "../profile/api";
 import {
   EditDueDate,
@@ -162,6 +163,7 @@ export function Home({
     doctor = write("consultations") && !record,
     accounts = write("accounting") && !record && !write("consultations");
   const link = (s: Screen) => (allowed.includes(s) ? () => go(s) : undefined);
+  const desk = useQuick();
 
   const today = useLive<HomeToday>(queueView ? "/home/today" : "");
   const follow = useLive<FollowUp>(alertsView ? "/home/follow-up" : "");
@@ -352,6 +354,12 @@ export function Home({
                 ),
             },
       );
+    // Medicines go home with the child once they are here, most often after the visit.
+    if (desk.medicines && r.state !== "not_here" && r.state !== "overdue")
+      out.push({
+        label: "Issue usual medicines",
+        run: () => quick({ kind: "issue-medicines", patient: r.patient_id }),
+      });
     return out;
   };
   const palette = () =>
@@ -363,6 +371,8 @@ export function Home({
     if (action === "Call parent" || action === "Remind parent")
       return void callParent(x);
     if (action === "Arrange blood" && findDonor) return findDonor();
+    if (action === "Issue medicine" && desk.medicines)
+      return quick({ kind: "issue-medicines", patient: x.patient_id! });
     open(x.patient_id!);
   };
 
@@ -804,12 +814,8 @@ export function Home({
     if (ok) buttons.push({ label, key, icon, run, primary });
   };
   if (accounts) {
-    add(
-      write("donations") && link("financial_donors"),
-      "Record donation",
-      "D",
-      <Plus aria-hidden />,
-      () => go("financial_donors"),
+    add(desk.donation, "Receive donation", "D", <Plus aria-hidden />, () =>
+      quick({ kind: "receive-donation" }),
     );
     add(
       write("accounting") && link("cash_book"),
@@ -990,6 +996,9 @@ export function Home({
         due={due.data ?? []}
         today={day}
         open={link("cash_book")}
+        receive={
+          desk.donation ? () => quick({ kind: "receive-donation" }) : undefined
+        }
       />
     ) : null;
   const monthCard =

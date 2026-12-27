@@ -126,6 +126,10 @@ pub fn router() -> Router<App> {
         .route("/stock", get(stock))
         .route("/patients/{id}/repeat-preview", get(preview))
         .route("/patients/{id}/repeat", axum::routing::post(repeat))
+        .route(
+            "/patients/{id}/usual-medicines",
+            get(usual).post(issue_usual),
+        )
         .route("/medicines", get(medicines).post(create_medicines))
         .route("/medicines/{id}", get(one_medicines).patch(edit_medicines))
         .route(
@@ -154,6 +158,21 @@ async fn preview(
     Query(q): Query<Period>,
 ) -> Result<Json<Envelope<Vec<IssueInput>>>> {
     Ok(ok(service::preview(&s, &h, &id, &q.month).await?))
+}
+async fn usual(
+    State(s): State<App>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<Envelope<Vec<UsualMedicine>>>> {
+    Ok(ok(service::usual(&s, &h, &id).await?))
+}
+async fn issue_usual(
+    State(s): State<App>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+    Json(v): Json<IssueUsual>,
+) -> Result<Json<Envelope<Vec<Issue>>>> {
+    Ok(ok(service::issue_usual(&s, &h, &id, v).await?))
 }
 async fn repeat(
     State(s): State<App>,

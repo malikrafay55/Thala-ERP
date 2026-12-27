@@ -242,6 +242,21 @@ export type Stock = { medicine_id: string, remaining: number, low: boolean, batc
  */
 days_left: number | null, };
 export type Repeat = { month: string, items: Array<IssueInput>, };
+export type UsualMedicine = { medicine_id: string, name: string, strength: string, unit: string, last_issued_on: string, dosage: string, quantity: number, duration_days: number, 
+/**
+ * The last issue's fund, moved to match the batch: "in_kind" for a donated batch, and
+ * "general" when the last issue was in kind but the batch now is not.
+ */
+funding: string, 
+/**
+ * Null when no batch of the medicine is usable today.
+ */
+batch_id: string | null, batch_no: string | null, expires_on: string | null, batch_remaining: number, 
+/**
+ * Units of the medicine usable today, across all batches.
+ */
+remaining: number, };
+export type IssueUsual = { items: Array<IssueInput>, };
 export type PaymentAccount = { id: string, name: string, kind: string, };
 export type Transfusion = { id: string, created_at: string, updated_at: string, created_by: string, patient_id: string, due_on: string | null, performed_on: string | null, facility: string | null, pre_hb: number | null, transfused_group: string | null, quantity: number | null, unit: string | null, actual_donor_id: string | null, reaction: string | null, reaction_notes: string | null, mismatch_reason: string | null, next_due_on: string | null, arrangement_status: string, assigned_donor_id: string | null, 
 /**

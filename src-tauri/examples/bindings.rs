@@ -98,6 +98,8 @@ fn main() {
         ExpenseCategoryInput::decl(),
         Stock::decl(),
         Repeat::decl(),
+        UsualMedicine::decl(),
+        IssueUsual::decl(),
         PaymentAccount::decl(),
         Transfusion::decl(),
         TransfusionInput::decl(),

@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { FUNDS, METHODS } from "../vocab";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
   ChevronLeft,
@@ -63,19 +64,6 @@ const DONOR_TYPES: [string, string][] = [
   ["one_time", "One time"],
   ["monthly", "Monthly, with a pledge"],
   ["institutional", "Organisation"],
-];
-const FUNDS: [string, string][] = [
-  ["general", "General"],
-  ["zakat", "Zakat"],
-  ["sadaqah", "Sadaqah"],
-];
-const METHODS: [string, string][] = [
-  ["cash", "Cash"],
-  ["bank_transfer", "Bank transfer"],
-  ["jazzcash", "JazzCash"],
-  ["easypaisa", "Easypaisa"],
-  ["cheque", "Cheque"],
-  ["in_kind", "In kind (goods, not money)"],
 ];
 /** How many of the newest donations the donor list shows under "Recent donations". */
 const RECENT = 50;
