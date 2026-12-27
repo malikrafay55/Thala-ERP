@@ -502,7 +502,9 @@ async function run({ page, browser, out, kept }) {
     [2, 6],
     stem(CHILD.name, child.reg_no, "Complete File", today),
   );
-  for (const v of [CHILD.bform, CHILD.phone, "Mohalla Printwala"])
+  // Prints write phones as 0345 1239876.
+  const spaced = (p) => p.slice(0, 4) + " " + p.slice(4);
+  for (const v of [CHILD.bform, spaced(CHILD.phone), "Mohalla Printwala"])
     assert(full.includes(v), "full copy shows " + v);
   assert.match(full, /Positive/, "full copy shows screening results");
   assert.match(full, /HBsAg/, "full copy shows the viral screening report");
