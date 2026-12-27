@@ -8,6 +8,12 @@ use axum::http::HeaderMap;
 pub fn today() -> chrono::NaiveDate {
     (chrono::Utc::now() + chrono::Duration::hours(5)).date_naive()
 }
+/// The clinic day (Karachi, UTC+5) a stored UTC stamp falls on; None when it cannot be read.
+pub fn clinic_day(stamp: &str) -> Option<chrono::NaiveDate> {
+    chrono::DateTime::parse_from_rfc3339(stamp)
+        .ok()
+        .map(|t| (t.with_timezone(&chrono::Utc) + chrono::Duration::hours(5)).date_naive())
+}
 pub fn digits(s: &str) -> String {
     s.chars().filter(char::is_ascii_digit).collect()
 }

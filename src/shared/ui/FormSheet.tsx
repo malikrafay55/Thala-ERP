@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { X } from "lucide-react";
 import {
   Sheet,
@@ -188,13 +189,28 @@ export function FormSheet({
     };
   }, []);
 
+  // Close and put focus back in one step: once the sheet and its focus traps have unmounted,
+  // nothing pulls focus away again. The unmount effect above stays as a fallback.
+  function finish() {
+    const back = opener.current;
+    flushSync(close);
+    if (back instanceof HTMLElement && back.isConnected)
+      back.focus({ preventScroll: true });
+  }
+
   function requestClose() {
     if (busy || askingNow.current) return;
     if (dirty.current) setAsking(true);
-    else close();
+    else finish();
   }
 
+  // Set synchronously, so two presses in one frame submit once.
+  const submitting = useRef(false);
+
   async function submit(form: HTMLFormElement) {
+    // Enter, Ctrl+Enter and the Save button all land here; none may save while a file is still
+    // uploading, or the record would be saved without it.
+    if (busy || uploading || submitting.current) return;
     const controls = Array.from(form.elements).filter(
       (el): el is Control =>
         (el instanceof HTMLInputElement ||
@@ -211,6 +227,7 @@ export function FormSheet({
     }
     const f = new FormData(form);
     f.set("submission_id", submissionId);
+    submitting.current = true;
     setBusy(true);
     setError("");
     try {
@@ -218,6 +235,7 @@ export function FormSheet({
     } catch (e) {
       setError((e as Error).message);
     } finally {
+      submitting.current = false;
       setBusy(false);
     }
   }
@@ -259,7 +277,7 @@ export function FormSheet({
             }}
             onKeyDown={(e) => {
               // Ctrl+Enter saves from any field, as listed in Keyboard shortcuts.
-              if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !busy) {
+              if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
                 e.preventDefault();
                 e.currentTarget.requestSubmit();
               }
@@ -369,7 +387,7 @@ export function FormSheet({
         }}
         onConfirm={() => {
           setAsking(false);
-          close();
+          finish();
         }}
       />
     </>

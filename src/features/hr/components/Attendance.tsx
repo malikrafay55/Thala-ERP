@@ -342,16 +342,26 @@ export function AttendanceGrid({
           {loadError}
         </p>
       )}
-      {write && month === thisMonth && marks.data && (
-        <MarkToday
-          day={now}
-          people={people.filter((x) => editable(x, now))}
-          value={(x) => valueOf(x, now)}
-          choose={(x, status) => {
-            change((e) => set(x, now, status, e));
-            tell("");
-          }}
-        />
+      {write && month === thisMonth && marks.data && weekday(now) === offDay ? (
+        // The weekly off day is already marked off for everyone; nobody is asked to mark it.
+        <p className="text-muted-foreground" data-off-today>
+          Today is the weekly off day. Staff who came in can be marked in the
+          grid below.
+        </p>
+      ) : (
+        write &&
+        month === thisMonth &&
+        marks.data && (
+          <MarkToday
+            day={now}
+            people={people.filter((x) => editable(x, now))}
+            value={(x) => valueOf(x, now)}
+            choose={(x, status) => {
+              change((e) => set(x, now, status, e));
+              tell("");
+            }}
+          />
+        )
       )}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-1">

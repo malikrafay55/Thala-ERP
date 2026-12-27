@@ -108,6 +108,24 @@ export function RecordVisit({
   // A visit that is not the booked one leaves the booking open and sets no next date.
   const keepsBooking = anyBooking && !linked;
 
+  // The donor arranged for the linked booking fills in, with the group that donor gives, so
+  // only Hb and the reaction are left to type for a booked visit.
+  const arranged = p.donor_access ? linked?.assigned_donor_id : undefined;
+  useEffect(() => {
+    if (!arranged) return;
+    let live = true;
+    request<BloodDonor>("/blood-donors/" + arranged)
+      .then((r) => {
+        if (!live) return;
+        setDonor((d) => d ?? r.data);
+        setGroup(r.data.blood_group);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [arranged]);
+
   useEffect(() => {
     if (link === undefined || !day) return;
     if (keepsBooking) {

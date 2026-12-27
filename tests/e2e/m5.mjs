@@ -208,10 +208,27 @@ export async function exerciseM5({ page, browser }) {
   // Mark today: one large choice per person; P, A, H and L choose and move
   // down, arrows move between people; the month grid below follows. Leaving and
   // coming back opens the screen on this month again.
-  await go("Salaries");
-  await go("Attendance");
   // The clinic day (Asia/Karachi), as the screen uses it.
   const now = karachiToday();
+  const dayName = weekdays[new Date(now + "T00:00:00Z").getUTCDay()];
+  const settings = await call("GET", "/clinic-settings");
+  if (dayName === (settings.weekly_off ?? "sunday")) {
+    // On the weekly off day Mark today gives way to a line saying so; move the off day to check
+    // the marking itself, and put it back after.
+    await go("Salaries");
+    await go("Attendance");
+    await page.locator("[data-off-today]").waitFor();
+    assert.equal(await page.locator("[data-today-row]").count(), 0);
+    await call("PUT", "/clinic-settings", {
+      settings: {
+        weekly_off: weekdays[(weekdays.indexOf(dayName) + 1) % 7],
+        slip_reminder: settings.slip_reminder ?? "",
+      },
+      reason: "Synthetic check of Mark today",
+    });
+  }
+  await go("Salaries");
+  await go("Attendance");
   const todayRows = page.locator("[data-today-row]");
   await todayRows.first().waitFor();
   const firstName = await todayRows.first().getAttribute("data-today-staff");
@@ -260,8 +277,16 @@ export async function exerciseM5({ page, browser }) {
       ?.status,
     "half_day",
   );
+  if (dayName === (settings.weekly_off ?? "sunday"))
+    await call("PUT", "/clinic-settings", {
+      settings: {
+        weekly_off: settings.weekly_off ?? "sunday",
+        slip_reminder: settings.slip_reminder ?? "",
+      },
+      reason: "Synthetic check of Mark today",
+    });
   console.log(
-    "PASS attendance: Mark today sets one person with a key or a click, moves with the arrows and saves today's marks",
+    "PASS attendance: Mark today sets one person with a key or a click, moves with the arrows and saves today's marks; on the weekly off day it says so instead",
   );
 
   // Approve the previous month: attendance locks with the owner's message;

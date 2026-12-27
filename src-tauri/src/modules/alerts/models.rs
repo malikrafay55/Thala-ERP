@@ -49,14 +49,18 @@ pub struct AlertRow {
     /// Transfusion rows on Home: the child's last pre-transfusion Hb.
     #[serde(default)]
     pub last_hb: Option<f64>,
-    /// Low stock rows on Home: about how many days the units left last at the last 30 days' use;
-    /// null when nothing was issued in that time.
+    /// Low stock rows on Home: about how many days the usable units last at recent use, the same
+    /// figure as Stock's `days_left`; null when nothing was issued in the last 90 days.
     #[serde(default)]
     #[ts(type = "number | null")]
     pub days_cover: Option<i64>,
     /// `lab_interval` rows on Home: the last result of the test, when there is one.
     #[serde(default)]
     pub last_result: Option<f64>,
+    /// Transfusion rows on Home: how far blood is arranged for the booking (`pending`,
+    /// `donor_committed` or `blood_arranged`).
+    #[serde(default)]
+    pub arrangement_status: Option<String>,
 }
 impl AlertRow {
     /// A row with only the optional detail fields empty; callers fill the rest.
@@ -86,6 +90,7 @@ impl AlertRow {
             last_hb: None,
             days_cover: None,
             last_result: None,
+            arrangement_status: None,
         }
     }
 }

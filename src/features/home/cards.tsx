@@ -1,8 +1,9 @@
 // The cards on Home. Each one renders only what its data holds; Home decides which cards an
 // account sees from its grants.
-import { useState, type ReactNode } from "react";
+import { Fragment, useState, type ReactNode } from "react";
 import {
   CircleCheck,
+  MoreHorizontal,
   Plus,
   TriangleAlert,
   UserPlus,
@@ -24,10 +25,27 @@ import { formatDate, formatMonth, isoToday } from "../../shared/format/date";
 import { rupees } from "../../shared/format/figures";
 import { plural } from "../../shared/format/text";
 import { Button } from "../../shared/ui/button";
+import { ConfirmDialog } from "../../shared/ui/ConfirmDialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "../../shared/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "../../shared/ui/dropdown-menu";
+import { Input } from "../../shared/ui/input";
 import { Skeleton } from "../../shared/ui/skeleton";
+import { Textarea } from "../../shared/ui/textarea";
 import { cn } from "../../shared/ui/utils";
 import { Spark, Strip, StripAxis, Weeks } from "./charts";
 import {
+  addDays,
   bloodLine,
   clock,
   daysTo,
@@ -38,6 +56,7 @@ import {
   groupName,
   hb1,
   hbTone,
+  isOffDay,
   minutesSince,
   shortDay,
 } from "./rules";
@@ -125,13 +144,32 @@ const th =
   "border-y px-[5px] py-1.5 text-left text-caption font-medium whitespace-nowrap text-muted-foreground first:pl-4 last:pr-4";
 const td = "border-b px-[5px] py-[7px] align-middle first:pl-4 last:pr-4";
 
-/** Today's queue: waiting, in the chair, not here yet and done, each with one action. */
+/** A further step on a queue row, offered from its More menu. */
+export type RowStep = { label: string; run: () => void };
+
+/** When a child came in: "since 9:15 am", or with the day for an earlier one. */
+function since(stamp: string | null, today: string, word: string) {
+  const day = stamp ? isoToday(Date.parse(stamp)) : today;
+  return (
+    word +
+    " " +
+    (day === today ? "" : formatDate(day).replace(/ \d{4}$/, "") + ", ") +
+    clock(stamp)
+  );
+}
+
+/**
+ * Today's queue: waiting, in the chair, not here yet, the last two weeks' bookings not here today
+ * (collapsed) and done, each with one action and, where there is one, a More menu with the rest.
+ */
 export function QueueCard({
   today,
   now,
   guide,
   open,
   act,
+  steps,
+  busy,
   listAll,
   findDonor,
   canAct,
@@ -141,27 +179,39 @@ export function QueueCard({
   guide: { low: number; high: number; band: boolean };
   open?: (r: QueueRow) => void;
   act: (r: QueueRow) => void;
+  /** The further steps of a row (undo, donor arrived). */
+  steps?: (r: QueueRow) => RowStep[];
+  /** Rows with a step on its way to the server: their buttons wait. */
+  busy?: (r: QueueRow) => boolean;
   listAll?: () => void;
   findDonor?: () => void;
   canAct: boolean;
 }) {
   const [all, setAll] = useState(false);
+  const [late, setLate] = useState(false);
   const { counts, rows } = today;
   const waiting = rows.filter((r) => r.state === "waiting"),
     chair = rows.filter((r) => r.state === "in_chair"),
     notHere = rows.filter((r) => r.state === "not_here"),
+    overdue = rows.filter((r) => r.state === "overdue"),
     done = rows.filter((r) => r.state === "done");
   const shownNotHere = all ? notHere : notHere.slice(0, 3);
-  const total = Math.max(1, counts.booked);
+  const total = Math.max(
+    1,
+    counts.done + counts.in_chair + counts.waiting + counts.not_here,
+  );
   const pc = (n: number) => (n / total) * 100 + "%";
-  const group = (name: string, n: number, note?: string) => (
+  const group = (name: string, n: number, note?: ReactNode) => (
     <tr>
       <td
         colSpan={6}
         className="border-b bg-muted px-4 py-1 text-caption font-semibold text-muted-foreground"
       >
         {name}{" "}
-        <span className="font-normal">{n + (note ? ", " + note : "")}</span>
+        <span className="font-normal">
+          {n}
+          {note && <>, {note}</>}
+        </span>
       </td>
     </tr>
   );
@@ -173,7 +223,7 @@ export function QueueCard({
         ? "Start visit"
         : r.state === "in_chair"
           ? "Finish visit"
-          : r.state === "not_here"
+          : r.state === "not_here" || r.state === "overdue"
             ? "Mark arrived"
             : "View";
     let wait: ReactNode;
@@ -191,16 +241,28 @@ export function QueueCard({
             {m} min
           </b>
           <small className="text-caption text-muted-foreground">
-            {(r.state === "waiting" ? "since " : "from ") + clock(from)}
+            {since(from, today.date, r.state === "waiting" ? "since" : "from")}
           </small>
         </>
       );
     } else
       wait = (
-        <small className="text-caption text-muted-foreground">
-          {r.state === "done" ? "Done" : "Booked"}
+        <small
+          className={cn(
+            "text-caption",
+            r.state === "overdue" ? "text-danger" : "text-muted-foreground",
+          )}
+        >
+          {r.state === "done"
+            ? "Done"
+            : r.state === "overdue" && r.due_on
+              ? "Due " + shortDay(r.due_on)
+              : "Booked"}
         </small>
       );
+    const more = steps?.(r) ?? [];
+    const waits = busy?.(r) ?? false;
+    const village = r.place.split(", ")[0];
     return (
       <tr
         key={r.transfusion_id}
@@ -211,16 +273,16 @@ export function QueueCard({
         <td className={td}>
           <Go
             onClick={open ? () => open(r) : undefined}
-            className="block max-w-[8.5rem] truncate text-left font-semibold text-foreground"
+            className="block max-w-[12rem] truncate text-left font-semibold text-foreground"
             label={"Open " + r.name + "'s profile"}
           >
             {r.name}
           </Go>
           <small
-            className="block max-w-[8.5rem] truncate text-caption text-muted-foreground"
-            title={r.reg_no + ", " + r.place.split(", ")[0]}
+            className="block text-caption whitespace-nowrap text-muted-foreground"
+            title={r.reg_no + ", " + village}
           >
-            {r.reg_no + ", " + r.place.split(", ")[0]}
+            {r.reg_no}
           </small>
         </td>
         <td className={cn(td, "font-bold")}>{groupName(r.blood_group)}</td>
@@ -242,7 +304,7 @@ export function QueueCard({
         <td className={cn(td, "leading-snug")}>
           <span
             className={cn(
-              "block max-w-[8.5rem] truncate",
+              "block max-w-[10rem] truncate",
               blood.tone === "danger" && "font-semibold text-danger",
             )}
             title={blood.main}
@@ -252,7 +314,7 @@ export function QueueCard({
           {blood.sub && (
             <small
               className={cn(
-                "block max-w-[8.5rem] truncate text-caption",
+                "block text-caption whitespace-nowrap",
                 blood.tone === "warn" ? "text-warn" : "text-muted-foreground",
               )}
             >
@@ -266,17 +328,41 @@ export function QueueCard({
           )}
         </td>
         <td className={cn(td, "text-right whitespace-nowrap")}>
-          {(canAct || r.state === "done") && (
-            <Button
-              size="sm"
-              variant={first ? "default" : "outline"}
-              className="h-[30px] px-2.5 text-caption"
-              onClick={() => act(r)}
-              aria-label={label + ", " + r.name}
-            >
-              {label}
-            </Button>
-          )}
+          <div className="inline-flex items-center gap-1">
+            {(canAct || r.state === "done") && (
+              <Button
+                size="sm"
+                variant={first ? "default" : "outline"}
+                className="h-[30px] px-2.5 text-caption"
+                onClick={() => act(r)}
+                disabled={waits}
+                aria-label={label + ", " + r.name}
+              >
+                {label}
+              </Button>
+            )}
+            {more.length > 0 && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    disabled={waits}
+                    aria-label={"More for " + r.name}
+                  >
+                    <MoreHorizontal className="size-4" aria-hidden />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-52">
+                  {more.map((m) => (
+                    <DropdownMenuItem key={m.label} onSelect={m.run}>
+                      {m.label}
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
+          </div>
         </td>
       </tr>
     );
@@ -342,13 +428,11 @@ export function QueueCard({
             {shownNotHere.map((r) =>
               row(r, !waiting.length && r === notHere[0]),
             )}
-            {all && done.length > 0 && group("Done", done.length)}
-            {all && done.map((r) => row(r))}
             {(more > 0 || (!all && done.length > 0)) && (
               <tr>
                 <td
                   colSpan={6}
-                  className="px-4 py-2 text-caption text-muted-foreground"
+                  className="border-b px-4 py-2 text-caption text-muted-foreground"
                 >
                   {[
                     more > 0 ? more + " more not here yet" : "",
@@ -357,15 +441,149 @@ export function QueueCard({
                     .filter(Boolean)
                     .join(", ") + "."}
                   <Go onClick={() => setAll(true)} className="ml-3">
-                    {"Show all " + counts.booked}
+                    {"Show all " +
+                      (notHere.length +
+                        done.length +
+                        waiting.length +
+                        chair.length)}
                   </Go>
                 </td>
               </tr>
             )}
+            {all && done.length > 0 && group("Done", done.length)}
+            {all && done.map((r) => row(r))}
+            {overdue.length > 0 &&
+              group(
+                "Booked earlier, not here",
+                overdue.length,
+                <Go onClick={() => setLate((v) => !v)}>
+                  {late ? "Hide" : "Show"}
+                </Go>,
+              )}
+            {late && overdue.map((r) => row(r))}
           </tbody>
         </table>
       </div>
     </Card>
+  );
+}
+
+/** Picks the child who has just come in, from those booked and not here yet. */
+export function ArrivePicker({
+  rows,
+  mark,
+  close,
+}: {
+  rows: QueueRow[];
+  mark: (r: QueueRow) => void;
+  close: () => void;
+}) {
+  const [q, setQ] = useState("");
+  const words = q.trim().toLowerCase();
+  const hits = rows.filter(
+    (r) =>
+      !words ||
+      (r.name + " " + r.reg_no + " " + r.place).toLowerCase().includes(words),
+  );
+  return (
+    <Dialog open onOpenChange={(o) => !o && close()}>
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <DialogTitle>Who has arrived?</DialogTitle>
+          <DialogDescription>
+            Choose the child at the desk. Bookings from the last two weeks are
+            listed after today's.
+          </DialogDescription>
+        </DialogHeader>
+        <Input
+          aria-label="Find a child by name, registration number or village"
+          placeholder="Name, registration number or village"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && hits.length === 1) {
+              e.preventDefault();
+              mark(hits[0]);
+            }
+          }}
+        />
+        <ul className="max-h-80 overflow-y-auto" aria-label="Children not here">
+          {hits.map((r) => (
+            <li key={r.transfusion_id} className="border-b last:border-b-0">
+              <button
+                type="button"
+                onClick={() => mark(r)}
+                className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-baseline gap-3 rounded-sm px-1 py-2 text-left hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              >
+                <span className="min-w-0">
+                  <b className="block truncate">{r.name}</b>
+                  <small className="text-caption text-muted-foreground">
+                    {r.reg_no + ", " + r.place.split(", ")[0]}
+                  </small>
+                </span>
+                <span className="text-caption text-muted-foreground">
+                  {groupName(r.blood_group)}
+                  {r.state === "overdue" && r.due_on
+                    ? ", due " + shortDay(r.due_on)
+                    : ""}
+                </span>
+              </button>
+            </li>
+          ))}
+          {hits.length === 0 && (
+            <li className="py-3 text-muted-foreground">
+              No child booked here matches. A child without a booking can be
+              recorded with Record visit.
+            </li>
+          )}
+        </ul>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** Undo of a clinic-day step: the reason is kept in the history. */
+export function UndoDialog({
+  title,
+  confirm,
+  close,
+  run,
+}: {
+  title: string;
+  confirm: string;
+  close: () => void;
+  run: (reason: string) => Promise<boolean>;
+}) {
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  return (
+    <ConfirmDialog
+      open
+      onOpenChange={(o) => !o && close()}
+      title={title}
+      description="Say why, for the child's history."
+      confirmLabel={confirm}
+      cancelLabel="Keep it"
+      busy={busy}
+      ready={!!reason.trim()}
+      onConfirm={async () => {
+        if (!reason.trim()) return;
+        setBusy(true);
+        const ok = await run(reason.trim());
+        setBusy(false);
+        if (ok) close();
+      }}
+    >
+      <label className="grid gap-1.5 text-sm font-medium">
+        Reason
+        <Textarea
+          value={reason}
+          maxLength={500}
+          onChange={(e) => setReason(e.target.value)}
+          placeholder="Marked the wrong child"
+        />
+      </label>
+    </ConfirmDialog>
   );
 }
 
@@ -388,6 +606,7 @@ export function EmptyQueue({
   importData,
   record,
   list,
+  late,
 }: {
   first: boolean;
   nextDay?: { date: string; count: number } | null;
@@ -395,6 +614,8 @@ export function EmptyQueue({
   importData?: () => void;
   record?: () => void;
   list?: () => void;
+  /** Bookings of the last two weeks not here: one can still be marked arrived. */
+  late?: { count: number; mark?: () => void };
 }) {
   return (
     <Card title="Today's queue">
@@ -426,6 +647,13 @@ export function EmptyQueue({
                 : "No later bookings yet. ") +
               "A child who walks in can still be recorded."}
         </p>
+        {!first && late && late.count > 0 && (
+          <p className="max-w-[52ch] text-muted-foreground">
+            {plural(late.count, "booking", "bookings")} from the last two weeks{" "}
+            {late.count === 1 ? "is" : "are"} still open.{" "}
+            {late.mark && <Go onClick={late.mark}>Mark a child arrived</Go>}
+          </p>
+        )}
         <div className="mt-2 flex flex-wrap items-center gap-x-3.5 gap-y-2">
           {first ? (
             <>
@@ -463,28 +691,21 @@ export function BloodCard({
   rows,
   today,
   off,
+  working,
   open,
 }: {
   rows: DemandRow[];
   today: string;
   off?: string | null;
+  /** Children are booked today: an off day that is worked is not drawn as off. */
+  working?: boolean;
   open?: (group?: string) => void;
 }) {
   const shown = rows.filter((r) => r.by_day.some((d) => d.bags > 0));
   shown.sort((a, b) => Number(b.shortage) - Number(a.shortage));
   const days = rows[0]?.by_day.map((d) => d.date) ?? [];
   const isOff = (iso: string) =>
-    !!off &&
-    off !== "none" &&
-    [
-      "sunday",
-      "monday",
-      "tuesday",
-      "wednesday",
-      "thursday",
-      "friday",
-      "saturday",
-    ][new Date(iso + "T00:00:00Z").getUTCDay()] === off;
+    isOffDay(iso, off) && !(iso === today && working);
   const need = shown.reduce(
       (n, r) => n + r.by_day.reduce((m, d) => m + d.bags, 0),
       0,
@@ -661,12 +882,15 @@ export function FollowCard({
   today,
   open,
   act,
+  can,
   all,
 }: {
   rows: AlertRow[];
   today: string;
   open?: (x: AlertRow) => void;
   act: (x: AlertRow) => void;
+  /** What this account may do, which decides each row's action. */
+  can?: { arrange?: boolean; checkup?: boolean };
   all?: () => void;
 }) {
   const over = rows.filter((r) => r.bucket === "overdue").length;
@@ -696,7 +920,7 @@ export function FollowCard({
         <div className="overflow-x-auto">
           <table className="w-full table-fixed border-collapse">
             <colgroup>
-              <col className="w-[124px]" />
+              <col className="w-[150px]" />
               <col />
               <col className="w-[196px]" />
               <col className="w-[132px]" />
@@ -707,14 +931,11 @@ export function FollowCard({
                 <th className={th}>What is due</th>
                 <th className={cn(th, "pt-0.5 pb-0")}>
                   <StripAxis
-                    from={formatDate(addDaysIso(today, -21)).replace(
+                    from={formatDate(addDays(today, -21)).replace(
                       / \d{4}$/,
                       "",
                     )}
-                    to={formatDate(addDaysIso(today, 14)).replace(
-                      / \d{4}$/,
-                      "",
-                    )}
+                    to={formatDate(addDays(today, 14)).replace(/ \d{4}$/, "")}
                   />
                 </th>
                 <th className={th}>
@@ -726,12 +947,15 @@ export function FollowCard({
               {shown.map((x) => {
                 const tone = followTone(x, today);
                 const days = x.due_on ? daysTo(x.due_on, today) : 0;
+                // Each part keeps its words together ("Hb 8.0", "Dr Saima Rafiq"); the line
+                // breaks only between parts.
+                const parts = followText(x, today).split(", ");
                 return (
                   <tr key={x.source.kind + x.source.id}>
-                    <td className={cn(td, "truncate py-2")}>
+                    <td className={cn(td, "py-2 leading-snug break-words")}>
                       <Go
                         onClick={open ? () => open(x) : undefined}
-                        className="font-semibold text-foreground"
+                        className="text-left font-semibold whitespace-normal text-foreground"
                         label={"Open " + (x.name ?? "") + "'s profile"}
                       >
                         {x.name}
@@ -740,13 +964,21 @@ export function FollowCard({
                     <td
                       className={cn(td, "py-2 text-caption leading-snug", tone)}
                     >
-                      {followText(x, today)}
+                      {parts.map((t, i) => (
+                        <Fragment key={i}>
+                          <span className="whitespace-nowrap">
+                            {t}
+                            {i < parts.length - 1 ? "," : ""}
+                          </span>
+                          {i < parts.length - 1 ? " " : ""}
+                        </Fragment>
+                      ))}
                     </td>
                     <td className={cn(td, "py-2")}>
                       <Strip days={days} tone={tone} />
                     </td>
                     <td className={cn(td, "py-2 text-right")}>
-                      <Go onClick={() => act(x)}>{followAction(x)}</Go>
+                      <Go onClick={() => act(x)}>{followAction(x, can)}</Go>
                     </td>
                   </tr>
                 );
@@ -764,8 +996,6 @@ export function FollowCard({
     </Card>
   );
 }
-const addDaysIso = (iso: string, n: number) =>
-  new Date(Date.parse(iso) + n * 86_400_000).toISOString().slice(0, 10);
 
 /** Low and expiring stock, the item running out soonest first. */
 export function StockCard({
@@ -1245,7 +1475,7 @@ const STEPS: Record<string, { title: string; detail: string; action: string }> =
       title: "Enter the centre's name and logo",
       detail:
         "Printed on slips, receipts and reports. They come with the licence.",
-      action: "Open licence",
+      action: "Enter centre name",
     },
     backup: {
       title: "Turn on daily backup",
@@ -1274,7 +1504,10 @@ const STEPS: Record<string, { title: string; detail: string; action: string }> =
       action: "Register child",
     },
   };
-/** The first-run checklist: each step with one action, the next open step tinted. */
+/**
+ * The setup checklist: the open steps, each with one action and the next one tinted. Done steps
+ * fold into one line with Show all, so a nearly finished list stays short.
+ */
 export function SetupCard({
   steps,
   act,
@@ -1284,8 +1517,10 @@ export function SetupCard({
   act: (step: string) => (() => void) | undefined;
   hide?: () => void;
 }) {
+  const [all, setAll] = useState(false);
   const done = steps.filter((s) => s.done).length;
   const next = steps.find((s) => !s.done)?.step;
+  const listed = all ? steps : steps.filter((s) => !s.done);
   return (
     <Card
       title="Set up the centre"
@@ -1306,7 +1541,8 @@ export function SetupCard({
         />
       </div>
       <ol className="px-4 pb-1.5">
-        {steps.map((s, i) => {
+        {listed.map((s) => {
+          const i = steps.indexOf(s);
           const info = STEPS[s.step] ?? {
             title: s.step,
             detail: "",
@@ -1349,9 +1585,11 @@ export function SetupCard({
               >
                 {info.title}
               </span>
-              <span className="col-start-2 text-caption text-muted-foreground">
-                {info.detail}
-              </span>
+              {!s.done && (
+                <span className="col-start-2 text-caption text-muted-foreground">
+                  {info.detail}
+                </span>
+              )}
               <span className="col-start-3 row-span-2 row-start-1">
                 {s.done ? (
                   <span className="text-caption font-semibold text-ok">
@@ -1375,6 +1613,16 @@ export function SetupCard({
           );
         })}
       </ol>
+      {done > 0 && (
+        <p className="border-t px-4 py-2.5 text-caption text-muted-foreground">
+          {all
+            ? "Every step is listed."
+            : plural(done, "step is done", "steps are done") + "."}{" "}
+          <Go onClick={() => setAll((v) => !v)}>
+            {all ? "Show open steps only" : "Show all steps"}
+          </Go>
+        </p>
+      )}
     </Card>
   );
 }

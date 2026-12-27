@@ -38,6 +38,8 @@ export const SCREENS = {
   "Lab tests": "Settings",
   "Data import and export": "Settings",
 };
+/** Screens kept off the sidebar since 0.1.10 (Home covers the day); they open from Ctrl+K. */
+export const UNLISTED = ["Today's list"];
 /** Home's title is the clinic day, such as "Monday, 28 Dec 2026". */
 export const HOME_TITLE =
   /^(Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day, \d{1,2} [A-Z][a-z]{2} \d{4}$/;
@@ -63,6 +65,22 @@ export async function openNav(page) {
 
 /** Opens a destination or one of its screens, as a clerk would. */
 export async function navTo(page, name) {
+  if (UNLISTED.includes(name)) {
+    if (narrow(page) && (await sidebar(page).isVisible()))
+      await page.keyboard.press("Escape");
+    await page.keyboard.press("Control+k");
+    const box = page.getByRole("combobox", {
+      name: /^(Search patients|Go to a screen)$/,
+    });
+    await box.fill(name);
+    // The option reads the screen's name, then the destination it sits under.
+    await page
+      .getByRole("option")
+      .filter({ has: page.getByText(name, { exact: true }) })
+      .first()
+      .click();
+    return;
+  }
   await openNav(page);
   const nav = sidebar(page);
   const target = nav.getByRole("button", { name, exact: true });

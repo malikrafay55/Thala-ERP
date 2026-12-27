@@ -610,7 +610,7 @@ try {
         .getByText(/^(Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day, /)
         .waitFor();
       await click("Reports");
-      await page.getByText("Blood needed in the next 30 days").waitFor();
+      await page.locator("[data-report-tables] [data-report]").waitFor();
       await click("A4 report");
       await page.locator(".paper").waitFor();
       await click("Back");

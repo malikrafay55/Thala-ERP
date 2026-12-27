@@ -1,6 +1,6 @@
-// Home (0.1.10): the landing screen, the first-run checklist, a child's day on the queue (mark
-// arrived, start, finish) with the Record visit toast and the profile Hb chart, and what a
-// reception account sees. Run in the UI mode; all names and figures are synthetic.
+// Home (0.1.10): the landing screen, the first-run checklist with its done steps folded, a child's
+// day on the queue (mark arrived, undo with a reason, Mark a child arrived, start, finish) with
+// Record visit over Home and its toast, the profile Hb chart, and what a reception account sees. Run in the UI mode; all names and figures are synthetic.
 import assert from "node:assert/strict";
 import { ORIGIN } from "./origin.mjs";
 import { navTo, sidebar, waitHome } from "./nav.mjs";
@@ -25,14 +25,22 @@ export async function exerciseHomeFirstRun({ page }) {
   const setup = main.getByRole("region", { name: "Set up the centre" });
   await setup.waitFor();
   const steps = setup.locator("ol > li");
-  assert.equal(await steps.count(), 7, "seven setup steps");
-  // The main admin account exists, so step one is done; the next open step is marked current
-  // and carries the one filled button.
-  await steps.first().getByText("Done", { exact: true }).waitFor();
+  const tally = await setup.getByText(/^\d of 7 done$/).textContent();
+  const done = Number(tally[0]);
+  assert(done >= 1, "the main admin account counts as done");
+  // Done steps are folded away: only the open ones are listed, the next one marked current with
+  // the one filled button.
+  assert.equal(await steps.count(), 7 - done, "open steps only");
+  assert.equal(await steps.getByText("Done", { exact: true }).count(), 0);
   const current = setup.locator('li[aria-current="step"]');
   assert.equal(await current.count(), 1, "one current step");
   assert.equal(await current.getByRole("button").count(), 1);
-  await setup.getByText(/^\d of 7 done$/).waitFor();
+  // Show all steps lists all seven with the admin step done; the toggle folds them again.
+  await setup.getByRole("button", { name: "Show all steps" }).click();
+  assert.equal(await steps.count(), 7, "seven setup steps");
+  await steps.first().getByText("Done", { exact: true }).waitFor();
+  await setup.getByRole("button", { name: "Show open steps only" }).click();
+  assert.equal(await steps.count(), 7 - done);
   // No setup step can be hidden on a first run; the queue says what will appear.
   assert.equal(await setup.getByText("Hide setup").count(), 0);
   const queue = main.getByRole("region", { name: "Today's queue" });
@@ -53,7 +61,7 @@ export async function exerciseHomeFirstRun({ page }) {
     .getAttribute("data-nav-group");
   assert.equal(first, "Home");
   console.log(
-    "PASS Home first run: lands on Home, seven setup steps with the next one current, an empty queue that explains itself, no child cards",
+    "PASS Home first run: lands on Home, open setup steps with the next one current and done steps folded, an empty queue that explains itself, no child cards",
   );
 }
 
@@ -190,7 +198,38 @@ export async function exerciseHome({ page, browser }) {
   await toast(name + " marked as arrived at").waitFor();
   await action("Start visit").waitFor();
   assert.equal(await state(), "waiting");
-  // Start puts the child in the chair and opens Record visit on the profile.
+  // A wrong arrival is undone from the row's More menu, with a reason.
+  await queue()
+    .getByRole("button", { name: "More for " + name })
+    .click();
+  await page.getByRole("menuitem", { name: "Undo arrival" }).click();
+  const undo = page.getByRole("alertdialog", {
+    name: "Undo " + name + "'s arrival?",
+  });
+  await undo.waitFor();
+  const confirm = undo.getByRole("button", { name: "Undo arrival" });
+  assert(await confirm.isDisabled(), "an undo needs a reason");
+  await undo.getByLabel("Reason").fill("Synthetic wrong tap");
+  await confirm.click();
+  await undo.waitFor({ state: "hidden" });
+  await action("Mark arrived").waitFor();
+  assert.equal(await state(), "not_here");
+  // With nobody waiting, Next up offers Mark a child arrived: the clerk finds the child by name.
+  const nextUp = main.getByRole("region", { name: "Next up" });
+  const pick = nextUp.getByRole("button", { name: "Mark a child arrived" });
+  if (await pick.count()) {
+    await pick.click();
+    const who = page.getByRole("dialog", { name: "Who has arrived?" });
+    await who.waitFor();
+    await who
+      .getByLabel("Find a child by name, registration number or village")
+      .fill(name);
+    await who.getByRole("button", { name: new RegExp("^" + name) }).click();
+    await who.waitFor({ state: "hidden" });
+  } else await action("Mark arrived").click();
+  await action("Start visit").waitFor();
+  assert.equal(await state(), "waiting");
+  // Start puts the child in the chair and opens Record visit over Home.
   await action("Start visit").click();
   let sheet = page.getByRole("dialog", { name: "Record visit" });
   await sheet.waitFor();
@@ -202,9 +241,8 @@ export async function exerciseHome({ page, browser }) {
   await sheet.getByRole("button", { name: "Cancel" }).click();
   await sheet.waitFor({ state: "hidden" });
 
-  // Back on Home the child is in the chair; Finish opens the same sheet to record the visit.
-  await navTo(page, "Home");
-  await waitHome(page);
+  // Still on Home, the child is in the chair; Finish opens the same sheet to record the visit.
+  await main.getByRole("region", { name: "Today's queue" }).waitFor();
   if (await all.count()) await all.click();
   await action("Finish visit").click();
   sheet = page.getByRole("dialog", { name: "Record visit" });
@@ -223,10 +261,12 @@ export async function exerciseHome({ page, browser }) {
   await move.getByRole("button", { name: "Cancel" }).click();
   await move.waitFor({ state: "hidden" });
   console.log(
-    "PASS Home queue: Mark arrived, Start visit and Finish visit move the child through the day; Record visit starts from the last amount and its toast names the next booking with Change",
+    "PASS Home queue: Mark arrived, undo with a reason, Mark a child arrived, Start visit and Finish visit move the child through the day; Record visit opens over Home from the last amount and its toast names the next booking with Change",
   );
 
   // The profile chart shades the target band and marks the readings below it red.
+  if (await all.count()) await all.click();
+  await action("View").click();
   await main
     .getByText(
       "The shaded band is the target of 9 to 10.5 g/dL set in clinic settings; red dots are below it.",

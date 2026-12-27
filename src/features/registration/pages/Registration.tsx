@@ -39,9 +39,10 @@ import {
 } from "../../../shared/ui/vocab";
 import { cn } from "../../../shared/ui/utils";
 import { plural } from "../../../shared/format";
+import { isoToday } from "../../../shared/format/date";
 import { rupees } from "../../../shared/format/figures";
 
-const today = () => new Date(Date.now() + 18000000).toISOString().slice(0, 10);
+const today = () => isoToday();
 const STEPS = ["Child", "Family", "Medical"] as const;
 /** Date boxes are controlled here so a restored draft can refill them. */
 type Dates = { dob: string; diagnosed_on: string; effective_on: string };

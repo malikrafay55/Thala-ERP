@@ -34,7 +34,7 @@ district_id?: string | null, tehsil_id?: string | null, village_id?: string | nu
 export type Donation = { id: string, created_at: string, updated_at: string, created_by: string, donor_id: string, received_on: string, amount_paisa: number, fund: string, method: string, account_id: string | null, reference: string | null, notes: string | null, receipt_no: string, donor: string, voided: boolean, };
 export type DonationInput = { donor_id: string, received_on: string, amount_paisa: number, fund: string, method: string, account_id: string | null, reference: string | null, notes: string | null, };
 export type Pledge = { donor_id: string, name: string, due_paisa: number, paid_paisa: number, };
-export type PledgeDue = { donor_id: string, name: string, due_on: string, amount_paisa: number, };
+export type PledgeDue = { donor_id: string, name: string, due_on: string, amount_paisa: number, owed_paisa: number, months: number, };
 export type Statement = { donor: string, year: number, donations: Array<Donation>, totals_by_fund: Record<string, number>, in_kind_paisa: number, };
 export type Staff = { id: string, created_at: string, updated_at: string, created_by: string, name: string, cnic: string, phone: string, address: string, designation: string, joined_on: string, status: string, base_paisa: number, staff_code: string, media_ids: Array<string>, };
 export type StaffInput = { name: string, cnic: string, phone: string, address: string, designation: string, joined_on: string, status: string, base_paisa: number, media_ids: Array<string>, };
@@ -167,14 +167,19 @@ threshold: number | null,
  */
 last_hb: number | null, 
 /**
- * Low stock rows on Home: about how many days the units left last at the last 30 days' use;
- * null when nothing was issued in that time.
+ * Low stock rows on Home: about how many days the usable units last at recent use, the same
+ * figure as Stock's `days_left`; null when nothing was issued in the last 90 days.
  */
 days_cover: number | null, 
 /**
  * `lab_interval` rows on Home: the last result of the test, when there is one.
  */
-last_result: number | null, };
+last_result: number | null, 
+/**
+ * Transfusion rows on Home: how far blood is arranged for the booking (`pending`,
+ * `donor_committed` or `blood_arranged`).
+ */
+arrangement_status: string | null, };
 export type AlertSummary = { critical_count: number, warning_count: number, upcoming_count: number, total_count: number, transfusions: number, consultations: number, lab_tests: number, medicine_stock: number, preview: Array<AlertPreview>, };
 export type AlertPreview = { title: string, 
 /**
@@ -475,7 +480,19 @@ export type HomeToday = { date: string, counts: QueueCounts, rows: Array<QueueRo
  * The next day after today with open bookings, for an empty day.
  */
 next_booking: NextBooking | null, };
-export type QueueCounts = { booked: number, waiting: number, in_chair: number, not_here: number, done: number, };
+export type QueueCounts = { 
+/**
+ * Bookings due today, whatever their state.
+ */
+booked: number, waiting: number, in_chair: number, 
+/**
+ * Due today and not here yet.
+ */
+not_here: number, 
+/**
+ * Due on one of the last 14 days and not here today.
+ */
+overdue: number, done: number, };
 export type NextBooking = { date: string, count: number, };
 export type QueueRow = { transfusion_id: string, patient_id: string, name: string, reg_no: string, place: string, blood_group: string, due_on: string | null, arrived_at: string | null, started_at: string | null, performed_on: string | null, arrangement_status: string, 
 /**

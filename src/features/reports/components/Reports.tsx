@@ -1,11 +1,9 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import { Download } from "lucide-react";
 import { toast } from "sonner";
 import { request } from "../../../shared/api/client";
 import type {
-  AlertRow,
   Balance,
-  DemandRow,
   ExpenseCategory,
   LedgerAccount,
   Overview,
@@ -52,14 +50,6 @@ import { cn } from "../../../shared/ui/utils";
 import { assistanceTypes, fundTypes, tiers } from "../../../shared/ui/vocab";
 import { NativeSelect } from "../../../shared/ui/native-select";
 import { Balances } from "../../accounting";
-import {
-  byUrgency,
-  queueOf,
-  targetOf,
-  urgency,
-  useAlertRows,
-  When,
-} from "../../alerts/components/worklist";
 import { chartFor, ReportChart } from "./ReportChart";
 
 /** Report keys with the plain names the A4 copy and file names use (dashboard service), and the module whose view right each needs. */
@@ -122,152 +112,38 @@ function recentMonths(current: string) {
   );
 }
 
-/** A number in a sentence that opens the screen behind it, when this account may open it. */
-function Figure({
-  n,
-  to,
-  go,
-  children,
-}: {
-  n: number;
-  to?: Screen;
-  go?: (s: Screen) => void;
-  children: ReactNode;
-}) {
-  const text = (
-    <>
-      <span className="tabular-nums">{n.toLocaleString("en-US")}</span>{" "}
-      {children}
-    </>
-  );
-  if (!to || !go || n === 0) return text;
-  return (
-    <button
-      type="button"
-      data-figure={to}
-      onClick={() => go(to)}
-      className="rounded-sm font-medium text-primary underline decoration-primary/30 underline-offset-4 hover:decoration-primary focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-    >
-      {text}
-    </button>
-  );
-}
-
-/** A plain list with its heading, a muted count and a link at the foot. */
-function ListSection({
-  title,
-  count,
-  more,
-  children,
-}: {
-  title: string;
-  count?: string;
-  more?: ReactNode;
-  children: ReactNode;
-}) {
-  return (
-    <section className="grid content-start gap-1" aria-label={title}>
-      <div className="flex items-baseline gap-3 border-b pb-2">
-        <h2 className="text-lead font-semibold text-foreground">{title}</h2>
-        {count && (
-          <span className="text-sm text-muted-foreground">{count}</span>
-        )}
-      </div>
-      {children}
-      {more && <div className="pt-2">{more}</div>}
-    </section>
-  );
-}
-
 const linkClass =
   "rounded-sm text-sm font-medium text-primary underline-offset-4 hover:underline focus-visible:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
 
 /**
- * Management dashboard: one summary sentence whose numbers open their screens, the money in
- * two sentences and a balance table, blood needed and things needing action side by side,
- * then one report at a time with a chart, its table, an A4 copy and a CSV file.
+ * Reports: the report picker first (one report at a time with a chart, its table, an A4 copy and
+ * a CSV file), then, with money view, the month's money in two sentences and a balance table.
+ * What needs doing today is on Home, so Reports does not repeat it.
  */
-export function Dashboard({
+export function Reports({
   p,
   allowed = [],
   go,
-  open,
 }: {
   p: Access;
-  /** Screens this account may open; a number links only to one of them. */
+  /** Screens this account may open; a link shows only for one of them. */
   allowed?: Screen[];
-  /** Opens a screen; Today can be given the row to point at. */
-  go?: (screen: Screen, alert?: string) => void;
-  open?: (patient: string) => void;
+  /** Opens a screen. */
+  go?: (screen: Screen) => void;
 }) {
   const emergency = useEmergency();
   const today = isoToday();
   const thisMonth = today.slice(0, 7);
   const [month, setMonth] = useState(thisMonth);
-  const link = (s: Screen) => (allowed.includes(s) ? s : undefined);
-  const goTo = go ? (s: Screen) => go(s) : undefined;
 
   const overview = useOne<Overview>("/dashboard" + query({ month }));
-  const alerts = useAlertRows(can(p, "alerts") ? "/alerts" : "");
   const money = !!overview.data?.finance_paisa;
   const balances = useOne<Balance[]>(money ? "/balances?as_of=" + today : "");
   const accounts = useOne<LedgerAccount[]>(money ? "/accounts" : "");
   const pledges = useOne<Pledge[]>(
     money && can(p, "donations") ? "/pledges/overdue" + query({ month }) : "",
   );
-
   const o = overview.data;
-  const rows = useMemo(
-    () => [...(alerts.rows ?? [])].sort(byUrgency),
-    [alerts.rows],
-  );
-  const overdue = rows.filter(
-    (x) => queueOf(x) === "transfusion" && x.bucket === "overdue",
-  ).length;
-  const low = rows.filter((x) => x.bucket === "low").length;
-  const demand: DemandRow[] | undefined = o?.demand ?? undefined;
-  const short = demand?.filter((d) => d.shortage).length ?? 0;
-  const needed = demand
-    ? demand
-        .filter((d) => d.gross_bags > 0)
-        .sort(
-          (a, b) =>
-            Number(b.shortage) - Number(a.shortage) ||
-            b.remaining_bags - a.remaining_bags,
-        )
-    : [];
-  const urgent = rows.filter((x) => urgency(x) <= 1);
-
-  const parts: ReactNode[] = [];
-  if (alerts.rows) {
-    parts.push(
-      overdue ? (
-        <Figure key="o" n={overdue} to={link("today")} go={goTo}>
-          overdue for transfusion
-        </Figure>
-      ) : (
-        "no child overdue for transfusion"
-      ),
-      low ? (
-        <Figure key="l" n={low} to={link("medicines")} go={goTo}>
-          {low === 1 ? "medicine low" : "medicines low"}
-        </Figure>
-      ) : (
-        "no medicine low"
-      ),
-    );
-  }
-  if (demand)
-    parts.push(
-      short ? (
-        <Figure key="s" n={short} to={link("demand")} go={goTo}>
-          {short === 1 ? "blood group short" : "blood groups short"}
-        </Figure>
-      ) : (
-        "every blood group covered"
-      ),
-    );
-
   const income = o?.finance_paisa?.["Donations (PKR)"] ?? 0,
     spent = o?.finance_paisa?.["Expenses (PKR)"] ?? 0,
     held = (balances.data ?? []).reduce((n, b) => n + b.balance_paisa, 0),
@@ -275,10 +151,14 @@ export function Dashboard({
     arrears = late.reduce((n, x) => n + x.due_paisa - x.paid_paisa, 0);
 
   return (
-    <div className="mx-auto grid max-w-6xl gap-8">
+    <div className="grid gap-8">
       <ScreenHeader
         title="Reports"
-        description={"The centre at a glance on " + formatDate(today) + "."}
+        description={
+          "Report tables for " +
+          formatMonth(month) +
+          ", to read, print on A4 or save as CSV."
+        }
         actions={
           <Select value={month} onValueChange={setMonth}>
             <SelectTrigger className="w-48" aria-label="Month">
@@ -294,99 +174,79 @@ export function Dashboard({
           </Select>
         }
       />
+      {!emergency && <ReportTables p={p} month={month} key={month} />}
       {overview.error && (
         <ErrorState
-          title="Reports could not be loaded"
+          title="The month's money could not be loaded"
           message={String(
             (overview.error.props as { children?: string }).children ?? "",
           )}
           retry={overview.refresh}
         />
       )}
-      {!o && !overview.error && (
-        <LoadingRows rows={4} label="Loading the dashboard" />
-      )}
-      {o && (
-        <div className="grid max-w-4xl gap-3 text-lead leading-relaxed">
-          {(o.active != null || parts.length > 0) && (
-            <p data-summary>
-              {o.active != null && (
-                <>
-                  <Figure n={o.active} to={link("patients")} go={goTo}>
-                    {o.active === 1 ? "active child" : "active children"}
-                  </Figure>
-                  .{" "}
-                </>
-              )}
-              {parts.map((x, i) => (
-                <span key={i}>
-                  {i === 0 && typeof x === "string"
-                    ? x.charAt(0).toUpperCase() + x.slice(1)
-                    : x}
-                  {i < parts.length - 1 ? ", " : "."}
-                </span>
-              ))}
-              {o.transfusions != null && (
+      {money && (
+        <section
+          className="grid max-w-4xl gap-1"
+          aria-label="Money"
+          data-money-summary
+        >
+          <div className="flex flex-wrap items-baseline justify-between gap-3 border-b pb-2">
+            <h2 className="text-lead font-semibold text-foreground">
+              Money in {formatMonth(month)}
+            </h2>
+            {allowed.includes("cash_book") && go && (
+              <button
+                type="button"
+                className={linkClass}
+                onClick={() => go("cash_book")}
+              >
+                Open cash book
+              </button>
+            )}
+          </div>
+          {balances.data && (
+            <p>
+              The centre holds{" "}
+              <span
+                className={cn(
+                  "font-semibold text-foreground",
+                  held < 0 && "text-danger",
+                )}
+                data-held
+              >
+                {rupees(held)}
+              </span>{" "}
+              across all accounts today.
+            </p>
+          )}
+          <p>
+            In {formatMonth(month)},{" "}
+            <span className="font-medium" data-received>
+              {rupees(income)}
+            </span>{" "}
+            came in and{" "}
+            <span className="font-medium" data-spent>
+              {rupees(spent)}
+            </span>{" "}
+            went out.
+            {pledges.data &&
+              (late.length ? (
                 <>
                   {" "}
-                  {plural(o.transfusions, "transfusion", "transfusions")} given
-                  in {formatMonth(month)}.
+                  <span className="font-medium text-warn" data-pledges>
+                    {late.length === 1
+                      ? "1 pledge is"
+                      : late.length + " pledges are"}{" "}
+                    overdue
+                  </span>
+                  , {rupees(arrears)} in all.
                 </>
-              )}
-            </p>
-          )}
-          {alerts.error && (
-            <p role="alert" className="text-sm text-danger">
-              Today&apos;s list could not be loaded. {alerts.error}
-            </p>
-          )}
-          {money && (
-            <div className="grid gap-1 text-body" data-money-summary>
-              {balances.data && (
-                <p>
-                  The centre holds{" "}
-                  <span
-                    className={cn(
-                      "font-semibold text-foreground",
-                      held < 0 && "text-danger",
-                    )}
-                    data-held
-                  >
-                    {rupees(held)}
-                  </span>{" "}
-                  across all accounts today.
-                </p>
-              )}
-              <p>
-                In {formatMonth(month)},{" "}
-                <span className="font-medium" data-received>
-                  {rupees(income)}
-                </span>{" "}
-                came in and{" "}
-                <span className="font-medium" data-spent>
-                  {rupees(spent)}
-                </span>{" "}
-                went out.
-                {pledges.data &&
-                  (late.length ? (
-                    <>
-                      {" "}
-                      <span className="font-medium text-warn" data-pledges>
-                        {late.length === 1
-                          ? "1 pledge is"
-                          : late.length + " pledges are"}{" "}
-                        overdue
-                      </span>
-                      , {rupees(arrears)} in all.
-                    </>
-                  ) : (
-                    " No pledge is overdue."
-                  ))}
-              </p>
-              {balances.error || accounts.error || pledges.error}
-            </div>
-          )}
-        </div>
+              ) : (
+                " No pledge is overdue."
+              ))}
+          </p>
+          {balances.error || accounts.error || pledges.error}
+        </section>
       )}
       {money && balances.data && accounts.data && (
         <section className="grid gap-2" aria-label="Balance in each account">
@@ -396,144 +256,12 @@ export function Dashboard({
           <Balances rows={balances.data} day={today} accounts={accounts.data} />
         </section>
       )}
-      {o && (demand || alerts.rows) && (
-        <div className="grid gap-8 lg:grid-cols-2">
-          {demand && (
-            <ListSection
-              title="Blood needed in the next 30 days"
-              count={plural(
-                needed.reduce((n, d) => n + d.gross_bags, 0),
-                "bag",
-                "bags",
-              )}
-              more={
-                link("demand") &&
-                go && (
-                  <button
-                    type="button"
-                    className={linkClass}
-                    onClick={() => go("demand")}
-                  >
-                    Open blood demand
-                  </button>
-                )
-              }
-            >
-              {needed.length ? (
-                <ul data-demand-list>
-                  {needed.map((d) => (
-                    <li
-                      key={d.group}
-                      className="grid grid-cols-[3.5rem_minmax(0,1fr)_auto] items-baseline gap-3 border-b py-2.5 text-sm last:border-b-0"
-                    >
-                      <span className="text-base font-semibold text-foreground">
-                        {d.group}
-                      </span>
-                      <span className="text-muted-foreground">
-                        {plural(d.gross_bags, "bag", "bags")} needed
-                        {d.remaining_bags
-                          ? ", " + d.remaining_bags + " not yet arranged"
-                          : ", all arranged"}
-                      </span>
-                      <span
-                        className={cn(
-                          "tabular-nums",
-                          d.shortage
-                            ? "font-semibold text-danger"
-                            : "text-foreground",
-                        )}
-                      >
-                        {d.shortage
-                          ? "Short of donors, " + d.ready + " ready"
-                          : plural(d.ready, "ready donor", "ready donors")}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="py-3 text-sm text-muted-foreground">
-                  No blood is needed in the next 30 days.
-                </p>
-              )}
-            </ListSection>
-          )}
-          {alerts.rows && (
-            <ListSection
-              title="Needs action"
-              count={plural(urgent.length, "item", "items")}
-              more={
-                link("today") &&
-                go && (
-                  <button
-                    type="button"
-                    className={linkClass}
-                    onClick={() => go("today")}
-                  >
-                    Open today&apos;s list
-                  </button>
-                )
-              }
-            >
-              {urgent.length ? (
-                <ul data-action-list>
-                  {urgent.slice(0, 7).map((x: AlertRow) => {
-                    const child = !!x.patient_id;
-                    const name = x.name || x.summary;
-                    const target =
-                      child && open && link("patients")
-                        ? () => open(x.patient_id!)
-                        : link("today") && go
-                          ? () => go("today", targetOf(x))
-                          : undefined;
-                    return (
-                      <li
-                        key={x.source.kind + x.source.id}
-                        className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-3 border-b py-2.5 text-sm last:border-b-0"
-                      >
-                        <span className="min-w-0 truncate">
-                          {target ? (
-                            <button
-                              type="button"
-                              onClick={target}
-                              className="max-w-full truncate text-left font-semibold text-foreground underline-offset-4 hover:underline focus-visible:underline focus-visible:outline-none"
-                            >
-                              {name}
-                            </button>
-                          ) : (
-                            <span className="font-semibold">{name}</span>
-                          )}
-                          <span className="text-muted-foreground">
-                            {" "}
-                            {child ? x.reg_no : "Medicine stock"}
-                          </span>
-                        </span>
-                        <When x={x} today={today} />
-                      </li>
-                    );
-                  })}
-                </ul>
-              ) : (
-                <p className="py-3 text-sm text-muted-foreground">
-                  Nothing needs action today.
-                </p>
-              )}
-              {urgent.length > 7 && (
-                <p className="pt-1 text-sm text-muted-foreground">
-                  {plural(urgent.length - 7, "more item", "more items")} on
-                  today&apos;s list.
-                </p>
-              )}
-            </ListSection>
-          )}
-        </div>
-      )}
-      {!emergency && <Reports p={p} month={month} key={month} />}
     </div>
   );
 }
 
-/** The report switcher: one report with its chart and table, an A4 copy and a CSV file. */
-function Reports({ p, month }: { p: Access; month: string }) {
+/** The report picker: one report with its chart and table, an A4 copy and a CSV file. */
+function ReportTables({ p, month }: { p: Access; month: string }) {
   const items = REPORTS.filter(([, , m]) => can(p, m));
   const [key, choose] = useState(items[0]?.[0] ?? "");
   const [fund, setFund] = useState(""),
@@ -603,7 +331,11 @@ function Reports({ p, month }: { p: Access; month: string }) {
   }
 
   return (
-    <section className="grid gap-4" aria-label="Report tables">
+    <section
+      className="grid gap-4"
+      aria-label="Report tables"
+      data-report-tables
+    >
       <div className="flex flex-wrap items-end justify-between gap-3 border-b pb-3">
         <h2 className="text-title font-semibold text-foreground">
           Report tables

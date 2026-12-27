@@ -85,6 +85,25 @@ async function run({ page, browser, button, credentials, out }) {
         .trim()
         .slice(0, 120);
     });
+  // Waits for focus to land on an element whose name matches: a dialog hands focus back in a
+  // task after it closes, so the check after a close must wait, not read at once.
+  const focusOn = async (re, what) => {
+    await page
+      .waitForFunction(
+        (src) => {
+          const el = document.activeElement;
+          const name =
+            !el || el === document.body
+              ? "(body)"
+              : (el.getAttribute("aria-label") ?? el.textContent ?? "").trim();
+          return new RegExp(src).test(name.slice(0, 120));
+        },
+        re.source,
+        { timeout: 2000 },
+      )
+      .catch(() => {});
+    assert.match(await focused(), re, what);
+  };
   // Presses Tab until the focused element matches, like a keyboard user.
   const tabTo = async (match, limit = 80) => {
     for (let i = 0; i < limit; i++) {
@@ -526,9 +545,15 @@ async function run({ page, browser, button, credentials, out }) {
       await drawer.evaluate((d) => d.contains(document.activeElement)),
       "focus moves into the dialog",
     );
+    // Detached, not just hidden: an alertdialog above it marks the sheet aria-hidden, which the
+    // role query already reads as hidden.
+    const drawerGone = () =>
+      page
+        .getByRole("dialog", { name: /transfusion/i, includeHidden: true })
+        .waitFor({ state: "detached" });
     await page.keyboard.press("Escape");
-    await drawer.waitFor({ state: "hidden" });
-    assert.match(await focused(), /^Schedule transfusion$/, "focus returns");
+    await drawerGone();
+    await focusOn(/^Schedule transfusion$/, "focus returns");
     // A dirty dialog asks before Escape discards it.
     await page.keyboard.press("Enter");
     await drawer.waitFor();
@@ -554,8 +579,8 @@ async function run({ page, browser, button, credentials, out }) {
     await discard.waitFor();
     await tabTo(/^Discard$/, 4);
     await page.keyboard.press("Enter");
-    await drawer.waitFor({ state: "hidden" });
-    assert.match(await focused(), /^Schedule transfusion$/);
+    await drawerGone();
+    await focusOn(/^Schedule transfusion$/, "Discard returns focus");
     console.log(
       "PASS " +
         tag +
@@ -763,19 +788,19 @@ async function run({ page, browser, button, credentials, out }) {
     await page.getByText("This screen could not be displayed").count(),
     0,
   );
-  await page.route("**/api/v1/dashboard?**", async (r) => {
+  await page.route("**/api/v1/reports/**", async (r) => {
     const body = await (await r.fetch()).json();
-    body.data.demand = { broken: true };
+    body.data.rows = { broken: true };
     await r.fulfill({ json: body });
   });
   await go("Reports");
   await page.getByText("This screen could not be displayed").waitFor();
-  await page.unroute("**/api/v1/dashboard?**");
+  await page.unroute("**/api/v1/reports/**");
   assert(
     await page.getByRole("button", { name: /^Search patients/ }).isVisible(),
   );
   await page.getByRole("button", { name: "Try this screen again" }).click();
-  await page.getByText("Blood needed in the next 30 days").waitFor();
+  await page.locator("[data-report-tables] [data-report]").waitFor();
   console.log(
     "PASS empty search and failed list show text; unknown alert bucket renders; a failing screen is contained and recovers",
   );
