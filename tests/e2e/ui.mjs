@@ -555,7 +555,14 @@ async function run({ page, browser, button, credentials, out }) {
     await tabTo(/^Discard$/, 4);
     await page.keyboard.press("Enter");
     await drawer.waitFor({ state: "hidden" });
-    assert.match(await focused(), /^Schedule transfusion$/);
+    // The dialog hands focus back once its close has finished, which can land a frame or two
+    // after it is hidden, so wait for it rather than reading it once.
+    let back = await focused();
+    for (let i = 0; i < 20 && !/^Schedule transfusion$/.test(back); i++) {
+      await page.waitForTimeout(100);
+      back = await focused();
+    }
+    assert.match(back, /^Schedule transfusion$/);
     console.log(
       "PASS " +
         tag +
