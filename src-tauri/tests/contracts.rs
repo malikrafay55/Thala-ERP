@@ -1432,6 +1432,31 @@ async fn m4_repeat_boundary_and_atomicity() {
         .await;
     c.get(&format!("{url}-preview?month=2024-13"), 400).await;
 }
+/// Review loop 3 #3: a legacy issue with a garbled date ("31/12/2025" sorts ahead of "2026-…" as
+/// text) is skipped by the usual medicines, which list the readable issue; with only garbled
+/// issues the list is empty, not an error.
+#[tokio::test]
+async fn usual_medicines_skip_garbled_issue_dates() {
+    let (c, _dir, p, db) = Client::fixture().await;
+    let url = format!("patients/{p}/usual-medicines");
+    let bad = c.item("Garbled", 1).await;
+    let good = c.item("Readable", 1).await;
+    let b1 = c.receive(&bad, 120, 20, "purchased").await;
+    let b2 = c.receive(&good, 120, 20, "purchased").await;
+    let x = c.post("issues", issue(&p, &b1, 2), 201).await;
+    sqlx::query("UPDATE medicine_issuances SET issued_on='31/12/2025' WHERE id=?")
+        .bind(key(&x))
+        .execute(&db)
+        .await
+        .unwrap();
+    assert_eq!(c.get(&url, 200).await, json!([]));
+    c.post("issues", issue(&p, &b2, 3), 201).await;
+    let list = c.get(&url, 200).await;
+    let rows = list.as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["medicine_id"], key(&good));
+    assert_eq!(rows[0]["last_issued_on"], day(0));
+}
 #[tokio::test]
 async fn m4_usual_medicines_prefill_and_issue_together() {
     let (c, _dir, p, _db) = Client::fixture().await;

@@ -387,18 +387,34 @@ pub async fn preview(
         })
         .collect())
 }
+/// A stored date read only when written as YYYY-MM-DD.
+fn iso_day(v: &str) -> Option<NaiveDate> {
+    let b = v.as_bytes();
+    (b.len() == 10
+        && b[4] == b'-'
+        && b[7] == b'-'
+        && b.iter()
+            .enumerate()
+            .all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit()))
+    .then(|| NaiveDate::parse_from_str(v, "%Y-%m-%d").ok())
+    .flatten()
+}
 /// The child's usual medicines: the newest issue of each medicine given within 90 days of their
 /// latest issue, newest first, each with the usable batch that expires soonest.
 pub async fn usual(s: &App, h: &HeaderMap, patient: &str) -> Result<Vec<UsualMedicine>> {
     let (mut tx, a) = auth::access(s, h, MODULE, false).await?;
     reg::patient(&mut tx, patient).await?;
-    let given = issues(&mut tx, &a, None, Some(patient)).await?;
-    let Some(latest) = given.first().map(|x| x.issued_on.clone()) else {
+    // A legacy issue date that is not YYYY-MM-DD ("31/12/2025") sorts anywhere as text: skip it,
+    // so it is neither taken as the latest issue nor compared with the 90-day window.
+    let given: Vec<_> = issues(&mut tx, &a, None, Some(patient))
+        .await?
+        .into_iter()
+        .filter(|x| iso_day(&x.issued_on).is_some())
+        .collect();
+    let Some(latest) = given.first().and_then(|x| iso_day(&x.issued_on)) else {
         return Ok(vec![]);
     };
     let from = latest
-        .parse::<NaiveDate>()
-        .map_err(|_| INTERNAL)?
         .checked_sub_days(chrono::Days::new(90))
         .ok_or(INTERNAL)?
         .to_string();
