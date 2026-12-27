@@ -1,5 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { FinancialDonor, HomeToday, PatientHit } from "../api/generated";
+import type {
+  FinancialDonor,
+  HomeToday,
+  PatientHit,
+  QueueRow,
+} from "../api/generated";
 import { all, request } from "../api/client";
 import { quick, useQuick } from "../../features/actions/QuickActions";
 import { formatDate } from "../format/date";
@@ -50,6 +55,8 @@ export function CommandSearch({
   // Receive donation), read once each time the palette opens and only with the rights for them.
   const rights = useQuick();
   const [booked, setBooked] = useState<Map<string, string>>(new Map());
+  // Children booked for later this week (GET /home/early), offered Move to today and mark arrived.
+  const [later, setLater] = useState<Set<string>>(new Set());
   const [givers, setGivers] = useState<FinancialDonor[]>([]);
   useEffect(() => {
     if (!open) return;
@@ -60,6 +67,13 @@ export function CommandSearch({
           ({ data }) =>
             live &&
             setBooked(new Map(data.rows.map((r) => [r.patient_id, r.state]))),
+        )
+        .catch(() => undefined);
+    if (rights.arrive)
+      request<QueueRow[]>("/home/early")
+        .then(
+          ({ data }) =>
+            live && setLater(new Set(data.map((r) => r.patient_id))),
         )
         .catch(() => undefined);
     if (rights.donation)
@@ -133,6 +147,13 @@ export function CommandSearch({
           id: "arrive",
           label: "Mark arrived",
           run: () => quick({ kind: "mark-arrived", patient: x.id }),
+        });
+      else if (rights.arrive && !state && later.has(x.id))
+        list.push({
+          id: "arrive-early",
+          label: "Move to today and mark arrived",
+          run: () =>
+            quick({ kind: "mark-arrived", patient: x.id, early: true }),
         });
       if (rights.visit)
         list.push({

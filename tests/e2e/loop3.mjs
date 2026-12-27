@@ -231,6 +231,31 @@ export async function exerciseLoop3({ page }) {
     "PASS Close the day: a booking rebooked with a committed donor keeps the donor and the message asks to check they can come on the new day",
   );
 
+  // 3. Ctrl+K: a child booked later this week is offered Move to today and mark arrived --------
+  const ename = "Kashif Later Synthetic";
+  const eid = await child(
+    ename,
+    "Synthetic Later Father",
+    "03115550504",
+    day(2),
+  );
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Control+k");
+  await box.waitFor();
+  await box.fill("Kashif Later");
+  const option = page
+    .getByRole("group", { name: new RegExp("^For " + ename) })
+    .getByRole("option", { name: "Move to today and mark arrived" });
+  await option.waitFor();
+  await option.click();
+  await toast(ename + " marked as arrived at").waitFor();
+  const early = await openBooking(eid);
+  assert.equal(early.due_on, day(0), "the booking moved to today");
+  assert(early.arrived_at, "and the child is marked arrived");
+  console.log(
+    "PASS Ctrl+K: a child booked later this week is offered Move to today and mark arrived, which moves the booking and marks them arrived",
+  );
+
   // 4. Receive donation: the walk-in donor added before a refused save takes a corrected name --
   await page.keyboard.press("Escape");
   const accounts = await api("GET", "/payment-accounts");

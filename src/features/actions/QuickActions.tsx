@@ -14,7 +14,8 @@ import type {
   Transfusion,
 } from "../../shared/api/generated";
 import { ApiError, request } from "../../shared/api/client";
-import { clockTime, formatDate } from "../../shared/format/date";
+import { donorCheck } from "../../shared/format/clinicDay";
+import { clockTime, formatDate, isoToday } from "../../shared/format/date";
 import { type Access, can, edit } from "../../shared/ui/Operations";
 import { recordToast } from "../../shared/ui/recordToast";
 import { profile as loadProfile } from "../profile/api";
@@ -53,7 +54,8 @@ export type QuickAccess = {
 export type QuickRequest =
   | { kind: "receive-donation"; donor?: string }
   | { kind: "issue-medicines"; patient: string }
-  | { kind: "mark-arrived"; patient: string }
+  /** `early`: the child is booked later this week and the booking moves to today first. */
+  | { kind: "mark-arrived"; patient: string; early?: boolean }
   | { kind: "record-visit"; patient: string };
 
 const EVENT = "quick-action";
@@ -98,6 +100,13 @@ async function bookingToday(patient: string) {
   const day = (await request<HomeToday>("/home/today")).data;
   return day.rows.find((r) => r.patient_id === patient && r.state !== "done");
 }
+/** A booking for the child later this week (GET /home/early), as Who has arrived lists it. */
+async function bookingLater(patient: string) {
+  const rows = (await request<QueueRow[]>("/home/early")).data;
+  return rows.find((r) => r.patient_id === patient);
+}
+// Move to today and mark arrived on its way: a second press waits for it.
+const movingEarly = new Set<string>();
 
 export function QuickActions({
   p,
@@ -121,8 +130,74 @@ export function QuickActions({
     return () => publish(NONE);
   }, [rights]);
   useEffect(() => {
-    async function arrive(patient: string) {
+    const fail = (err: unknown) => {
+      const code = err instanceof ApiError ? err.code : undefined;
+      toast.error(
+        code === "CONFLICT" || code === "STALE_VERSION"
+          ? "Someone already updated this booking. Try again from Home."
+          : (err as Error).message,
+      );
+    };
+    /** The child walked in before their booked day: the booking moves to today, then the child
+     * is marked arrived, the same as Who has arrived on Home (review loop 3 #7). */
+    async function arriveEarly(r: QueueRow) {
+      const id = r.transfusion_id;
+      if (movingEarly.has(id)) return;
+      movingEarly.add(id);
+      try {
+        const day = isoToday();
+        const moved = (
+          await request<Transfusion>(
+            "/transfusions/" + id,
+            "PATCH",
+            {
+              due_on: day,
+              reason: "Came early, booked for " + formatDate(r.due_on ?? day),
+            },
+            r.updated_at,
+          )
+        ).data;
+        const check = donorCheck(r, day);
+        try {
+          const t = await step(
+            { ...r, updated_at: moved.updated_at },
+            "arrive",
+          );
+          toast.success(
+            r.name + " marked as arrived at " + clockTime(t.arrived_at) + ".",
+            check ? { description: check } : undefined,
+          );
+        } catch {
+          toast.info(
+            "Moved to today. Mark " + r.name + " arrived from the queue.",
+            check ? { description: check } : undefined,
+          );
+        }
+      } finally {
+        movingEarly.delete(id);
+      }
+    }
+    async function arrive(patient: string, early = false) {
       const r = await bookingToday(patient);
+      if (!r) {
+        const later = await bookingLater(patient);
+        if (later && early) return arriveEarly(later);
+        if (later) {
+          toast(
+            later.name +
+              " is booked for " +
+              formatDate(later.due_on ?? "") +
+              ", not today.",
+            {
+              action: {
+                label: "Move to today and mark arrived",
+                onClick: () => void arriveEarly(later).catch(fail),
+              },
+            },
+          );
+          return;
+        }
+      }
       if (!r || (r.state !== "not_here" && r.state !== "overdue")) {
         toast.error(
           r
@@ -144,20 +219,12 @@ export function QuickActions({
     }
     const on = (e: Event) => {
       const r = (e as CustomEvent<QuickRequest>).detail;
-      const fail = (err: unknown) => {
-        const code = err instanceof ApiError ? err.code : undefined;
-        toast.error(
-          code === "CONFLICT" || code === "STALE_VERSION"
-            ? "Someone already updated this booking. Try again from Home."
-            : (err as Error).message,
-        );
-      };
       if (r.kind === "receive-donation" && rights.donation)
         setDonation({ donor: r.donor });
       else if (r.kind === "issue-medicines" && rights.medicines)
         setIssuing(r.patient);
       else if (r.kind === "mark-arrived" && rights.arrive)
-        arrive(r.patient).catch(fail);
+        arrive(r.patient, r.early).catch(fail);
       else if (r.kind === "record-visit" && rights.visit)
         visit(r.patient).catch(fail);
     };
