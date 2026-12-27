@@ -1380,12 +1380,15 @@ export function BalancesCard({
   due,
   today,
   open,
+  receive,
 }: {
   balances: Balance[];
   overdue: Pledge[];
   due: PledgeDue[];
   today: string;
   open?: () => void;
+  /** Opens Receive donation. */
+  receive?: () => void;
 }) {
   const byAccount = new Map<string, number>();
   for (const b of balances)
@@ -1401,7 +1404,14 @@ export function BalancesCard({
       count={
         <span className="text-muted-foreground">{rupees(total)} in all</span>
       }
-      side={open && <Go onClick={open}>Open cash book</Go>}
+      side={
+        (open || receive) && (
+          <span className="flex items-center gap-4">
+            {receive && <Go onClick={receive}>Receive donation</Go>}
+            {open && <Go onClick={open}>Open cash book</Go>}
+          </span>
+        )
+      }
     >
       <div className="grid grid-cols-[170px_minmax(0,1fr)_110px] items-center gap-x-3.5 gap-y-3 px-4 pt-1.5 pb-4">
         {list.map(([name, v]) => (

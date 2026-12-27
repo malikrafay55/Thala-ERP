@@ -116,6 +116,7 @@ import { privateSession } from "./shared/api/privateSession";
 import type { Region } from "./shared/ui/Operations";
 import { ScreenBoundary } from "./shared/ui/ScreenBoundary";
 import { leaveThen } from "./shared/ui/leave";
+import { QuickActions } from "./features/actions/QuickActions";
 const workspace =
   "thalas:" +
   (window.__CLINIC__?.review ? "review:" : "clinic:") +
@@ -778,6 +779,7 @@ export default function App() {
           aria-hidden={locked || undefined}
           inert={locked}
         >
+          <QuickActions p={p} emergency={emergency}>
           <Shell
             userId={session.user.id}
             key={
@@ -827,6 +829,7 @@ export default function App() {
               />
             )}
           </Shell>
+          </QuickActions>
         </div>
       )}
     </Mode.Provider>

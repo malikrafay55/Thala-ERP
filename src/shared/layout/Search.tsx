@@ -1,6 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { PatientHit } from "../api/generated";
-import { request } from "../api/client";
+import type {
+  FinancialDonor,
+  HomeToday,
+  PatientHit,
+} from "../api/generated";
+import { all, request } from "../api/client";
+import { quick, useQuick } from "../../features/actions/QuickActions";
 import { formatDate } from "../format/date";
 import { placeName } from "../format/text";
 import {
@@ -45,6 +50,30 @@ export function CommandSearch({
         : null;
   }, [open]);
   const query = q.trim();
+  // Desk actions for a found child or donor (Mark arrived, Record visit, Issue medicines,
+  // Receive donation), read once each time the palette opens and only with the rights for them.
+  const rights = useQuick();
+  const [booked, setBooked] = useState<Map<string, string>>(new Map());
+  const [givers, setGivers] = useState<FinancialDonor[]>([]);
+  useEffect(() => {
+    if (!open) return;
+    let live = true;
+    if (rights.arrive)
+      request<HomeToday>("/home/today")
+        .then(
+          ({ data }) =>
+            live &&
+            setBooked(new Map(data.rows.map((r) => [r.patient_id, r.state]))),
+        )
+        .catch(() => undefined);
+    if (rights.donation)
+      all<FinancialDonor>("/financial-donors?sort=name")
+        .then((rows) => live && setGivers(rows))
+        .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [open, rights.arrive, rights.donation]);
   useEffect(() => {
     setHits([]);
     setState("");
@@ -97,6 +126,47 @@ export function CommandSearch({
     onOpenChange(false);
     run();
   };
+  const childActions = hits
+    .filter((x) => !x.stopped)
+    .slice(0, 3)
+    .map((x) => {
+      const state = booked.get(x.id);
+      const list: { id: string; label: string; run: () => void }[] = [];
+      if (rights.arrive && (state === "not_here" || state === "overdue"))
+        list.push({
+          id: "arrive",
+          label: "Mark arrived",
+          run: () => quick({ kind: "mark-arrived", patient: x.id }),
+        });
+      if (rights.visit)
+        list.push({
+          id: "visit",
+          label: "Record visit",
+          run: () => quick({ kind: "record-visit", patient: x.id }),
+        });
+      if (rights.medicines)
+        list.push({
+          id: "medicines",
+          label: "Issue medicines",
+          run: () => quick({ kind: "issue-medicines", patient: x.id }),
+        });
+      return { child: x, list };
+    })
+    .filter((a) => a.list.length > 0);
+  const digits = lower.replace(/\D/g, "");
+  const donorHits =
+    rights.donation && lower.length >= 2
+      ? givers
+          .filter(
+            (d) =>
+              d.name.toLowerCase().includes(lower) ||
+              (digits.length >= 3 &&
+                (d.phone ?? "").replace(/\D/g, "").includes(digits)),
+          )
+          .slice(0, 3)
+      : [];
+  const receiveHit =
+    rights.donation && !!lower && "receive donation".includes(lower);
   return (
     <CommandDialog
       open={open}
@@ -189,6 +259,51 @@ export function CommandSearch({
             ))}
           </CommandGroup>
         )}
+        {childActions.map(({ child, list }) => (
+          <CommandGroup
+            key={"for:" + child.id}
+            heading={"For " + child.full_name + ", " + child.reg_no}
+          >
+            {list.map((a) => (
+              <CommandItem
+                key={a.id}
+                value={"act:" + a.id + ":" + child.id}
+                onSelect={() => go(a.run)}
+              >
+                {a.label}
+              </CommandItem>
+            ))}
+          </CommandGroup>
+        ))}
+        {(donorHits.length > 0 || receiveHit) && (
+          <CommandGroup heading="Donations">
+            {donorHits.map((d) => (
+              <CommandItem
+                key={d.id}
+                value={"donor:" + d.id}
+                onSelect={() =>
+                  go(() => quick({ kind: "receive-donation", donor: d.id }))
+                }
+              >
+                <span>Receive donation</span>
+                <span className="ml-auto truncate text-caption text-muted-foreground">
+                  <bdi>{d.name}</bdi>
+                </span>
+              </CommandItem>
+            ))}
+            {receiveHit && (
+              <CommandItem
+                value="act:receive-donation"
+                onSelect={() => go(() => quick({ kind: "receive-donation" }))}
+              >
+                <span>Receive donation</span>
+                <span className="ml-auto text-caption text-muted-foreground">
+                  New or existing donor
+                </span>
+              </CommandItem>
+            )}
+          </CommandGroup>
+        )}
         {pageHits.length > 0 && (
           <CommandGroup heading="Go to">
             {pageHits.map((s) => (
@@ -207,7 +322,7 @@ export function CommandSearch({
             ))}
           </CommandGroup>
         )}
-        {!pageHits.length && !hits.length && !patients && (
+        {!pageHits.length && !hits.length && !patients && !receiveHit && (
           <p className="px-4 py-3 text-sm text-muted-foreground">
             No screen matches "{query}".
           </p>
