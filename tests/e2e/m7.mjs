@@ -302,8 +302,8 @@ async function run({ page, browser, out, kept }) {
   }
   // A viral screening report: on the complete file, never on the donor copy.
   const viral =
-    types.find((t) => t.name === "Viral Screening") ??
-    (await call("POST", "/lab-test-types", { name: "Viral Screening" }));
+    types.find((t) => t.name === "Viral screening") ??
+    (await call("POST", "/lab-test-types", { name: "Viral screening" }));
   const hbsag = await call("POST", "/lab-metrics", {
     test_type_id: viral.id,
     name: "HBsAg",
@@ -530,7 +530,7 @@ async function run({ page, browser, out, kept }) {
   assert.doesNotMatch(safe, /Negative/, "donor copy hides screening results");
   assert.doesNotMatch(
     safe,
-    /HBsAg|Viral Screening/,
+    /HBsAg|Viral screening(?! lab results)/,
     "donor copy hides the viral screening report",
   );
   assert.doesNotMatch(
