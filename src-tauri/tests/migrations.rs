@@ -1182,3 +1182,35 @@ async fn upgrade_018_keeps_clinic_settings_and_adds_visit_times() {
     );
     pool.close().await;
 }
+
+/// Review loop 2 #12: a pending-check marker that cannot be written is recorded in the audit log.
+#[tokio::test]
+async fn unwritable_check_marker_is_audited() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("thalas.db");
+    let key = "ab".repeat(32);
+    let pool = db::open(&path, &key).await.unwrap();
+    // A folder where the marker file should go: writing it fails on every platform.
+    let marker = dir.path().join("marker-is-a-folder");
+    std::fs::create_dir(&marker).unwrap();
+    db::mark_check_due(&pool, &marker).await.unwrap();
+    let (reason, error): (String, String) = sqlx::query_as(
+        "SELECT reason,json_extract(changes_json,'$.error') FROM audit_logs WHERE record_id=?",
+    )
+    .bind(db::MEDIA_CHECK_RECORD)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(reason.contains("could not be marked as due"));
+    assert!(!error.is_empty());
+    // A writable marker leaves no audit line.
+    db::mark_check_due(&pool, &dir.path().join("attachment-check.pending"))
+        .await
+        .unwrap();
+    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM audit_logs WHERE record_id=?")
+        .bind(db::MEDIA_CHECK_RECORD)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(n, 1);
+}

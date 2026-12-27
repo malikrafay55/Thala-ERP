@@ -53,17 +53,40 @@ pub async fn open_upgraded(path: &Path, key: &str) -> Result<(SqlitePool, bool)>
     close(pool).await;
     let upgraded = upgraded?;
     let marker = check_marker(path);
-    if upgraded {
-        // Kept until the check records its result, so a close or a failure part way through
-        // runs the check again at the next start.
-        let _ = std::fs::write(&marker, b"");
-    }
-    let upgraded = upgraded || marker.is_file();
     // The screens get a fresh pool. The connection that ran the upgrade checks stayed several
     // times slower for large reads for the rest of the session (on a large clinic: dashboard
     // 2.0 s against 0.6 s, audit search 4.5 s against 1.1 s, every other request), and a new
     // pool has no such connection.
-    Ok((connect(path, key).await?, upgraded))
+    let pool = connect(path, key).await?;
+    if upgraded {
+        // Kept until the check records its result, so a close or a failure part way through
+        // runs the check again at the next start.
+        mark_check_due(&pool, &marker).await?;
+    }
+    let upgraded = upgraded || marker.is_file();
+    Ok((pool, upgraded))
+}
+/// Writes the pending-check marker. A failure (a read-only data folder, a locked file) does not stop
+/// the start, since the check still runs in this session, but it is written to the audit log and
+/// the console so it is visible: without the marker an interrupted check does not run again
+/// (review loop 2 #12).
+pub async fn mark_check_due(pool: &SqlitePool, marker: &Path) -> Result<()> {
+    let Err(e) = std::fs::write(marker, b"") else {
+        return Ok(());
+    };
+    eprintln!("attachment check marker {}: {e}", marker.display());
+    let t = super::now();
+    sqlx::query("INSERT INTO audit_logs(id,created_at,updated_at,created_by,module,record_id,action,reason,trace_id,changes_json) VALUES(?1,?2,?2,?3,'administration',?4,'STATUS_CHANGE',?5,?6,?7)")
+        .bind(super::id())
+        .bind(&t)
+        .bind(super::SYSTEM_ACTOR)
+        .bind(MEDIA_CHECK_RECORD)
+        .bind("Attachment check after the upgrade could not be marked as due; it runs now, but if the app closes first it will not run again by itself")
+        .bind(super::id())
+        .bind(serde_json::json!({ "error": e.to_string() }).to_string())
+        .execute(pool)
+        .await?;
+    Ok(())
 }
 async fn upgrade(pool: &SqlitePool, path: &Path, key: &str, existing: bool) -> Result<bool> {
     if existing {
