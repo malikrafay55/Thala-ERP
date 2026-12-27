@@ -83,14 +83,15 @@ pub struct Issue {
     pub updated_at: String,
 }
 /// The newest live issue of each medicine name (in any case) to each active child, for names that
-/// contain one of `names` (lower case), newest first.
+/// contain one of `names` (lower case), newest first. The chelator medicines are found first and
+/// only their issues read, so the name match runs once per medicine, not once per issue.
 pub async fn issues(tx: &mut Tx<'_>, names: &[&str]) -> Result<Vec<Issue>> {
     Ok(sqlx::query_as("SELECT id,patient_id,medicine_id,name,strength,issued_on,duration_days,updated_at FROM (
         SELECT i.id,i.patient_id,m.id medicine_id,m.name,m.strength,i.issued_on,i.duration_days,i.updated_at,
           ROW_NUMBER() OVER (PARTITION BY i.patient_id,lower(m.name) ORDER BY i.issued_on DESC,i.created_at DESC,i.id) n
-        FROM medicine_issuances i JOIN medicine_stock_batches b ON b.id=i.batch_id JOIN medicines m ON m.id=b.medicine_id JOIN patients p ON p.id=i.patient_id
-        WHERE i.deleted_at IS NULL AND p.deleted_at IS NULL AND p.lifecycle_status='active'
-          AND EXISTS(SELECT 1 FROM json_each(?1) c WHERE instr(lower(m.name),c.value)>0))
+        FROM (SELECT id,name,strength FROM medicines WHERE EXISTS(SELECT 1 FROM json_each(?1) c WHERE instr(lower(name),c.value)>0)) m
+          JOIN medicine_stock_batches b ON b.medicine_id=m.id JOIN medicine_issuances i ON i.batch_id=b.id JOIN patients p ON p.id=i.patient_id
+        WHERE i.deleted_at IS NULL AND p.deleted_at IS NULL AND p.lifecycle_status='active')
         WHERE n=1 ORDER BY issued_on DESC,id")
         .bind(ids(names)?).fetch_all(&mut **tx).await?)
 }
