@@ -20,8 +20,12 @@ export async function exerciseLoop2a({ page }) {
   };
   page.on("request", watch);
   await navTo(page, "Home");
+  // Home's own reads carry the session token the API calls below reuse.
+  await page.reload();
   await waitHome(page);
   await page.waitForLoadState("networkidle");
+  for (let i = 0; !bearer && i < 50; i++) await page.waitForTimeout(100);
+  assert(bearer, "a signed-in request was seen");
   const config = await page.evaluate(() => window.__CLINIC__);
   const api = async (method, path, data, revision) => {
     const headers = {
@@ -60,7 +64,18 @@ export async function exerciseLoop2a({ page }) {
   };
 
   // A child with an earlier visit, a booking today and last month's medicines.
-  const village = (await api("GET", "/villages?limit=100"))[0];
+  let village = (await api("GET", "/villages?limit=100"))[0];
+  if (!village) {
+    const district = await api("POST", "/districts", { name: "Desk district" });
+    const tehsil = await api("POST", "/tehsils", {
+      name: "Desk tehsil",
+      district_id: district.id,
+    });
+    village = await api("POST", "/villages", {
+      name: "Desk village",
+      tehsil_id: tehsil.id,
+    });
+  }
   const name = "Sadia Desk Synthetic";
   const body = await api("POST", "/patients", {
     patient: {
@@ -187,7 +202,9 @@ export async function exerciseLoop2a({ page }) {
   );
 
   // Issue usual medicines from the queue row: prefilled from the last issue, soonest batch first.
-  const queue = page.locator("main").getByRole("region", { name: "Today's queue" });
+  const queue = page
+    .locator("main")
+    .getByRole("region", { name: "Today's queue" });
   const all = queue.getByRole("button", { name: /^Show all \d+$/ });
   if (await all.count()) await all.click();
   await queue.getByRole("button", { name: "More for " + name }).click();
@@ -209,7 +226,9 @@ export async function exerciseLoop2a({ page }) {
     "20",
   );
   await line.getByRole("spinbutton", { name: "Quantity" }).fill("14");
-  await usual.getByRole("button", { name: "Issue medicine", exact: true }).click();
+  await usual
+    .getByRole("button", { name: "Issue medicine", exact: true })
+    .click();
   await toast("1 medicine issued to " + name).waitFor();
   const issued = await api("GET", "/issues?patient_id=" + child);
   assert.equal(issued.length, 2);
@@ -296,7 +315,12 @@ export async function exerciseLoop2a({ page }) {
     .getByRole("button", { name: /Walkin Desk Synthetic/ })
     .click();
   await receive.getByRole("button", { name: "Change donor" }).waitFor();
+  // Typing in the donor box counts as a change, so Cancel asks first.
   await receive.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page
+    .getByRole("alertdialog")
+    .getByRole("button", { name: "Discard" })
+    .click();
   await receive.waitFor({ state: "hidden" });
   console.log(
     "PASS Receive donation: Ctrl+K and the cash book open one drawer, a walk-in donor by name and phone, the receipt offered after the save",
