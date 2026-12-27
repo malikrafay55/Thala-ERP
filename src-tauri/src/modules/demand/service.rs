@@ -94,10 +94,22 @@ fn selected(x: &DemandChild, f: &Filters) -> Result<Option<&'static str>> {
 pub async fn grid(tx: &mut Tx<'_>, f: &Filters) -> Result<Vec<DemandRow>> {
     let rows = filtered(tx, f).await?;
     let pool = donors::pool(tx).await?;
+    let today = reg::today();
+    let week = f.window.as_deref() == Some("7");
     let mut out = vec![];
     for g in donors::GROUPS {
         let mut r = DemandRow {
             group: g.into(),
+            by_day: if week {
+                (0..7)
+                    .map(|d| DayDemand {
+                        date: (today + chrono::Duration::days(d)).to_string(),
+                        ..Default::default()
+                    })
+                    .collect()
+            } else {
+                vec![]
+            },
             ..Default::default()
         };
         let mut reserved = std::collections::HashSet::new();
@@ -116,6 +128,21 @@ pub async fn grid(tx: &mut Tx<'_>, f: &Filters) -> Result<Vec<DemandRow>> {
                 _ => (),
             }
             r.gross_bags = r.gross_bags.checked_add(x.bags).ok_or(INVALID)?;
+            if week {
+                let due = x
+                    .due_on
+                    .as_deref()
+                    .unwrap_or_default()
+                    .parse::<chrono::NaiveDate>()
+                    .map_err(|_| INVALID)?;
+                let i = (due - today).num_days().max(0) as usize;
+                if let Some(day) = r.by_day.get_mut(i) {
+                    day.bags += x.bags;
+                    if x.arrangement_status == "blood_arranged" {
+                        day.arranged += x.bags;
+                    }
+                }
+            }
             if x.arrangement_status != "blood_arranged" {
                 r.remaining_bags += x.bags;
                 if let Some(id) = &x.assigned_donor_id {

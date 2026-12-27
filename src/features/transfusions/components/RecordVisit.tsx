@@ -48,8 +48,8 @@ export function RecordVisit({
 }: {
   p: Profile;
   close: () => void;
-  /** After a save: reload the profile and close. */
-  saved: () => Promise<void>;
+  /** After a save: reload the profile and close; `next` is the date of the booking it made. */
+  saved: (next?: string) => Promise<void>;
   /** After a booking was cancelled from the sheet: reload the profile, keep the sheet. */
   changed: () => Promise<void>;
 }) {
@@ -145,12 +145,13 @@ export function RecordVisit({
     );
   }, [hb, range]);
 
-  // The centre of the last visit fills in when the booking does not name one.
-  const lastFacility = [...(p.transfusions ?? [])]
-    .filter((t) => t.performed_on && t.facility)
-    .sort((a, b) =>
-      b.performed_on!.localeCompare(a.performed_on!),
-    )[0]?.facility;
+  // The centre of the last visit fills in when the booking does not name one, and the amount
+  // and its unit start from the last visit, the usual case for a child on a regular schedule.
+  const visits = [...(p.transfusions ?? [])]
+    .filter((t) => t.performed_on)
+    .sort((a, b) => b.performed_on!.localeCompare(a.performed_on!));
+  const lastFacility = visits.find((t) => t.facility)?.facility;
+  const lastAmount = visits.find((t) => t.quantity != null);
 
   return (
     <>
@@ -193,7 +194,7 @@ export function RecordVisit({
             input,
             linked?.updated_at,
           );
-          await saved();
+          await saved(input.next_due_on ?? undefined);
         }}
       >
         <div
@@ -337,10 +338,19 @@ export function RecordVisit({
           </>
         )}
         <div className="grid grid-cols-2 gap-3">
-          {field("quantity", "Amount given", "number")}
+          {field(
+            "quantity",
+            "Amount given",
+            "number",
+            false,
+            lastAmount?.quantity,
+          )}
           <label>
             Measured in
-            <NativeSelect name="unit" defaultValue="units">
+            <NativeSelect
+              name="unit"
+              defaultValue={lastAmount?.unit === "ml" ? "ml" : "units"}
+            >
               <option value="units">Units</option>
               <option value="ml">ml</option>
             </NativeSelect>

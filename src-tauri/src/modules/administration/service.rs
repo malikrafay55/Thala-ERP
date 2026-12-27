@@ -723,12 +723,15 @@ pub async fn current(s: &App, h: &HeaderMap) -> Result<CurrentAccount> {
     })
 }
 
-const SETTING_KEYS: [&str; 5] = [
+const SETTING_KEYS: [&str; 8] = [
     "weekly_off",
     "slip_reminder",
     "hb_reference_g_dl",
     "hb_check_low_g_dl",
     "hb_check_high_g_dl",
+    "hb_target_low_g_dl",
+    "hb_target_high_g_dl",
+    "ferritin_every_months",
 ];
 /// One clinic setting; None when it was never set or was cleared.
 pub async fn setting(tx: &mut Tx<'_>, key: &str) -> Result<Option<String>> {
@@ -747,6 +750,9 @@ async fn read_settings(tx: &mut Tx<'_>) -> Result<ClinicSettings> {
         hb_reference_g_dl: setting(tx, "hb_reference_g_dl").await?,
         hb_check_low_g_dl: setting(tx, "hb_check_low_g_dl").await?,
         hb_check_high_g_dl: setting(tx, "hb_check_high_g_dl").await?,
+        hb_target_low_g_dl: setting(tx, "hb_target_low_g_dl").await?,
+        hb_target_high_g_dl: setting(tx, "hb_target_high_g_dl").await?,
+        ferritin_every_months: setting(tx, "ferritin_every_months").await?,
     })
 }
 /// Any signed-in user may read the settings (screens need them); only a Super Admin changes them.
@@ -786,6 +792,9 @@ pub async fn put_clinic_settings(
         (&mut next.hb_reference_g_dl, &n.hb_reference_g_dl),
         (&mut next.hb_check_low_g_dl, &n.hb_check_low_g_dl),
         (&mut next.hb_check_high_g_dl, &n.hb_check_high_g_dl),
+        (&mut next.hb_target_low_g_dl, &n.hb_target_low_g_dl),
+        (&mut next.hb_target_high_g_dl, &n.hb_target_high_g_dl),
+        (&mut next.ferritin_every_months, &n.ferritin_every_months),
     ] {
         if let Some(x) = value {
             *slot = Some(x.trim().to_string()).filter(|x| !x.is_empty());
@@ -819,12 +828,30 @@ pub async fn put_clinic_settings(
             return Err(INVALID);
         }
     }
+    if let (Some(lo), Some(hi)) = (
+        grams(&next.hb_target_low_g_dl)?,
+        grams(&next.hb_target_high_g_dl)?,
+    ) {
+        if lo >= hi {
+            return Err(INVALID);
+        }
+    }
+    if next
+        .ferritin_every_months
+        .as_deref()
+        .is_some_and(|m| !m.parse::<u32>().is_ok_and(|n| (1..=24).contains(&n)))
+    {
+        return Err(INVALID);
+    }
     let values = [
         &next.weekly_off,
         &next.slip_reminder,
         &next.hb_reference_g_dl,
         &next.hb_check_low_g_dl,
         &next.hb_check_high_g_dl,
+        &next.hb_target_low_g_dl,
+        &next.hb_target_high_g_dl,
+        &next.ferritin_every_months,
     ];
     for (key, value) in SETTING_KEYS.iter().zip(values) {
         sqlx::query("INSERT INTO clinic_settings(key,value,updated_at,updated_by) VALUES(?1,?2,?3,?4) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at,updated_by=excluded.updated_by WHERE clinic_settings.value<>excluded.value")

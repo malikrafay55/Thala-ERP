@@ -46,6 +46,12 @@ pub struct Transfusion {
     pub cancelled_at: Option<String>,
     pub cancelled_by: Option<String>,
     pub cancel_reason: Option<String>,
+    /// When the child came in for this open booking (UTC timestamp); cleared by an undo.
+    pub arrived_at: Option<String>,
+    /// When the transfusion began in the chair; needs `arrived_at`.
+    pub started_at: Option<String>,
+    /// When the committed donor came in. Null when the reader may not see donors.
+    pub donor_arrived_at: Option<String>,
     #[sqlx(skip)]
     pub donation_mismatch: bool,
     /// The recorded actual donor is temporarily or permanently deferred (owner decision D2: warn,
@@ -83,4 +89,16 @@ pub struct CancelReason {
     pub code: String,
     pub label: String,
     pub note_required: bool,
+}
+/// Body of `POST /transfusions/{id}/arrive`, `/start` and `/donor-arrived`. `undo` clears the
+/// time a mistaken tap set and needs a reason, which is audited.
+#[derive(Serialize, Deserialize, TS, Default)]
+#[serde(deny_unknown_fields)]
+pub struct Stage {
+    #[serde(default)]
+    #[ts(optional)]
+    pub undo: Option<bool>,
+    #[serde(default)]
+    #[ts(optional, type = "string | null")]
+    pub reason: Option<String>,
 }

@@ -46,6 +46,17 @@ pub struct AlertRow {
     #[serde(default)]
     #[ts(type = "number | null")]
     pub threshold: Option<i64>,
+    /// Transfusion rows on Home: the child's last pre-transfusion Hb.
+    #[serde(default)]
+    pub last_hb: Option<f64>,
+    /// Low stock rows on Home: about how many days the units left last at the last 30 days' use;
+    /// null when nothing was issued in that time.
+    #[serde(default)]
+    #[ts(type = "number | null")]
+    pub days_cover: Option<i64>,
+    /// `lab_interval` rows on Home: the last result of the test, when there is one.
+    #[serde(default)]
+    pub last_result: Option<f64>,
 }
 impl AlertRow {
     /// A row with only the optional detail fields empty; callers fill the rest.
@@ -72,6 +83,9 @@ impl AlertRow {
             batch_no: None,
             remaining: None,
             threshold: None,
+            last_hb: None,
+            days_cover: None,
+            last_result: None,
         }
     }
 }

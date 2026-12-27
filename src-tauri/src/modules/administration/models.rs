@@ -191,6 +191,15 @@ pub struct ClinicSettings {
     /// D12: range check for a typed Hb reading, g/dL; no check while either end is empty.
     pub hb_check_low_g_dl: Option<String>,
     pub hb_check_high_g_dl: Option<String>,
+    /// Pre-transfusion Hb target band, g/dL (typically 9 to 10.5), drawn on the Hb chart and the
+    /// Home sparkline; no band while either end is empty.
+    #[serde(default)]
+    pub hb_target_low_g_dl: Option<String>,
+    #[serde(default)]
+    pub hb_target_high_g_dl: Option<String>,
+    /// Months after the last ferritin result when Home lists the test as due; off while empty.
+    #[serde(default)]
+    pub ferritin_every_months: Option<String>,
 }
 /// Body of `PUT /clinic-settings`: the settings to change (omitted keys stay) and why.
 #[derive(serde::Serialize, serde::Deserialize, ts_rs::TS, Clone)]

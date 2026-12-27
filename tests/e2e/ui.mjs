@@ -181,7 +181,7 @@ async function run({ page, browser, button, credentials, out }) {
     });
 
   // Any screen load carries the session token the seeding calls reuse.
-  await go("Dashboard");
+  await go("Reports");
   await page.waitForLoadState("networkidle");
   assert(bearer, "session token seen");
   // Synthetic data with long fields, through the same API the screens use.
@@ -438,11 +438,11 @@ async function run({ page, browser, button, credentials, out }) {
   for (const viewport of [WIDE, NARROW]) {
     await page.setViewportSize(viewport);
     const tag = viewport.width + "px";
-    // Six destinations; every screen fits the width; the header with search,
+    // Seven destinations; every screen fits the width; the header with search,
     // alerts and backup status stays pinned at the top after scrolling.
     if (viewport === NARROW) {
       await openNav(page);
-      assert.match(await focused(), /^Today$/, "menu takes focus");
+      assert.match(await focused(), /^Home$/, "menu takes focus");
       await closeNav();
     }
     const { groups, screens } = await listScreens(page);
@@ -469,7 +469,7 @@ async function run({ page, browser, button, credentials, out }) {
         .getByRole("button", { name: /^Backup status/ })
         .boundingBox();
       assert(backups && backups.y < 80, screen + " backup status " + tag);
-      if (/Patient list|Dashboard|Cash book|Salaries/.test(screen))
+      if (/Home|Patient list|Reports|Cash book|Salaries/.test(screen))
         await page.screenshot({
           path: join(out, tag + "-" + screen.replace(/\W+/g, "-") + ".png"),
         });
@@ -477,7 +477,7 @@ async function run({ page, browser, button, credentials, out }) {
     console.log(
       "PASS " +
         tag +
-        ": six destinations, " +
+        ": seven destinations, " +
         screens.length +
         " screens without horizontal overflow, search and backup status pinned",
     );
@@ -743,7 +743,7 @@ async function run({ page, browser, button, credentials, out }) {
     body.data.demand = { broken: true };
     await r.fulfill({ json: body });
   });
-  await go("Dashboard");
+  await go("Reports");
   await page.getByText("This screen could not be displayed").waitFor();
   await page.unroute("**/api/v1/dashboard?**");
   assert(

@@ -8019,3 +8019,344 @@ async fn the_profile_summary_carries_counts_and_prints_keep_everything() {
         130
     );
 }
+
+/// A manager with no access except the listed grants.
+async fn only(c: &Client, grants: &[(&str, &str)]) -> Client {
+    let mut all: Vec<(&str, &str)> = thalas::core::rbac::MODULES
+        .iter()
+        .map(|m| (*m, "none"))
+        .collect();
+    all.extend_from_slice(grants);
+    c.restricted(&all).await
+}
+
+/// 0.1.10 Home: a booked child arrives, starts in the chair and finishes; each step is audited,
+/// refused out of order, on a stale revision or without edit rights, and undone only with a reason.
+#[tokio::test]
+async fn home_queue_arrive_start_undo_and_donor_arrival() {
+    let (c, _dir, p, db) = Client::fixture().await;
+    let today = c.get("home/today", 200).await;
+    assert_eq!(today["date"], day(0));
+    assert_eq!(today["counts"]["booked"], 0);
+    assert!(today["next_booking"].is_null());
+    let later = c
+        .post("transfusions", json!({"patient_id":p,"due_on":day(3)}), 201)
+        .await;
+    assert_eq!(
+        c.get("home/today", 200).await["next_booking"],
+        json!({"date":day(3),"count":1})
+    );
+    // A booking can still be corrected (the clinic-day times are not part of a correction).
+    let later = c
+        .send(
+            "PATCH",
+            &format!("transfusions/{}", key(&later)),
+            json!({"due_on":day(4),"reason":"Moved a day"}),
+            rev(&later),
+            200,
+        )
+        .await;
+    assert_eq!(later["due_on"], day(4));
+    // A booking for today puts the child on the queue as not here yet; a cancelled one is not listed.
+    c.send(
+        "POST",
+        &format!("transfusions/{}/cancel", key(&later)),
+        json!({"reason":"booked_by_mistake"}),
+        rev(&later),
+        200,
+    )
+    .await;
+    assert!(c.get("home/today", 200).await["next_booking"].is_null());
+    let booking = c
+        .post("transfusions", json!({"patient_id":p,"due_on":day(0)}), 201)
+        .await;
+    let row = &c.get("home/today", 200).await["rows"][0];
+    assert_eq!(row["state"], "not_here");
+    assert_eq!(row["transfusion_id"], booking["id"]);
+    let url = |step: &str| format!("transfusions/{}/{step}", key(&booking));
+    // A start needs an arrival; stale revisions and view-only accounts are refused.
+    c.send("POST", &url("start"), json!({}), rev(&booking), 409)
+        .await;
+    c.send("POST", &url("arrive"), json!({}), "old", 412).await;
+    let clerk = only(&c, &[("transfusions", "view")]).await;
+    clerk
+        .send("POST", &url("arrive"), json!({}), rev(&booking), 403)
+        .await;
+    assert_eq!(clerk.get("home/today", 200).await["counts"]["booked"], 1);
+    c.send(
+        "POST",
+        &url("arrive"),
+        json!({"extra":1}),
+        rev(&booking),
+        400,
+    )
+    .await;
+    let here = c
+        .send("POST", &url("arrive"), json!({}), rev(&booking), 200)
+        .await;
+    assert!(here["arrived_at"].is_string());
+    c.send("POST", &url("arrive"), json!({}), rev(&here), 409)
+        .await;
+    let today = c.get("home/today", 200).await;
+    assert_eq!(today["counts"]["waiting"], 1);
+    assert_eq!(today["rows"][0]["state"], "waiting");
+    // Undo needs a reason; an arrival cannot be undone after the start.
+    c.send(
+        "POST",
+        &url("arrive"),
+        json!({"undo":true}),
+        rev(&here),
+        400,
+    )
+    .await;
+    let chair = c
+        .send("POST", &url("start"), json!({}), rev(&here), 200)
+        .await;
+    assert!(chair["started_at"].is_string());
+    assert_eq!(c.get("home/today", 200).await["counts"]["in_chair"], 1);
+    c.send(
+        "POST",
+        &url("arrive"),
+        json!({"undo":true,"reason":"Wrong child"}),
+        rev(&chair),
+        409,
+    )
+    .await;
+    let back = c
+        .send(
+            "POST",
+            &url("start"),
+            json!({"undo":true,"reason":"Tapped too early"}),
+            rev(&chair),
+            200,
+        )
+        .await;
+    assert!(back["started_at"].is_null());
+    assert!(back["arrived_at"].is_string());
+    // Donor arrival needs a committed donor and edit on demand.
+    c.send("POST", &url("donor-arrived"), json!({}), rev(&back), 409)
+        .await;
+    let d = c.donor(&p, "A+").await;
+    assert_eq!(c.reserve(key(&booking), rev(&back), key(&d)).await, 200);
+    let held = c.get(&format!("transfusions/{}", key(&booking)), 200).await;
+    let desk = only(&c, &[("transfusions", "edit"), ("demand", "view")]).await;
+    desk.send("POST", &url("donor-arrived"), json!({}), rev(&held), 403)
+        .await;
+    let donor_here = c
+        .send("POST", &url("donor-arrived"), json!({}), rev(&held), 200)
+        .await;
+    assert!(donor_here["donor_arrived_at"].is_string());
+    let row = &c.get("home/today", 200).await["rows"][0];
+    assert_eq!(row["assigned_donor_name"], "Synthetic donor");
+    assert!(row["donor_arrived_at"].is_string());
+    // Without donor view the donor's name and arrival are left out.
+    assert!(clerk.get("home/today", 200).await["rows"][0]["assigned_donor_name"].is_null());
+    // Finished: the row moves to done with the Hb series; no further steps on a completed visit.
+    let started = c
+        .send("POST", &url("start"), json!({}), rev(&donor_here), 200)
+        .await;
+    let done = c
+        .send(
+            "POST",
+            &url("complete"),
+            json!({"performed_on":day(0),"facility":"Demo","transfused_group":"A+","pre_hb":7.2,"quantity":1,"unit":"units","reaction":"none"}),
+            rev(&started),
+            200,
+        )
+        .await;
+    assert!(done["arrived_at"].is_string() && done["started_at"].is_string());
+    c.send(
+        "POST",
+        &url("arrive"),
+        json!({"undo":true,"reason":"x"}),
+        rev(&done),
+        409,
+    )
+    .await;
+    let today = c.get("home/today", 200).await;
+    assert_eq!(today["counts"]["done"], 1);
+    assert_eq!(today["rows"][0]["state"], "done");
+    assert_eq!(today["rows"][0]["hb_recent"], json!([7.2]));
+    assert_eq!(
+        count(&db, &format!("SELECT count(*) FROM audit_logs WHERE record_id='{}' AND action='STATUS_CHANGE' AND reason IN ('Arrived','Started in the chair','Started in the chair undone: Tapped too early','Donor arrived')", key(&booking))).await,
+        5
+    );
+    // The schema refuses a start without an arrival even outside the service.
+    let other = c
+        .post("transfusions", json!({"patient_id":p,"due_on":day(5)}), 201)
+        .await;
+    assert!(
+        sqlx::query("UPDATE transfusions SET started_at='x' WHERE id=?")
+            .bind(key(&other))
+            .execute(&db)
+            .await
+            .is_err()
+    );
+}
+
+/// 0.1.10 Home: settings for the Hb band and ferritin interval, chelation running out, days of
+/// stock cover, the 7-day demand by day, the month so far, pledges due and the setup checklist.
+#[tokio::test]
+async fn home_follow_up_month_setup_and_settings() {
+    let (c, _dir, p, _db) = Client::fixture().await;
+    let put = |s: Value| json!({"settings":s,"reason":"Doctors' guide"});
+    for bad in [
+        json!({"hb_target_low_g_dl":"10.5","hb_target_high_g_dl":"9"}),
+        json!({"hb_target_low_g_dl":"abc"}),
+        json!({"ferritin_every_months":"0"}),
+        json!({"ferritin_every_months":"25"}),
+        json!({"ferritin_every_months":"three"}),
+    ] {
+        c.send("PUT", "clinic-settings", put(bad), "", 400).await;
+    }
+    let viewer = only(&c, &[("alerts", "view"), ("transfusions", "view")]).await;
+    viewer
+        .send(
+            "PUT",
+            "clinic-settings",
+            put(json!({"ferritin_every_months":"3"})),
+            "",
+            403,
+        )
+        .await;
+    let set = c
+        .send(
+            "PUT",
+            "clinic-settings",
+            put(json!({"hb_target_low_g_dl":"9","hb_target_high_g_dl":"10.5"})),
+            "",
+            200,
+        )
+        .await;
+    assert_eq!(set["hb_target_high_g_dl"], "10.5");
+    assert!(set["ferritin_every_months"].is_null());
+    // A chelator issued 25 days ago for 30 days runs out in 5 days; another medicine is not listed.
+    let chel = c
+        .post(
+            "medicines",
+            json!({"name":"Deferasirox","strength":"360 mg","unit":"tablet","low_threshold":100}),
+            201,
+        )
+        .await;
+    let batch = c.receive(&chel, 200, 120, "purchased").await;
+    let mut v = issue(&p, &batch, 30);
+    v["issued_on"] = json!(day(-25));
+    v["duration_days"] = json!(30);
+    c.post("issues", v, 201).await;
+    let folic = c.item("Folic acid", 0).await;
+    let fb = c.receive(&folic, 200, 10, "purchased").await;
+    let mut v = issue(&p, &fb, 1);
+    v["issued_on"] = json!(day(-30));
+    v["duration_days"] = json!(30);
+    c.post("issues", v, 201).await;
+    let rows = c.get("home/follow-up", 200).await["rows"].clone();
+    let due: Vec<_> = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["source"]["kind"] == "medicine_due")
+        .collect();
+    assert_eq!(due.len(), 1);
+    assert_eq!(due[0]["due_on"], day(5));
+    assert_eq!(due[0]["bucket"], "next_7");
+    assert_eq!(due[0]["label"], "Deferasirox 360 mg runs out");
+    // 90 left after issuing 30 in the last 30 days: about 90 days of cover; low at 100.
+    let low = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["bucket"] == "low" && r["medicine_id"] == chel["id"])
+        .unwrap();
+    assert_eq!(low["days_cover"], 90);
+    // Medicines hidden without view; ferritin rows only once the interval is set, from registration.
+    assert!(viewer.get("home/follow-up", 200).await["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["source"]["kind"] != "medicine_due" && r["bucket"] != "low"));
+    let ferritin = |rows: &Value| {
+        rows["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["source"]["kind"] == "lab_interval")
+            .count()
+    };
+    assert_eq!(ferritin(&c.get("home/follow-up", 200).await), 0);
+    c.send(
+        "PUT",
+        "clinic-settings",
+        put(json!({"ferritin_every_months":"1"})),
+        "",
+        200,
+    )
+    .await;
+    // Registered today, so the first test falls due in a month: not yet listed.
+    assert_eq!(ferritin(&c.get("home/follow-up", 200).await), 0);
+    // Demand for the next 7 days, by day; other windows carry no days.
+    c.post("transfusions", json!({"patient_id":p,"due_on":day(2)}), 201)
+        .await;
+    let week = c.get("demand?window=7", 200).await;
+    let a = week
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["group"] == "A+")
+        .unwrap();
+    assert_eq!(a["by_day"].as_array().unwrap().len(), 7);
+    assert_eq!(a["by_day"][0]["date"], day(0));
+    assert_eq!(a["by_day"][2]["bags"], a["gross_bags"]);
+    assert_eq!(a["by_day"][2]["arranged"], 0);
+    assert!(c.get("demand", 200).await[0]["by_day"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    // Month so far: each part only with view on its module.
+    let m = c.get("home/month", 200).await;
+    assert_eq!(m["month"], day(0)[..7]);
+    assert_eq!(m["weekly"].as_array().unwrap().len(), 8);
+    assert_eq!(m["hb_mix"]["guide_low"], 9.0);
+    assert!(m["active"].as_u64().unwrap() >= 1);
+    let vm = viewer.get("home/month", 200).await;
+    assert!(vm["transfusions"].is_number());
+    assert!(vm["active"].is_null() && vm["spent_paisa"].is_null());
+    // Pledges due: window bounded, empty without monthly pledges.
+    c.get("pledges/due?days=63", 400).await;
+    c.get("pledges/due?days=-1", 400).await;
+    assert!(c
+        .get("pledges/due", 200)
+        .await
+        .as_array()
+        .unwrap()
+        .is_empty());
+    viewer.get("pledges/due", 403).await;
+    // Setup checklist: seven steps in order, a child and a Super Admin exist in the fixture.
+    let steps = c.get("home/setup", 200).await;
+    let names: Vec<_> = steps
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["step"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "admin",
+            "branding",
+            "backup",
+            "clinic",
+            "staff",
+            "medicines",
+            "child"
+        ]
+    );
+    assert_eq!(steps[0]["done"], true);
+    assert_eq!(steps[3]["done"], true);
+    assert_eq!(steps[5]["done"], true);
+    assert_eq!(steps[6]["done"], true);
+    // Home's queue needs view on transfusions; follow-ups need view on alerts.
+    let cashier = only(&c, &[("accounting", "view")]).await;
+    cashier.get("home/today", 403).await;
+    cashier.get("home/follow-up", 403).await;
+    assert!(cashier.get("home/month", 200).await["spent_paisa"].is_number());
+}

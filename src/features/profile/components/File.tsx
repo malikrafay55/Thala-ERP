@@ -282,14 +282,27 @@ export function File({
   const [dates, setDates] = useState(false);
   const [viewer, setViewer] = useState<{ items: ViewerItem[]; i: number }>();
   const [reference, setReference] = useState<number | null>(null);
+  const [band, setBand] = useState<[number, number] | null>(null);
   const c = p.patient;
-  const reload = async () => set((await profile(c.id)).data);
+  const refresh = async () => {
+    const fresh = (await profile(c.id)).data;
+    set(fresh);
+    return fresh;
+  };
+  const reload = async () => void (await refresh());
 
-  // Owner decision D12: the Hb line shows only when a clinician set it in clinic settings.
+  // Owner decision D12: the Hb line and the target band show only when a clinician set them
+  // in clinic settings.
   useEffect(() => {
     let live = true;
     clinicSettings()
-      .then((s) => live && setReference(grams(s.hb_reference_g_dl)))
+      .then((s) => {
+        if (!live) return;
+        setReference(grams(s.hb_reference_g_dl));
+        const lo = grams(s.hb_target_low_g_dl),
+          hi = grams(s.hb_target_high_g_dl);
+        setBand(lo != null && hi != null && lo < hi ? [lo, hi] : null);
+      })
       .catch(() => undefined);
     return () => {
       live = false;
@@ -873,9 +886,11 @@ export function File({
                   <p className="mb-2 text-sm text-muted-foreground">
                     {chart.length
                       ? `Last ${plural(chart.length, "visit", "visits")}.` +
-                        (reference != null
-                          ? ` Dashed line at ${reference} g/dL, set in clinic settings.`
-                          : "")
+                        (band
+                          ? ` The shaded band is the target of ${band[0]} to ${band[1]} g/dL set in clinic settings; red dots are below it.`
+                          : reference != null
+                            ? ` Dashed line at ${reference} g/dL, set in clinic settings; red dots are below it.`
+                            : "")
                       : "No Hb readings recorded yet."}
                   </p>
                   {chart.length > 0 && (
@@ -886,7 +901,11 @@ export function File({
                         </p>
                       }
                     >
-                      <HbChart points={chart} reference={reference} />
+                      <HbChart
+                        points={chart}
+                        reference={band ? null : reference}
+                        band={band}
+                      />
                     </Suspense>
                   )}
                 </div>
@@ -1180,11 +1199,25 @@ export function File({
           p={p}
           close={() => setRecording(false)}
           changed={reload}
-          saved={async () => {
-            await reload();
+          saved={async (next) => {
+            const fresh = await refresh();
             setRecording(false);
+            // The booking the visit made, so a wrong date is one press from Edit due date.
+            const booked = next
+              ? (fresh.transfusions ?? []).find(
+                  (t) =>
+                    !t.performed_on && !t.cancelled_at && t.due_on === next,
+                )
+              : undefined;
             toast.success("Saved", {
-              description: `${c.full_name}'s visit is recorded.`,
+              description: booked
+                ? `${c.full_name}'s visit is recorded. Next transfusion booked for ${formatDate(next)}.`
+                : `${c.full_name}'s visit is recorded.`,
+              duration: booked ? 6000 : undefined,
+              action: booked && {
+                label: "Change",
+                onClick: () => setMoving(booked),
+              },
             });
           }}
         />

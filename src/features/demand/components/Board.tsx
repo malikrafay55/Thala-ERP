@@ -47,7 +47,7 @@ export function busiest(rows: DemandRow[]) {
   );
 }
 
-type Num = Exclude<keyof DemandRow, "group" | "shortage">;
+type Num = Exclude<keyof DemandRow, "group" | "shortage" | "by_day">;
 /** Columns of the demand table: field, header, and what the header means. */
 const COLUMNS: [Num, string, string][] = [
   ["active", "Children", "Active children with this blood group"],
@@ -165,6 +165,110 @@ export function Grid({
         )}
       </EmbeddedTable>
     </div>
+  );
+}
+
+/**
+ * Each group as one line: bags arranged against bags needed as a bar, ready donors, and one
+ * Arrange action that opens the group's children below. Groups with no active child are left out.
+ */
+export function GroupBars({
+  rows,
+  choose,
+  selected,
+}: {
+  rows: DemandRow[];
+  choose: (v: string) => void;
+  selected?: string;
+}) {
+  const shown = rows
+    .filter((r) => r.active > 0)
+    .sort(
+      (a, b) =>
+        Number(b.shortage) - Number(a.shortage) ||
+        b.remaining_bags - a.remaining_bags,
+    );
+  if (!shown.length) return null;
+  const max = Math.max(1, ...shown.map((r) => r.gross_bags));
+  return (
+    <ul
+      aria-label="Bags arranged by blood group"
+      className="grid gap-0 rounded-lg border bg-card"
+    >
+      {shown.map((r) => {
+        const arranged = r.gross_bags - r.remaining_bags;
+        const tone = r.shortage
+          ? "bg-danger"
+          : r.remaining_bags
+            ? "bg-warn"
+            : "bg-ok";
+        return (
+          <li
+            key={r.group}
+            className={cn(
+              "grid grid-cols-[48px_minmax(0,1fr)_minmax(150px,auto)_112px] items-center gap-4 border-t px-4 py-2.5 first:border-t-0 max-md:grid-cols-[48px_minmax(0,1fr)_96px]",
+              r.group === selected && "bg-accent/60",
+            )}
+          >
+            <span className={cn("font-bold", r.shortage && "text-danger")}>
+              {r.group}
+            </span>
+            <div className="grid gap-1">
+              <div
+                className="relative h-2.5 rounded bg-off-surface"
+                aria-hidden
+                style={{ width: (r.gross_bags / max) * 100 + "%" }}
+              >
+                <span
+                  className={cn("absolute inset-y-0 left-0 rounded", tone)}
+                  style={{
+                    width:
+                      (r.gross_bags ? (arranged / r.gross_bags) * 100 : 0) +
+                      "%",
+                  }}
+                />
+              </div>
+              <span className="text-caption text-muted-foreground">
+                {r.gross_bags
+                  ? arranged +
+                    " of " +
+                    plural(r.gross_bags, "bag", "bags") +
+                    " arranged"
+                  : "No bags needed in this window"}
+              </span>
+            </div>
+            <span
+              className={cn(
+                "text-sm max-md:hidden",
+                r.shortage
+                  ? "font-semibold text-danger"
+                  : "text-muted-foreground",
+              )}
+            >
+              {r.shortage
+                ? "Short, " + plural(r.ready, "ready donor", "ready donors")
+                : plural(r.ready, "ready donor", "ready donors")}
+            </span>
+            <span className="text-right">
+              {r.remaining_bags > 0 ? (
+                <Button
+                  size="sm"
+                  variant={r.shortage ? "default" : "outline"}
+                  aria-label={"Arrange " + r.group}
+                  onClick={() => choose(r.group)}
+                >
+                  Arrange
+                </Button>
+              ) : (
+                <span className="text-sm text-ok">
+                  {r.gross_bags ? "Covered" : ""}
+                </span>
+              )}
+            </span>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
@@ -311,8 +415,31 @@ export function Board({ p }: { p: Access }) {
         </Tabs>
       </div>
       {grid.error}
-      <Grid rows={grid.rows} choose={pick} selected={group} />
-      <section className="grid gap-4" aria-label={group + " arrangements"}>
+      <GroupBars
+        rows={grid.rows}
+        selected={group}
+        choose={(g) => {
+          pick(g);
+          requestAnimationFrame(() =>
+            document
+              .getElementById("demand-arrangements")
+              ?.scrollIntoView({ block: "start" }),
+          );
+        }}
+      />
+      <details className="group/numbers">
+        <summary className="cursor-pointer text-sm font-medium text-link">
+          All numbers by group
+        </summary>
+        <div className="mt-3">
+          <Grid rows={grid.rows} choose={pick} selected={group} />
+        </div>
+      </details>
+      <section
+        id="demand-arrangements"
+        className="grid scroll-mt-20 gap-4"
+        aria-label={group + " arrangements"}
+      >
         <div className="flex flex-wrap items-end gap-x-6 gap-y-3 border-b pb-3">
           <h2 className="mr-auto text-title font-semibold">
             {group} arrangements

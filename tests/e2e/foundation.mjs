@@ -99,10 +99,14 @@ try {
   await credentials("demo-admin");
   await click("Create account");
   // Lands on Today. Districts and tehsils are pre-seeded; add a village from the area map.
-  await page.getByRole("heading", { name: /^(Today|Patients)$/ }).waitFor();
+  await page
+    .getByRole("heading", {
+      name: /^(Patients|(Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day, \d{1,2} [A-Z][a-z]{2} \d{4})$/,
+    })
+    .waitFor();
   workflows: {
     if (process.env.TEST_NATIVE_CSV) {
-      await click("Dashboard");
+      await click("Reports");
       const key = await page.locator("select[name=report]").inputValue();
       const file = "qa-native-" + Date.now() + ".csv";
       const child = spawn(
@@ -173,6 +177,9 @@ try {
       break workflows;
     }
     if (process.env.TEST_UI) {
+      // Before any child exists: Home's first-run checklist.
+      const { exerciseHomeFirstRun, exerciseHome } = await import("./home.mjs");
+      await exerciseHomeFirstRun({ page });
       const { exerciseUi } = await import("./ui.mjs");
       await exerciseUi({ page, browser, button, credentials });
       const { exerciseM5 } = await import("./m5.mjs");
@@ -181,6 +188,7 @@ try {
       await exerciseM8({ page, browser });
       const { exerciseM7 } = await import("./m7.mjs");
       await exerciseM7({ page, browser });
+      await exerciseHome({ page, browser });
       break workflows;
     }
     if (process.env.TEST_ALL_CSV) {
@@ -584,7 +592,7 @@ try {
         .filter({ hasText: "Demo call" })
         .getByText(/^(Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day, /)
         .waitFor();
-      await click("Dashboard");
+      await click("Reports");
       await page.getByText("Blood needed in the next 30 days").waitFor();
       await click("A4 report");
       await page.locator(".paper").waitFor();
@@ -1165,7 +1173,11 @@ try {
     await click("Sign out");
     await credentials("backup-manager");
     await click("Sign in");
-    await page.getByRole("heading", { name: /^(Today|Patients)$/ }).waitFor();
+    await page
+      .getByRole("heading", {
+        name: /^(Patients|(Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day, \d{1,2} [A-Z][a-z]{2} \d{4})$/,
+      })
+      .waitFor();
     await click("Backups and licence");
     await page.getByRole("heading", { name: "Backups and licence" }).waitFor();
     assert.equal(
@@ -1179,7 +1191,11 @@ try {
     await click("Sign out");
     await credentials("demo-manager");
     await click("Sign in");
-    await page.getByRole("heading", { name: /^(Today|Patients)$/ }).waitFor();
+    await page
+      .getByRole("heading", {
+        name: /^(Patients|(Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day, \d{1,2} [A-Z][a-z]{2} \d{4})$/,
+      })
+      .waitFor();
     for (const hidden of [
       "Users and permissions",
       "Audit log",

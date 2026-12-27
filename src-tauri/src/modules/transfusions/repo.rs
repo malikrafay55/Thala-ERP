@@ -89,6 +89,27 @@ pub async fn cancel(
     }
     Ok(())
 }
+/// Sets or clears one of the clinic-day times (`arrived_at`, `started_at`, `donor_arrived_at`) on an
+/// open booking at the revision the caller read.
+pub async fn stage(
+    tx: &mut Tx<'_>,
+    key: &str,
+    column: &'static str,
+    value: Option<String>,
+    revision: &str,
+) -> Result<()> {
+    debug_assert!(matches!(
+        column,
+        "arrived_at" | "started_at" | "donor_arrived_at"
+    ));
+    let r = sqlx::query(sqlx::AssertSqlSafe(format!("UPDATE transfusions SET {column}=?1,updated_at=?2 WHERE id=?3 AND updated_at=?4 AND performed_on IS NULL AND cancelled_at IS NULL AND deleted_at IS NULL")))
+        .bind(value).bind(now()).bind(key).bind(revision)
+        .execute(&mut **tx).await?;
+    if r.rows_affected() != 1 {
+        return Err(CONFLICT);
+    }
+    Ok(())
+}
 pub async fn deferred_donors(tx: &mut Tx<'_>, ids: &[&str]) -> Result<Vec<String>> {
     Ok(sqlx::query_scalar("SELECT id FROM blood_donors WHERE status<>'eligible' AND id IN (SELECT value FROM json_each(?))")
         .bind(serde_json::to_string(ids).map_err(|_| INTERNAL)?).fetch_all(&mut **tx).await?)

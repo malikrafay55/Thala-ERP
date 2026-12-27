@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { navTo } from "./nav.mjs";
+import { navTo, waitHome } from "./nav.mjs";
 import { ORIGIN } from "./origin.mjs";
 
 const DAY = 86400000;
@@ -184,8 +184,11 @@ export async function exerciseM4({ page, base, bearer }) {
     await page.waitForTimeout(250);
   };
 
-  // Today is the landing screen: a reload opens it.
+  // Home is the landing screen since 0.1.10: a reload opens it, and Today's list sits under
+  // Patients.
   await page.reload();
+  await waitHome(page);
+  await go("Today's list");
   await page.getByRole("heading", { name: "Today", exact: true }).waitFor();
   const overdue = main.getByRole("region", { name: "Overdue" });
   const row = overdue.locator("li").filter({ hasText: "Zainab M4 Synthetic" });
@@ -221,7 +224,7 @@ export async function exerciseM4({ page, base, bearer }) {
   await stockItem.getByText("Low stock", { exact: true }).waitFor();
   if (shots) await capture("stock-view-batch");
   console.log(
-    "PASS M4 Today: lands on the worklist, overdue child with one action, Call parent copies the number, View batch opens the batch with plain plurals",
+    "PASS M4 Today: Home lands first, the worklist under Patients, overdue child with one action, Call parent copies the number, View batch opens the batch with plain plurals",
   );
 
   // The bell lists readable lines and opens Today.
@@ -287,6 +290,8 @@ export async function exerciseM4({ page, base, bearer }) {
   const labSection = () => main.getByRole("region", { name: "Lab tests" });
   const openToday = async () => {
     await page.reload();
+    await waitHome(page);
+    await go("Today's list");
     await page.getByRole("heading", { name: "Today", exact: true }).waitFor();
     await labSection().locator("li").first().waitFor();
   };
@@ -310,7 +315,7 @@ export async function exerciseM4({ page, base, bearer }) {
   assert.equal(focused, 50, "focus moves to the first added row");
   assert.equal(await more.count(), 0);
   // The bell points at the last lab row as drawn (other children's lab tests can sort after
-  // this child's): after a reload Today, the landing screen, draws the whole section and
+  // this child's): after a reload and a return to Today's list, it draws the whole section and
   // focuses it.
   const lastTarget = await labSection().locator("li").last().getAttribute("id");
   assert.match(lastTarget, /^alerts\/lab\//);
@@ -487,6 +492,11 @@ export async function exerciseM4({ page, base, bearer }) {
   await page
     .getByRole("heading", { name: "Blood demand", exact: true })
     .waitFor();
+  // Each group is a bar first; the table of every number is one click away.
+  await main
+    .getByRole("list", { name: "Bags arranged by blood group" })
+    .waitFor();
+  await main.getByText("All numbers by group", { exact: true }).click();
   const heads = await main.locator("thead th").allInnerTexts();
   for (const h of ["Bags needed", "Unassigned", "Eligible donors"])
     assert(heads.includes(h), h);
@@ -619,6 +629,7 @@ export async function exerciseM4({ page, base, bearer }) {
   // Every M4 screen fits a 1280 x 720 laptop screen without sideways scrolling.
   await page.setViewportSize({ width: 1280, height: 720 });
   for (const screen of [
+    "Home",
     "Today's list",
     "Alerts and reminders",
     "Blood donors",

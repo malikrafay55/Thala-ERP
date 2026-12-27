@@ -77,6 +77,14 @@ async fn overdue(
     let row: Vec<Pledge> = service::overdue(&s, &h, v).await?;
     Ok(ok(row).into_response())
 }
+async fn due(
+    State(s): State<App>,
+    h: HeaderMap,
+    axum::extract::Query(v): axum::extract::Query<DueWindow>,
+) -> Result<axum::response::Response> {
+    let row: Vec<PledgeDue> = service::due(&s, &h, v).await?;
+    Ok(ok(row).into_response())
+}
 async fn statement(
     State(s): State<App>,
     h: HeaderMap,
@@ -103,6 +111,7 @@ pub fn router() -> Router<App> {
         .route("/donations/{id}", axum::routing::get(donation))
         .route("/donations", axum::routing::post(add_donation))
         .route("/pledges/overdue", axum::routing::get(overdue))
+        .route("/pledges/due", axum::routing::get(due))
         .route(
             "/financial-donors/{id}/statement",
             axum::routing::get(statement),

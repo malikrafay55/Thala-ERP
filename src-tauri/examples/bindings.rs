@@ -7,6 +7,7 @@ use thalas::modules::blood_donors::models::*;
 use thalas::modules::dashboard::models::*;
 use thalas::modules::demand::models::*;
 use thalas::modules::donations::models::*;
+use thalas::modules::home::models::*;
 use thalas::modules::hr::models::*;
 use thalas::modules::{accounting::models::*, aid::models::*, medicines::models::*};
 use thalas::modules::{consultations::models::*, labs::models::*, transfusions::models::*};
@@ -41,6 +42,7 @@ fn main() {
         Donation::decl(),
         DonationInput::decl(),
         Pledge::decl(),
+        PledgeDue::decl(),
         Statement::decl(),
         Staff::decl(),
         StaffInput::decl(),
@@ -68,6 +70,7 @@ fn main() {
         Deferral::decl(),
         DonationReplace::decl(),
         DemandRow::decl(),
+        DayDemand::decl(),
         DemandChild::decl(),
         Arrangement::decl(),
         AlertSource::decl(),
@@ -99,6 +102,7 @@ fn main() {
         Transfusion::decl(),
         TransfusionInput::decl(),
         CancelBooking::decl(),
+        Stage::decl(),
         CancelReason::decl(),
         Consultation::decl(),
         ConsultationInput::decl(),
@@ -157,6 +161,16 @@ fn main() {
         AuditLog::decl(),
         ClinicSettings::decl(),
         ClinicSettingsInput::decl(),
+        HomeToday::decl(),
+        QueueCounts::decl(),
+        NextBooking::decl(),
+        QueueRow::decl(),
+        FollowUp::decl(),
+        MonthSoFar::decl(),
+        WeekCount::decl(),
+        HbMix::decl(),
+        CategorySpend::decl(),
+        SetupStep::decl(),
         Location::decl(),
         PlaceInput::decl(),
         Counts::decl(),

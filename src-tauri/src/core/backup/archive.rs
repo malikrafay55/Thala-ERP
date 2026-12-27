@@ -686,7 +686,7 @@ mod tests {
     #[tokio::test]
     async fn every_supported_schema_prefix_restores_with_a_verified_snapshot() {
         let total = sqlx::migrate!().iter().count();
-        assert_eq!(total, 17);
+        assert_eq!(total, 18);
         for prefix in 1..=total {
             let dir = tempfile::tempdir().unwrap();
             let old_key = hex::encode(rand::random::<[u8; 32]>());
