@@ -531,7 +531,12 @@ phone: string | null, state: string,
  * Up to the last 6 pre-transfusion Hb values, oldest first.
  */
 hb_recent: Array<number>, };
-export type FollowUp = { rows: Array<AlertRow>, };
+export type FollowUp = { rows: Array<AlertRow>, 
+/**
+ * Records left out because a date on them cannot be read (legacy data): chelator issues and
+ * children whose last ferritin or registration date is unreadable. Home tells a manager.
+ */
+left_out: number, };
 export type MonthSoFar = { 
 /**
  * "2026-12".
