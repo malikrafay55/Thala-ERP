@@ -6,6 +6,7 @@ import {
   formatDate,
   formatDateTime,
   joinParts,
+  phoneText,
   placeName,
   plural,
 } from "../../../shared/format";
@@ -129,9 +130,11 @@ export async function callParent(x: AlertRow) {
   const phone = x.phone ?? "";
   try {
     await navigator.clipboard.writeText(phone);
-    toast.success("Copied " + phone + ". Call the parent from your phone.");
+    toast.success(
+      "Copied " + phoneText(phone) + ". Call the parent from your phone.",
+    );
   } catch {
-    toast("Parent's number: " + phone);
+    toast("Parent's number: " + phoneText(phone));
   }
 }
 

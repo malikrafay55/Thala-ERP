@@ -13,6 +13,7 @@ export const SHORTCUTS: [keys: string, what: string][] = [
   ["Ctrl+Enter", "Save the open form"],
   ["Ctrl+B", "Show or hide the menu"],
   ["Escape", "Close the open form or window"],
+  ["Alt+letter", "On Home, press the button that shows that letter"],
 ];
 
 /**
@@ -51,7 +52,7 @@ export function Help({
         <DialogHeader>
           <DialogTitle>Keyboard shortcuts and help</DialogTitle>
           <DialogDescription>
-            These work on every screen of Thalas.
+            Shortcuts in Thalas, and how the two editions differ.
           </DialogDescription>
         </DialogHeader>
         <table className="w-full text-body">

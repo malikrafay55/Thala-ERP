@@ -872,7 +872,7 @@ export function Home({
     ? []
     : [followCard, side === stockCard ? null : stockCard].filter(Boolean);
   return (
-    <div className="grid w-full max-w-[1240px] gap-4">
+    <div className="grid w-full gap-4">
       <div className="flex flex-wrap items-center gap-4">
         <div className="min-w-0 flex-1 basis-[20rem]">
           <h1 className="text-title leading-tight font-semibold">

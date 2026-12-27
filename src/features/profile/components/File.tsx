@@ -82,6 +82,7 @@ import {
   units,
 } from "../../../shared/format";
 import { useMedia } from "../../../shared/ui/Attachments";
+import { recordToast } from "../../../shared/ui/recordToast";
 
 const SEX: Record<string, string> = { female: "Girl", male: "Boy" };
 const LIFECYCLE: Record<string, string> = {
@@ -1307,16 +1308,13 @@ export function File({
                     !t.performed_on && !t.cancelled_at && t.due_on === next,
                 )
               : undefined;
-            toast.success("Saved", {
-              description: booked
+            recordToast(
+              "Saved",
+              booked
                 ? `${c.full_name}'s visit is recorded. Next transfusion booked for ${formatDate(next)}.`
                 : `${c.full_name}'s visit is recorded.`,
-              duration: booked ? 6000 : undefined,
-              action: booked && {
-                label: "Change",
-                onClick: () => setMoving(booked),
-              },
-            });
+              booked && { label: "Change", run: () => setMoving(booked) },
+            );
           }}
         />
       )}
