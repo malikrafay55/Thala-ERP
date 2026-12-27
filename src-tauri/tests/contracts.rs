@@ -8392,7 +8392,8 @@ async fn home_queue_times_belong_to_their_clinic_day() {
     let id = key(&b).to_string();
     let url = |step: &str| format!("transfusions/{id}/{step}");
     // Not until the booked day.
-    c.send("POST", &url("arrive"), json!({}), rev(&b), 409).await;
+    c.send("POST", &url("arrive"), json!({}), rev(&b), 409)
+        .await;
     let b = c
         .send(
             "PATCH",
@@ -8416,8 +8417,14 @@ async fn home_queue_times_belong_to_their_clinic_day() {
         )
         .await;
     assert!(gone["arrived_at"].is_null());
-    assert_eq!(count(&db, &audited("Arrived undone: Wrong child", &id)).await, 1);
-    assert_eq!(c.get("home/today", 200).await["rows"][0]["state"], "not_here");
+    assert_eq!(
+        count(&db, &audited("Arrived undone: Wrong child", &id)).await,
+        1
+    );
+    assert_eq!(
+        c.get("home/today", 200).await["rows"][0]["state"],
+        "not_here"
+    );
     let here = c
         .send("POST", &url("arrive"), json!({}), rev(&gone), 200)
         .await;
@@ -8435,25 +8442,31 @@ async fn home_queue_times_belong_to_their_clinic_day() {
     assert_eq!(
         count(
             &db,
-            &audited("Arrival times cleared: the booking moved to another day", &id)
+            &audited(
+                "Arrival times cleared: the booking moved to another day",
+                &id
+            )
         )
         .await,
         1
     );
     // Booked for yesterday, marked arrived on an earlier day and never finished: overdue today,
     // not counted as booked, and it can be marked arrived again.
-    sqlx::query("UPDATE transfusions SET due_on=?1,arrived_at='2020-01-01T05:00:00.000000Z' WHERE id=?2")
-        .bind(day(-1))
-        .bind(&id)
-        .execute(&db)
-        .await
-        .unwrap();
+    sqlx::query(
+        "UPDATE transfusions SET due_on=?1,arrived_at='2020-01-01T05:00:00.000000Z' WHERE id=?2",
+    )
+    .bind(day(-1))
+    .bind(&id)
+    .execute(&db)
+    .await
+    .unwrap();
     let today = c.get("home/today", 200).await;
     assert_eq!(today["rows"][0]["state"], "overdue");
     assert_eq!(today["counts"]["overdue"], 1);
     assert_eq!(today["counts"]["booked"], 0);
     let old = c.get(&format!("transfusions/{id}"), 200).await;
-    c.send("POST", &url("start"), json!({}), rev(&old), 409).await;
+    c.send("POST", &url("start"), json!({}), rev(&old), 409)
+        .await;
     let again = c
         .send("POST", &url("arrive"), json!({}), rev(&old), 200)
         .await;
@@ -8466,7 +8479,10 @@ async fn home_queue_times_belong_to_their_clinic_day() {
         .await,
         1
     );
-    assert_eq!(c.get("home/today", 200).await["rows"][0]["state"], "waiting");
+    assert_eq!(
+        c.get("home/today", 200).await["rows"][0]["state"],
+        "waiting"
+    );
     // A change of donor clears the first donor's arrival; the same donor kept keeps it.
     let d = c.donor(&p, "A+").await;
     assert_eq!(c.reserve(&id, rev(&again), key(&d)).await, 200);
@@ -8486,7 +8502,11 @@ async fn home_queue_times_belong_to_their_clinic_day() {
     assert!(swapped["donor_arrived_at"].is_null());
     assert_eq!(swapped["assigned_donor_id"], other["id"]);
     assert_eq!(
-        count(&db, &audited("Donor arrival cleared: the donor changed", &id)).await,
+        count(
+            &db,
+            &audited("Donor arrival cleared: the donor changed", &id)
+        )
+        .await,
         1
     );
 }
@@ -8520,7 +8540,12 @@ async fn home_chelation_newest_per_drug_and_switch() {
             .unwrap()
             .iter()
             .filter(|r| r["source"]["kind"] == "medicine_due")
-            .map(|r| (r["label"].as_str().unwrap().to_string(), r["due_on"].clone()))
+            .map(|r| {
+                (
+                    r["label"].as_str().unwrap().to_string(),
+                    r["due_on"].clone(),
+                )
+            })
             .collect::<Vec<_>>()
     };
     // Deferasirox ran out 10 days ago, then Exjade (the same drug) was issued and runs out in 5.
