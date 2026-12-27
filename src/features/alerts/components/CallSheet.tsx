@@ -2,7 +2,11 @@ import { useEffect, useMemo, useState } from "react";
 import { PhoneCall } from "lucide-react";
 import { toast } from "sonner";
 import { request } from "../../../shared/api/client";
-import type { AlertRow, ClinicSettings } from "../../../shared/api/generated";
+import type {
+  AlertRow,
+  ClinicSettings,
+  Consultation,
+} from "../../../shared/api/generated";
 import {
   formatDate,
   formatDateTime,
@@ -46,7 +50,7 @@ const day = (stamp: string) => isoToday(Date.parse(stamp));
 /**
  * Call sheet (Patients): every parent to call in one list, the phone in large type, and one
  * press per call for what happened. Each outcome is a parent contact (POST /alerts/contact);
- * Reached and rebooked also moves the booking (POST /alerts/reschedule).
+ * Reached and rebooked first moves the booking (POST /alerts/reschedule), then saves the contact.
  */
 export function CallSheet({
   p,
@@ -101,18 +105,21 @@ export function CallSheet({
       })),
   ];
 
+  /**
+   * Saves one call. Reached and rebooked moves the booking first and writes the parent contact
+   * only once the move has gone through (review loop 3 #1), so the history never says rebooked for
+   * a booking that did not move. A day equal to the booking's own day needs no move: the contact
+   * alone is saved.
+   */
   async function record(x: AlertRow, outcome: Outcome, on = "") {
     const notes = NOTE[outcome](on);
     setBusy(x.source.id);
+    let source = x.source;
+    let revision = x.updated_at;
+    let moved = false;
     try {
-      await request(
-        "/alerts/contact",
-        "POST",
-        { source: x.source, notes },
-        x.updated_at,
-      );
-      if (outcome === "rebooked")
-        await request(
+      if (outcome === "rebooked" && on !== x.due_on) {
+        const r = await request<{ updated_at: string }>(
           "/alerts/reschedule",
           "POST",
           {
@@ -122,6 +129,26 @@ export function CallSheet({
           },
           x.updated_at,
         );
+        moved = true;
+        if (x.source.kind === "consultation") {
+          // A rescheduled checkup is replaced by a new visit: the call is noted on that visit,
+          // and the history still reads it with the earlier one.
+          const next = (
+            await request<Consultation[]>(
+              "/consultations?patient_id=" +
+                encodeURIComponent(x.patient_id ?? "") +
+                "&status=scheduled&from=" +
+                on +
+                "&to=" +
+                on,
+            )
+          ).data.find((c) => c.previous_id === x.source.id);
+          if (!next) throw Error("The new checkup could not be found.");
+          source = { kind: "consultation", id: next.id };
+          revision = next.updated_at;
+        } else revision = r.data.updated_at;
+      }
+      await request("/alerts/contact", "POST", { source, notes }, revision);
       setDone((d) => [
         {
           id: x.source.id,
@@ -140,7 +167,18 @@ export function CallSheet({
       });
       refresh();
     } catch (e) {
-      toast.error((e as Error).message);
+      if (moved) {
+        // The booking moved but the note did not save: say so, and leave the row to the refresh.
+        setAsking(undefined);
+        toast.error(
+          x.name +
+            " is rebooked for " +
+            formatDate(on) +
+            ", but the call was not noted: " +
+            (e as Error).message,
+        );
+        refresh();
+      } else toast.error((e as Error).message);
     } finally {
       setBusy("");
     }

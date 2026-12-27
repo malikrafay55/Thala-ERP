@@ -195,6 +195,8 @@ try {
       await exerciseLoop2b({ page });
       const { exerciseLoop2Review } = await import("./loop2m.mjs");
       await exerciseLoop2Review({ page });
+      const { exerciseLoop3 } = await import("./loop3.mjs");
+      await exerciseLoop3({ page });
       break workflows;
     }
     if (process.env.TEST_ALL_CSV) {
