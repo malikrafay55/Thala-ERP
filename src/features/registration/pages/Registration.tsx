@@ -553,6 +553,8 @@ export function Registration({
             discard();
             finish(saved, book.current);
           } catch (e) {
+            // Enter after a refused save registers without booking unless that button is pressed again.
+            book.current = false;
             fail((e as Error).message);
           } finally {
             wait(false);
@@ -994,25 +996,23 @@ export function Registration({
           )}
         </div>
 
-        {matches.length > 0 && (
-          <section
-            aria-label="Possible match"
-            className="mt-6 grid gap-2 rounded-md border border-warn-border bg-warn-surface px-4 py-3 text-body"
-          >
-            <p className="font-semibold text-warn">
-              {matches.length === 1
-                ? "This child may already be registered."
-                : "These children may already be registered."}
-            </p>
-            <ul className="grid gap-1.5">
-              {matches.slice(0, 5).map((m) => (
-                <li
+        <footer className="sticky bottom-0 z-10 mt-8 -mx-3 -mb-2 flex flex-wrap items-center justify-between gap-3 border-t bg-card px-3 py-3 shadow-[0_-6px_12px_-8px_rgb(0_0_0/0.18)]">
+          {/* In the sticky bar, so it is on screen while the phone or names are typed. */}
+          {matches.length > 0 && (
+            <section
+              aria-label="Possible match"
+              className="grid basis-full gap-1 rounded-md border border-warn-border bg-warn-surface px-3 py-2 text-body"
+            >
+              {matches.slice(0, 3).map((m) => (
+                <p
                   key={m.id}
                   className="flex flex-wrap items-center gap-x-3 gap-y-1"
                 >
                   <span>
-                    Possible match: {m.reg_no}, {m.full_name}, father{" "}
-                    {m.father_name}, {why(m)}.
+                    <span className="font-semibold text-warn">
+                      Possible match:
+                    </span>{" "}
+                    {m.reg_no}, {m.full_name}, father {m.father_name}, {why(m)}.
                   </span>
                   <Button
                     type="button"
@@ -1023,15 +1023,16 @@ export function Registration({
                   >
                     Open
                   </Button>
-                </li>
+                </p>
               ))}
-            </ul>
-            <p className="text-muted-foreground">
-              Carry on if this is a different child.
-            </p>
-          </section>
-        )}
-        <footer className="sticky bottom-0 z-10 mt-8 -mx-3 -mb-2 flex items-center justify-between gap-3 border-t bg-card px-3 py-3 shadow-[0_-6px_12px_-8px_rgb(0_0_0/0.18)]">
+              {matches.length > 3 && (
+                <p className="text-muted-foreground">
+                  {plural(matches.length - 3, "more match", "more matches")}.
+                  Search the patient list to see them all.
+                </p>
+              )}
+            </section>
+          )}
           <Button
             type="button"
             variant="ghost"
