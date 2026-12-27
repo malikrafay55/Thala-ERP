@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { RotateCcw } from "lucide-react";
-import { toast } from "sonner";
+import { toast } from "@/shared/ui/toast";
 import type { DeletedRecord } from "../../../shared/api/generated";
 import { Button } from "../../../shared/ui/button";
 import { DataTable } from "../../../shared/ui/DataTable";

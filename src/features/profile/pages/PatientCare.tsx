@@ -2,7 +2,7 @@ import { File } from "../components/File";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { MoreHorizontal, Search, UserPlus } from "lucide-react";
 import type { ColumnDef } from "@tanstack/react-table";
-import { toast } from "sonner";
+import { toast } from "@/shared/ui/toast";
 import type { Profile, PatientHit } from "../types";
 import { archive, directory, DIRECTORY_QUERY_MAX, profile } from "../api";
 import { ApiError } from "../../../shared/api/client";

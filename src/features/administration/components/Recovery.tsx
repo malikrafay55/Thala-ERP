@@ -1,7 +1,7 @@
 import { PasswordInput } from "../../../shared/ui/PasswordInput";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, Copy, FileUp, HardDrive } from "lucide-react";
-import { toast } from "sonner";
+import { toast } from "@/shared/ui/toast";
 import { isPaused, request } from "../../../shared/api/client";
 import type {
   License,

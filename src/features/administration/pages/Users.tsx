@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { PasswordInput } from "../../../shared/ui/PasswordInput";
 import type { ColumnDef } from "@tanstack/react-table";
 import { MoreHorizontal, UserPlus } from "lucide-react";
-import { toast } from "sonner";
+import { toast } from "@/shared/ui/toast";
 import { ApiError } from "../../../shared/api/client";
 import { Button } from "../../../shared/ui/button";
 import { Input } from "../../../shared/ui/input";

@@ -13,7 +13,7 @@ import {
 import { formatDate, labUnit } from "../../../shared/format";
 import { SectionTitle, SimpleTable } from "../../profile/components/parts";
 import { addRecord, request, revivedNote } from "../../../shared/api/client";
-import { toast } from "sonner";
+import { toast } from "@/shared/ui/toast";
 import type {
   Profile,
   Reading,

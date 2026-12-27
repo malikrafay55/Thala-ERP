@@ -83,6 +83,15 @@ function instant(value: string): number | undefined {
   return Number.isNaN(t) ? undefined : t;
 }
 
+/** A written date ("28 Dec 2026", "Mon 28 Dec") with its spaces made non-breaking, so a narrow
+ *  message never splits it across lines. The rest of the text is unchanged. */
+export function keepDates(text: string): string {
+  return text.replace(
+    /\b(?:(?:Sun|Mon|Tue|Wed|Thu|Fri|Sat) )?\d{1,2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b(?: \d{4}\b)?/g,
+    (date) => date.replaceAll(" ", "\u00a0"),
+  );
+}
+
 /** A timestamp in Karachi time: "22 Dec 2026, 3:40 pm". A plain date gives "22 Dec 2026". */
 export function formatDateTime(value: string | null | undefined): string {
   if (!value) return "";

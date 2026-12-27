@@ -1,4 +1,4 @@
-import { toast } from "sonner";
+import { toast } from "@/shared/ui/toast";
 
 /** How long a toast for a saved record stays, so its action can still be pressed. */
 export const RECORD_TOAST_MS = 6000;

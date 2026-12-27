@@ -6,7 +6,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { toast } from "sonner";
+import { toast } from "@/shared/ui/toast";
 import type {
   HomeToday,
   Profile,

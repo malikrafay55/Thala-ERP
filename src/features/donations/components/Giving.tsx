@@ -8,7 +8,7 @@ import {
   Search,
   Trash2,
 } from "lucide-react";
-import { toast } from "sonner";
+import { toast } from "@/shared/ui/toast";
 import { recordToast } from "../../../shared/ui/recordToast";
 import { Button } from "../../../shared/ui/button";
 import { Input } from "../../../shared/ui/input";

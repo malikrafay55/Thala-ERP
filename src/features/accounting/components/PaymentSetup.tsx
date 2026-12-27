@@ -2,7 +2,7 @@ import { NativeSelect } from "@/shared/ui/native-select";
 import { useMemo, useState } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Lock } from "lucide-react";
-import { toast } from "sonner";
+import { toast } from "@/shared/ui/toast";
 import type {
   LedgerAccount,
   ExpenseCategory,

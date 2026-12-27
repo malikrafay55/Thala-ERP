@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { FileText } from "lucide-react";
-import { toast } from "sonner";
+import { toast } from "@/shared/ui/toast";
 import type { Profile, Document as Doc } from "../../../shared/api/generated";
 import { request } from "../../../shared/api/client";
 import { Button } from "../../../shared/ui/button";

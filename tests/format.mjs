@@ -7,6 +7,7 @@ import {
   formatDateTime,
   formatMonth,
   isoToday,
+  keepDates,
   parseDateInput,
 } from "../src/shared/format/date.ts";
 import {
@@ -26,6 +27,16 @@ import {
 } from "../src/shared/format/exportName.ts";
 
 assert.equal(formatDate("2026-12-22"), "22 Dec 2026");
+// Toasts keep a written date on one line; other spaces stay ordinary.
+assert.equal(
+  keepDates("Check Ali can come on 28 Dec 2026."),
+  "Check Ali can come on 28\u00a0Dec\u00a02026.",
+);
+assert.equal(
+  keepDates("Rebook for Mon 28 Dec"),
+  "Rebook for Mon\u00a028\u00a0Dec",
+);
+assert.equal(keepDates("112 Decks, 3 boxes"), "112 Decks, 3 boxes");
 assert.equal(formatDate("2026-01-05"), "5 Jan 2026");
 assert.equal(formatDate("2026-12-22T10:40:00Z"), "22 Dec 2026");
 assert.equal(formatDate("2026-12-22T19:30:00.000000Z"), "23 Dec 2026");

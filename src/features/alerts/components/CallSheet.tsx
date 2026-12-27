@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { PhoneCall } from "lucide-react";
-import { toast } from "sonner";
+import { toast } from "@/shared/ui/toast";
 import { request } from "../../../shared/api/client";
 import type {
   AlertRow,

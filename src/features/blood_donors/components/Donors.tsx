@@ -2,7 +2,7 @@ import { Textarea } from "@/shared/ui/textarea";
 import { useMemo, useState } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { HeartHandshake, MoreHorizontal, Search, UserPlus } from "lucide-react";
-import { toast } from "sonner";
+import { toast } from "@/shared/ui/toast";
 import { ArchiveDialog } from "../../../shared/components/ArchiveDialog";
 import { LocationCascader } from "../../../shared/components/LocationCascader";
 import { ChoiceField, Field } from "../../../shared/ui/Fields";

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Camera } from "lucide-react";
-import { toast } from "sonner";
+import { toast } from "@/shared/ui/toast";
 import type { Document as Doc, Profile } from "../../../shared/api/generated";
 import { request } from "../../../shared/api/client";
 import { resize } from "../../../shared/ui/Attachments";
