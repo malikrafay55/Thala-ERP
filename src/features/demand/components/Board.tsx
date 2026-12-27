@@ -200,13 +200,10 @@ export function GroupBars({
       aria-label="Bags arranged by blood group"
       className="grid gap-0 rounded-lg border bg-card"
     >
-      {shown.map((r) => {
+      {shown.map((r, i) => {
         const arranged = r.gross_bags - r.remaining_bags;
-        const tone = r.shortage
-          ? "bg-danger"
-          : r.remaining_bags
-            ? "bg-warn"
-            : "bg-ok";
+        const share = (n: number) =>
+          (r.gross_bags ? (n / r.gross_bags) * 100 : 0) + "%";
         return (
           <li
             key={r.group}
@@ -219,19 +216,27 @@ export function GroupBars({
               {groupText(r.group)}
             </span>
             <div className="grid gap-1">
+              {/* Arranged bags in teal, the bags still to arrange in red (short of
+                  donors) or amber, so a group with nothing arranged still shows. */}
               <div
-                className="relative h-2.5 rounded bg-off-surface"
+                className="flex h-2.5 gap-px overflow-hidden rounded bg-off-surface"
                 aria-hidden
                 style={{ width: (r.gross_bags / max) * 100 + "%" }}
               >
-                <span
-                  className={cn("absolute inset-y-0 left-0 rounded", tone)}
-                  style={{
-                    width:
-                      (r.gross_bags ? (arranged / r.gross_bags) * 100 : 0) +
-                      "%",
-                  }}
-                />
+                {arranged > 0 && (
+                  <span
+                    className="h-full bg-primary"
+                    style={{ width: share(arranged) }}
+                  />
+                )}
+                {r.remaining_bags > 0 && (
+                  <span
+                    className={cn(
+                      "h-full flex-1",
+                      r.shortage ? "bg-danger/75" : "bg-warn/75",
+                    )}
+                  />
+                )}
               </div>
               <span className="text-caption text-muted-foreground">
                 {r.gross_bags
@@ -258,7 +263,8 @@ export function GroupBars({
               {r.remaining_bags > 0 ? (
                 <Button
                   size="sm"
-                  variant={r.shortage ? "default" : "outline"}
+                  // One filled Arrange on the screen: the group most short of donors.
+                  variant={i === 0 && r.shortage ? "default" : "outline"}
                   aria-label={"Arrange " + groupText(r.group)}
                   onClick={() => choose(r.group)}
                 >
