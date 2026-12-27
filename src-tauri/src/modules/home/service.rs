@@ -91,6 +91,20 @@ pub async fn today(s: &App, h: &HeaderMap) -> Result<HomeToday> {
     let mut counts = QueueCounts::default();
     for r in &mut rows {
         r.state = state(r, day).into();
+        // Review loop 2 #2: a time from an earlier clinic day is not live, so it is not sent.
+        let open = r.performed_on.is_none();
+        for t in [
+            &mut r.arrived_at,
+            &mut r.started_at,
+            &mut r.donor_arrived_at,
+        ] {
+            if open
+                && t.as_deref()
+                    .is_some_and(|v| reg::clinic_day(v).is_none_or(|d| d < day))
+            {
+                *t = None;
+            }
+        }
         match r.state.as_str() {
             "done" => counts.done += 1,
             "in_chair" => counts.in_chair += 1,

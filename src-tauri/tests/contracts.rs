@@ -8481,6 +8481,27 @@ async fn home_follow_up_month_setup_and_settings() {
     assert!(cashier.get("home/month", 200).await["spent_paisa"].is_number());
 }
 
+/// Review loop 2 #2: the donor step waits for the booked day, as the child's arrival does.
+#[tokio::test]
+async fn donor_arrival_waits_for_the_booked_day() {
+    let (c, _dir, p, _db) = Client::fixture().await;
+    let b = c
+        .post("transfusions", json!({"patient_id":p,"due_on":day(3)}), 201)
+        .await;
+    let id = key(&b).to_string();
+    let d = c.donor(&p, "A+").await;
+    assert_eq!(c.reserve(&id, rev(&b), key(&d)).await, 200);
+    let held = c.get(&format!("transfusions/{id}"), 200).await;
+    c.send(
+        "POST",
+        &format!("transfusions/{id}/donor-arrived"),
+        json!({}),
+        rev(&held),
+        409,
+    )
+    .await;
+}
+
 /// Review loop 2 #1: Follow up's reschedule (also used by the Call sheet) follows the same rule as
 /// the booking form: a child here today stays here when the date moves to today, and the times are
 /// cleared once the booking moves to a later day.
@@ -8634,6 +8655,8 @@ async fn home_queue_times_belong_to_their_clinic_day() {
     .unwrap();
     let today = c.get("home/today", 200).await;
     assert_eq!(today["rows"][0]["state"], "overdue");
+    // Review loop 2 #2: the earlier day's time is not sent as if it were live.
+    assert!(today["rows"][0]["arrived_at"].is_null());
     assert_eq!(today["counts"]["overdue"], 1);
     assert_eq!(today["counts"]["booked"], 0);
     let old = c.get(&format!("transfusions/{id}"), 200).await;

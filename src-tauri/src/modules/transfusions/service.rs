@@ -575,8 +575,9 @@ pub async fn stage(s: &App, h: &HeaderMap, key: &str, step: Step, v: Stage) -> R
         (Step::Arrive, false) => !later,
         (Step::Arrive, true) => was.started_at.is_none(),
         (Step::Start, false) => was.arrived_at.is_some(),
+        // The donor comes on the booked day, the same as the child (review loop 2 #2).
         (Step::Donor, false) => {
-            old.arrangement_status != "pending" && old.assigned_donor_id.is_some()
+            !later && old.arrangement_status != "pending" && old.assigned_donor_id.is_some()
         }
         _ => true,
     };
