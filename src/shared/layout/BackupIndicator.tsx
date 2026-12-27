@@ -10,6 +10,8 @@ import { cn } from "../ui/utils";
 
 /** The calendar day of a backup in Karachi time, "22 Dec 2026". */
 const backupDay = (at: string) => formatDateTime(at).split(",")[0];
+/** The time of a backup in Karachi time, "9:10 am". */
+const backupTime = (at: string) => formatDateTime(at).split(", ")[1] ?? "";
 
 type Tone = "" | "warn" | "danger";
 const tone = (color?: string): Tone =>
@@ -67,7 +69,7 @@ export function BackupStatus({ settings }: { settings?: () => void }) {
           : t === "warn"
             ? "Backup more than 3 days old"
             : backupDay(data.local_at) === formatDate(isoToday())
-              ? "Backed up today"
+              ? "Backed up today at " + backupTime(data.local_at)
               : "Backed up " + backupDay(data.local_at);
   const cloudOn = !!(data?.cloud_configured || data?.sync_configured);
   // Copies made here but not yet sent to the cloud or sync folder.
