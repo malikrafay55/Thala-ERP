@@ -1,9 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type {
-  FinancialDonor,
-  HomeToday,
-  PatientHit,
-} from "../api/generated";
+import type { FinancialDonor, HomeToday, PatientHit } from "../api/generated";
 import { all, request } from "../api/client";
 import { quick, useQuick } from "../../features/actions/QuickActions";
 import { formatDate } from "../format/date";

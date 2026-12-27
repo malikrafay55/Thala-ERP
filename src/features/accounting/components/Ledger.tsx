@@ -516,10 +516,12 @@ export function Ledger({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
               )}
               {canAdd && (
                 <>
-              <Button variant="outline" onClick={() => setOpen("move")}>
-                Move money between accounts
-              </Button>
-              <Button onClick={() => setOpen("add")}>Add money spent</Button>
+                  <Button variant="outline" onClick={() => setOpen("move")}>
+                    Move money between accounts
+                  </Button>
+                  <Button onClick={() => setOpen("add")}>
+                    Add money spent
+                  </Button>
                 </>
               )}
             </>

@@ -46,9 +46,7 @@ export function IssueUsual({
         if (!live) return;
         setProfile(pr.data);
         setStock(st.data);
-        setLines(
-          usual.data.map((x) => ({ ...x, key: crypto.randomUUID() })),
-        );
+        setLines(usual.data.map((x) => ({ ...x, key: crypto.randomUUID() })));
       })
       .catch((e) => live && setError((e as Error).message));
     return () => {
@@ -118,8 +116,8 @@ export function IssueUsual({
       {!lines && !error && <p role="status">Loading medicines…</p>}
       {lines && !lines.length && (
         <p>
-          No medicines were given to {name} before. Give the first one from
-          the child's profile, on the Medicines tab.
+          No medicines were given to {name} before. Give the first one from the
+          child's profile, on the Medicines tab.
         </p>
       )}
       {lines && lines.length > 0 && (
@@ -156,8 +154,7 @@ function UsualLine({
 }) {
   const day = today();
   const options =
-    stock?.batches.filter((b) => b.remaining > 0 && b.expires_on >= day) ??
-    [];
+    stock?.batches.filter((b) => b.remaining > 0 && b.expires_on >= day) ?? [];
   const [batchId, pickBatch] = useState(x.batch_id ?? "");
   const batch = options.find((b) => b.id === batchId) ?? options[0];
   const donated = batch?.source === "in_kind";

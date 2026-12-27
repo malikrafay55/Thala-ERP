@@ -779,7 +779,6 @@ export default function App() {
           aria-hidden={locked || undefined}
           inert={locked}
         >
-          <QuickActions p={p} emergency={emergency}>
           <Shell
             userId={session.user.id}
             key={
@@ -808,6 +807,7 @@ export default function App() {
             }}
           >
             {session.user.role === "super_admin" && <UpdateNotice />}
+            <QuickActions p={p} emergency={emergency} />
             <ScreenBoundary
               key={screen + ":" + (place.patient ?? "") + ":" + place.family}
             >
@@ -829,7 +829,6 @@ export default function App() {
               />
             )}
           </Shell>
-          </QuickActions>
         </div>
       )}
     </Mode.Provider>

@@ -52,7 +52,7 @@ export function ReceiveDonation({
   const [method, pay] = useState("cash");
   const [done, setDone] = useState<{ gift: Donation; name: string }>();
   // A walk-in donor saved before the donation was refused: a second Save reuses them.
-  const created = useRef<FinancialDonor>();
+  const created = useRef<FinancialDonor | undefined>(undefined);
   const donorKey = useRef(crypto.randomUUID());
   const chosen = donors.data?.find((x) => x.id === picked);
   const needle = q.trim().toLowerCase();
@@ -299,8 +299,7 @@ export function ReceiveDonation({
             .map(opt)}
           value={
             method === "cash"
-              ? (accounts.data ?? []).find((x) => x.kind === "cash_in_hand")
-                  ?.id
+              ? (accounts.data ?? []).find((x) => x.kind === "cash_in_hand")?.id
               : undefined
           }
         />

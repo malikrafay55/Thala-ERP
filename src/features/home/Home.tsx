@@ -814,12 +814,8 @@ export function Home({
     if (ok) buttons.push({ label, key, icon, run, primary });
   };
   if (accounts) {
-    add(
-      desk.donation,
-      "Receive donation",
-      "D",
-      <Plus aria-hidden />,
-      () => quick({ kind: "receive-donation" }),
+    add(desk.donation, "Receive donation", "D", <Plus aria-hidden />, () =>
+      quick({ kind: "receive-donation" }),
     );
     add(
       write("accounting") && link("cash_book"),
