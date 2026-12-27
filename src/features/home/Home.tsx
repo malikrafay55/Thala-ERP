@@ -75,15 +75,17 @@ import {
   type Pick,
 } from "./rules";
 import { afterHours, EndOfDay } from "./EndOfDay";
+import { freshness } from "./fresh";
 
 /**
  * One read that keeps the last good data. A `live` read refreshes soon after any save (several
- * saves in a row cause one refresh) and every minute; the rest refresh every five minutes, since
- * nothing saved from Home changes them.
+ * saves in a row cause one refresh) and every minute; the rest refresh every five minutes, and a
+ * save from Home that changes one of them (Record visit and the month) calls its `retry`.
  */
 function useLive<T>(path: string, live = true) {
   const [state, set] = useState<{ path: string; data?: T; error?: string }>();
   const [tick, bump] = useState(0);
+  const [fresh] = useState(freshness);
   useEffect(() => {
     const again = () => bump((n) => n + 1);
     let soon: ReturnType<typeof setTimeout> | undefined;
@@ -103,8 +105,11 @@ function useLive<T>(path: string, live = true) {
     if (!path) return;
     let on = true;
     const lookup = new AbortController();
+    const current = fresh.start();
     request<T>(path, "GET", undefined, undefined, undefined, lookup.signal)
-      .then((r) => on && set({ path, data: r.data }))
+      // A read that started before a change shown with `mutate` is older than the screen; the
+      // refresh after that change brings the server's answer.
+      .then((r) => on && current() && set({ path, data: r.data }))
       .catch((e: Error) => {
         if (on && e.name !== "AbortError")
           set((s) => ({
@@ -117,7 +122,7 @@ function useLive<T>(path: string, live = true) {
       on = false;
       lookup.abort();
     };
-  }, [path, tick]);
+  }, [path, tick, fresh]);
   const mine = state?.path === path ? state : undefined;
   return {
     data: mine?.data,
@@ -125,8 +130,10 @@ function useLive<T>(path: string, live = true) {
     loading: !!path && !mine,
     retry: () => bump((n) => n + 1),
     /** Shows a change at once, before the next read confirms it. */
-    mutate: (f: (d: T) => T) =>
-      set((s) => (s?.path === path && s.data ? { ...s, data: f(s.data) } : s)),
+    mutate: (f: (d: T) => T) => {
+      fresh.mark();
+      set((s) => (s?.path === path && s.data ? { ...s, data: f(s.data) } : s));
+    },
   };
 }
 const HIDE_SETUP = "thalas:home:setup-hidden";

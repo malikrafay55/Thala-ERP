@@ -168,3 +168,14 @@ console.log(
   assert.ok(searchKey("Syrup 120 mg/5 ml").includes(searchKey("120mg/5ml")));
   console.log("PASS stock search ignores spaces and a typed minus picks B−");
 }
+
+{
+  const { freshness } = await import("../src/features/home/fresh.ts");
+  const f = freshness();
+  const before = f.start();
+  f.mark();
+  const after = f.start();
+  assert.equal(before(), false);
+  assert.equal(after(), true);
+  console.log("PASS a Home read started before a step is dropped");
+}
