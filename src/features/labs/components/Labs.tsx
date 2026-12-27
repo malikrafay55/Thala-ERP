@@ -438,9 +438,7 @@ export function Labs({
                 onChange={(e) => choose(e.target.value)}
               >
                 <option value="" disabled>
-                  {p.categories.length
-                    ? "Choose"
-                    : "Add a category first"}
+                  {p.categories.length ? "Choose" : "Add a category first"}
                 </option>
                 {p.categories.map((c) => (
                   <option value={c.id} key={c.id}>
