@@ -36,6 +36,8 @@ export async function exerciseLoop2b({ page }) {
     if (value?.startsWith("Bearer ")) bearer = value;
   });
   await navTo(page, "Home");
+  // A reload makes Home read again, so the session's bearer is seen on a request.
+  await page.reload();
   await waitHome(page);
   await page.waitForLoadState("networkidle");
   const config = await page.evaluate(() => window.__CLINIC__);
@@ -60,10 +62,14 @@ export async function exerciseLoop2b({ page }) {
     page.locator("[data-sonner-toast]").filter({ hasText: text }).first();
   const settings = await api("GET", "/clinic-settings");
   const next = nextClinicDay(day(0), settings.weekly_off);
-  const village = (await api("GET", "/villages?limit=100"))[0];
-  const tehsil = (await api("GET", "/tehsils?limit=100")).find(
-    (t) => t.id === village.tehsil_id,
-  );
+  // A village of its own, so the search label is known: "Loopwala, <tehsil>, <district>".
+  const tehsil = (await api("GET", "/tehsils?limit=100"))[0];
+  const village = await api("POST", "/villages", {
+    name: "Loopwala",
+    tehsil_id: tehsil.id,
+    district_id: null,
+    sub_area: null,
+  });
   const district = (await api("GET", "/districts?limit=100")).find(
     (d) => d.id === tehsil.district_id,
   );
@@ -219,11 +225,13 @@ export async function exerciseLoop2b({ page }) {
   await page
     .getByRole("button", { name: "Register and book first transfusion" })
     .click();
-  await page.getByRole("heading", { name: "Zara Loop Synthetic" }).waitFor();
+  // The profile opens under Schedule transfusion for the new child.
   const sheet = page.locator(SHEET);
   await sheet.getByText("Schedule transfusion").first().waitFor();
+  await sheet.getByText(/^Zara Loop Synthetic, REG-/).waitFor();
   await sheet.getByRole("button", { name: /^Save/ }).click();
   await sheet.waitFor({ state: "hidden" });
+  await page.getByRole("heading", { name: "Zara Loop Synthetic" }).waitFor();
   await main.getByText(/^Next visit booked for /).waitFor();
   console.log(
     "PASS Register child: Possible match on the same phone with Open, gone for a new number; Register and book first transfusion saves and opens Schedule transfusion on the profile",
