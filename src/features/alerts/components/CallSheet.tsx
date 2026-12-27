@@ -92,9 +92,7 @@ export function CallSheet({
   const called = [
     ...done,
     ...list
-      .filter(
-        (x) => calledToday(x) && !done.some((d) => d.id === x.source.id),
-      )
+      .filter((x) => calledToday(x) && !done.some((d) => d.id === x.source.id))
       .map((x) => ({
         id: x.source.id,
         name: x.name ?? "",

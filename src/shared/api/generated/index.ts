@@ -330,6 +330,11 @@ last_hb: number | null, last_hb_on: string | null,
  * caller may not view registration records.
  */
 photo_id: string | null, };
+export type PatientMatch = { id: string, reg_no: string, full_name: string, father_name: string, 
+/**
+ * Why it matched: `name_and_father`, `cnic` or `phone` (the strongest first).
+ */
+reason: string, };
 export type Lifecycle = { lifecycle_status: string, status_date: string, status_note: string | null, };
 export type Profile = { issues: Array<Issue> | null, assistance: Array<Aid> | null, transfusions: Array<Transfusion> | null, consultations: Array<Consultation> | null, reports: Array<LabReport> | null, orders: Array<LabOrder> | null, categories: Array<LabTestType>, metrics: Array<LabMetric>, last_hb: number | null, next_due: string | null, next_checkup: string | null, editable: Array<string>, donor_access: boolean, patient: Patient, 
 /**

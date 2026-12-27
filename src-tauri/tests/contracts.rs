@@ -8718,9 +8718,15 @@ async fn patient_matches_before_registration() {
         )
         .await;
     assert!(hits(none).is_empty(), "a name alone is not a match");
-    let cnic = hits(c.get("patients/matches?father_cnic=00000-0000000-0", 200).await);
+    let cnic = hits(
+        c.get("patients/matches?father_cnic=00000-0000000-0", 200)
+            .await,
+    );
     assert_eq!(cnic[0]["reason"], "cnic");
-    let phone = hits(c.get("patients/matches?phone=%2B92%20300%200000000", 200).await);
+    let phone = hits(
+        c.get("patients/matches?phone=%2B92%20300%200000000", 200)
+            .await,
+    );
     assert_eq!(phone.len(), 1);
     assert_eq!(phone[0]["reason"], "phone");
     assert!(hits(c.get("patients/matches?phone=0000000", 200).await).is_empty());
@@ -8733,7 +8739,10 @@ async fn patient_matches_before_registration() {
         )
         .await,
     );
-    assert_eq!((all.len(), all[0]["reason"].as_str()), (1, Some("name_and_father")));
+    assert_eq!(
+        (all.len(), all[0]["reason"].as_str()),
+        (1, Some("name_and_father"))
+    );
     assert_eq!(
         c.refused("GET", "patients/matches?village=V", Value::Null, "", 400)
             .await,
@@ -8754,7 +8763,13 @@ async fn patient_matches_before_registration() {
     let viewer = c.restricted(&[("registration", "view")]).await;
     assert_eq!(
         viewer
-            .refused("GET", "patients/matches?phone=03000000000", Value::Null, "", 403)
+            .refused(
+                "GET",
+                "patients/matches?phone=03000000000",
+                Value::Null,
+                "",
+                403
+            )
             .await,
         "FORBIDDEN"
     );

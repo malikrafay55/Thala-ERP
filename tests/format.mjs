@@ -124,9 +124,8 @@ console.log(
 
 // Rebooking from the call sheet and Close the day: the next clinic day skips the weekly off day.
 {
-  const { nextClinicDay, nextDay, shortClinicDay } = await import(
-    "../src/shared/format/clinicDay.ts"
-  );
+  const { nextClinicDay, nextDay, shortClinicDay } =
+    await import("../src/shared/format/clinicDay.ts");
   assert.equal(nextDay("2026-12-31"), "2027-01-01");
   // Sun 27 Dec 2026 is the off day: Saturday and Sunday both rebook to Monday.
   assert.equal(nextClinicDay("2026-12-26", "sunday"), "2026-12-28");

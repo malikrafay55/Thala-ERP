@@ -228,7 +228,11 @@ export function Registration({
     [done, setDone] = useState([false, false, false]),
     [name, setName] = useState(""),
     [twins, setTwins] = useState<PatientHit[]>([]),
-    [typed, setTyped] = useState({ father_name: "", father_cnic: "", phone: "" }),
+    [typed, setTyped] = useState({
+      father_name: "",
+      father_cnic: "",
+      phone: "",
+    }),
     [matches, setMatches] = useState<PatientMatch[]>([]);
   // "Register and book first transfusion" saves, then opens Schedule transfusion on the profile.
   const book = useRef(false);

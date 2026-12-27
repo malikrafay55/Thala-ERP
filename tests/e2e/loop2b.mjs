@@ -17,7 +17,9 @@ function fmt(iso) {
   return `${d} ${months[m - 1]} ${y}`;
 }
 const SHEET = "[data-form-sheet]";
-const WEEK = "sunday monday tuesday wednesday thursday friday saturday".split(" ");
+const WEEK = "sunday monday tuesday wednesday thursday friday saturday".split(
+  " ",
+);
 /** The first day after `iso` that is not the weekly off day (as src/shared/format/clinicDay.ts). */
 function nextClinicDay(iso, off) {
   let d = Date.parse(iso + "T00:00:00Z") + DAY;
@@ -152,7 +154,9 @@ export async function exerciseLoop2b({ page }) {
   await search.fill(village.name);
   const label = village.name + ", " + tehsil.name + ", " + district.name;
   await page
-    .locator(`[role="listbox"][id="${await search.getAttribute("aria-controls")}"]`)
+    .locator(
+      `[role="listbox"][id="${await search.getAttribute("aria-controls")}"]`,
+    )
     .getByRole("option")
     .filter({ hasText: label })
     .first()
@@ -263,8 +267,12 @@ export async function exerciseLoop2b({ page }) {
     name: "Rebook for",
   });
   assert.equal(await when.inputValue(), fmt(next));
-  await row("Asma Call Synthetic").getByRole("button", { name: "Rebook", exact: true }).click();
-  await toast("Asma Call Synthetic: Reached and rebooked for " + fmt(next)).waitFor();
+  await row("Asma Call Synthetic")
+    .getByRole("button", { name: "Rebook", exact: true })
+    .click();
+  await toast(
+    "Asma Call Synthetic: Reached and rebooked for " + fmt(next),
+  ).waitFor();
   await called.getByText(": Reached and rebooked for " + fmt(next)).waitFor();
   assert.equal((await openBooking(reached.id)).due_on, next);
   console.log(
@@ -315,7 +323,9 @@ export async function exerciseLoop2b({ page }) {
   // From 4 pm Karachi the card stays by itself while a child is still not here, without Done.
   const evening = new Date(Date.now() + 18000000).getUTCHours() >= 16;
   if (evening)
-    await end.getByRole("button", { name: "Done" }).waitFor({ state: "detached" });
+    await end
+      .getByRole("button", { name: "Done" })
+      .waitFor({ state: "detached" });
   else await end.waitFor({ state: "detached" });
   console.log(
     "PASS Close the day: booked children who did not come, Rebook for the next clinic day skipping the weekly off day, and Not coming with a reason",

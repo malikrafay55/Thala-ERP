@@ -3,10 +3,7 @@ import { toast } from "sonner";
 import { request } from "../../shared/api/client";
 import type { QueueRow } from "../../shared/api/generated";
 import { formatDate, phoneText, placeName, plural } from "../../shared/format";
-import {
-  nextClinicDay,
-  shortClinicDay,
-} from "../../shared/format/clinicDay";
+import { nextClinicDay, shortClinicDay } from "../../shared/format/clinicDay";
 import { Button } from "../../shared/ui/button";
 import { CancelBookingDialog } from "../transfusions/components/CancelBooking";
 

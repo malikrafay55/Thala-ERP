@@ -246,35 +246,35 @@ export function LocationCascader({
         }}
       />
       <div className="grid min-w-0 content-start">
-      <Combobox
-        label="Village"
-        required={required}
-        disabled={!value.tehsil_id}
-        disabledText="Choose a tehsil first"
-        options={villages.map((v) => ({
-          value: v.id,
-          label: villageLabel(v),
-          hint: usage(counts.get(v.id)),
-        }))}
-        value={value.village_id}
-        placeholder={
-          allowCreate ? "Search or add a village" : "Search villages"
-        }
-        empty={
-          allowCreate
-            ? "Type a name to add it"
-            : "No villages yet. Ask an administrator to add one."
-        }
-        create={allowCreate ? create : undefined}
-        createText={(q, exists) =>
-          exists ? `Add another village named "${q}"` : `Add "${q}"`
-        }
-        change={(id) => {
-          setPrompt(undefined);
-          change({ ...value, village_id: id });
-        }}
-      />
-      {toggle("Search by village name", false)}
+        <Combobox
+          label="Village"
+          required={required}
+          disabled={!value.tehsil_id}
+          disabledText="Choose a tehsil first"
+          options={villages.map((v) => ({
+            value: v.id,
+            label: villageLabel(v),
+            hint: usage(counts.get(v.id)),
+          }))}
+          value={value.village_id}
+          placeholder={
+            allowCreate ? "Search or add a village" : "Search villages"
+          }
+          empty={
+            allowCreate
+              ? "Type a name to add it"
+              : "No villages yet. Ask an administrator to add one."
+          }
+          create={allowCreate ? create : undefined}
+          createText={(q, exists) =>
+            exists ? `Add another village named "${q}"` : `Add "${q}"`
+          }
+          change={(id) => {
+            setPrompt(undefined);
+            change({ ...value, village_id: id });
+          }}
+        />
+        {toggle("Search by village name", false)}
       </div>
       {prompt && (
         <section
