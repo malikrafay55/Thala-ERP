@@ -47,6 +47,8 @@ export type Item = {
   id: Screen;
   label: string;
   allowed: (a: Access) => boolean;
+  /** Reachable (from Home, search and links) but not listed in the sidebar unless it is open. */
+  unlisted?: boolean;
 };
 /** One sidebar destination. A group with one screen opens it directly. */
 export type Group = { name: string; icon: LucideIcon; items: Item[] };
@@ -62,7 +64,7 @@ const HOME_MODULES = ["transfusions", "alerts", "demand", "accounting"];
  * The sidebar destinations and every screen under them, in the order staff use them. The six of
  * the redesign (owner approval, 22 Dec 2026) became seven in 0.1.10: Home replaces Today as the
  * first destination and the landing screen, Today's list and Alerts move under Patients, and the
- * old Dashboard becomes Reports. Each screen keeps the permission rule it had before.
+ * old Dashboard becomes Reports. Today's list is no longer listed in the sidebar (Home opens it). Each screen keeps the permission rule it had before.
  */
 export const groups: Group[] = [
   {
@@ -91,9 +93,11 @@ export const groups: Group[] = [
         allowed: (a) => write(a, "registration"),
       },
       {
+        // Home covers the day; the full list opens from Home's "Open today's list".
         id: "today",
         label: "Today's list",
         allowed: (a) => view(a, "alerts"),
+        unlisted: true,
       },
       {
         id: "alerts",

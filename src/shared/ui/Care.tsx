@@ -1,14 +1,14 @@
 import { Input } from "@/shared/ui/input";
 import type { Profile } from "../api/generated";
 import { DateField } from "./DateField";
+import { isoToday } from "../format/date";
 export type Props = {
   p: Profile;
   add: boolean;
   close: () => void;
   saved: () => Promise<void>;
 };
-export const today = () =>
-  new Date(Date.now() + 18000000).toISOString().slice(0, 10);
+export const today = () => isoToday();
 export const val = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 export const num = (f: FormData, k: string) =>
   val(f, k) ? Number(val(f, k)) : null;

@@ -59,6 +59,7 @@ import { plural } from "../format/text";
 import { CommandSearch } from "./Search";
 import { BackupStatus } from "./BackupIndicator";
 import { hasScreens, type Group, type Screen } from "./navigation";
+import { cn } from "../ui/utils";
 
 export type Crumb = { label: string; go?: () => void };
 
@@ -371,7 +372,9 @@ function AppSidebar({
                     )}
                     {listed && active && (
                       <SidebarMenuSub>
-                        {g.items.map((i) => (
+                        {g.items
+                          .filter((i) => !i.unlisted || i.id === current)
+                          .map((i) => (
                           <SidebarMenuSubItem key={i.id}>
                             <SidebarMenuSubButton
                               asChild
@@ -394,7 +397,7 @@ function AppSidebar({
                               </button>
                             </SidebarMenuSubButton>
                           </SidebarMenuSubItem>
-                        ))}
+                          ))}
                         {g.name === "Settings" && (
                           <SidebarMenuSubItem>
                             <SidebarMenuSubButton
@@ -623,7 +626,13 @@ export function Shell({
         </header>
         <div className="app-strips">{strips}</div>
         <div className="contents">
-          <main className="workspace-main w-full max-w-6xl min-w-0 flex-1 px-8 pt-6 pb-12 max-md:px-4 max-md:pt-4">
+          <main
+            className={cn(
+              "workspace-main w-full min-w-0 flex-1 px-8 pt-6 pb-12 max-md:px-4 max-md:pt-4",
+              // Home is a dashboard of side-by-side cards and uses the full width.
+              current === "home" ? "max-w-none" : "max-w-6xl",
+            )}
+          >
             {back && (
               <Button variant="outline" className="mb-4" onClick={back.go}>
                 <ChevronLeft aria-hidden />
