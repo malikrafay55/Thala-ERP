@@ -300,6 +300,38 @@ pub async fn complete(
     tx.commit().await?;
     Ok(row)
 }
+/// The one rule for a booking whose due date changed, used by every reschedule path (the booking
+/// form, Follow up, the Call sheet and Close the day). Arrival, start and donor times are cleared
+/// only when the booking now falls after today: the child went home and comes back another day.
+/// Moving it to today (or tidying an earlier date) keeps the times a child here today already has.
+pub async fn moved(
+    tx: &mut Tx<'_>,
+    actor: &str,
+    key: &str,
+    old_due: Option<&str>,
+    new_due: Option<&str>,
+) -> Result<()> {
+    if old_due == new_due || !clears_times(new_due, reg::today()) {
+        return Ok(());
+    }
+    if repo::clear_times(tx, key).await? {
+        audit::log(
+            tx,
+            actor,
+            MODULE,
+            key,
+            "STATUS_CHANGE",
+            Some("Arrival times cleared: the booking moved to a later day"),
+        )
+        .await?;
+    }
+    Ok(())
+}
+/// True when a booking now due on `due` can no longer use times recorded up to `today`.
+pub fn clears_times(due: Option<&str>, today: chrono::NaiveDate) -> bool {
+    due.and_then(|d| d.parse::<chrono::NaiveDate>().ok())
+        .is_some_and(|d| d > today)
+}
 pub async fn patch_transfusion(
     s: &App,
     h: &HeaderMap,
@@ -350,19 +382,14 @@ pub async fn patch_transfusion(
         return Err(CONFLICT);
     }
     save(&mut tx, &a, key, &v, Some(&old)).await?;
-    // The clinic-day times belong to the day the booking was for; a booking moved to another day
-    // starts that day afresh.
-    if v.due_on != old.due_on && repo::clear_times(&mut tx, key).await? {
-        audit::log(
-            &mut tx,
-            &a.id,
-            MODULE,
-            key,
-            "STATUS_CHANGE",
-            Some("Arrival times cleared: the booking moved to another day"),
-        )
-        .await?;
-    }
+    moved(
+        &mut tx,
+        &a.id,
+        key,
+        old.due_on.as_deref(),
+        v.due_on.as_deref(),
+    )
+    .await?;
     let mut row = get_transfusion(&mut tx, &a, key).await?;
     if carry {
         let actual = row.actual_donor_id.clone().ok_or(INVALID)?;

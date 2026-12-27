@@ -8481,9 +8481,76 @@ async fn home_follow_up_month_setup_and_settings() {
     assert!(cashier.get("home/month", 200).await["spent_paisa"].is_number());
 }
 
+/// Review loop 2 #1: Follow up's reschedule (also used by the Call sheet) follows the same rule as
+/// the booking form: a child here today stays here when the date moves to today, and the times are
+/// cleared once the booking moves to a later day.
+#[tokio::test]
+async fn follow_up_reschedule_clears_times_only_for_a_later_day() {
+    let (c, _dir, p, db) = Client::fixture().await;
+    let b = c
+        .post("transfusions", json!({"patient_id":p,"due_on":day(0)}), 201)
+        .await;
+    let id = key(&b).to_string();
+    sqlx::query("UPDATE transfusions SET due_on=?1 WHERE id=?2")
+        .bind(day(-3))
+        .bind(&id)
+        .execute(&db)
+        .await
+        .unwrap();
+    let old = c.get(&format!("transfusions/{id}"), 200).await;
+    let here = c
+        .send(
+            "POST",
+            &format!("transfusions/{id}/arrive"),
+            json!({}),
+            rev(&old),
+            200,
+        )
+        .await;
+    let today = c
+        .send(
+            "POST",
+            "alerts/reschedule",
+            json!({"source":{"kind":"transfusion","id":id},"due_on":day(0),"reason":"Here today"}),
+            rev(&here),
+            200,
+        )
+        .await;
+    assert!(today["arrived_at"].is_string());
+    assert_eq!(
+        c.get("home/today", 200).await["rows"][0]["state"],
+        "waiting"
+    );
+    sqlx::query("UPDATE transfusions SET due_on=?1 WHERE id=?2")
+        .bind(day(-1))
+        .bind(&id)
+        .execute(&db)
+        .await
+        .unwrap();
+    let old = c.get(&format!("transfusions/{id}"), 200).await;
+    let later = c
+        .send(
+            "POST",
+            "alerts/reschedule",
+            json!({"source":{"kind":"transfusion","id":id},"due_on":day(4),"reason":"Went home"}),
+            rev(&old),
+            200,
+        )
+        .await;
+    assert!(later["arrived_at"].is_null());
+    assert_eq!(
+        count(
+            &db,
+            &format!("SELECT count(*) FROM audit_logs WHERE record_id='{id}' AND reason='Arrival times cleared: the booking moved to a later day'")
+        )
+        .await,
+        1
+    );
+}
+
 /// 0.1.10 Home: the clinic-day times belong to the day they were written. An arrival is refused on a
-/// booking for a later day, an undo keeps its reason in the audit, a booking moved to another day
-/// loses its times, a booking left from an earlier day reads as overdue and can be marked arrived
+/// booking for a later day, an undo keeps its reason in the audit, a booking moved to a later day
+/// loses its times (by the booking form or Follow up) while one moved to today keeps them, a booking left from an earlier day reads as overdue and can be marked arrived
 /// again, and a change of donor clears the donor's arrival.
 #[tokio::test]
 async fn home_queue_times_belong_to_their_clinic_day() {
@@ -8548,7 +8615,7 @@ async fn home_queue_times_belong_to_their_clinic_day() {
         count(
             &db,
             &audited(
-                "Arrival times cleared: the booking moved to another day",
+                "Arrival times cleared: the booking moved to a later day",
                 &id
             )
         )
@@ -8584,6 +8651,21 @@ async fn home_queue_times_belong_to_their_clinic_day() {
         .await,
         1
     );
+    assert_eq!(
+        c.get("home/today", 200).await["rows"][0]["state"],
+        "waiting"
+    );
+    // Review loop 2 #1: tidying the date to today keeps a child who is here today waiting.
+    let again = c
+        .send(
+            "PATCH",
+            &format!("transfusions/{id}"),
+            json!({"due_on":day(0),"reason":"Date tidied"}),
+            rev(&again),
+            200,
+        )
+        .await;
+    assert!(again["arrived_at"].is_string());
     assert_eq!(
         c.get("home/today", 200).await["rows"][0]["state"],
         "waiting"
