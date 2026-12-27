@@ -95,9 +95,18 @@ export async function finance({
   );
   await click("Back to all donors");
   await page.getByRole("heading", { name: "Donors", exact: true }).waitFor();
+  // The pledge behind is in the summary with a shortcut, and on the donor's list row.
   await page
-    .getByRole("table", { name: "Pledges behind" })
-    .getByText("Synthetic donor")
+    .locator("[data-donor-pledges]")
+    .getByText("Synthetic donor", { exact: true })
+    .waitFor();
+  await page
+    .locator("[data-donor-pledges]")
+    .getByRole("button", { name: "Receive from Synthetic donor" })
+    .waitFor();
+  await page
+    .getByRole("row", { name: "Open Synthetic donor" })
+    .getByText(/^PKR [\d,.]+ behind$/)
     .waitFor();
 
   // Cash book: the donation is money in; a move between accounts and its cancellation.
