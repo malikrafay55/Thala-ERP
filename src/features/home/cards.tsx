@@ -22,7 +22,7 @@ import type {
 } from "../../shared/api/generated";
 import { formatDate, formatMonth, isoToday } from "../../shared/format/date";
 import { rupees } from "../../shared/format/figures";
-import { plural } from "../../shared/format/text";
+import { plural, spaceUnits } from "../../shared/format/text";
 import { Button } from "../../shared/ui/button";
 import { Skeleton } from "../../shared/ui/skeleton";
 import { cn } from "../../shared/ui/utils";
@@ -842,7 +842,7 @@ export function StockCard({
                           : "days to expiry"}
                   </span>
                 </div>
-                <div className="font-semibold">{x.name}</div>
+                <div className="font-semibold">{spaceUnits(x.name)}</div>
                 <div
                   className="relative h-2 rounded bg-off-surface"
                   aria-hidden
