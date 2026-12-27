@@ -136,10 +136,12 @@ GET /stock medicines.V ?medicine_id,low,expiring_days → {medicine_id,remaining
 R(/issues, medicines, Issue)-
 GET /patients/{id}/repeat-preview medicines.V ?month → IssueInput[]
 POST /patients/{id}/repeat medicines.E {month,items:IssueInput[]} → Issue[]
+GET /patients/{id}/usual-medicines medicines.V → UsualMedicine[]
+POST /patients/{id}/usual-medicines medicines.E {items:IssueInput[]} → Issue[]
 R(/aid, aid, Aid)-
 ```
 
-Add sibling reuses Intake with existing family ID. Family edits use explicit PATCH only. Exclude family_id from patient edits. Transfusion create accepts due or completed event, completion fields include mismatch_reason on acknowledged retry. Assignment fields only via demand. Lab reports require media, allow zero values, optional order_id resolves matching order. Comparison requires comma-separated IDs from same patient on 2–5 distinct dates. Stock starts at received. Repeat revalidates all rows atomically. Aid defaults auto_post true. Linked posts are constrained internal operations, never confer manual accounting rights.
+Add sibling reuses Intake with existing family ID. Family edits use explicit PATCH only. Exclude family_id from patient edits. Transfusion create accepts due or completed event, completion fields include mismatch_reason on acknowledged retry. Assignment fields only via demand. Lab reports require media, allow zero values, optional order_id resolves matching order. Comparison requires comma-separated IDs from same patient on 2–5 distinct dates. Stock starts at received. Repeat revalidates all rows atomically. Usual medicines lists the newest issue of each medicine given within 90 days of the child's latest issue (newest first), with the usable batch (remaining above 0, not expired today) that expires soonest, `batch_remaining` for that batch and `remaining` across the medicine's usable batches; `batch_id` is null when none is usable, and `funding` is moved to "in_kind" for a donated batch or from "in_kind" to "general" when the batch is purchased. Its POST issues every line in one transaction under the idempotency key (a retry answers the first save; one refused line, such as INSUFFICIENT_STOCK, issues none); 400 INVALID_INPUT for no lines or a line for another child. Aid defaults auto_post true. Linked posts are constrained internal operations, never confer manual accounting rights.
 
 ## Planning and reporting
 
