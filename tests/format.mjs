@@ -121,3 +121,21 @@ console.log(
     vectors.cases.length +
     " cases)",
 );
+
+// Rebooking from the call sheet and Close the day: the next clinic day skips the weekly off day.
+{
+  const { nextClinicDay, nextDay, shortClinicDay } = await import(
+    "../src/shared/format/clinicDay.ts"
+  );
+  assert.equal(nextDay("2026-12-31"), "2027-01-01");
+  // Sun 27 Dec 2026 is the off day: Saturday and Sunday both rebook to Monday.
+  assert.equal(nextClinicDay("2026-12-26", "sunday"), "2026-12-28");
+  assert.equal(nextClinicDay("2026-12-27", "sunday"), "2026-12-28");
+  assert.equal(nextClinicDay("2026-12-26", "none"), "2026-12-27");
+  assert.equal(nextClinicDay("2026-12-26", null), "2026-12-27");
+  // Fri 1 Jan 2027 is skipped across the year end.
+  assert.equal(nextClinicDay("2026-12-31", "friday"), "2027-01-02");
+  assert.equal(shortClinicDay("2026-12-28", "2026-12-27"), "Mon 28 Dec");
+  assert.equal(shortClinicDay("2027-01-02", "2026-12-31"), "Sat 2 Jan 2027");
+  console.log("PASS next clinic day skips the weekly off day");
+}

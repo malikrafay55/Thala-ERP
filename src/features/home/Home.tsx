@@ -1,5 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Box, FlaskConical, Plus, UserPlus } from "lucide-react";
+import {
+  Box,
+  CalendarCheck,
+  FlaskConical,
+  Plus,
+  UserPlus,
+} from "lucide-react";
 import { toast } from "sonner";
 import type {
   AlertRow,
@@ -72,6 +78,7 @@ import {
   weekdayName,
   type Pick,
 } from "./rules";
+import { afterHours, EndOfDay } from "./EndOfDay";
 
 /**
  * One read that keeps the last good data. A `live` read refreshes soon after any save (several
@@ -239,6 +246,8 @@ export function Home({
   const [undo, setUndo] = useState<{ id: string; step: Undo }>();
   const [recording, setRecording] = useState<Profile>();
   const [moving, setMoving] = useState<Transfusion>();
+  // Close the day: opened from its button, or shown by itself from 4 pm (Karachi).
+  const [closing, setClosing] = useState(false);
   const rowOf = (id: string) =>
     today.data?.rows.find((x) => x.transfusion_id === id);
 
@@ -855,6 +864,29 @@ export function Home({
       !firstRun,
     );
   }
+  const notCome = rows.filter((r) => r.state === "not_here");
+  add(
+    record && !firstRun && !accounts && !!c && c.booked > 0,
+    "Close the day",
+    "E",
+    <CalendarCheck aria-hidden />,
+    () => setClosing(true),
+  );
+  const endCard = queueView &&
+    !firstRun &&
+    !!c &&
+    c.booked > 0 &&
+    (closing || (afterHours(now) && notCome.length > 0)) && (
+      <EndOfDay
+        rows={notCome}
+        day={day}
+        off={settings.data?.weekly_off}
+        canAct={record}
+        open={openRow}
+        changed={() => today.retry()}
+        close={closing ? () => setClosing(false) : undefined}
+      />
+    );
   const keys: Shortcuts = { N: nextKey };
   for (const b of buttons) keys[b.key] = b.run;
   useShortcuts(keys);
@@ -1065,6 +1097,7 @@ export function Home({
           </div>
         )}
       </div>
+      {endCard}
       {!firstRun && next}
       {(left.length > 0 || right.length > 0) && (
         <div

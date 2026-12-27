@@ -139,8 +139,11 @@ export function File({
   select,
   removed,
   visit = false,
+  book = false,
 }: {
   initial: Profile;
+  /** Open with the Schedule transfusion sheet showing. */
+  book?: boolean;
   /** Open with the Record visit sheet showing. */
   visit?: boolean;
   edit: boolean;
@@ -282,7 +285,7 @@ export function File({
   }, []);
   const [adding, setAdding] = useState<Adding>();
   const [recording, setRecording] = useState(visit && canRecord);
-  const [scheduling, setScheduling] = useState(false);
+  const [scheduling, setScheduling] = useState(book);
   const [moving, setMoving] = useState<Transfusion>();
   const [cancelling, setCancelling] = useState<Transfusion>();
   const [mode, open] = useState<Mode>();
@@ -1325,7 +1328,7 @@ export function File({
           }}
         />
       )}
-      {scheduling && (
+      {scheduling && may("transfusions") && (
         <ScheduleTransfusion
           p={p}
           close={() => setScheduling(false)}

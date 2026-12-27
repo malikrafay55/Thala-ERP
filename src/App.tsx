@@ -44,6 +44,9 @@ const Reports = lazy(async () => ({
 const Queues = lazy(async () => ({
   default: (await import("./features/alerts")).Queues,
 }));
+const CallSheet = lazy(async () => ({
+  default: (await import("./features/alerts")).CallSheet,
+}));
 const Board = lazy(async () => ({
   default: (await import("./features/demand")).Board,
 }));
@@ -98,6 +101,8 @@ type Place = {
   patient?: string;
   /** Open the profile straight on Record visit (transfusion form). */
   visit?: boolean;
+  /** Open the profile straight on Schedule transfusion (after Register and book). */
+  book?: boolean;
   medicine?: string;
   /** Stock: open the receive form for `medicine` (else just show it). */
   receive?: boolean;
@@ -421,10 +426,12 @@ export default function App() {
         leaveThen(() => go({ screen: "patients", patient: place.from })),
     };
   }
-  const openPatient = (id: string, visit?: boolean) => {
+  const openPatient = (id: string, visit?: boolean, book?: boolean) => {
     titleFor(id);
     go(
-      id ? { screen: "patients", patient: id, visit } : { screen: "patients" },
+      id
+        ? { screen: "patients", patient: id, visit, book }
+        : { screen: "patients" },
     );
   };
   const register = (family?: string, from?: string) =>
@@ -447,6 +454,7 @@ export default function App() {
             edit={canEdit(p, "registration")}
             record={canEdit(p, "transfusions")}
             visit={!!place.visit}
+            book={!!place.book}
             remove={superAdmin || p.registration === "full_void"}
             start={(family) => register(family, place.patient)}
             title={setTitle}
@@ -461,9 +469,9 @@ export default function App() {
             family={place.family ?? ""}
             locations={can(p, "locations")}
             addVillages={canEdit(p, "locations")}
-            finish={(id) =>
+            finish={(id, book) =>
               id
-                ? openPatient(id)
+                ? openPatient(id, false, book)
                 : place.from
                   ? openPatient(place.from)
                   : navigate("patients")
@@ -530,6 +538,8 @@ export default function App() {
             stock={stock}
           />
         );
+      case "calls":
+        return <CallSheet p={p} open={openPatient} />;
       case "demand":
         return <Board p={p} />;
       case "blood_donors":
