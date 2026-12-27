@@ -127,7 +127,7 @@ export async function exerciseLoop2Review({ page }) {
       (t) => !t.performed_on && !t.cancelled_at,
     );
 
-  // 1. Booked for later this week: Move to today and mark arrived -----------------------------
+  // 1. Booked for later this week: moved to today and marked arrived --------------------------
   const name = "Usman Early Synthetic";
   const early = await child(
     name,
@@ -180,12 +180,15 @@ export async function exerciseLoop2Review({ page }) {
   const [, m, d] = day(2).split("-").map(Number);
   const pick = who.getByRole("button", { name: new RegExp("^" + name) });
   assert.equal(await pick.count(), 1, "listed once, under later this week");
-  const line = await pick.locator("small").last().textContent();
+  await who
+    .getByText(
+      "Choosing one moves the booking to today and marks the child arrived.",
+    )
+    .waitFor();
+  const line = await pick.locator("span").last().textContent();
   assert.match(
     line,
-    new RegExp(
-      `^Booked for [A-Z][a-z]{2} ${d} ${MONTHS[m - 1]}\\. Move to today and mark arrived\\.$`,
-    ),
+    new RegExp(`^A\\+, booked for [A-Z][a-z]{2} ${d} ${MONTHS[m - 1]}$`),
   );
   await pick.click();
   await who.waitFor({ state: "hidden" });
@@ -203,7 +206,7 @@ export async function exerciseLoop2Review({ page }) {
     "no longer booked for later",
   );
   console.log(
-    "PASS Who has arrived: a child booked for later this week is listed under Booked for later this week; Move to today and mark arrived moves the booking to today and the child waits in the queue",
+    "PASS Who has arrived: a child booked for later this week is listed under Booked for later this week; choosing them moves the booking to today and the child waits in the queue",
   );
 
   // 2. Schedule transfusion on the weekly off day ---------------------------------------------

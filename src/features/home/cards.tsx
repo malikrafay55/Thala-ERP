@@ -542,8 +542,14 @@ export function ArrivePicker({
             </li>
           )}
           {soon.length > 0 && (
-            <li className="pt-3 pb-1 text-caption font-semibold text-muted-foreground">
-              Booked for later this week
+            <li className="grid gap-0.5 pt-3 pb-1">
+              <span className="text-caption font-semibold text-muted-foreground">
+                Booked for later this week
+              </span>
+              <span className="text-caption text-muted-foreground">
+                Choosing one moves the booking to today and marks the child
+                arrived.
+              </span>
             </li>
           )}
           {soon.map((r) => (
@@ -551,19 +557,19 @@ export function ArrivePicker({
               <button
                 type="button"
                 onClick={() => moveAndMark?.(r)}
-                className="grid w-full gap-0.5 rounded-sm px-1 py-2 text-left hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-baseline gap-3 rounded-sm px-1 py-2 text-left hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
               >
-                <span className="flex min-w-0 items-baseline justify-between gap-3">
-                  <b className="truncate">{r.name}</b>
-                  <small className="shrink-0 text-caption text-muted-foreground">
-                    {r.reg_no + ", " + groupName(r.blood_group)}
+                <span className="min-w-0">
+                  <b className="block truncate">{r.name}</b>
+                  <small className="text-caption text-muted-foreground">
+                    {r.reg_no + ", " + r.place.split(", ")[0]}
                   </small>
                 </span>
-                <small className="text-caption text-muted-foreground">
-                  {"Booked for " +
-                    shortDay(r.due_on ?? "") +
-                    ". Move to today and mark arrived."}
-                </small>
+                <span className="text-caption text-muted-foreground">
+                  {groupName(r.blood_group) +
+                    ", booked for " +
+                    shortDay(r.due_on ?? "")}
+                </span>
               </button>
             </li>
           ))}
