@@ -197,7 +197,8 @@ export async function exerciseM4({ page, base, bearer }) {
   // One action per row.
   assert.equal(await row.getByRole("button").count(), 2); // name link + action
   await row.getByRole("button", { name: "Call parent" }).click();
-  await toast(/03004440001/).waitFor();
+  // The toast writes the number the way every screen does (0300 4440001).
+  await toast(/0300 4440001/).waitFor();
   const stockRow = main
     .getByRole("region", { name: "Low stock and expiring" })
     .locator("li");

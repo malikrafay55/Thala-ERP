@@ -544,7 +544,7 @@ try {
       await click("Save record");
       await donorRow.getByText("Ready now", { exact: true }).waitFor();
       await click("Blood demand");
-      await click("B+");
+      await click("Arrange B+");
       await click("Assign to child");
       await click("Blood arranged");
       await page
