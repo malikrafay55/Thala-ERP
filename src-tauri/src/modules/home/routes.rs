@@ -10,6 +10,10 @@ pub fn router() -> Router<App> {
         .route("/home/follow-up", get(follow_up))
         .route("/home/month", get(month))
         .route("/home/setup", get(setup))
+        .route("/home/early", get(early))
+}
+async fn early(State(s): State<App>, h: HeaderMap) -> Result<Json<Envelope<Vec<QueueRow>>>> {
+    Ok(ok(service::early(&s, &h).await?))
 }
 async fn today(State(s): State<App>, h: HeaderMap) -> Result<Json<Envelope<HomeToday>>> {
     Ok(ok(service::today(&s, &h).await?))

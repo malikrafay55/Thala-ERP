@@ -471,20 +471,25 @@ export function QueueCard({
 /** Picks the child who has just come in, from those booked and not here yet. */
 export function ArrivePicker({
   rows,
+  early = [],
   mark,
+  moveAndMark,
   close,
 }: {
   rows: QueueRow[];
+  /** Bookings for the next 7 days: a child who walks in early (review loop 2 #11). */
+  early?: QueueRow[];
   mark: (r: QueueRow) => void;
+  moveAndMark?: (r: QueueRow) => void;
   close: () => void;
 }) {
   const [q, setQ] = useState("");
   const words = q.trim().toLowerCase();
-  const hits = rows.filter(
-    (r) =>
-      !words ||
-      (r.name + " " + r.reg_no + " " + r.place).toLowerCase().includes(words),
-  );
+  const match = (r: QueueRow) =>
+    !words ||
+    (r.name + " " + r.reg_no + " " + r.place).toLowerCase().includes(words);
+  const hits = rows.filter(match);
+  const soon = moveAndMark ? early.filter(match) : [];
   return (
     <Dialog open onOpenChange={(o) => !o && close()}>
       <DialogContent className="max-w-md">
@@ -501,7 +506,7 @@ export function ArrivePicker({
           value={q}
           onChange={(e) => setQ(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && hits.length === 1) {
+            if (e.key === "Enter" && hits.length === 1 && soon.length === 0) {
               e.preventDefault();
               mark(hits[0]);
             }
@@ -530,12 +535,38 @@ export function ArrivePicker({
               </button>
             </li>
           ))}
-          {hits.length === 0 && (
+          {hits.length === 0 && soon.length === 0 && (
             <li className="py-3 text-muted-foreground">
               No child booked here matches. A child without a booking can be
               recorded with Record visit.
             </li>
           )}
+          {soon.length > 0 && (
+            <li className="pt-3 pb-1 text-caption font-semibold text-muted-foreground">
+              Booked for later this week
+            </li>
+          )}
+          {soon.map((r) => (
+            <li key={r.transfusion_id} className="border-b last:border-b-0">
+              <button
+                type="button"
+                onClick={() => moveAndMark?.(r)}
+                className="grid w-full gap-0.5 rounded-sm px-1 py-2 text-left hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              >
+                <span className="flex min-w-0 items-baseline justify-between gap-3">
+                  <b className="truncate">{r.name}</b>
+                  <small className="shrink-0 text-caption text-muted-foreground">
+                    {r.reg_no + ", " + groupName(r.blood_group)}
+                  </small>
+                </span>
+                <small className="text-caption text-muted-foreground">
+                  {"Booked for " +
+                    shortDay(r.due_on ?? "") +
+                    ". Move to today and mark arrived."}
+                </small>
+              </button>
+            </li>
+          ))}
         </ul>
       </DialogContent>
     </Dialog>

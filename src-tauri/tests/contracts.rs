@@ -8520,6 +8520,50 @@ async fn home_follow_up_month_setup_and_settings() {
     assert!(cashier.get("home/month", 200).await["spent_paisa"].is_number());
 }
 
+/// Review loop 2 #11: bookings for the next 7 days are offered to the Who has arrived picker, and a
+/// child who walks in early is moved to today and then marked arrived.
+#[tokio::test]
+async fn early_walk_in_moves_to_today_and_arrives() {
+    let (c, _dir, p, _db) = Client::fixture().await;
+    let b = c
+        .post("transfusions", json!({"patient_id":p,"due_on":day(3)}), 201)
+        .await;
+    let id = key(&b).to_string();
+    let early = c.get("home/early", 200).await;
+    let rows = early.as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["transfusion_id"], id.as_str());
+    assert_eq!(rows[0]["state"], "early");
+    assert_eq!(rows[0]["due_on"], day(3));
+    let moved = c
+        .send(
+            "PATCH",
+            &format!("transfusions/{id}"),
+            json!({"due_on":day(0),"reason":"Came early"}),
+            rows[0]["updated_at"].as_str().unwrap(),
+            200,
+        )
+        .await;
+    c.send(
+        "POST",
+        &format!("transfusions/{id}/arrive"),
+        json!({}),
+        rev(&moved),
+        200,
+    )
+    .await;
+    assert!(c
+        .get("home/early", 200)
+        .await
+        .as_array()
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        c.get("home/today", 200).await["rows"][0]["state"],
+        "waiting"
+    );
+}
+
 /// Review loop 2 #2: the donor step waits for the booked day, as the child's arrival does.
 #[tokio::test]
 async fn donor_arrival_waits_for_the_booked_day() {

@@ -174,6 +174,37 @@ pub async fn today(s: &App, h: &HeaderMap) -> Result<HomeToday> {
     })
 }
 
+/// Bookings due in the next 7 days (not today), for the Who has arrived picker: a child who walks
+/// in early is moved to today and then marked arrived (review loop 2 #11). Arrival times are not
+/// sent (none count before the booked day). Needs view on transfusions; the photo and phone need
+/// view on registration, the donor's name view on blood donors.
+pub async fn early(s: &App, h: &HeaderMap) -> Result<Vec<QueueRow>> {
+    let (mut tx, a) = auth::access(s, h, "transfusions", false).await?;
+    let day = reg::today();
+    let identity = rbac::check(&a.grants, "registration", false).is_ok();
+    let donors = rbac::check(&a.grants, "blood_donors", false).is_ok();
+    let mut rows = repo::early(
+        &mut tx,
+        &(day + Duration::days(1)).to_string(),
+        &(day + Duration::days(7)).to_string(),
+    )
+    .await?;
+    for r in &mut rows {
+        r.state = "early".into();
+        r.arrived_at = None;
+        r.started_at = None;
+        r.donor_arrived_at = None;
+        if !identity {
+            r.photo_id = None;
+            r.phone = None;
+        }
+        if !donors {
+            r.assigned_donor_name = None;
+        }
+    }
+    Ok(rows)
+}
+
 /// The alert rows Home lists under Follow up and Stock (needs view on alerts), with each child's
 /// last Hb, each low item's days of cover, and two kinds the alert list does not have: a chelator
 /// running out (`medicine_due`, view on medicines) and a ferritin test due by the clinic's interval

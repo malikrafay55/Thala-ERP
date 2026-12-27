@@ -7,11 +7,24 @@ fn ids(list: &[&str]) -> Result<String> {
 }
 /// Open bookings of active children due from `since` to `today`, and every visit performed today.
 /// Two arms so each reads by its own index: the open one by `ix_transfusions_open_due`.
-pub async fn queue(tx: &mut Tx<'_>, today: &str, since: &str) -> Result<Vec<QueueRow>> {
-    let cols = format!("t.id transfusion_id,p.id patient_id,p.full_name name,p.reg_no,v.name||', '||tt.name place,p.blood_group,
+/// Open bookings due from `from` to `to`, both included, of active children, by due date then
+/// registration number: the children who may walk in early.
+pub async fn early(tx: &mut Tx<'_>, from: &str, to: &str) -> Result<Vec<QueueRow>> {
+    let cols = queue_cols();
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {cols}
+        WHERE t.performed_on IS NULL AND t.deleted_at IS NULL AND t.cancelled_at IS NULL AND t.due_on>=?1 AND t.due_on<=?2
+          AND p.deleted_at IS NULL AND p.lifecycle_status='active'
+        ORDER BY t.due_on,p.reg_no,t.id")))
+        .bind(from).bind(to).fetch_all(&mut **tx).await?)
+}
+fn queue_cols() -> String {
+    format!("t.id transfusion_id,p.id patient_id,p.full_name name,p.reg_no,v.name||', '||tt.name place,p.blood_group,
         t.due_on,t.arrived_at,t.started_at,t.performed_on,t.arrangement_status,
         (SELECT b.name FROM blood_donors b WHERE b.id=t.assigned_donor_id) assigned_donor_name,t.donor_arrived_at,t.updated_at,{PHOTO} photo_id,p.phone
-        FROM transfusions t JOIN patients p ON p.id=t.patient_id JOIN villages v ON v.id=p.village_id JOIN tehsils tt ON tt.id=v.tehsil_id");
+        FROM transfusions t JOIN patients p ON p.id=t.patient_id JOIN villages v ON v.id=p.village_id JOIN tehsils tt ON tt.id=v.tehsil_id")
+}
+pub async fn queue(tx: &mut Tx<'_>, today: &str, since: &str) -> Result<Vec<QueueRow>> {
+    let cols = queue_cols();
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {cols}
         WHERE t.performed_on IS NULL AND t.deleted_at IS NULL AND t.cancelled_at IS NULL AND t.due_on<=?1 AND t.due_on>=?2
           AND p.deleted_at IS NULL AND p.lifecycle_status='active'

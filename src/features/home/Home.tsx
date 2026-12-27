@@ -247,6 +247,8 @@ export function Home({
   const inFlight = useRef(new Set<string>());
   const [pending, setPending] = useState<string[]>([]);
   const [picking, setPicking] = useState(false);
+  // Bookings for the next 7 days, read when the picker opens (review loop 2 #11).
+  const early = useLive<QueueRow[]>(picking ? "/home/early" : "", false);
   const [undo, setUndo] = useState<{ id: string; step: Undo }>();
   const [recording, setRecording] = useState<Profile>();
   const [moving, setMoving] = useState<Transfusion>();
@@ -317,6 +319,36 @@ export function Home({
           },
         },
       );
+  }
+  /** A child booked for a later day walks in: the booking moves to today, then the child is marked
+   * arrived. Moving it keeps nothing from another day, so it starts afresh. */
+  async function arriveEarly(r: QueueRow) {
+    const id = r.transfusion_id;
+    if (inFlight.current.has(id)) return;
+    let moved: Transfusion;
+    try {
+      moved = (
+        await request<Transfusion>(
+          "/transfusions/" + id,
+          "PATCH",
+          {
+            due_on: day,
+            reason: "Came early, booked for " + formatDate(r.due_on ?? day),
+          },
+          r.updated_at,
+        )
+      ).data;
+    } catch (e) {
+      toast.error((e as Error).message);
+      return;
+    }
+    await arrive({
+      ...r,
+      due_on: day,
+      updated_at: moved.updated_at,
+      state: "not_here",
+    });
+    today.retry();
   }
   /** Record visit over Home, linked to the booking, with its donor and amount filled in. */
   async function recordVisit(r: QueueRow) {
@@ -1136,10 +1168,15 @@ export function Home({
           rows={rows.filter(
             (r) => r.state === "not_here" || r.state === "overdue",
           )}
+          early={early.data ?? []}
           close={() => setPicking(false)}
           mark={(r) => {
             setPicking(false);
             void arrive(r);
+          }}
+          moveAndMark={(r) => {
+            setPicking(false);
+            void arriveEarly(r);
           }}
         />
       )}
