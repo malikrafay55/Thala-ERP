@@ -74,6 +74,7 @@ import {
 import { rupees } from "../../../shared/format/figures";
 import {
   formatDate,
+  groupText,
   isoToday,
   joinParts,
   phoneText,
@@ -474,7 +475,7 @@ export function File({
           <span className="text-lead font-semibold">{c.full_name}</span>
           <span className="text-muted-foreground tabular-nums">{c.reg_no}</span>
           <span className="text-body">
-            Blood group {c.blood_group}
+            Blood group {groupText(c.blood_group)}
             {p.transfusions && (
               <>
                 <span className="text-muted-foreground">
@@ -550,7 +551,7 @@ export function File({
                   </span>
                   {compact && (
                     <span className="text-body">
-                      Blood group {c.blood_group}
+                      Blood group {groupText(c.blood_group)}
                       {p.transfusions && (
                         <>
                           <span className="text-muted-foreground">
@@ -761,7 +762,7 @@ export function File({
               data-facts
             >
               <Fact label="Age">{ageText(p.age_months)}</Fact>
-              <Fact label="Blood group">{c.blood_group}</Fact>
+              <Fact label="Blood group">{groupText(c.blood_group)}</Fact>
               <Fact label="Village">{placeName(p.area)}</Fact>
               <Fact label="Phone">
                 <span className="tabular-nums">
@@ -1037,7 +1038,7 @@ export function File({
                   ["Date of birth", formatDate(c.dob)],
                   ["B-Form", c.b_form],
                   ["Address", c.address],
-                  ["Second phone", c.secondary_phone],
+                  ["Second phone", phoneText(c.secondary_phone)],
                   ["Treatment before", c.previous_treatments],
                   [
                     "Spleen removed",

@@ -40,6 +40,7 @@ import { ApiError, request } from "../../../shared/api/client";
 import { RemotePicker } from "../../../shared/components/RemotePicker";
 import {
   formatDate,
+  groupText,
   joinParts,
   phoneText,
   placeName,
@@ -368,7 +369,7 @@ export function Donors({
       },
       {
         id: "blood_group",
-        accessorFn: (d) => d.blood_group,
+        accessorFn: (d) => groupText(d.blood_group),
         header: "Blood group",
         meta: { className: "whitespace-nowrap" },
       },
@@ -599,7 +600,7 @@ export function Donors({
               {history &&
                 history.name +
                   ", blood group " +
-                  history.blood_group +
+                  groupText(history.blood_group) +
                   ". Each donation keeps its date and centre."}
             </SheetDescription>
           </SheetHeader>
@@ -622,7 +623,7 @@ export function Donors({
       {target && (
         <ArchiveDialog
           title="Delete blood donor"
-          subject={`${target.name} (${target.blood_group}, ${target.phone})`}
+          subject={`${target.name} (${groupText(target.blood_group)}, ${phoneText(target.phone)})`}
           warning={
             target.reserved
               ? "This donor is assigned to an upcoming transfusion. Deleting releases that assignment back to pending."
@@ -668,8 +669,8 @@ export function Donors({
             exclude={donation.donor_id}
             pick={setChosen}
             option={(d) => ({
-              label: d.name + " (" + d.blood_group + ")",
-              hint: joinParts([d.phone, placeName(d.area)]),
+              label: d.name + " (" + groupText(d.blood_group) + ")",
+              hint: joinParts([phoneText(d.phone), placeName(d.area)]),
             })}
           />
           {chosen && deferred(chosen) && (
@@ -686,7 +687,7 @@ export function Donors({
           title={mode}
           description={
             mode === "Log donation" && row
-              ? row.name + ", blood group " + row.blood_group
+              ? row.name + ", blood group " + groupText(row.blood_group)
               : undefined
           }
           close={() => open("")}

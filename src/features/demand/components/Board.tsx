@@ -22,7 +22,12 @@ import {
 } from "../../../shared/ui/Filters";
 import { Tabs, TabsList, TabsTrigger } from "../../../shared/ui/tabs";
 import { labelOf, type Choice } from "../../../shared/ui/vocab";
-import { formatDate, plural } from "../../../shared/format";
+import {
+  formatDate,
+  groupText,
+  phoneText,
+  plural,
+} from "../../../shared/format";
 import { cn } from "../../../shared/ui/utils";
 import type {
   DemandRow,
@@ -120,10 +125,10 @@ export function Grid({
                     className="w-14 justify-start font-semibold hover:bg-transparent hover:underline"
                     onClick={() => choose(r.group)}
                   >
-                    {r.group}
+                    {groupText(r.group)}
                   </Button>
                 ) : (
-                  r.group
+                  groupText(r.group)
                 )}
               </th>
               {COLUMNS.map(([k]) => (
@@ -211,7 +216,7 @@ export function GroupBars({
             )}
           >
             <span className={cn("font-bold", r.shortage && "text-danger")}>
-              {r.group}
+              {groupText(r.group)}
             </span>
             <div className="grid gap-1">
               <div
@@ -254,7 +259,7 @@ export function GroupBars({
                 <Button
                   size="sm"
                   variant={r.shortage ? "default" : "outline"}
-                  aria-label={"Arrange " + r.group}
+                  aria-label={"Arrange " + groupText(r.group)}
                   onClick={() => choose(r.group)}
                 >
                   Arrange
@@ -438,11 +443,11 @@ export function Board({ p }: { p: Access }) {
       <section
         id="demand-arrangements"
         className="grid scroll-mt-20 gap-4"
-        aria-label={group + " arrangements"}
+        aria-label={groupText(group) + " arrangements"}
       >
         <div className="flex flex-wrap items-end gap-x-6 gap-y-3 border-b pb-3">
           <h2 className="mr-auto text-title font-semibold">
-            {group} arrangements
+            {groupText(group)} arrangements
           </h2>
           <FilterSelect
             label="Due"
@@ -478,7 +483,7 @@ export function Board({ p }: { p: Access }) {
             {kids.error}
             {!child && (
               <p className="text-sm text-muted-foreground">
-                No {group} children need blood in this period.
+                No {groupText(group)} children need blood in this period.
               </p>
             )}
             <ul className="border-t">
@@ -572,8 +577,8 @@ export function Board({ p }: { p: Access }) {
             {pool.error}
             {!pool.error && !pool.rows.length && (
               <p className="text-sm text-muted-foreground">
-                No {group} donors are free. Every eligible donor may already be
-                assigned.
+                No {groupText(group)} donors are free. Every eligible donor may
+                already be assigned.
               </p>
             )}
             <ul className="border-t">
@@ -588,10 +593,11 @@ export function Board({ p }: { p: Access }) {
                     </div>
                     {x.blood_group !== group && (
                       <div className="font-medium text-warn">
-                        Blood group {x.blood_group}, compatible with {group}
+                        Blood group {groupText(x.blood_group)}, compatible with{" "}
+                        {groupText(group)}
                       </div>
                     )}
-                    <div className="tabular-nums">{x.phone}</div>
+                    <div className="tabular-nums">{phoneText(x.phone)}</div>
                     <div className="text-muted-foreground">{x.area}</div>
                   </div>
                   <div className="flex flex-wrap items-center justify-end gap-2">
@@ -628,11 +634,11 @@ export function Board({ p }: { p: Access }) {
           description={
             other.name +
             " is " +
-            other.blood_group +
+            groupText(other.blood_group) +
             " and " +
             child.name +
             " needs " +
-            group +
+            groupText(group) +
             ". The groups are compatible. Write why this donor is used; the note is kept in the audit log."
           }
           submitLabel="Assign to child"

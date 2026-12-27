@@ -153,10 +153,14 @@ export async function exerciseM8({ page, browser }) {
     );
   assert.deepEqual(
     body.map((r) => r[0]),
-    ["A+", "A-", "B+", "B-", "O+", "O-", "AB+", "AB-"],
+    ["A+", "A\u2212", "B+", "B\u2212", "O+", "O\u2212", "AB+", "AB\u2212"],
   );
   const api = await call("GET", "/reports/blood-groups?month=" + month);
-  assert.deepEqual(body, api.rows.slice(0, 8));
+  // The screen writes the minus sign; the report data and CSV keep "B-".
+  assert.deepEqual(
+    body,
+    api.rows.slice(0, 8).map(([g, n]) => [g.replace("-", "\u2212"), n]),
+  );
   const total = await groups.locator("tfoot [data-total] td").allTextContents();
   assert.equal(total[0], "Total");
   assert.equal(
@@ -441,7 +445,10 @@ export async function exerciseM8({ page, browser }) {
   // plain errors.
   await other.getByRole("heading", { name: "Sign in to Thalas" }).waitFor();
   assert.equal(
-    await other.locator("main").getByText(/live clinic records/).count(),
+    await other
+      .locator("main")
+      .getByText(/live clinic records/)
+      .count(),
     0,
   );
   assert.equal(

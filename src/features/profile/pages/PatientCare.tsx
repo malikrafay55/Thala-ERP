@@ -21,7 +21,12 @@ import { EmptyState } from "../../../shared/ui/states";
 import { PersonAvatar } from "../../../shared/ui/PersonAvatar";
 import { ArchiveDialog } from "../../../shared/components/ArchiveDialog";
 import { useEmergency } from "../../../shared/ui/License";
-import { formatDate, isoToday, plural } from "../../../shared/format";
+import {
+  formatDate,
+  groupText,
+  isoToday,
+  plural,
+} from "../../../shared/format";
 
 /** Status filter: the four lifecycle choices staff ask for (M1 `lifecycle` filter). */
 const STATUS_TABS: [value: string, label: string][] = [
@@ -264,7 +269,7 @@ export function PatientCare({
       },
       {
         id: "blood_group",
-        accessorFn: (r) => r.blood_group,
+        accessorFn: (r) => groupText(r.blood_group),
         header: "Blood group",
         enableSorting: false,
         meta: { className: "max-lg:hidden whitespace-nowrap" },

@@ -514,7 +514,7 @@ export async function exerciseM4({ page, base, bearer }) {
     })
     .check();
   const offer = main.locator("li").filter({ hasText: "Omar M4 Other" });
-  await offer.getByText("Blood group O-, compatible with O+").waitFor();
+  await offer.getByText("Blood group O\u2212, compatible with O+").waitFor();
   await offer.getByRole("button", { name: "Assign to child" }).click();
   const note = page.getByRole("dialog", {
     name: "Assign a donor of another group",
