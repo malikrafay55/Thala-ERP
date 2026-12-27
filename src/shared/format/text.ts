@@ -54,3 +54,30 @@ export function placeName(place: string | null | undefined): string {
     .filter((p, i) => i === 0 || p.toLowerCase() !== parts[i - 1].toLowerCase())
     .join(", ");
 }
+
+/** A blood group with a real minus sign, as on Home: "B−", "AB+". Values stay "B-" in data and CSV. */
+export function groupText(group: string | null | undefined): string {
+  return (group ?? "").replace("-", "\u2212");
+}
+
+/**
+ * A medicine strength or any text holding one, with a space before each unit:
+ * "500mg" reads "500 mg" and "120mg/5ml" reads "120 mg/5 ml". Only a number followed
+ * directly by a dose unit changes, so names and codes stay as entered.
+ */
+export function spaceUnits(text: string | null | undefined): string {
+  return (text ?? "").replace(
+    /(\d)(mg|mcg|µg|g|ml|mL|l|L|IU|iu|mmol|mEq|units?)(?![A-Za-z])/g,
+    "$1 $2",
+  );
+}
+
+const SUPERSCRIPT = "⁰¹²³⁴⁵⁶⁷⁸⁹";
+/** A lab unit as printed on a report: "10^9/L" reads "×10⁹/L". Stored units are unchanged. */
+export function labUnit(unit: string | null | undefined): string {
+  return (unit ?? "").replace(
+    /(?:[x×*]\s*)?10\^(\d+)/g,
+    (_, p: string) =>
+      "×10" + Array.from(p, (d) => SUPERSCRIPT[Number(d)]).join(""),
+  );
+}

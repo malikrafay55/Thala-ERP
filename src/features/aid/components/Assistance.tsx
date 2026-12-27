@@ -252,9 +252,7 @@ export function Assistance({
           <label>
             Payment account
             <NativeSelect key={method} name="account_id" required>
-              {!available?.length && (
-                <option value="">Select an account</option>
-              )}
+              {!available?.length && <option value="">Choose account</option>}
               {available?.map((a) => (
                 <option value={a.id} key={a.id}>
                   {a.name}

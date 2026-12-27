@@ -38,7 +38,7 @@ export const CODES: { value: string; code: string; word: string }[] = [
   { value: "paid_leave", code: "PL", word: "Paid leave" },
   { value: "half_day", code: "H", word: "Half day" },
   { value: "public_holiday", code: "PH", word: "Public holiday" },
-  { value: "weekly_off", code: "OFF", word: "Weekly off" },
+  { value: "weekly_off", code: "Off", word: "Weekly off" },
 ];
 const byValue = Object.fromEntries(CODES.map((c) => [c.value, c]));
 const next = (v: string | undefined) =>
@@ -99,7 +99,7 @@ const weekday = (iso: string) => new Date(iso + "T00:00:00Z").getUTCDay();
 
 /**
  * Attendance for one month: a row per person, a box per day. Click a box to move it
- * through P, A, PL, H, PH, OFF. The server says whether the month is locked by an
+ * through P, A, PL, H, PH, Off. The server says whether the month is locked by an
  * approved salary; the grid stays read only until it knows.
  */
 export function AttendanceGrid({
@@ -563,7 +563,7 @@ export function AttendanceGrid({
                             !v &&
                               can &&
                               !off &&
-                              "outline-1 -outline-offset-[7px] outline-input outline-dashed dark:outline-muted-foreground/60",
+                              "outline-1 -outline-offset-[7px] outline-input outline-dashed dark:outline-muted-foreground",
                             v && STYLE[v],
                             changed &&
                               "underline decoration-2 underline-offset-2",

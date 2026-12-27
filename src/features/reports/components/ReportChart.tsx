@@ -8,7 +8,7 @@ import {
   YAxis,
 } from "recharts";
 import type { Report } from "../../../shared/api/generated";
-import { formatDate } from "../../../shared/format";
+import { formatDate, groupText, spaceUnits } from "../../../shared/format";
 
 /** One bar per label; `values` holds one number per series. */
 export type ChartPoint = { label: string; values: number[] };
@@ -28,7 +28,7 @@ const num = (v: string | undefined) => {
   return Number.isFinite(n) ? n : 0;
 };
 const joined = (...parts: (string | undefined)[]) =>
-  parts.filter((x) => x && x.trim()).join(" ");
+  spaceUnits(parts.filter((x) => x && x.trim()).join(" "));
 
 /** Adds rows that share a label (the same category in two funds) into one bar. */
 function sum(
@@ -66,7 +66,10 @@ export function chartFor(key: string, r: Report): ChartData | undefined {
     case "blood-groups":
       data = {
         series: ["Active children"],
-        points: rows.map((x) => ({ label: x[0], values: [num(x[1])] })),
+        points: rows.map((x) => ({
+          label: groupText(x[0]),
+          values: [num(x[1])],
+        })),
       };
       break;
     case "dispensed":

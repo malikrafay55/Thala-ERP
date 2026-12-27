@@ -832,7 +832,7 @@ export function Giving({
                 : await post<FinancialDonor>("/financial-donors", f, v);
               search("");
               set(r.data.id);
-              toast.success("Saved", { description: v.name + " is saved." });
+              toast.success(v.name + (old ? " updated" : " added"));
               refresh();
             }}
           >

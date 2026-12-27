@@ -421,9 +421,9 @@ pub const DONOR_SAFE_HIDDEN: [&str; 24] = [
     "Documents and activity",
 ];
 /// Whether a lab category or reading name is viral screening (hepatitis B, hepatitis C or HIV).
-/// Migration 008 seeds the category as "Viral Screening" with a random id, and clinics name their
-/// own readings, so the rule reads the name: any word that, after an "anti" prefix, starts with
-/// a screening marker. Include short forms such as Hep B, serology markers (HBsAb, Anti-HBs,
+/// Migration 008 seeds the category as "Viral Screening" (new clinics get "Viral screening") with a
+/// random id, and clinics name their own readings, so the rule reads the name: any word that,
+/// after an "anti" prefix, starts with a screening marker. Include short forms such as Hep B, serology markers (HBsAb, Anti-HBs,
 /// HBeAg, HBcAb, HBeAb) and punctuation in H.I.V.
 /// Match at word boundaries so Archive does not look like HIV and HbS (sickle Hb) stays kept.
 pub fn is_viral_screening(name: &str) -> bool {

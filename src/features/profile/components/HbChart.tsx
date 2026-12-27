@@ -32,7 +32,13 @@ function Tip({
   );
 }
 
-/** A reading's dot: red below the clinic's guide, the line colour otherwise. */
+/** Hb under this is severe and drawn red, as on Home's sparkline. */
+const SEVERE_HB = 7;
+
+/**
+ * A reading's dot, coloured as on Home: red under 7 g/dL, amber below the clinic's guide when
+ * one is set, the line colour otherwise.
+ */
 function Dot({
   cx,
   cy,
@@ -45,13 +51,20 @@ function Dot({
   under?: number | null;
 }) {
   if (cx == null || cy == null || !payload) return null;
-  const low = under != null && payload.hb < under;
+  const severe = payload.hb < SEVERE_HB;
+  const low = severe || (under != null && payload.hb < under);
   return (
     <circle
       cx={cx}
       cy={cy}
       r={low ? 4 : 3}
-      fill={low ? "var(--danger-text)" : "var(--chart-1)"}
+      fill={
+        severe
+          ? "var(--danger-text)"
+          : low
+            ? "var(--warn-text)"
+            : "var(--chart-1)"
+      }
       stroke="var(--background)"
       strokeWidth={1.5}
     />
@@ -61,7 +74,8 @@ function Dot({
 /**
  * Hb before each transfusion as a line. The shaded target band, or the dashed reference line
  * when only that is set, appears only once a clinician has set it in clinic settings (owner
- * decision D12: no line until set). Readings below the band (or the line) are red dots.
+ * decision D12: no line until set). Readings under 7 g/dL are red dots and readings below the
+ * band (or the line) amber, matching Home.
  */
 export function HbChart({
   points,
@@ -76,8 +90,12 @@ export function HbChart({
   if (reference != null) values.push(reference);
   if (band) values.push(...band);
   const under = band ? band[0] : reference;
-  const low = Math.floor(Math.min(...values) - 0.5),
-    high = Math.ceil(Math.max(...values) + 0.5);
+  const low = Math.floor(Math.min(...values) - 0.5);
+  // The top gridline sits at least half a g/dL above the highest reading and guide, so the
+  // guide line or band never merges with the chart's top edge.
+  const guideTop = band ? band[1] : (reference ?? -Infinity);
+  let high = Math.ceil(Math.max(...values) + 0.5);
+  if (high - guideTop < 0.5) high += 1;
   return (
     <div
       className="h-[200px] w-full text-muted-foreground"

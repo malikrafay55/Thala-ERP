@@ -74,11 +74,13 @@ import {
 import { rupees } from "../../../shared/format/figures";
 import {
   formatDate,
+  groupText,
   isoToday,
   joinParts,
   phoneText,
   placeName,
   plural,
+  spaceUnits,
   units,
 } from "../../../shared/format";
 import { useMedia } from "../../../shared/ui/Attachments";
@@ -474,7 +476,7 @@ export function File({
           <span className="text-lead font-semibold">{c.full_name}</span>
           <span className="text-muted-foreground tabular-nums">{c.reg_no}</span>
           <span className="text-body">
-            Blood group {c.blood_group}
+            Blood group {groupText(c.blood_group)}
             {p.transfusions && (
               <>
                 <span className="text-muted-foreground">
@@ -550,7 +552,7 @@ export function File({
                   </span>
                   {compact && (
                     <span className="text-body">
-                      Blood group {c.blood_group}
+                      Blood group {groupText(c.blood_group)}
                       {p.transfusions && (
                         <>
                           <span className="text-muted-foreground">
@@ -761,7 +763,7 @@ export function File({
               data-facts
             >
               <Fact label="Age">{ageText(p.age_months)}</Fact>
-              <Fact label="Blood group">{c.blood_group}</Fact>
+              <Fact label="Blood group">{groupText(c.blood_group)}</Fact>
               <Fact label="Village">{placeName(p.area)}</Fact>
               <Fact label="Phone">
                 <span className="tabular-nums">
@@ -923,7 +925,9 @@ export function File({
                   />
                 </>
               )}
-              <div className="mt-8 grid gap-8 sm:grid-cols-2">
+              {/* Siblings above the activity list, so each activity entry has the column's
+                  full width and reads on one line. */}
+              <div className="mt-8 grid gap-8">
                 <div>
                   <SectionTitle>Brothers and sisters</SectionTitle>
                   {p.siblings.length ? (
@@ -968,7 +972,7 @@ export function File({
                         <span>
                           {a.event === "documents"
                             ? "Documents added"
-                            : a.event}{" "}
+                            : spaceUnits(a.event)}{" "}
                           <span className="text-muted-foreground">
                             by {a.actor}
                           </span>
@@ -989,10 +993,13 @@ export function File({
                     {chart.length
                       ? `Last ${plural(chart.length, "visit", "visits")}.` +
                         (band
-                          ? ` The shaded band is the target of ${band[0]} to ${band[1]} g/dL set in clinic settings; red dots are below it.`
+                          ? ` The shaded band is the target of ${band[0]} to ${band[1]} g/dL set in clinic settings; amber dots are below it.`
                           : reference != null
-                            ? ` Dashed line at ${reference} g/dL, set in clinic settings; red dots are below it.`
-                            : "")
+                            ? ` Dashed line at ${reference} g/dL, set in clinic settings; amber dots are below it.`
+                            : "") +
+                        (chart.some((x) => x.hb < 7)
+                          ? " Red dots are under 7 g/dL."
+                          : "")
                       : "No Hb readings recorded yet."}
                   </p>
                   {chart.length > 0 && (
@@ -1037,7 +1044,7 @@ export function File({
                   ["Date of birth", formatDate(c.dob)],
                   ["B-Form", c.b_form],
                   ["Address", c.address],
-                  ["Second phone", c.secondary_phone],
+                  ["Second phone", phoneText(c.secondary_phone)],
                   ["Treatment before", c.previous_treatments],
                   [
                     "Spleen removed",

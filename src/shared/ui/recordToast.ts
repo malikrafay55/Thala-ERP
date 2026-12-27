@@ -13,7 +13,8 @@ export function recordToast(
   action?: { label: "Open" | "Change"; run: () => void },
 ) {
   return toast.success(title, {
-    description,
+    // An empty description is left out, so a title that already names the record stands alone.
+    description: description || undefined,
     duration: RECORD_TOAST_MS,
     action: action && { label: action.label, onClick: action.run },
   });

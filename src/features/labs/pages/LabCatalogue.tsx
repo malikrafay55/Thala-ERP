@@ -31,7 +31,7 @@ import {
 } from "../../../shared/ui/table";
 import { EmptyState, ErrorState, LoadingRows } from "../../../shared/ui/states";
 import { useEmergency } from "../../../shared/ui/License";
-import { plural } from "../../../shared/format";
+import { labUnit, plural } from "../../../shared/format";
 import {
   FieldRow,
   Note,
@@ -99,7 +99,7 @@ export function LabCatalogue({ edit }: { edit: boolean }) {
   const reload = () => refresh((n) => n + 1);
   const close = () => setAction(undefined);
   return (
-    <div className="grid max-w-4xl gap-6">
+    <div className="grid gap-6">
       <PageHeader
         title="Lab tests"
         description="The lab categories and readings staff choose from when they enter a report. Readings are listed in the order reports show them."
@@ -239,7 +239,7 @@ export function LabCatalogue({ edit }: { edit: boolean }) {
                               <TableCell className="font-medium">
                                 {m.name}
                               </TableCell>
-                              <TableCell>{m.unit}</TableCell>
+                              <TableCell>{labUnit(m.unit)}</TableCell>
                               {editable && (
                                 <TableCell className="text-right">
                                   <DropdownMenu>

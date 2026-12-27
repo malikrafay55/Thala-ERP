@@ -10,8 +10,11 @@ import {
   parseDateInput,
 } from "../src/shared/format/date.ts";
 import {
+  groupText,
   joinParts,
+  labUnit,
   phoneText,
+  spaceUnits,
   placeName,
   plural,
   units,
@@ -82,6 +85,22 @@ assert.equal(phoneText("0301-2220100"), "0301 2220100");
 assert.equal(phoneText(" 0301 2220100 "), "0301 2220100");
 assert.equal(phoneText("+44 20 7946 0000"), "+44 20 7946 0000");
 assert.equal(phoneText(null), "");
+assert.equal(groupText("B-"), "B\u2212");
+assert.equal(groupText("AB-"), "AB\u2212");
+assert.equal(groupText("O+"), "O+");
+assert.equal(groupText(null), "");
+assert.equal(spaceUnits("500mg"), "500 mg");
+assert.equal(spaceUnits("Deferoxamine 500mg"), "Deferoxamine 500 mg");
+assert.equal(spaceUnits("120mg/5ml"), "120 mg/5 ml");
+assert.equal(spaceUnits("5 mg"), "5 mg");
+assert.equal(spaceUnits("Standard"), "Standard");
+assert.equal(spaceUnits("REG-2026-0001"), "REG-2026-0001");
+assert.equal(spaceUnits("Vitamin B12"), "Vitamin B12");
+assert.equal(labUnit("10^9/L"), "\u00d710\u2079/L");
+assert.equal(labUnit("10^12/L"), "\u00d710\u00b9\u00b2/L");
+assert.equal(labUnit("x10^9/L"), "\u00d710\u2079/L");
+assert.equal(labUnit("g/dL"), "g/dL");
+assert.equal(labUnit(null), "");
 console.log("PASS counts, units, joined parts and places read naturally");
 
 const vectors = JSON.parse(

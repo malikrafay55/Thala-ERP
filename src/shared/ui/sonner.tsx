@@ -30,6 +30,18 @@ const Toaster = ({ ...props }: ToasterProps) => {
           "--border-radius": "var(--radius)",
         } as React.CSSProperties
       }
+      toastOptions={{
+        // Sonner's own rules outrank utility classes, hence the "!" on each one.
+        classNames: {
+          // Room on the right for the close button, which sits inside the card.
+          toast: "pr-10!",
+          // An action (Open, Change) looks like the app's outline button, not a black fill.
+          actionButton:
+            "h-7! rounded-md! border! border-border! bg-card! px-2.5! text-sm! font-medium! text-foreground! shadow-xs! hover:bg-accent! dark:border-input! dark:bg-input/30! dark:hover:bg-input/50!",
+          closeButton:
+            "top-2! right-2! left-auto! transform-none! border-0! bg-transparent! text-muted-foreground! hover:bg-accent! hover:text-foreground!",
+        },
+      }}
       {...props}
     />
   );

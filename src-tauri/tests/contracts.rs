@@ -857,11 +857,10 @@ async fn visits_and_followups() {
 }
 #[tokio::test]
 async fn lab_defaults_and_metric_lifecycle() {
+    // Setup seeds the 008 defaults and then gives them sentence-case names. 008 is not replayed
+    // here any more: after the rename its INSERT OR IGNORE would add the four old-name categories
+    // back, and no path runs 008 after setup (the migration runs once, before any user exists).
     let (c, _dir, _, db) = Client::fixture().await;
-    sqlx::raw_sql(include_str!("../migrations/008_lab_defaults.sql"))
-        .execute(&db)
-        .await
-        .unwrap();
     let panels = c.get("lab-test-types", 200).await;
     let names: Vec<_> = panels
         .as_array()
@@ -876,6 +875,21 @@ async fn lab_defaults_and_metric_lifecycle() {
             && names.contains(&"RFTs")
             && !names.contains(&"LFT/RFT")
     );
+    // A new clinic's default categories and readings are in sentence case, with "and" for "&".
+    for name in [
+        "Serum ferritin",
+        "Calcium and endocrine",
+        "Hb electrophoresis",
+        "Viral screening",
+    ] {
+        assert!(names.contains(&name), "{name} in {names:?}");
+    }
+    assert!(
+        names
+            .iter()
+            .all(|n| !n.contains('&') && *n != "Serum Ferritin"),
+        "{names:?}"
+    );
     let audited:i64=sqlx::query_scalar("SELECT COUNT(DISTINCT record_id) FROM audit_logs WHERE module='labs' AND action='CREATE' AND reason='initial defaults'").fetch_one(&db).await.unwrap();
     assert_eq!(audited, 30);
     let rows = c.get("lab-metrics?limit=100", 200).await;
@@ -883,6 +897,14 @@ async fn lab_defaults_and_metric_lifecycle() {
     assert_eq!(metrics.len(), 22);
     let hb = metrics.iter().find(|m| m["name"] == "Hb").unwrap();
     assert_eq!(hb["unit"], "g/dL");
+    for name in [
+        "Serum ferritin",
+        "Total bilirubin",
+        "Fasting blood sugar",
+        "HCT / PCV",
+    ] {
+        assert!(metrics.iter().any(|m| m["name"] == name), "{name}");
+    }
     let path = format!("lab-metrics/{}", key(hb));
     let changed = c
         .send(
@@ -5304,11 +5326,11 @@ async fn donor_copy_keeps_the_clinical_minimum_only() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|t| t["name"] == "Viral Screening")
+        .find(|t| t["name"] == "Viral screening")
     {
         Some(t) => t["id"].clone(),
         None => c
-            .post("lab-test-types", json!({"name":"Viral Screening"}), 201)
+            .post("lab-test-types", json!({"name":"Viral screening"}), 201)
             .await["id"]
             .clone(),
     };
@@ -5494,7 +5516,8 @@ async fn donor_copy_keeps_the_clinical_minimum_only() {
     // Viral screening: no screening category, reading, report or order is left on the copy.
     for gone in [
         "Synthetic viral lab",
-        "Viral Screening",
+        // The category name as a value; the hidden list's "Viral screening lab results" is expected.
+        "\"Viral screening\"",
         "Anti-HCV",
         "Anti-HBs",
         "HBeAg",

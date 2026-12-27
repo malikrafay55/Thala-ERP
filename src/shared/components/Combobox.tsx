@@ -31,7 +31,7 @@ export function Combobox({
   value: string;
   change: (value: string) => void;
   placeholder?: string;
-  /** Shown as the placeholder while disabled, e.g. "Select a District first". */
+  /** Shown as the placeholder while disabled, e.g. "Choose a district first". */
   disabledText?: string;
   disabled?: boolean;
   required?: boolean;

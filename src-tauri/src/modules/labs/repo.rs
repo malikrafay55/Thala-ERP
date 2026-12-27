@@ -10,6 +10,21 @@ pub const CBC_ORDER: [&str; 8] = [
     "mch",
     "mchc",
 ];
+/// Names migration 008 gives the default categories and readings, and the sentence-case names a
+/// new clinic starts with ("and" for "&"). Applied only by `seed_defaults`, which runs once in
+/// first-run setup, so clinics that already have the 008 names (or renamed them) keep theirs.
+pub const SENTENCE_CASE: [(&str, &str); 10] = [
+    ("Serum Ferritin", "Serum ferritin"),
+    ("Calcium & Endocrine", "Calcium and endocrine"),
+    ("Hb Electrophoresis", "Hb electrophoresis"),
+    ("Viral Screening", "Viral screening"),
+    ("Total Bilirubin", "Total bilirubin"),
+    ("Alkaline Phosphatase (ALP)", "Alkaline phosphatase (ALP)"),
+    ("Serum Creatinine", "Serum creatinine"),
+    ("Blood Urea", "Blood urea"),
+    ("Serum Calcium", "Serum calcium"),
+    ("Fasting Blood Sugar", "Fasting blood sugar"),
+];
 use crate::core::{error::*, *};
 pub async fn lab_test_types(tx: &mut Tx<'_>, key: Option<&str>) -> Result<Vec<LabTestType>> {
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
@@ -233,6 +248,14 @@ pub async fn seed_defaults(tx: &mut Tx<'_>, actor: &str) -> Result<()> {
             .await?;
     }
     sqlx::query("INSERT OR IGNORE INTO lab_test_types(id,created_at,updated_at,created_by,name) VALUES(?1,?2,?2,?3,'Other')").bind(id()).bind(now()).bind(actor).execute(&mut **tx).await?;
+    // A new clinic's defaults in sentence case. Only rows this setup just inserted carry the
+    // 008 names, and a name is left alone if the sentence-case one is already taken.
+    for (from, to) in SENTENCE_CASE.iter() {
+        sqlx::query("UPDATE lab_test_types SET name=?2 WHERE name=?1 AND NOT EXISTS(SELECT 1 FROM lab_test_types WHERE name=?2)")
+            .bind(from).bind(to).execute(&mut **tx).await?;
+        sqlx::query("UPDATE lab_metrics SET name=?2 WHERE name=?1 AND NOT EXISTS(SELECT 1 FROM lab_metrics m WHERE m.test_type_id=lab_metrics.test_type_id AND m.name=?2 AND m.unit=lab_metrics.unit)")
+            .bind(from).bind(to).execute(&mut **tx).await?;
+    }
     // 008 seeds MCV before RBC; new clinics get the reading order migration 010 gives older ones.
     for (position, label) in CBC_ORDER.iter().enumerate() {
         sqlx::query("UPDATE lab_metrics SET display_order=?1 WHERE replace(lower(trim(name)),' ','')=?2 AND test_type_id IN (SELECT id FROM lab_test_types WHERE lower(trim(name))='cbc')")

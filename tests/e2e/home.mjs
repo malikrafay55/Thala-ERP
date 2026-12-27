@@ -264,31 +264,36 @@ export async function exerciseHome({ page, browser }) {
     "PASS Home queue: Mark arrived, undo with a reason, Mark a child arrived, Start visit and Finish visit move the child through the day; Record visit opens over Home from the last amount and its toast names the next booking with Change",
   );
 
-  // The profile chart shades the target band and marks the readings below it red.
+  // The profile chart shades the target band and marks the readings below it amber (red is under 7 g/dL).
   if (await all.count()) await all.click();
   await action("View").click();
   await main
     .getByText(
-      "The shaded band is the target of 9 to 10.5 g/dL set in clinic settings; red dots are below it.",
+      "The shaded band is the target of 9 to 10.5 g/dL set in clinic settings; amber dots are below it.",
     )
     .waitFor();
   const chart = main.getByRole("img", { name: /^Hb before each transfusion/ });
   await chart.locator("circle").first().waitFor();
-  const reds = await chart
+  const fills = await chart
     .locator("circle")
-    .evaluateAll(
-      (xs) =>
-        xs.filter((x) => x.getAttribute("fill") === "var(--danger-text)")
-          .length,
-    );
-  assert.equal(reds, 2, "7.4 and 8.2 are below the band, 9.6 is not");
+    .evaluateAll((xs) => xs.map((x) => x.getAttribute("fill")));
+  assert.equal(
+    fills.filter((f) => f === "var(--warn-text)").length,
+    2,
+    "7.4 and 8.2 are below the band, 9.6 is not",
+  );
+  assert.equal(
+    fills.filter((f) => f === "var(--danger-text)").length,
+    0,
+    "no reading is under 7 g/dL",
+  );
   assert.equal(
     await chart.locator(".recharts-reference-area").count(),
     1,
     "target band drawn",
   );
   console.log(
-    "PASS profile Hb chart: target band from clinic settings, readings below it in red",
+    "PASS profile Hb chart: target band from clinic settings, readings below it in amber",
   );
 
   // A reception account (registration and transfusions, no stock or money) gets its own Home.

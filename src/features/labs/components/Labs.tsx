@@ -10,7 +10,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "../../../shared/ui/dropdown-menu";
-import { formatDate } from "../../../shared/format";
+import { formatDate, labUnit } from "../../../shared/format";
 import { SectionTitle, SimpleTable } from "../../profile/components/parts";
 import { addRecord, request, revivedNote } from "../../../shared/api/client";
 import { toast } from "sonner";
@@ -25,7 +25,7 @@ import type {
 } from "../../../shared/api/generated";
 import type { ReactNode } from "react";
 function metricName(m?: LabMetric) {
-  return m ? m.name + " (" + m.unit + ")" : "";
+  return m ? m.name + " (" + labUnit(m.unit) + ")" : "";
 }
 export function LabLog({
   p,
@@ -301,7 +301,9 @@ export function Labs({
                 .map((v) => {
                   const m = p.metrics.find((x) => x.id === v.metric_id);
                   return (
-                    (m ? m.name + " " : "") + v.value + (m ? " " + m.unit : "")
+                    (m ? m.name + " " : "") +
+                    v.value +
+                    (m ? " " + labUnit(m.unit) : "")
                   );
                 })
                 .join(", ")}
@@ -436,9 +438,7 @@ export function Labs({
                 onChange={(e) => choose(e.target.value)}
               >
                 <option value="" disabled>
-                  {p.categories.length
-                    ? "Select a category"
-                    : "Add a category first"}
+                  {p.categories.length ? "Choose" : "Add a category first"}
                 </option>
                 {p.categories.map((c) => (
                   <option value={c.id} key={c.id}>

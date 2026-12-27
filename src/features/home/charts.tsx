@@ -249,7 +249,9 @@ export function Weeks({
               height={Math.max(h, 1)}
               rx={3}
               className={
-                last ? "fill-primary" : "fill-off-surface stroke-input"
+                last
+                  ? "fill-primary"
+                  : "fill-off-surface stroke-input dark:fill-muted-foreground/40 dark:stroke-none"
               }
             />
             <text

@@ -13,8 +13,10 @@ import type {
 import {
   formatDate,
   formatMonth,
+  groupText,
   isoToday,
   plural,
+  spaceUnits,
 } from "../../../shared/format";
 import { rupees } from "../../../shared/format/figures";
 import type { Screen } from "../../../shared/layout/navigation";
@@ -96,6 +98,8 @@ const NUMBER = /^-?[\d,]+(\.\d+)?$/;
 /** A report cell as staff read it: dates as "22 Dec 2026", codes as words. CSV keeps the raw value. */
 function cell(column: string, v: string, key: string) {
   if (ISO_DAY.test(v)) return formatDate(v);
+  if (column === "Group") return groupText(v);
+  if (column === "Strength") return spaceUnits(v);
   if (column === "Fund") return lookup(fundTypes, v);
   if (column === "Tier") return lookup(tiers, v);
   if (column === "Type")

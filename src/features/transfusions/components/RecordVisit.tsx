@@ -14,7 +14,13 @@ import { Button } from "../../../shared/ui/button";
 import { RemotePicker } from "../../../shared/components/RemotePicker";
 import { field, num, today, val } from "../../../shared/ui/Care";
 import { reactions } from "../../../shared/ui/vocab";
-import { formatDate, joinParts, plural } from "../../../shared/format";
+import {
+  formatDate,
+  groupText,
+  joinParts,
+  phoneText,
+  plural,
+} from "../../../shared/format";
 import { AllergyNotice } from "../../profile/components/parts";
 import { clinicSettings, grams, openBooking, suggestion } from "../api";
 import { CancelBookingDialog } from "./CancelBooking";
@@ -175,7 +181,7 @@ export function RecordVisit({
     <>
       <FormSheet
         title="Record visit"
-        description={`${c.full_name}, ${c.reg_no}, blood group ${c.blood_group}`}
+        description={`${c.full_name}, ${c.reg_no}, blood group ${groupText(c.blood_group)}`}
         notice={
           <AllergyNotice
             allergies={c.allergies}
@@ -349,8 +355,8 @@ export function RecordVisit({
         {group !== c.blood_group && (
           <>
             <p role="alert" className="text-sm font-medium text-danger">
-              Not the child's group ({c.blood_group}). Check the bag and the
-              hospital record.
+              Not the child's group ({groupText(c.blood_group)}). Check the bag
+              and the hospital record.
             </p>
             {field("mismatch_reason", "Why a different group was given")}
           </>
@@ -384,8 +390,12 @@ export function RecordVisit({
             pick={setDonor}
             placeholder="No linked donor. Type a name or phone to find one"
             option={(d) => ({
-              label: d.name + " (" + d.blood_group + ")",
-              hint: joinParts([d.phone, d.area, d.eligibility_note ?? ""]),
+              label: d.name + " (" + groupText(d.blood_group) + ")",
+              hint: joinParts([
+                phoneText(d.phone),
+                d.area,
+                d.eligibility_note ?? "",
+              ]),
             })}
           />
         )}
