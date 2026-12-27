@@ -80,6 +80,7 @@ import {
   phoneText,
   placeName,
   plural,
+  spaceUnits,
   units,
 } from "../../../shared/format";
 import { useMedia } from "../../../shared/ui/Attachments";
@@ -924,7 +925,9 @@ export function File({
                   />
                 </>
               )}
-              <div className="mt-8 grid gap-8 sm:grid-cols-2">
+              {/* Siblings above the activity list, so each activity entry has the column's
+                  full width and reads on one line. */}
+              <div className="mt-8 grid gap-8">
                 <div>
                   <SectionTitle>Brothers and sisters</SectionTitle>
                   {p.siblings.length ? (
@@ -969,7 +972,7 @@ export function File({
                         <span>
                           {a.event === "documents"
                             ? "Documents added"
-                            : a.event}{" "}
+                            : spaceUnits(a.event)}{" "}
                           <span className="text-muted-foreground">
                             by {a.actor}
                           </span>
@@ -990,10 +993,13 @@ export function File({
                     {chart.length
                       ? `Last ${plural(chart.length, "visit", "visits")}.` +
                         (band
-                          ? ` The shaded band is the target of ${band[0]} to ${band[1]} g/dL set in clinic settings; red dots are below it.`
+                          ? ` The shaded band is the target of ${band[0]} to ${band[1]} g/dL set in clinic settings; amber dots are below it.`
                           : reference != null
-                            ? ` Dashed line at ${reference} g/dL, set in clinic settings; red dots are below it.`
-                            : "")
+                            ? ` Dashed line at ${reference} g/dL, set in clinic settings; amber dots are below it.`
+                            : "") +
+                        (chart.some((x) => x.hb < 7)
+                          ? " Red dots are under 7 g/dL."
+                          : "")
                       : "No Hb readings recorded yet."}
                   </p>
                   {chart.length > 0 && (

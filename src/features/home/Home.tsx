@@ -335,14 +335,16 @@ export function Home({
   ) => (
     <section
       aria-label="Next up"
-      className="grid min-w-0 grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)] rounded-lg border-2 border-primary bg-card max-lg:grid-cols-1"
+      className="grid min-w-0 grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)] rounded-lg border-2 border-primary bg-card max-lg:grid-cols-1"
     >
       <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-[18px] gap-y-1 px-[18px] pt-3.5 pb-4">
         <div className="row-span-3 border-r pr-[18px] text-center">
           {big}
           <span className="text-caption text-muted-foreground">{caption}</span>
         </div>
-        <h2 className="text-display leading-tight font-[650]">{who}</h2>
+        <h2 className="text-display leading-tight font-[650] text-balance">
+          {who}
+        </h2>
         <p className="text-muted-foreground">{why}</p>
         <div className="mt-1.5 flex flex-wrap items-center gap-3.5">
           {action && (

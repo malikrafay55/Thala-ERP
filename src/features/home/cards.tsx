@@ -508,7 +508,7 @@ export function BloodCard({
       ) : (
         <>
           <div
-            className="grid grid-cols-[30px_repeat(7,minmax(0,1fr))_50px] items-center gap-[3px] px-4 pt-0.5 pb-2.5"
+            className="grid grid-cols-[34px_repeat(7,minmax(0,1fr))_auto] items-center gap-x-[2px] gap-y-[3px] px-4 pt-0.5 pb-2.5"
             role="table"
             aria-label="Bags needed and arranged by group and day"
           >
@@ -518,7 +518,7 @@ export function BloodCard({
                 key={d}
                 role="columnheader"
                 className={cn(
-                  "pb-0.5 text-center text-caption leading-tight text-muted-foreground",
+                  "min-w-0 pb-0.5 text-center text-caption leading-tight whitespace-nowrap text-muted-foreground",
                   d === today &&
                     "text-link shadow-[inset_0_-2px_0_var(--primary)]",
                 )}
@@ -536,7 +536,7 @@ export function BloodCard({
             ))}
             <span
               role="columnheader"
-              className="text-right text-caption text-muted-foreground"
+              className="pl-1.5 text-right text-caption whitespace-nowrap text-muted-foreground"
             >
               Arranged
             </span>
@@ -605,7 +605,7 @@ export function BloodCard({
                   })}
                   <span
                     role="cell"
-                    className="text-right text-caption leading-tight tabular-nums"
+                    className="pl-1.5 text-right text-caption leading-tight whitespace-nowrap tabular-nums"
                   >
                     <b
                       className={cn(
