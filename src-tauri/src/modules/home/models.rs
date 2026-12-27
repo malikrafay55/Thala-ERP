@@ -96,7 +96,8 @@ pub struct WeekCount {
     pub count: u32,
 }
 /// Latest pre-transfusion Hb of each active child, in four bands: under 7, 7 to 8, 8 to the
-/// guide's low end (9 when unset) and from it up.
+/// guide's low end (9 when unset) and from it up. `guide_low` is where the top band starts, never
+/// below 8; at 8 the third band is always empty.
 #[derive(Serialize, Deserialize, TS, Clone, Default, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct HbMix {

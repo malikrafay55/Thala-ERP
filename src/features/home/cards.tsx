@@ -1171,11 +1171,15 @@ export function MonthCard({
     ? [
         ["Under 7", mix.under_7, "bg-danger"],
         ["7 to 8", mix.from_7_to_8, "bg-warn"],
-        [
-          "8 to " + hb1(mix.guide_low).replace(/\.0$/, ""),
-          mix.from_8_to_guide,
-          "bg-warn",
-        ],
+        ...(mix.guide_low > 8
+          ? [
+              [
+                "8 to " + hb1(mix.guide_low).replace(/\.0$/, ""),
+                mix.from_8_to_guide,
+                "bg-warn",
+              ] as [string, number, string],
+            ]
+          : []),
         [
           hb1(mix.guide_low).replace(/\.0$/, "") + " and over",
           mix.guide_and_over,

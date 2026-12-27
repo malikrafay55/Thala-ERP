@@ -59,6 +59,25 @@ fn state(r: &QueueRow, today: NaiveDate) -> &'static str {
         "not_here"
     }
 }
+/// The Hb mix over each child's latest reading. The top bucket starts at the guide's low end, but
+/// never below 8, so a guide of 8 or lower leaves "8 to the guide" empty (the screen hides it) and
+/// the labels stay in order (review loop 2 #4).
+pub fn hb_mix(hbs: &[f64], guide_low: f64) -> HbMix {
+    let top = guide_low.max(8.0);
+    let mut mix = HbMix {
+        guide_low: top,
+        ..Default::default()
+    };
+    for &hb in hbs {
+        match hb {
+            x if x < 7.0 => mix.under_7 += 1,
+            x if x < 8.0 => mix.from_7_to_8 += 1,
+            x if x < top => mix.from_8_to_guide += 1,
+            _ => mix.guide_and_over += 1,
+        }
+    }
+    mix
+}
 fn rank(s: &str) -> u8 {
     match s {
         "waiting" => 0,
@@ -372,19 +391,7 @@ pub async fn month(s: &App, h: &HeaderMap) -> Result<MonthSoFar> {
         out.weekly = Some(weeks);
         let (guide_low, _, _) =
             crate::modules::administration::service::read_hb_guide(&mut tx).await?;
-        let mut mix = HbMix {
-            guide_low,
-            ..Default::default()
-        };
-        for hb in repo::latest_hb(&mut tx).await? {
-            match hb {
-                x if x < 7.0 => mix.under_7 += 1,
-                x if x < 8.0 => mix.from_7_to_8 += 1,
-                x if x < guide_low => mix.from_8_to_guide += 1,
-                _ => mix.guide_and_over += 1,
-            }
-        }
-        out.hb_mix = Some(mix);
+        out.hb_mix = Some(hb_mix(&repo::latest_hb(&mut tx).await?, guide_low));
     }
     if can("registration") {
         out.active = Some(repo::count(&mut tx, repo::ACTIVE, &from, &to).await?);
@@ -472,5 +479,31 @@ mod tests {
         for n in ["Folic acid", "Paracetamol syrup", "Deferred"] {
             assert!(super::chelator(n).is_none(), "{n}");
         }
+    }
+    #[test]
+    fn buckets_never_start_below_8() {
+        let hbs = [6.5, 7.6, 7.9, 8.2, 9.0, 10.0];
+        let m = super::hb_mix(&hbs, 7.5);
+        assert_eq!(m.guide_low, 8.0);
+        assert_eq!(
+            (
+                m.under_7,
+                m.from_7_to_8,
+                m.from_8_to_guide,
+                m.guide_and_over
+            ),
+            (1, 2, 0, 3)
+        );
+        let m = super::hb_mix(&hbs, 9.5);
+        assert_eq!(m.guide_low, 9.5);
+        assert_eq!(
+            (
+                m.under_7,
+                m.from_7_to_8,
+                m.from_8_to_guide,
+                m.guide_and_over
+            ),
+            (1, 2, 2, 1)
+        );
     }
 }
