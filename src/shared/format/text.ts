@@ -93,3 +93,18 @@ export function pledgeOwed(p: {
     ? { paisa: p.owed_paisa, months: p.months }
     : { paisa: p.amount_paisa, months: 1 };
 }
+
+/** Typing "-" in a blood group list: the clerk types "B-", the browser picks "B+" on the B, and the
+ * minus then moves to "B−" (labels use a real minus sign, which the keyboard cannot type). Returns
+ * the value to move to, or null when the list has no such option (review loop 2 #5). */
+export function minusOption(current: string, values: string[]): string | null {
+  if (!current.endsWith("+")) return null;
+  const next = current.slice(0, -1) + "-";
+  return values.includes(next) ? next : null;
+}
+
+/** Text for matching a search: lower case with every space removed, so "500mg" finds
+ * "500 mg" and "120mg/5ml" finds "120 mg/5 ml" (review loop 2 #5). */
+export function searchKey(text: string): string {
+  return text.toLowerCase().replace(/\s+/g, "");
+}

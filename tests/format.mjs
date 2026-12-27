@@ -151,3 +151,20 @@ console.log(
   );
   console.log("PASS a pledge owed for several months shows the total");
 }
+
+{
+  const { minusOption, searchKey } =
+    await import("../src/shared/format/text.ts");
+  const groups = ["A+", "A-", "B+", "B-", "AB+", "AB-"];
+  assert.equal(minusOption("B+", groups), "B-");
+  assert.equal(minusOption("AB+", groups), "AB-");
+  assert.equal(minusOption("B-", groups), null);
+  assert.equal(minusOption("male", ["male", "female"]), null);
+  assert.ok(
+    searchKey("Deferasirox 500 mg (Tablet) B12").includes(
+      searchKey("deferasirox 500mg"),
+    ),
+  );
+  assert.ok(searchKey("Syrup 120 mg/5 ml").includes(searchKey("120mg/5ml")));
+  console.log("PASS stock search ignores spaces and a typed minus picks B−");
+}

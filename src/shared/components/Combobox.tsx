@@ -2,10 +2,12 @@ import { Input } from "@/shared/ui/input";
 import { Popover, PopoverAnchor, PopoverContent } from "@/shared/ui/popover";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { ChevronDown, Plus } from "lucide-react";
+import { searchKey } from "../format/text";
 
 export type ComboOption = { value: string; label: string; hint?: string };
 
-const normal = (s: string) => s.trim().replace(/\s+/g, " ").toLowerCase();
+// Spaces do not count when filtering, so "500mg" finds "500 mg" (review loop 2 #5).
+const normal = searchKey;
 
 /**
  * Searchable select. Typing filters the list; arrow keys move, Enter picks, Escape closes.

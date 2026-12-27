@@ -19,7 +19,7 @@ import { field, today, val } from "../../../shared/ui/Care";
 import type { MedicineInput, BatchInput } from "../../../shared/api/generated";
 import { addRecord, request, revivedNote } from "../../../shared/api/client";
 import { toast } from "sonner";
-import { formatDate, plural } from "../../../shared/format";
+import { formatDate, plural, searchKey } from "../../../shared/format";
 import { type Item, label, source, strength, useItems, whole } from "./shared";
 /** Stock level in words, never a badge. Only low and empty stock is coloured. */
 function Level({ m }: { m: Item }) {
@@ -141,9 +141,14 @@ export function Inventory({
   }
   const shown = rows?.filter(
     (m) =>
-      (label(m) + " " + m.batches.map((b) => b.batch_no).join(" "))
-        .toLowerCase()
-        .includes(q.trim().toLowerCase()) &&
+      searchKey(
+        label(m) +
+          " " +
+          m.name +
+          m.strength +
+          " " +
+          m.batches.map((b) => b.batch_no).join(" "),
+      ).includes(searchKey(q)) &&
       (filter === "all" ||
         (filter === "low"
           ? m.low

@@ -12,6 +12,7 @@ export {
   phoneText,
   placeName,
   plural,
+  searchKey,
   spaceUnits,
   units,
 } from "./text";
