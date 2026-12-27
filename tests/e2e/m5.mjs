@@ -114,7 +114,7 @@ export async function exerciseM5({ page, browser }) {
   );
 
   // Attendance, previous month (every day is past): Fill marks the weekly off
-  // day as OFF and working days as P; a date column becomes a public holiday
+  // day as Off and working days as P; a date column becomes a public holiday
   // in one action; saved totals match GET /attendance/summary.
   await go("Attendance");
   await page
@@ -202,7 +202,7 @@ export async function exerciseM5({ page, browser }) {
     )
     .waitFor({ state: "attached" });
   console.log(
-    "PASS attendance: Fill writes OFF on the weekly off day, a date column becomes a public holiday, unsaved marks ask before a month change or leaving, saved totals match the summary API",
+    "PASS attendance: Fill writes Off on the weekly off day, a date column becomes a public holiday, unsaved marks ask before a month change or leaving, saved totals match the summary API",
   );
 
   // Mark today: one large choice per person; P, A, H and L choose and move
