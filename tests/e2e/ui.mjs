@@ -448,6 +448,8 @@ async function run({ page, browser, button, credentials, out }) {
     const { groups, screens } = await listScreens(page);
     assert.deepEqual(groups, GROUPS, tag);
     assert(screens.length >= 19, tag + " screens " + screens.length);
+    // Every screen title starts at the same left edge (one page container).
+    const titleX = {};
     for (const screen of screens) {
       await go(screen);
       await page.locator("main h1, main h2").first().waitFor();
@@ -460,6 +462,9 @@ async function run({ page, browser, button, credentials, out }) {
         );
       });
       assert.equal(await overflow(), "", screen + " fits " + tag);
+      titleX[screen] = Math.round(
+        (await page.locator("main h1").first().boundingBox())?.x ?? -1,
+      );
       await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
       const search = await page
         .getByRole("button", { name: /^(Search patients|Go to a screen)/ })
@@ -474,12 +479,18 @@ async function run({ page, browser, button, credentials, out }) {
           path: join(out, tag + "-" + screen.replace(/\W+/g, "-") + ".png"),
         });
     }
+    const edges = [...new Set(Object.values(titleX))];
+    assert.equal(
+      edges.length,
+      1,
+      tag + " title left edges differ: " + JSON.stringify(titleX),
+    );
     console.log(
       "PASS " +
         tag +
         ": six destinations, " +
         screens.length +
-        " screens without horizontal overflow, search and backup status pinned",
+        " screens without horizontal overflow, one title left edge, search and backup status pinned",
     );
 
     // Keyboard only: Ctrl+K search, open the child, open and leave a dialog.

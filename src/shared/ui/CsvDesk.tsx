@@ -84,7 +84,7 @@ export function CsvDesk({ permissions }: { permissions: Access }) {
     "h-10 cursor-pointer py-1.5 file:mr-3 file:h-7 file:rounded-md file:border file:border-input file:bg-card file:px-3";
   return (
     <div
-      className="csv-desk mx-auto grid max-w-5xl gap-6"
+      className="csv-desk grid max-w-5xl gap-6"
       aria-labelledby="csv-desk-title"
       role="region"
     >
@@ -415,7 +415,7 @@ export function CsvDesk({ permissions }: { permissions: Access }) {
 /** The desk in read-only emergency mode: nothing can be imported or exported. */
 export function CsvDeskOff() {
   return (
-    <div className="mx-auto grid max-w-5xl gap-6">
+    <div className="grid max-w-5xl gap-6">
       <div className="min-w-0">
         <h1 className="text-display font-semibold tracking-tight text-foreground">
           Data import and export
