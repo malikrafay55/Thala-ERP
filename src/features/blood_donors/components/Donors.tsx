@@ -764,14 +764,14 @@ export function Donors({
                     label="Gender"
                     items={genders}
                     value={row?.gender.toLowerCase()}
-                    placeholder="Select gender"
+                    placeholder="Choose"
                   />
                   <ChoiceField
                     name="blood_group"
                     label="Blood group"
                     items={bloodGroups}
                     value={row?.blood_group}
-                    placeholder="Select blood group"
+                    placeholder="Choose"
                   />
                   {can(p, "locations") ? (
                     <LocationCascader

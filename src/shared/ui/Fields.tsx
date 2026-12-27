@@ -75,7 +75,7 @@ export function ChoiceField({
         onChange={(e) => onChange?.(e.target.value)}
       >
         <option value="" disabled={required}>
-          {placeholder ?? (required ? "Select" : "Not recorded")}
+          {placeholder ?? (required ? "Choose" : "Not recorded")}
         </option>
         {items.map(([v, text]) => (
           <option key={v} value={v}>
@@ -99,7 +99,7 @@ export function DiagnosisField({ value }: { value?: string | null }) {
         items={diagnoses.map((d) => [d, d])}
         value={preset}
         onChange={setPreset}
-        placeholder="Select diagnosis"
+        placeholder="Choose"
       />
       {preset === "Other" && (
         <Field

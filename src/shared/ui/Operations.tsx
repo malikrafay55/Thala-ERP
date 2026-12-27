@@ -236,7 +236,7 @@ export function Area({
         name="district_id"
         label="District"
         value={value.district_id}
-        blank={required ? "Select" : "All districts"}
+        blank={required ? "Choose" : "All districts"}
         items={d.rows.map(opt)}
         change={(id) => change({ ...empty, district_id: id })}
       />
@@ -244,7 +244,7 @@ export function Area({
         name="tehsil_id"
         label="Tehsil"
         value={value.tehsil_id}
-        blank={required ? "Select" : "All tehsils"}
+        blank={required ? "Choose" : "All tehsils"}
         items={t.rows
           .filter((x) => x.district_id === value.district_id)
           .map(opt)}
@@ -254,7 +254,7 @@ export function Area({
         name="village_id"
         label="Village"
         value={value.village_id}
-        blank={required ? "Select" : "All villages"}
+        blank={required ? "Choose" : "All villages"}
         items={v.rows.filter((x) => x.tehsil_id === value.tehsil_id).map(opt)}
         change={(id) => change({ ...value, village_id: id })}
       />

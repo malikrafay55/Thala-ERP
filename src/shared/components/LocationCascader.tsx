@@ -162,7 +162,7 @@ export function LocationCascader({
         label="Tehsil"
         required={required}
         disabled={!value.district_id}
-        disabledText="Select a District first"
+        disabledText="Choose a district first"
         options={tehsils.map(option)}
         value={value.tehsil_id}
         placeholder="Search tehsils"
@@ -176,7 +176,7 @@ export function LocationCascader({
         label="Village"
         required={required}
         disabled={!value.tehsil_id}
-        disabledText="Select a Tehsil first"
+        disabledText="Choose a tehsil first"
         options={villages.map((v) => ({
           value: v.id,
           label: villageLabel(v),

@@ -439,7 +439,7 @@ export function Labs({
               >
                 <option value="" disabled>
                   {p.categories.length
-                    ? "Select a category"
+                    ? "Choose"
                     : "Add a category first"}
                 </option>
                 {p.categories.map((c) => (
