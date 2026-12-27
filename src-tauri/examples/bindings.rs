@@ -133,6 +133,7 @@ fn main() {
         FamilyChoice::decl(),
         Intake::decl(),
         PatientHit::decl(),
+        PatientMatch::decl(),
         Lifecycle::decl(),
         Profile::decl(),
         thalas::modules::profile::models::ProfileCounts::decl(),

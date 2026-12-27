@@ -8689,3 +8689,85 @@ async fn pledges_due_owed_in_all_and_bad_legacy_rows() {
     assert_eq!(rows[0]["owed_paisa"], 28000);
     assert_eq!(rows[0]["months"], 3);
 }
+
+/// GET /patients/matches (0.1.10, Register child): the same child and father's name, the same
+/// father's CNIC or the same phone (last ten digits) is a possible match; a name alone is not.
+/// Needs registration edit; unknown parameters and over-long values are refused.
+#[tokio::test]
+async fn patient_matches_before_registration() {
+    let (c, _dir, patient, _db) = Client::fixture().await;
+    let hits = |v: Value| v.as_array().unwrap().clone();
+    let one = hits(
+        c.get(
+            "patients/matches?full_name=%20demo%20%20CHILD&father_name=demo%20father",
+            200,
+        )
+        .await,
+    );
+    assert_eq!(one.len(), 1);
+    assert_eq!(one[0]["id"], json!(patient));
+    assert_eq!(one[0]["reason"], "name_and_father");
+    assert!(one[0]["reg_no"].as_str().unwrap().starts_with("REG-"));
+    assert_eq!(one[0]["father_name"], "Demo Father");
+    // Phones and CNICs never travel back in the match.
+    assert!(one[0].get("phone").is_none() && one[0].get("father_cnic").is_none());
+    let none = c
+        .get(
+            "patients/matches?full_name=Demo%20Child&father_name=Someone%20Else",
+            200,
+        )
+        .await;
+    assert!(hits(none).is_empty(), "a name alone is not a match");
+    let cnic = hits(c.get("patients/matches?father_cnic=00000-0000000-0", 200).await);
+    assert_eq!(cnic[0]["reason"], "cnic");
+    let phone = hits(c.get("patients/matches?phone=%2B92%20300%200000000", 200).await);
+    assert_eq!(phone.len(), 1);
+    assert_eq!(phone[0]["reason"], "phone");
+    assert!(hits(c.get("patients/matches?phone=0000000", 200).await).is_empty());
+    assert!(hits(c.get("patients/matches", 200).await).is_empty());
+    // The strongest reason wins when several hold.
+    let all = hits(
+        c.get(
+            "patients/matches?full_name=Demo%20Child&father_name=Demo%20Father&phone=03000000000",
+            200,
+        )
+        .await,
+    );
+    assert_eq!((all.len(), all[0]["reason"].as_str()), (1, Some("name_and_father")));
+    assert_eq!(
+        c.refused("GET", "patients/matches?village=V", Value::Null, "", 400)
+            .await,
+        "INVALID_INPUT"
+    );
+    let long = "a".repeat(101);
+    assert_eq!(
+        c.refused(
+            "GET",
+            &format!("patients/matches?full_name={long}"),
+            Value::Null,
+            "",
+            400
+        )
+        .await,
+        "INVALID_INPUT"
+    );
+    let viewer = c.restricted(&[("registration", "view")]).await;
+    assert_eq!(
+        viewer
+            .refused("GET", "patients/matches?phone=03000000000", Value::Null, "", 403)
+            .await,
+        "FORBIDDEN"
+    );
+    // An archived child is not offered.
+    c.send(
+        "DELETE",
+        &format!("patients/{patient}"),
+        json!({"reason":"Synthetic archive"}),
+        c.get(&format!("patients/{patient}"), 200).await["patient"]["updated_at"]
+            .as_str()
+            .unwrap(),
+        200,
+    )
+    .await;
+    assert!(hits(c.get("patients/matches?phone=03000000000", 200).await).is_empty());
+}
