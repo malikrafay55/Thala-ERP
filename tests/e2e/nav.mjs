@@ -73,9 +73,10 @@ export async function navTo(page, name) {
       name: /^(Search patients|Go to a screen)$/,
     });
     await box.fill(name);
+    // The option reads the screen's name, then the destination it sits under.
     await page
       .getByRole("option")
-      .filter({ hasText: new RegExp("^" + name + "$") })
+      .filter({ has: page.getByText(name, { exact: true }) })
       .first()
       .click();
     return;
