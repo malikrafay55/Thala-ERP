@@ -131,7 +131,10 @@ export async function exerciseLoop3({ page }) {
   const next = nextClinicDay(day(0), settings.weekly_off);
   const shots = process.env.SHOTS_DIR;
   const shot = async (name) => {
-    if (shots) await page.screenshot({ path: shots + "/" + name + ".png" });
+    if (!shots) return;
+    // Let a message finish sliding in before the picture is taken.
+    await page.waitForTimeout(800);
+    await page.screenshot({ path: shots + "/" + name + ".png" });
   };
   const box = page.getByRole("combobox", { name: "Search patients" });
   const errors = () =>
