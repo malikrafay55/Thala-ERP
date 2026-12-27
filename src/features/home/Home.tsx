@@ -246,6 +246,8 @@ export function Home({
   // A step already on its way: a second tap or Alt+N waits for it instead of sending another.
   const inFlight = useRef(new Set<string>());
   const [pending, setPending] = useState<string[]>([]);
+  // Move to today and mark arrived on its way: a second tap waits for it (review loop 3 #4).
+  const movingEarly = useRef(new Set<string>());
   const [picking, setPicking] = useState(false);
   // Bookings for the next 7 days, read when the picker opens (review loop 2 #11).
   const early = useLive<QueueRow[]>(picking ? "/home/early" : "", false);
@@ -262,6 +264,7 @@ export function Home({
     r: QueueRow,
     path: "arrive" | "start" | "donor-arrived",
     body: Stage = {},
+    quiet = false,
   ) {
     const id = r.transfusion_id;
     if (inFlight.current.has(id)) return undefined;
@@ -295,7 +298,8 @@ export function Home({
       return t;
     } catch (e) {
       const code = e instanceof ApiError ? e.code : undefined;
-      if (code === "CONFLICT" || code === "STALE_VERSION") {
+      if (quiet) today.retry();
+      else if (code === "CONFLICT" || code === "STALE_VERSION") {
         toast.error(
           "Someone already updated " + r.name + ". Home now shows the latest.",
         );
@@ -307,48 +311,71 @@ export function Home({
       setPending((p) => p.filter((x) => x !== id));
     }
   }
-  async function arrive(r: QueueRow) {
-    const t = await step(r, "arrive");
+  async function arrive(r: QueueRow, also?: string, quiet = false) {
+    const t = await step(r, "arrive", {}, quiet);
     if (t)
       toast.success(
         r.name + " marked as arrived at " + clock(t.arrived_at) + ".",
         {
+          description: also || undefined,
           action: {
             label: "Undo",
             onClick: () => setUndo({ id: r.transfusion_id, step: "arrive" }),
           },
         },
       );
+    return t;
   }
   /** A child booked for a later day walks in: the booking moves to today, then the child is marked
    * arrived. Moving it keeps nothing from another day, so it starts afresh. */
   async function arriveEarly(r: QueueRow) {
     const id = r.transfusion_id;
-    if (inFlight.current.has(id)) return;
-    let moved: Transfusion;
+    if (inFlight.current.has(id) || movingEarly.current.has(id)) return;
+    movingEarly.current.add(id);
+    setPending((p) => [...p, id]);
     try {
-      moved = (
-        await request<Transfusion>(
-          "/transfusions/" + id,
-          "PATCH",
-          {
-            due_on: day,
-            reason: "Came early, booked for " + formatDate(r.due_on ?? day),
-          },
-          r.updated_at,
-        )
-      ).data;
-    } catch (e) {
-      toast.error((e as Error).message);
-      return;
+      let moved: Transfusion;
+      try {
+        moved = (
+          await request<Transfusion>(
+            "/transfusions/" + id,
+            "PATCH",
+            {
+              due_on: day,
+              reason: "Came early, booked for " + formatDate(r.due_on ?? day),
+            },
+            r.updated_at,
+          )
+        ).data;
+      } catch (e) {
+        const code = e instanceof ApiError ? e.code : undefined;
+        toast.error(
+          code === "CONFLICT" || code === "STALE_VERSION"
+            ? "Someone already updated " +
+                r.name +
+                ". Home now shows the latest."
+            : (e as Error).message,
+        );
+        today.retry();
+        return;
+      }
+      const check = "";
+      setPending((p) => p.filter((x) => x !== id));
+      const t = await arrive(
+        { ...r, due_on: day, updated_at: moved.updated_at, state: "not_here" },
+        check,
+        true,
+      );
+      if (!t)
+        toast.info(
+          "Moved to today. Mark " + r.name + " arrived from the queue.",
+          check ? { description: check } : undefined,
+        );
+      today.retry();
+    } finally {
+      movingEarly.current.delete(id);
+      setPending((p) => p.filter((x) => x !== id));
     }
-    await arrive({
-      ...r,
-      due_on: day,
-      updated_at: moved.updated_at,
-      state: "not_here",
-    });
-    today.retry();
   }
   /** Record visit over Home, linked to the booking, with its donor and amount filled in. */
   async function recordVisit(r: QueueRow) {
