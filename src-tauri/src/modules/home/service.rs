@@ -13,11 +13,16 @@ use chrono::{Datelike, Duration, NaiveDate};
 /// Medicines Home treats as iron chelators, matched on the name in any case: the generic names
 /// and the brand names sold in Pakistan, each with its generic. A chelation issue lists the child
 /// when it runs out.
-pub const CHELATORS: [(&str, &str); 10] = [
+pub const CHELATORS: [(&str, &str); 15] = [
     ("deferasirox", "deferasirox"),
     ("exjade", "deferasirox"),
     ("jadenu", "deferasirox"),
     ("asunra", "deferasirox"),
+    ("desirox", "deferasirox"),
+    ("dasirox", "deferasirox"),
+    ("defrijet", "deferasirox"),
+    ("desifer", "deferasirox"),
+    ("osveral", "deferasirox"),
     ("deferoxamine", "deferoxamine"),
     ("desferrioxamine", "deferoxamine"),
     ("desferal", "deferoxamine"),
@@ -267,10 +272,20 @@ pub async fn follow_up(s: &App, h: &HeaderMap) -> Result<FollowUp> {
         // as one drug.
         let mut newest =
             std::collections::HashMap::<String, Vec<(repo::Issue, &str, NaiveDate)>>::new();
+        // The day each child was first given each generic (any of its names).
+        let mut first = std::collections::HashMap::<(String, &str), NaiveDate>::new();
         for i in repo::issues(&mut tx, &names).await? {
             let Some(generic) = chelator(&i.name) else {
                 continue;
             };
+            if let Some(f) = i
+                .first_on
+                .as_deref()
+                .and_then(|f| f.parse::<NaiveDate>().ok())
+            {
+                let e = first.entry((i.patient_id.clone(), generic)).or_insert(f);
+                *e = (*e).min(f);
+            }
             // One unreadable legacy date leaves that issue out, not the whole card; it is counted.
             let Ok(on) = i.issued_on.parse::<NaiveDate>() else {
                 left_out += 1;
@@ -291,11 +306,15 @@ pub async fn follow_up(s: &App, h: &HeaderMap) -> Result<FollowUp> {
                 continue;
             };
             let runs_out = *on + Duration::days(i.duration_days.max(0));
-            // A later issue of another chelator from a week before this one runs out is a switch
-            // of drug, not a second drug running out.
-            let switched = group
-                .iter()
-                .any(|(_, g, d)| g != generic && *d >= runs_out - Duration::days(7));
+            // Another chelator first given to the child on or after this drug's newest issue is a
+            // switch of drug, not a second drug running out. One the child already had before is
+            // combination therapy, and this drug is still due (review loop 2 #7).
+            let switched = group.iter().any(|(_, g, _)| {
+                g != generic
+                    && first
+                        .get(&(i.patient_id.clone(), *g))
+                        .is_some_and(|f| f >= on)
+            });
             let days = (runs_out - today).num_days();
             if switched || !(-CHELATION_LATE_DAYS..=7).contains(&days) {
                 continue;
@@ -480,6 +499,15 @@ mod tests {
         assert_eq!(super::chelator("Desferal 500"), Some("deferoxamine"));
         assert_eq!(super::chelator("Asunra 400 mg"), Some("deferasirox"));
         assert_eq!(super::chelator("Kelfer"), Some("deferiprone"));
+        for brand in [
+            "Desirox 500",
+            "DASIROX",
+            "Defrijet 250 mg",
+            "desifer",
+            "Osveral 400",
+        ] {
+            assert_eq!(super::chelator(brand), Some("deferasirox"), "{brand}");
+        }
         for n in ["Folic acid", "Paracetamol syrup", "Deferred"] {
             assert!(super::chelator(n).is_none(), "{n}");
         }

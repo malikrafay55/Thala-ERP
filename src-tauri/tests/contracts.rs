@@ -8823,6 +8823,50 @@ async fn home_chelation_newest_per_drug_and_switch() {
     assert!(due(c.get("home/follow-up", 200).await).is_empty());
 }
 
+/// Review loop 2 #7: a child on two chelators together keeps the one running out on Follow up when
+/// the other is a drug they already had, and a local deferasirox brand counts as deferasirox.
+#[tokio::test]
+async fn home_chelation_combination_is_not_a_switch() {
+    let (c, _dir, p, _db) = Client::fixture().await;
+    let give = |name: &'static str, on: i64, days: i64| {
+        let c = &c;
+        let p = p.clone();
+        async move {
+            let m = c
+                .post(
+                    "medicines",
+                    json!({"name":name,"strength":"500 mg","unit":"tablet","low_threshold":0}),
+                    201,
+                )
+                .await;
+            let b = c.receive(&m, 400, 200, "purchased").await;
+            let mut v = issue(&p, &b, 30);
+            v["issued_on"] = json!(day(on));
+            v["duration_days"] = json!(days);
+            c.post("issues", v, 201).await;
+            m
+        }
+    };
+    let kelfer = give("Kelfer", -60, 30).await;
+    give("Desirox", -25, 30).await;
+    // Kelfer again this week: the child has been on it since before Desirox, so Desirox (running
+    // out in 5 days) is still due.
+    let b = c.receive(&kelfer, 400, 200, "purchased").await;
+    let mut v = issue(&p, &b, 30);
+    v["issued_on"] = json!(day(-2));
+    v["duration_days"] = json!(60);
+    c.post("issues", v, 201).await;
+    let rows = c.get("home/follow-up", 200).await;
+    let due = rows["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["source"]["kind"] == "medicine_due")
+        .map(|r| r["label"].as_str().unwrap().to_string())
+        .collect::<Vec<_>>();
+    assert_eq!(due, ["Desirox 500 mg runs out"]);
+}
+
 /// 0.1.10 Home: a ferritin reading recorded under another test counts as the last ferritin result,
 /// and an open order of that test counts as ordered.
 #[tokio::test]
