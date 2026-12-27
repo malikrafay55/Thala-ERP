@@ -42,14 +42,14 @@ export function Brand() {
           {brand?.organization || "Thalas"}
         </div>
         {/* The product name once: under the clinic's own name, unless that name already has it. */}
-        {!/\bthalas\b/i.test(brand?.organization ?? "") ? (
+        {!brand?.organization ? (
           <div className="truncate text-caption text-muted-foreground">
-            Thalas
+            NGO operations
           </div>
         ) : (
-          !brand?.organization && (
+          !/\bthalas\b/i.test(brand.organization) && (
             <div className="truncate text-caption text-muted-foreground">
-              NGO operations
+              Thalas
             </div>
           )
         )}
