@@ -2175,6 +2175,7 @@ async fn m6_donation_retries_pledges_and_statements() {
     limited.get("donations", 403).await;
     limited.get("staff", 403).await;
     assert!(limited.get("dashboard", 200).await["finance_paisa"].is_null());
+    assert!(limited.get("dashboard/money", 200).await["finance_paisa"].is_null());
     limited
         .send("POST", &path, json!({"reason":"test"}), rev(v), 403)
         .await;
@@ -4214,6 +4215,10 @@ async fn zakat_eligibility_unposted_aid_overdraft_and_reversal_stay_visible() {
         c.get("dashboard", 200).await["finance_paisa"]["Zakat Balance (PKR)"],
         -49380
     );
+    // Review loop 2 #9: Reports reads only the money, with the same figures.
+    let money = c.get("dashboard/money", 200).await;
+    assert_eq!(money["finance_paisa"]["Zakat Balance (PKR)"], -49380);
+    assert!(money["demand"].is_null() && money["active"].is_null());
     assert_eq!(
         report("utilization").await["totals_paisa"]["Expense"],
         49380

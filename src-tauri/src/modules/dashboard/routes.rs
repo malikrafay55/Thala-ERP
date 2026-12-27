@@ -12,12 +12,21 @@ async fn overview(
     let row: Overview = service::overview(&s, &h, v).await?;
     Ok(ok(row).into_response())
 }
+async fn money(
+    State(s): State<App>,
+    h: HeaderMap,
+    axum::extract::Query(v): axum::extract::Query<Filters>,
+) -> Result<axum::response::Response> {
+    let row: Overview = service::money(&s, &h, v).await?;
+    Ok(ok(row).into_response())
+}
 pub fn router() -> Router<App> {
     Router::new()
         .route("/csv/{module}", axum::routing::post(save_table))
         .route("/reports/{key}/save", axum::routing::post(save))
         .route("/reports/{key}", get(report))
         .route("/dashboard", axum::routing::get(overview))
+        .route("/dashboard/money", axum::routing::get(money))
 }
 use axum::routing::get;
 async fn save_table(

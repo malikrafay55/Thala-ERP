@@ -140,7 +140,8 @@ export function Reports({
   const thisMonth = today.slice(0, 7);
   const [month, setMonth] = useState(thisMonth);
 
-  const overview = useOne<Overview>("/dashboard" + query({ month }));
+  // Only the money: the rest of /dashboard is not read here (review loop 2 #9).
+  const overview = useOne<Overview>("/dashboard/money" + query({ month }));
   const money = !!overview.data?.finance_paisa;
   const balances = useOne<Balance[]>(money ? "/balances?as_of=" + today : "");
   const accounts = useOne<LedgerAccount[]>(money ? "/accounts" : "");

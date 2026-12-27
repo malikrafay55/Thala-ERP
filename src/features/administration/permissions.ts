@@ -11,7 +11,7 @@ export const MODULE_LABELS: Record<string, string> = {
   blood_donors: "Blood donors",
   alerts: "Alerts and reminders",
   locations: "Areas and villages",
-  dashboard: "Dashboard and reports",
+  dashboard: "Reports",
   donations: "NGO donors and donations",
   accounting: "Cash book and accounts",
   hr: "Staff, attendance and salaries",
