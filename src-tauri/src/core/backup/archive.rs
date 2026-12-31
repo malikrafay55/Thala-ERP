@@ -352,10 +352,27 @@ pub async fn stage_checked(
     ctx: &super::Config,
     edition: &str,
 ) -> Fallible<(tempfile::TempDir, bool)> {
-    let unstamped = edition_check(
-        header(&mut File::open(&path)?, &key)?.edition.as_deref(),
-        edition,
-    )?;
+    stage_source(path, key, ctx, edition, false).await
+}
+
+pub(super) async fn stage_source(
+    path: PathBuf,
+    key: [u8; 32],
+    ctx: &super::Config,
+    edition: &str,
+    import_review: bool,
+) -> Fallible<(tempfile::TempDir, bool)> {
+    let check = |source: Option<&str>| {
+        if import_review {
+            if edition != "standard" || source != Some("review") {
+                return Err(OTHER_EDITION.into());
+            }
+            Ok(false)
+        } else {
+            edition_check(source, edition)
+        }
+    };
+    check(header(&mut File::open(&path)?, &key)?.edition.as_deref())?;
     let dir = tempfile::tempdir_in(&ctx.root)?;
     let dbfile = dir.path().join("clinic.db");
     let media = LocalFsStorage::new(dir.path().join("media"), &ctx.db_key)?;
@@ -368,6 +385,11 @@ pub async fn stage_checked(
         Ok(m)
     })
     .await??;
+    // Bind the decision to the actual unpacked manifest, even if the file changed.
+    let unstamped = check(m.edition.as_deref())?;
+    if import_review && !m.missing.is_empty() {
+        return Err("incomplete Review archive".into());
+    }
     let missing: HashSet<String> = m.missing.iter().cloned().collect();
     // Records whose file was missing when the archive was written come back without it.
     let rows: Vec<_> = db::inspect_archive(&dbfile, &m.db_key)
@@ -592,6 +614,7 @@ mod tests {
         db_key: &str,
         db: &Path,
         media: &[(String, Vec<u8>)],
+        edition: Option<&str>,
     ) -> Manifest {
         let bytes = fs::read(db).unwrap();
         let objects = archive.parent().unwrap().join("objects");
@@ -608,7 +631,7 @@ mod tests {
             hash: hex::encode(Sha256::digest(&bytes)),
             parts: bytes.len().div_ceil(CHUNK),
             objects: names,
-            edition: None,
+            edition: edition.map(str::to_owned),
             missing: vec![],
         };
         let mut file = File::create(archive).unwrap();
@@ -686,7 +709,7 @@ mod tests {
     #[tokio::test]
     async fn every_supported_schema_prefix_restores_with_a_verified_snapshot() {
         let total = sqlx::migrate!().iter().count();
-        assert_eq!(total, 18);
+        assert_eq!(total, 19);
         for prefix in 1..=total {
             let dir = tempfile::tempdir().unwrap();
             let old_key = hex::encode(rand::random::<[u8; 32]>());
@@ -701,7 +724,7 @@ mod tests {
             let archive = dir.path().join("drive").join("legacy.thalas");
             fs::create_dir(archive.parent().unwrap()).unwrap();
             let before = fs::read(&src).unwrap();
-            write_archive(&archive, &ctx.recovery, &old_key, &src, &media);
+            write_archive(&archive, &ctx.recovery, &old_key, &src, &media, None);
             let staged = stage(archive.clone(), ctx.recovery, &ctx).await;
             if prefix < 2 {
                 assert!(staged.is_err(), "prefix {prefix}");
@@ -780,9 +803,111 @@ mod tests {
                 recovery: rand::random(),
             };
             let archive = dir.path().join("legacy.thalas");
-            write_archive(&archive, &ctx.recovery, &old_key, &src, &media);
+            write_archive(&archive, &ctx.recovery, &old_key, &src, &media, None);
             assert!(stage(archive, ctx.recovery, &ctx).await.is_err(), "{sql}");
         }
+    }
+    #[cfg(not(feature = "review"))]
+    #[tokio::test]
+    async fn review_import_preserves_standard_licence_and_safety_copy() {
+        use crate::core::{backup, licensing::Policy};
+        use ring::signature::{Ed25519KeyPair, KeyPair};
+        use std::sync::Arc;
+        let source = tempfile::tempdir().unwrap();
+        let src = source.path().join("source.db");
+        let original = hex::encode(rand::random::<[u8; 32]>());
+        let media = legacy_clinic(&src, &original, 18).await;
+        let archive = source.path().join("review.thalas");
+        let recovery = rand::random();
+        write_archive(&archive, &recovery, &original, &src, &media, Some("review"));
+        let dest = tempfile::tempdir().unwrap();
+        let (mut app, ctx) = backup::tests::bare_app(dest.path(), Default::default()).await;
+        let actor: String = sqlx::query_scalar("SELECT id FROM users WHERE role='super_admin'")
+            .fetch_one(&app.db)
+            .await
+            .unwrap();
+        let signer = Ed25519KeyPair::from_seed_unchecked(&rand::random::<[u8; 32]>()).unwrap();
+        let policy = || {
+            Policy::new(
+                Some(ctx.root.clone()),
+                "local".into(),
+                signer.public_key().as_ref().to_vec(),
+                vec![],
+                b"synthetic",
+                false,
+            )
+        };
+        app.policy = Arc::new(policy());
+        let payload=serde_json::json!({"machine_id":"local","license_id":"local","organization":"Local","logo":"iVBORw0KGgo=","modules":["administration"],"issued_at":chrono::Utc::now().timestamp()}).to_string();
+        let signature = hex::encode(signer.sign(payload.as_bytes()).as_ref());
+        app.policy
+            .import(
+                &serde_json::to_vec(&serde_json::json!({"payload":payload,"signature":signature}))
+                    .unwrap(),
+            )
+            .unwrap();
+        let job = backup::verify(&app, &actor, archive, recovery, true)
+            .await
+            .unwrap();
+        for _ in 0..300 {
+            let current = backup::list(&app, Some(&job.id))
+                .await
+                .unwrap()
+                .pop()
+                .unwrap();
+            if current.status == "verified" {
+                break;
+            }
+            assert_ne!(current.status, "failed");
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        let active = std::mem::replace(&mut app.policy, Arc::new(Policy::demo()));
+        assert!(backup::apply(&app, &actor, &job.id, true).await.is_err());
+        assert!(!ctx.root.join("pending-restore").exists());
+        app.policy = active;
+        backup::apply(&app, &actor, &job.id, true).await.unwrap();
+        let safety = fs::read_dir(app.backup.folder().unwrap())
+            .unwrap()
+            .flatten()
+            .map(|f| f.path())
+            .find(|p| {
+                p.file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with("safety-")
+            })
+            .unwrap();
+        db::close(app.db).await;
+        backup::recover(&ctx).await.unwrap();
+        backup::recover(&ctx).await.unwrap();
+        assert!(policy().summary().activated);
+        let live = db::open(&ctx.root.join("clinic.db"), &ctx.db_key)
+            .await
+            .unwrap();
+        assert_eq!(sqlx::query_scalar::<_,i64>("SELECT count(*) FROM audit_logs WHERE action='RESTORE' AND reason LIKE 'Review import%'").fetch_one(&live).await.unwrap(),1);
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM sessions WHERE revoked_at IS NULL")
+                .fetch_one(&live)
+                .await
+                .unwrap(),
+            0
+        );
+        crate::core::storage::verify_manifest(&live, ctx.root.join("media"), &ctx.db_key)
+            .await
+            .unwrap();
+        db::close(live).await;
+        let previous = stage(safety, ctx.recovery, &ctx).await.unwrap();
+        let old = db::open(&previous.path().join("clinic.db"), &ctx.db_key)
+            .await
+            .unwrap();
+        assert_eq!(
+            sqlx::query_scalar::<_, String>("SELECT username FROM users")
+                .fetch_one(&old)
+                .await
+                .unwrap(),
+            "demo"
+        );
+        db::close(old).await;
     }
     #[tokio::test]
     async fn bad_manifests_damaged_objects_and_wrong_keys_fail_safely() {
@@ -799,7 +924,7 @@ mod tests {
         let drive = dir.path().join("drive");
         fs::create_dir(&drive).unwrap();
         let good = drive.join("good.thalas");
-        let m = write_archive(&good, &ctx.recovery, &old_key, &src, &media);
+        let m = write_archive(&good, &ctx.recovery, &old_key, &src, &media, None);
         let reseal = |name: &str, edit: &dyn Fn(&mut serde_json::Value)| {
             let mut v = serde_json::to_value(&m).unwrap();
             edit(&mut v);
@@ -817,6 +942,49 @@ mod tests {
             out.write_all(&rest).unwrap();
             path
         };
+        let review = reseal("review.thalas", &|v| v["edition"] = "review".into());
+        let standard = reseal("standard.thalas", &|v| v["edition"] = "standard".into());
+        let incomplete = reseal("partial.thalas", &|v| {
+            v["edition"] = "review".into();
+            v["missing"] = serde_json::json!(["missing"]);
+        });
+        let source_key = ctx.recovery;
+        let destination = crate::core::backup::Config {
+            recovery: rand::random(),
+            ..ctx.clone()
+        };
+        for (path, edition, import) in [
+            (&standard, "review", true),
+            (&standard, "review", false),
+            (&review, "standard", false),
+            (&review, "review", true),
+            (&standard, "standard", true),
+            (&good, "standard", true),
+            (&incomplete, "standard", true),
+        ] {
+            assert!(
+                stage_source(path.clone(), source_key, &destination, edition, import)
+                    .await
+                    .is_err()
+            );
+        }
+        assert!(stage_source(
+            review.clone(),
+            destination.recovery,
+            &destination,
+            "standard",
+            true
+        )
+        .await
+        .is_err());
+        let (copy, unknown) = stage_source(review, source_key, &destination, "standard", true)
+            .await
+            .unwrap();
+        assert!(!unknown);
+        db::inspect(&copy.path().join("clinic.db"), &destination.db_key)
+            .await
+            .unwrap();
+        drop(copy);
         let other = object_key(&ctx.recovery, &"0".repeat(64));
         let mut bad = vec![
             reseal("version.thalas", &|v| v["version"] = 2.into()),

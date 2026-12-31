@@ -285,7 +285,7 @@ export function File({
   }, []);
   const [adding, setAdding] = useState<Adding>();
   const [recording, setRecording] = useState(visit && canRecord);
-  const [scheduling, setScheduling] = useState(book);
+  const [scheduling, setScheduling] = useState(book && canRecord);
   const [moving, setMoving] = useState<Transfusion>();
   const [cancelling, setCancelling] = useState<Transfusion>();
   const [mode, open] = useState<Mode>();

@@ -93,6 +93,10 @@ pub async fn lab_orders_latest(
 ) -> Result<Vec<LabOrder>> {
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT * FROM lab_orders WHERE deleted_at IS NULL AND {} AND {} ORDER BY due_on DESC,created_at DESC,id LIMIT ?3", only("id", 1, key), only("patient_id", 2, patient)))).bind(key).bind(patient).bind(limit).fetch_all(&mut **tx).await?)
 }
+pub async fn close_open_orders(tx: &mut Tx<'_>, patient: &str) -> Result<Vec<String>> {
+    Ok(sqlx::query_scalar("UPDATE lab_orders SET deleted_at=?1,updated_at=?1 WHERE patient_id=?2 AND deleted_at IS NULL AND report_id IS NULL RETURNING id")
+        .bind(now()).bind(patient).fetch_all(&mut **tx).await?)
+}
 pub async fn save_lab_order(
     tx: &mut Tx<'_>,
     key: &str,

@@ -1553,10 +1553,10 @@ const STEPS: Record<string, { title: string; detail: string; action: string }> =
       action: "",
     },
     branding: {
-      title: "Enter the centre's name and logo",
+      title: "Set up the centre's name and logo",
       detail:
-        "Printed on slips, receipts and reports. They come with the licence.",
-      action: "Enter centre name",
+        "Choose how the centre appears at sign-in, on receipts and reports in Clinic settings.",
+      action: "Edit name and logo",
     },
     backup: {
       title: "Turn on daily backup",

@@ -39,7 +39,7 @@ pub fn router() -> Router<App> {
             axum::routing::post(end_support),
         )
         .route("/support/diagnostics", axum::routing::get(diagnostics))
-        .route("/branding", get(branding))
+        .route("/branding", get(branding).put(update_branding))
         .route("/branding/logo", get(logo))
         .route("/license/import", post(import_license))
         .route("/setup", get(needed).post(setup))
@@ -206,9 +206,15 @@ use crate::core::{
     licensing::License,
 };
 use axum::response::IntoResponse;
-async fn branding(State(s): State<App>) -> Json<Envelope<Value>> {
-    let l = s.policy.summary();
-    ok(json!({"organization":l.organization,"logo_url":l.logo_url,"mode":l.mode}))
+async fn branding(State(s): State<App>) -> Result<Json<Envelope<Branding>>> {
+    Ok(ok(service::branding(&s).await?))
+}
+async fn update_branding(
+    State(s): State<App>,
+    h: HeaderMap,
+    Json(input): Json<BrandingInput>,
+) -> Result<Json<Envelope<Branding>>> {
+    Ok(ok(service::update_branding(&s, &h, input).await?))
 }
 async fn logo(State(s): State<App>) -> Result<Response> {
     Ok((
@@ -216,7 +222,7 @@ async fn logo(State(s): State<App>) -> Result<Response> {
             ("content-type", "image/png"),
             ("x-content-type-options", "nosniff"),
         ],
-        s.policy.logo()?,
+        service::logo(&s).await?,
     )
         .into_response())
 }

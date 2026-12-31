@@ -1,15 +1,26 @@
 import { createContext, useContext, useEffect, useState } from "react";
 import { request } from "../api/client";
-import type { License } from "../api/generated";
+import type { Branding } from "../api/generated";
 export const Mode = createContext("active");
 export const useEmergency = () => useContext(Mode) === "emergency";
 export function useBrand() {
-  const [brand, set] =
-    useState<Pick<License, "organization" | "logo_url" | "mode">>();
+  const [brand, set] = useState<Branding>();
   useEffect(() => {
-    void request<License>("/branding")
-      .then((r) => set(r.data))
+    let live = true;
+    const receive = (event: Event) => {
+      live = false;
+      set((event as CustomEvent<Branding>).detail);
+    };
+    window.addEventListener("thalas-branding", receive);
+    void request<Branding>("/branding")
+      .then((r) => {
+        if (live) set(r.data);
+      })
       .catch(() => {});
+    return () => {
+      live = false;
+      window.removeEventListener("thalas-branding", receive);
+    };
   }, []);
   return brand;
 }
@@ -18,6 +29,7 @@ export function useLogo() {
   const brand = useBrand();
   const [image, show] = useState<string>();
   useEffect(() => {
+    show(undefined);
     if (brand?.logo_url !== "/branding/logo") return;
     const controller = new AbortController();
     let url: string | undefined;
@@ -38,7 +50,7 @@ export function useLogo() {
       controller.abort();
       if (url) URL.revokeObjectURL(url);
     };
-  }, [brand?.logo_url]);
+  }, [brand?.logo_url, brand?.revision]);
   return image && brand?.logo_url ? image : undefined;
 }
 export function Seal({ className = "w-12 h-12" }: { className?: string }) {

@@ -761,7 +761,7 @@ function Transfusions({ p }: { p: Profile }) {
                   formatDate(t.performed_on),
                   formatDate(t.due_on),
                   t.pre_hb != null ? t.pre_hb.toFixed(1) : "",
-                  t.transfused_group ?? "",
+                  groupText(t.transfused_group),
                   t.quantity != null && t.unit ? units(t.quantity, t.unit) : "",
                   t.facility ?? "",
                   joinParts([

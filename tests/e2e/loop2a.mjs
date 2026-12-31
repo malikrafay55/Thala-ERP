@@ -246,7 +246,26 @@ export async function exerciseLoop2a({ page }) {
     "11",
     "the quantity is capped at what the soonest batch has left",
   );
+  await line
+    .getByRole("alert")
+    .filter({ hasText: "The usual quantity is 14" })
+    .waitFor();
+  const batchPicker = line.getByRole("combobox", { name: "Batch" });
+  await batchPicker.selectOption(late.id);
+  assert.equal(
+    await line.getByRole("spinbutton", { name: "Quantity" }).inputValue(),
+    "14",
+  );
+  await batchPicker.selectOption(soon.id);
+  assert.equal(
+    await line.getByRole("spinbutton", { name: "Quantity" }).inputValue(),
+    "11",
+  );
   await usual.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page
+    .getByRole("alertdialog")
+    .getByRole("button", { name: "Discard" })
+    .click();
   await usual.waitFor({ state: "hidden" });
   console.log(
     "PASS Issue usual medicines: queue row and Ctrl+K open the last dose with the soonest batch and stock shown, one Save issues it",

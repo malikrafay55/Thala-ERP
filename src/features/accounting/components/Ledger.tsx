@@ -71,7 +71,7 @@ import {
   shares,
   type Line,
 } from "../cashbook";
-import { AddAccountSheet } from "./PaymentSetup";
+import { AddAccountSheet, AddCategorySheet } from "./PaymentSetup";
 import { MoneySummary, SummaryRow } from "../../../shared/ui/MoneySummary";
 
 const FUNDS: [string, string][] = [
@@ -209,6 +209,9 @@ export function Ledger({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
   const [fund, setFund] = useState(ALL);
   const [open, setOpen] = useState<"" | "add" | "move">("");
   const [addingAccount, setAddingAccount] = useState(false);
+  const [addingCategory, setAddingCategory] = useState(false);
+  const [newCategory, setNewCategory] = useState<ExpenseCategory>();
+
   const [cancelling, setCancelling] = useState<Voucher>();
   const [viewer, setViewer] = useState<{ v: Voucher; index: number }>();
   const [mimes, setMimes] = useState<Record<string, string>>({});
@@ -241,6 +244,11 @@ export function Ledger({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
   const current = useList<Balance[]>("/balances?as_of=" + now, false);
   const accounts = useList<LedgerAccount[]>("/accounts");
   const categories = useList<ExpenseCategory[]>("/expense-categories");
+  const expenseChoices = categories.data ?? [];
+  const choices =
+    newCategory && !expenseChoices.some((c) => c.id === newCategory.id)
+      ? [...expenseChoices, newCategory]
+      : expenseChoices;
 
   const canAdd = edit(p, "accounting") && !emergency;
   const canCancel = p.accounting === "full_void" && !emergency;
@@ -552,7 +560,12 @@ export function Ledger({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
                   <Button variant="outline" onClick={() => setOpen("move")}>
                     Move money between accounts
                   </Button>
-                  <Button onClick={() => setOpen("add")}>
+                  <Button
+                    onClick={() => {
+                      setNewCategory(undefined);
+                      setOpen("add");
+                    }}
+                  >
                     Add money spent
                   </Button>
                 </>
@@ -864,16 +877,37 @@ export function Ledger({ p, superAdmin }: { p: Access; superAdmin: boolean }) {
             <NativeSelect label="Fund" name="fund" items={FUNDS} />
           </div>
           <NativeSelect
+            key={newCategory?.id}
+            initial={newCategory?.id}
             label="What kind of spending"
             name="category_id"
             placeholder="Choose kind of spending"
-            items={(categories.data ?? []).map((c) => [
+            items={choices.map((c) => [
               c.id,
               c.name + (c.zakat_allowed ? "" : " (not from Zakat)"),
             ])}
           />
+          {canAdd && (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setAddingCategory(true)}
+            >
+              Add category
+            </Button>
+          )}
           {field("notes", "Notes", "text", true)}
         </FormSheet>
+      )}
+      {open === "add" && addingCategory && (
+        <AddCategorySheet
+          close={() => setAddingCategory(false)}
+          saved={(category) => {
+            setNewCategory(category);
+            setAddingCategory(false);
+            categories.refresh();
+          }}
+        />
       )}
       {open === "move" && (
         <FormSheet
@@ -946,7 +980,9 @@ function NativeSelect({
   name,
   items,
   placeholder,
+  initial,
 }: {
+  initial?: string;
   label: string;
   name: string;
   items: [string, string][];
@@ -955,7 +991,7 @@ function NativeSelect({
   return (
     <label>
       {label}
-      <FormSelect name={name} required defaultValue="">
+      <FormSelect name={name} required defaultValue={initial ?? ""}>
         {placeholder ? (
           <option value="" disabled>
             {placeholder}

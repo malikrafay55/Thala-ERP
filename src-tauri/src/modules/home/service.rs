@@ -472,7 +472,7 @@ pub async fn setup(s: &App, h: &HeaderMap) -> Result<Vec<SetupStep>> {
     let mut tx = s.db.begin().await?;
     auth::actor(&mut tx, h, s).await?;
     let (admin, staff, medicines, child, backup) = repo::setup(&mut tx, SYSTEM_ACTOR).await?;
-    let licence = s.policy.summary();
+    let licence = crate::modules::administration::service::branding_in(s,&mut tx).await?;
     let branding = !licence.organization.trim().is_empty() && licence.logo_url.is_some();
     let guide = setting(&mut tx, "hb_reference_g_dl").await?.is_some()
         || setting(&mut tx, "hb_target_low_g_dl").await?.is_some()

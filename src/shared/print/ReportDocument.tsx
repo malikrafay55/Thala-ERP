@@ -1,3 +1,4 @@
+import { reportCell } from "../format/reportCell";
 import type { PrintData, Report } from "../api/generated";
 import { formatDate, printTitle } from "../format";
 import { decimalPkr } from "../api/money";
@@ -107,9 +108,18 @@ export function tableLayout(
   };
 }
 
+function forPrint(report: Report): Report {
+  return {
+    ...report,
+    rows: report.rows.map((row) =>
+      row.map((value, i) => reportCell(report.columns[i], value)),
+    ),
+  };
+}
+
 /** Column widths of a report table at full page width. */
 export function columnsFor(r: Report): Column[] {
-  return tableLayout(r).columns;
+  return tableLayout(forPrint(r)).columns;
 }
 
 function sameTopic(a: string, b: string) {
@@ -174,7 +184,7 @@ export function ReportDocument({ data }: { data: PrintData }) {
       {data.sections.map((r, i) => (
         <ReportTable
           key={i}
-          r={r}
+          r={forPrint(r)}
           showTitle={
             !data.title ||
             (!sameTopic(data.title, r.title) &&

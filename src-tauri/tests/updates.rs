@@ -158,6 +158,7 @@ async fn update_requires_an_active_super_admin_session() {
         update::authorize(&f.app, &f.admin).await.unwrap_err().0,
         401
     );
+    db::close(f.app.db.clone()).await;
 }
 
 #[tokio::test]
@@ -204,6 +205,7 @@ async fn prepare_freezes_the_api_after_a_verified_safety_snapshot() {
     update::reopen(&f.app);
     let (code, _) = call(&f.router, "", &f.admin, "GET", "auth/me", Value::Null).await;
     assert_eq!(code, 200);
+    db::close(f.app.db.clone()).await;
 }
 
 #[tokio::test]
@@ -214,6 +216,7 @@ async fn failed_snapshot_reopens_the_api_and_blocks_install() {
     assert!(!f.app.backup.stopping.load(Ordering::Acquire));
     let (code, _) = call(&f.router, "", &f.admin, "GET", "auth/me", Value::Null).await;
     assert_eq!(code, 200);
+    db::close(f.app.db.clone()).await;
 }
 
 #[tokio::test]
@@ -226,6 +229,7 @@ async fn refresh_requires_an_active_session() {
     let token = v["data"]["token"].as_str().unwrap();
     let (code, _) = call(&f.router, "", token, "GET", "auth/me", Value::Null).await;
     assert_eq!(code, 200);
+    db::close(f.app.db.clone()).await;
 }
 
 async fn user_id(app: &App, name: &str) -> String {
@@ -396,6 +400,7 @@ async fn sessions_renew_for_at_most_a_day_and_end_on_revocation_or_password_chan
     let new = login(&f.router, "updatemanager", "synthetic-update-3").await;
     assert_eq!(me(&new).await, 200);
     assert_eq!(me(&other_admin).await, 200, "other users stay signed in");
+    db::close(f.app.db.clone()).await;
 }
 
 #[tokio::test]
@@ -425,4 +430,5 @@ async fn failed_safety_snapshot_on_a_configured_clinic_reopens_the_api_without_a
     let job = update::prepare(&f.app, &actor, "0.1.6").await.unwrap();
     assert_eq!(job.status, "verified");
     update::reopen(&f.app);
+    db::close(f.app.db.clone()).await;
 }

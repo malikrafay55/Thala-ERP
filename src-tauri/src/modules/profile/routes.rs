@@ -104,7 +104,7 @@ async fn output(
         serde_json::from_value(req).map_err(|_| INVALID)?,
     )
     .await?;
-    result.branding = s.policy.summary().organization;
+    result.branding = crate::modules::administration::service::branding(&s).await?.organization;
     Ok(ok(result).into_response())
 }
 async fn print(

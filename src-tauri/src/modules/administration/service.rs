@@ -591,6 +591,7 @@ pub async fn verify_restore(s: &App, h: &HeaderMap, v: RestoreRequest) -> Result
             .map_err(|_| INVALID)?
             .try_into()
             .map_err(|_| INVALID)?,
+        v.import_review,
     )
     .await
 }
@@ -601,7 +602,95 @@ pub async fn apply_restore(s: &App, h: &HeaderMap, key: &str, v: ConfirmRestore)
     }
     let j = job(s, h, key).await?;
     http::revision(h, &j.updated_at)?;
-    backup::apply(s, &a.id, key).await
+    backup::apply(s, &a.id, key, v.import_review).await
+}
+pub async fn branding_in(s: &App, tx: &mut Tx<'_>) -> Result<Branding> {
+    let l = s.policy.summary();
+    if let Some((_, organization, logo, revision)) = repo::branding(tx).await? {
+        Ok(Branding {
+            organization,
+            logo_url: logo.then(|| "/branding/logo".into()),
+            mode: l.mode,
+            revision,
+        })
+    } else {
+        Ok(Branding {
+            organization: l.organization,
+            logo_url: l.logo_url,
+            mode: l.mode,
+            revision: "initial".into(),
+        })
+    }
+}
+pub async fn branding(s: &App) -> Result<Branding> {
+    let mut tx = s.db.begin().await?;
+    branding_in(s, &mut tx).await
+}
+pub async fn logo(s: &App) -> Result<Vec<u8>> {
+    let mut tx = s.db.begin().await?;
+    match repo::logo(&mut tx).await? {
+        Some(value) => value.ok_or(MISSING),
+        None => s.policy.logo(),
+    }
+}
+pub async fn update_branding(s: &App, h: &HeaderMap, v: BrandingInput) -> Result<Branding> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let mut tx = s.db.begin_with("BEGIN IMMEDIATE").await?;
+    let a = auth::actor(&mut tx, h, s).await?;
+    a.require_admin()?;
+    rbac::check(&a.grants, "administration", true)?;
+    let old = branding_in(s, &mut tx).await?;
+    if old.mode == "emergency" {
+        return Err(DENIED);
+    }
+    http::revision(h, &old.revision)?;
+    let name = v.organization.trim();
+    let reason = v.reason.trim();
+    if name.is_empty()
+        || name.chars().count() > 160
+        || name.chars().any(char::is_control)
+        || reason.is_empty()
+        || reason.chars().count() > 200
+        || (v.remove_logo && v.logo_png.is_some())
+    {
+        return Err(INVALID);
+    }
+    let logo = if v.remove_logo {
+        None
+    } else if let Some(png) = v.logo_png {
+        if png.len() > 349528 {
+            return Err(INVALID);
+        }
+        let raw = STANDARD.decode(png).map_err(|_| INVALID)?;
+        Some(s.storage.clinic_logo(&raw).map_err(|_| INVALID)?)
+    } else if let Some(local) = repo::logo(&mut tx).await? {
+        local
+    } else if old.logo_url.is_some() {
+        Some(s.policy.logo()?)
+    } else {
+        None
+    };
+    let key = repo::branding(&mut tx)
+        .await?
+        .map(|r| r.0)
+        .unwrap_or_else(id);
+    repo::save_branding(&mut tx, &key, &a.id, name, logo.as_deref()).await?;
+    log(
+        &mut tx,
+        &a.id,
+        "administration",
+        &key,
+        if old.revision == "initial" {
+            "CREATE"
+        } else {
+            "UPDATE"
+        },
+        Some(reason),
+    )
+    .await?;
+    let result = branding_in(s, &mut tx).await?;
+    tx.commit().await?;
+    Ok(result)
 }
 pub async fn license(s: &App, h: &HeaderMap) -> Result<License> {
     operator(s, h, false).await?;
@@ -846,20 +935,14 @@ pub async fn put_clinic_settings(
         return Err(INVALID);
     }
     grams(&next.hb_reference_g_dl)?;
-    if let (Some(lo), Some(hi)) = (
-        grams(&next.hb_check_low_g_dl)?,
-        grams(&next.hb_check_high_g_dl)?,
-    ) {
-        if lo >= hi {
-            return Err(INVALID);
-        }
-    }
-    if let (Some(lo), Some(hi)) = (
-        grams(&next.hb_target_low_g_dl)?,
-        grams(&next.hb_target_high_g_dl)?,
-    ) {
-        if lo >= hi {
-            return Err(INVALID);
+    for (low, high) in [
+        (&next.hb_check_low_g_dl, &next.hb_check_high_g_dl),
+        (&next.hb_target_low_g_dl, &next.hb_target_high_g_dl),
+    ] {
+        match (grams(low)?, grams(high)?) {
+            (None, None) => {}
+            (Some(lo), Some(hi)) if lo < hi => {}
+            _ => return Err(INVALID),
         }
     }
     if next

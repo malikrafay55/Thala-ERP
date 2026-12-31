@@ -470,6 +470,7 @@ export default function App() {
             family={place.family ?? ""}
             locations={can(p, "locations")}
             addVillages={canEdit(p, "locations")}
+            canBook={canEdit(p, "transfusions")}
             finish={(id, book) =>
               id
                 ? openPatient(id, false, book)
@@ -552,6 +553,7 @@ export default function App() {
       case "financial_donors":
         return (
           <Giving
+            key={place.village?.village_id}
             write={canEdit(p, "donations")}
             remove={superAdmin || p.donations === "full_void"}
             locations={can(p, "locations")}
@@ -771,7 +773,7 @@ export default function App() {
                 type="button"
                 variant="ghost"
                 className="text-muted-foreground"
-                onClick={clear}
+                onClick={() => void logout().finally(clear)}
               >
                 Sign out
               </Button>

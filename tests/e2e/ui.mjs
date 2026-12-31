@@ -557,7 +557,8 @@ async function run({ page, browser, button, credentials, out }) {
     // A dirty dialog asks before Escape discards it.
     await page.keyboard.press("Enter");
     await drawer.waitFor();
-    await drawer.locator("input:not([type=hidden])").first().fill("Synthetic");
+    const facility = drawer.locator('input[name="facility"]');
+    await facility.fill("Synthetic");
     const discard = page.getByRole("alertdialog", {
       name: "Discard unsaved changes?",
     });
@@ -569,7 +570,13 @@ async function run({ page, browser, button, credentials, out }) {
       "the safe answer has focus",
     );
     await page.keyboard.press("Escape");
+    // No wait between Escape and typing: a deferred focus return loses the key.
+    await page.keyboard.press("x");
     await discard.waitFor({ state: "hidden" });
+    assert.equal(await facility.inputValue(), "Syntheticx");
+    assert(
+      await facility.evaluate((field) => field === document.activeElement),
+    );
     assert(await drawer.isVisible(), "dismissed confirm keeps the dialog");
     assert(
       await drawer.evaluate((d) => d.contains(document.activeElement)),

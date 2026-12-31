@@ -54,7 +54,12 @@ export function IssueUsual({
     };
   }, [patient]);
   const name = p?.patient.full_name ?? "";
-  const usable = (lines ?? []).filter((x) => x.batch_id);
+  const day = today();
+  const available = (x: Line) =>
+    stock
+      .find((s) => s.medicine_id === x.medicine_id)
+      ?.batches.filter((b) => b.remaining > 0 && b.expires_on >= day) ?? [];
+  const usable = (lines ?? []).filter((x) => available(x).length > 0);
 
   async function save(f: FormData) {
     if (!usable.length)
@@ -105,6 +110,7 @@ export function IssueUsual({
           ? "Issue " + usable.length + " medicines"
           : "Issue medicine"
       }
+      canSave={usable.length > 0}
       close={close}
       save={save}
     >
@@ -122,15 +128,21 @@ export function IssueUsual({
       )}
       {lines && lines.length > 0 && (
         <>
+          {!usable.length && (
+            <p role="status">
+              None of these medicines has unexpired stock. Receive stock before
+              issuing.
+            </p>
+          )}
           {field("issued_on", "Issue date", "date", false, today())}
           {lines.map((x) => (
             <UsualLine
               key={x.key}
               line={x}
               profile={p}
-              stock={stock.find((s) => s.medicine_id === x.medicine_id)}
+              options={available(x)}
               remove={() => setLines(lines.filter((y) => y.key !== x.key))}
-              only={lines.length === 1}
+              only={!usable.includes(x) || usable.length === 1}
             />
           ))}
         </>
@@ -142,19 +154,17 @@ export function IssueUsual({
 function UsualLine({
   line: x,
   profile,
-  stock,
+  options,
   remove,
   only,
 }: {
   line: Line;
   profile?: Profile;
-  stock?: Stock;
+  options: Stock["batches"];
   remove: () => void;
   only: boolean;
 }) {
-  const day = today();
-  const options =
-    stock?.batches.filter((b) => b.remaining > 0 && b.expires_on >= day) ?? [];
+  const remaining = options.reduce((total, b) => total + b.remaining, 0);
   const [batchId, pickBatch] = useState(x.batch_id ?? "");
   const batch = options.find((b) => b.id === batchId) ?? options[0];
   const donated = batch?.source === "in_kind";
@@ -172,13 +182,13 @@ function UsualLine({
           <h3 className="font-semibold">{title}</h3>
           <p
             className={
-              x.remaining > 0
+              remaining > 0
                 ? "text-caption text-muted-foreground"
                 : "text-caption font-semibold text-danger"
             }
           >
-            {x.remaining > 0
-              ? x.remaining + " " + x.unit + " in stock"
+            {remaining > 0
+              ? remaining + " " + x.unit + " in stock"
               : "Out of stock, so this medicine is left out."}
           </p>
         </div>
@@ -214,15 +224,23 @@ function UsualLine({
           </label>
           <div className="grid grid-cols-[minmax(0,1fr)_7rem_7rem] gap-3 max-sm:grid-cols-1">
             {field("dosage:" + x.key, "Dose", "text", false, x.dosage)}
-            {whole(
-              "quantity:" + x.key,
-              "Quantity",
-              Math.min(x.quantity, batch.remaining),
-              1,
-              batch.remaining,
-            )}
+            <div key={batch.id}>
+              {whole(
+                "quantity:" + x.key,
+                "Quantity",
+                Math.min(x.quantity, batch.remaining),
+                1,
+                batch.remaining,
+              )}
+            </div>
             {whole("duration:" + x.key, "Days", x.duration_days)}
           </div>
+          {batch.remaining < x.quantity && (
+            <p role="alert" className="text-sm text-danger">
+              Only {batch.remaining} {x.unit} left in this batch. The usual
+              quantity is {x.quantity}. Check the quantity before issuing.
+            </p>
+          )}
           <label>
             Paid from
             <NativeSelect

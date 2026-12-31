@@ -6,6 +6,17 @@ use crate::{
 };
 use axum::http::HeaderMap;
 const MODULE: &str = "labs";
+pub async fn close_open_orders(
+    tx: &mut Tx<'_>,
+    actor: &str,
+    patient: &str,
+    why: &str,
+) -> Result<()> {
+    for id in repo::close_open_orders(tx, patient).await? {
+        audit::log(tx, actor, MODULE, &id, "SOFT_DELETE", Some(why)).await?;
+    }
+    Ok(())
+}
 pub async fn lab_test_types(
     tx: &mut Tx<'_>,
     a: &auth::Actor,

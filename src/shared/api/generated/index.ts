@@ -1,10 +1,12 @@
 // Generated from Rust DTOs. Do not edit.
+export type Branding = { organization: string, logo_url: string | null, mode: string, revision: string, };
+export type BrandingInput = { organization: string, logo_png: string | null, remove_logo: boolean, reason: string, };
 export type Pick = { kind: string, };
 export type NativeSelection = { selection_token: string, };
 export type Destination = { target: string, selection_token: string | null, account: string | null, bucket: string | null, access: string | null, secret: string | null, };
 export type BackupRequest = { target: string, selection_token: string | null, };
-export type RestoreRequest = { selection_token: string, recovery_key: string, };
-export type ConfirmRestore = { confirmation: boolean, };
+export type RestoreRequest = { selection_token: string, recovery_key: string, import_review: boolean, };
+export type ConfirmRestore = { confirmation: boolean, import_review: boolean, };
 export type RecoverySheet = { recovery_key: string, };
 export type Reauth = { password: string, };
 export type Activation = { request_code: string, };

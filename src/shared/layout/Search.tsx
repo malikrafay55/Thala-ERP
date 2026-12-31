@@ -5,7 +5,7 @@ import type {
   PatientHit,
   QueueRow,
 } from "../api/generated";
-import { all, request } from "../api/client";
+import { request } from "../api/client";
 import { quick, useQuick } from "../../features/actions/QuickActions";
 import { formatDate } from "../format/date";
 import { placeName } from "../format/text";
@@ -76,14 +76,37 @@ export function CommandSearch({
             live && setLater(new Set(data.map((r) => r.patient_id))),
         )
         .catch(() => undefined);
-    if (rights.donation)
-      all<FinancialDonor>("/financial-donors?sort=name")
-        .then((rows) => live && setGivers(rows))
-        .catch(() => undefined);
+
     return () => {
       live = false;
     };
-  }, [open, rights.arrive, rights.donation]);
+  }, [open, rights.arrive]);
+  useEffect(() => {
+    setGivers([]);
+    if (!open || !rights.donation || query.length < 2) return;
+    const lookup = new AbortController();
+    const term = /^[+\d\s()-]+$/.test(query) ? query.replace(/\D/g, "") : query;
+    if (!term) return;
+    const timer = setTimeout(() => {
+      request<FinancialDonor[]>(
+        "/financial-donors?sort=name&limit=10&q=" +
+          encodeURIComponent(term.slice(0, 100)),
+        "GET",
+        undefined,
+        undefined,
+        undefined,
+        lookup.signal,
+      )
+        .then(({ data }) => {
+          if (!lookup.signal.aborted) setGivers(data);
+        })
+        .catch(() => undefined);
+    }, 200);
+    return () => {
+      clearTimeout(timer);
+      lookup.abort();
+    };
+  }, [open, rights.donation, query]);
   useEffect(() => {
     setHits([]);
     setState("");

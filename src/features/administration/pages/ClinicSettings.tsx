@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { request } from "../../../shared/api/client";
 import type {
+  Branding,
+  BrandingInput,
   ClinicSettings as Settings,
   ClinicSettingsInput,
 } from "../../../shared/api/generated";
@@ -11,7 +13,8 @@ import { Textarea } from "../../../shared/ui/textarea";
 import { Checkbox } from "../../../shared/ui/checkbox";
 import { Label } from "../../../shared/ui/label";
 import { LoadingRows, ErrorState } from "../../../shared/ui/states";
-import { useEmergency } from "../../../shared/ui/License";
+import { FormSheet } from "../../../shared/ui/FormSheet";
+import { useBrand, Seal, useEmergency } from "../../../shared/ui/License";
 import {
   FieldRow,
   NativeSelect,
@@ -60,6 +63,7 @@ export function ClinicSettings({ superAdmin }: { superAdmin: boolean }) {
         title="Clinic settings"
         description="Choices that apply to the whole clinic. Each change is kept in the audit log with its reason."
       />
+      {superAdmin && <ClinicBrand editable={editable} />}
       {!editable && (
         <Note tone={emergency ? "warn" : "muted"}>
           {emergency
@@ -84,6 +88,98 @@ export function ClinicSettings({ superAdmin }: { superAdmin: boolean }) {
         />
       )}
     </div>
+  );
+}
+
+function ClinicBrand({ editable }: { editable: boolean }) {
+  const brand = useBrand();
+  const [editing, edit] = useState<Branding>();
+  return (
+    <section
+      aria-label="Centre name and logo"
+      className="flex flex-wrap items-center gap-3 rounded-lg border p-4"
+    >
+      <Seal />
+      <div className="min-w-0 flex-1 break-words">
+        <h2 className="font-semibold">Centre name and logo</h2>
+        <p>{brand?.organization}</p>
+        <p className="text-caption text-muted-foreground">
+          Shown at sign-in, in the sidebar and on printed documents.
+        </p>
+      </div>
+      {editable && (
+        <Button
+          type="button"
+          variant="outline"
+          disabled={!brand}
+          onClick={() => edit(brand)}
+        >
+          Edit name and logo
+        </Button>
+      )}
+      {editing && (
+        <FormSheet
+          title="Centre name and logo"
+          close={() => edit(undefined)}
+          submitLabel="Save branding"
+          description="Use public organisation details only. Your signed licence stays unchanged."
+          save={async (f) => {
+            const file = f.get("logo");
+            let logo_png: string | null = null;
+            if (file instanceof File && file.name) {
+              if (!file.size || file.size > 262144)
+                throw Error("Choose a PNG up to 256 KB.");
+              const bytes = new Uint8Array(await file.arrayBuffer());
+              let binary = "";
+              for (const byte of bytes) binary += String.fromCharCode(byte);
+              logo_png = btoa(binary);
+            }
+            if (logo_png && f.has("remove"))
+              throw Error("Choose a new logo or remove the current one.");
+            const body: BrandingInput = {
+              organization: String(f.get("organization") ?? "").trim(),
+              logo_png,
+              remove_logo: f.has("remove"),
+              reason: String(f.get("reason") ?? "").trim(),
+            };
+            const { data } = await request<Branding>(
+              "/branding",
+              "PUT",
+              body,
+              editing.revision,
+            );
+            window.dispatchEvent(
+              new CustomEvent("thalas-branding", { detail: data }),
+            );
+            edit(undefined);
+            toast.success("Centre name and logo saved");
+          }}
+        >
+          <label>
+            Organisation name
+            <Input
+              name="organization"
+              required
+              maxLength={160}
+              defaultValue={editing.organization}
+            />
+          </label>
+          <label>
+            Logo (PNG, up to 256 KB and 1024 × 1024 pixels)
+            <Input name="logo" type="file" accept="image/png" />
+          </label>
+          {editing.logo_url && (
+            <label>
+              <input name="remove" type="checkbox" /> Remove current logo
+            </label>
+          )}
+          <label>
+            Reason for change
+            <Input name="reason" required maxLength={200} />
+          </label>
+        </FormSheet>
+      )}
+    </section>
   );
 }
 

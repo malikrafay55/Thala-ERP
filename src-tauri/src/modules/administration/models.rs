@@ -3,6 +3,21 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 #[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
+pub struct BrandingInput {
+    pub organization: String,
+    pub logo_png: Option<String>,
+    pub remove_logo: bool,
+    pub reason: String,
+}
+#[derive(Serialize, TS)]
+pub struct Branding {
+    pub organization: String,
+    pub logo_url: Option<String>,
+    pub mode: String,
+    pub revision: String,
+}
+#[derive(Deserialize, TS)]
+#[serde(deny_unknown_fields)]
 pub struct Login {
     pub username: String,
     pub password: String,
@@ -119,11 +134,15 @@ pub struct BackupRequest {
 pub struct RestoreRequest {
     pub selection_token: String,
     pub recovery_key: String,
+    #[serde(default)]
+    pub import_review: bool,
 }
 #[derive(serde::Serialize, serde::Deserialize, ts_rs::TS, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct ConfirmRestore {
     pub confirmation: bool,
+    #[serde(default)]
+    pub import_review: bool,
 }
 #[derive(serde::Serialize, serde::Deserialize, ts_rs::TS, Clone)]
 #[serde(deny_unknown_fields)]

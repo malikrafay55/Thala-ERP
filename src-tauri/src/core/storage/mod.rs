@@ -20,6 +20,38 @@ pub fn write_csv(path: &std::path::Path, bytes: &[u8]) -> io::Result<()> {
     Ok(())
 }
 pub trait StorageService: Send + Sync {
+    /// Decode and re-encode a bounded PNG before embedding it in encrypted clinic storage.
+    /// This strips metadata and trailing data from the public image.
+    fn clinic_logo(&self, bytes: &[u8]) -> io::Result<Vec<u8>> {
+        let invalid = || io::Error::from(io::ErrorKind::InvalidData);
+        if bytes.len() > 262144 {
+            return Err(invalid());
+        }
+        let mut decoder = png::Decoder::new(io::Cursor::new(bytes));
+        decoder.set_transformations(png::Transformations::normalize_to_color8());
+        let mut reader = decoder.read_info().map_err(|_| invalid())?;
+        let info = reader.info();
+        if info.width > 1024 || info.height > 1024 || info.animation_control.is_some() {
+            return Err(invalid());
+        }
+        let mut pixels = vec![0; reader.output_buffer_size().ok_or_else(invalid)?];
+        let frame = reader.next_frame(&mut pixels).map_err(|_| invalid())?;
+        let mut out = vec![];
+        {
+            let mut encoder = png::Encoder::new(&mut out, frame.width, frame.height);
+            encoder.set_color(frame.color_type);
+            encoder.set_depth(frame.bit_depth);
+            encoder
+                .write_header()
+                .map_err(|_| invalid())?
+                .write_image_data(&pixels[..frame.buffer_size()])
+                .map_err(|_| invalid())?;
+        }
+        if out.len() > 262144 {
+            return Err(invalid());
+        }
+        Ok(out)
+    }
     fn stage(&self, owner: uuid::Uuid, mime: &str, data: &[u8]) -> io::Result<Object>;
     fn commit(&self, owner: uuid::Uuid, object: &Object) -> io::Result<()>;
     fn open(&self, owner: uuid::Uuid, object: &Object) -> io::Result<Vec<u8>>;

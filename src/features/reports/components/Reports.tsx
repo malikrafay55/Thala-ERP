@@ -1,3 +1,4 @@
+import { reportCell } from "../../../shared/format/reportCell";
 import { useEffect, useState } from "react";
 import { Download } from "lucide-react";
 import { toast } from "sonner";
@@ -10,14 +11,7 @@ import type {
   Pledge,
   Report,
 } from "../../../shared/api/generated";
-import {
-  formatDate,
-  formatMonth,
-  groupText,
-  isoToday,
-  plural,
-  spaceUnits,
-} from "../../../shared/format";
+import { formatMonth, isoToday, plural } from "../../../shared/format";
 import { rupees } from "../../../shared/format/figures";
 import type { Screen } from "../../../shared/layout/navigation";
 import { Button } from "../../../shared/ui/button";
@@ -49,7 +43,7 @@ import {
   TableRow,
 } from "../../../shared/ui/table";
 import { cn } from "../../../shared/ui/utils";
-import { assistanceTypes, fundTypes, tiers } from "../../../shared/ui/vocab";
+import { fundTypes } from "../../../shared/ui/vocab";
 import { NativeSelect } from "../../../shared/ui/native-select";
 import { Balances } from "../../accounting";
 import { chartFor, ReportChart } from "./ReportChart";
@@ -79,35 +73,8 @@ const MONTHLY = new Set([
   "utilization",
   "income-expense",
 ]);
-const ENTRY_KINDS: Record<string, string> = {
-  income: "Money received",
-  expense: "Money spent",
-  transfer: "Move between accounts",
-  noncash: "Donation in kind",
-};
-/** "Monthly Stipend" to "Monthly stipend": vocabulary labels in sentence case. */
-const sentence = (s: string) => s.charAt(0) + s.slice(1).toLowerCase();
-const lookup = (list: [string, string][], v: string) => {
-  const hit = list.find(([k]) => k === v);
-  return hit ? sentence(hit[1]) : v;
-};
 const TOTAL_WORDS = { Income: "Received", Expense: "Spent", Net: "Net" };
-const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 const NUMBER = /^-?[\d,]+(\.\d+)?$/;
-
-/** A report cell as staff read it: dates as "22 Dec 2026", codes as words. CSV keeps the raw value. */
-function cell(column: string, v: string, key: string) {
-  if (ISO_DAY.test(v)) return formatDate(v);
-  if (column === "Group") return groupText(v);
-  if (column === "Strength") return spaceUnits(v);
-  if (column === "Fund") return lookup(fundTypes, v);
-  if (column === "Tier") return lookup(tiers, v);
-  if (column === "Type")
-    return key === "assistance"
-      ? lookup(assistanceTypes, v)
-      : (ENTRY_KINDS[v] ?? v);
-  return v;
-}
 
 function recentMonths(current: string) {
   const [y, m] = current.split("-").map(Number);
@@ -469,7 +436,7 @@ function ReportTables({ p, month }: { p: Access; month: string }) {
                           numeric(j) && "text-right tabular-nums",
                         )}
                       >
-                        {cell(r.columns[j], v, key)}
+                        {reportCell(r.columns[j], v)}
                       </TableCell>
                     ))}
                   </TableRow>

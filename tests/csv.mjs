@@ -459,3 +459,86 @@ assert.equal(posted.length, 0);
 console.log(
   "PASS failed record export names the row without contents and writes no file",
 );
+
+async function roundTrip(path, month = "") {
+  posted.length = 0;
+  await download(spec(path), false, month);
+  const { columns, rows } = posted[0].body;
+  lists["/" + path] = [];
+  const result = await preview(
+    spec(path),
+    [columns, ...rows].map((r) => r.join(",")).join("\r\n"),
+    month,
+  );
+  for (const r of result) assert.equal(r.error, undefined);
+  return result.map((r) => r.body);
+}
+lists["/staff"] = [{ id: "s", staff_code: "STF-1" }];
+const statuses = [
+  "present",
+  "absent",
+  "paid_leave",
+  "half_day",
+  "public_holiday",
+  "weekly_off",
+];
+lists["/attendance"] = statuses.map((status, i) => ({
+  id: "day" + i,
+  staff_id: "s",
+  work_date: "2025-01-0" + (i + 1),
+  status,
+}));
+assert.deepEqual(
+  (await roundTrip("attendance", "2025-01")).map((r) => r.status),
+  statuses,
+);
+lists["/transfusions"] = [
+  {
+    id: "cancel",
+    patient_id: "p1",
+    due_on: "2025-01-01",
+    cancelled_at: "2024-12-31",
+  },
+  { id: "open", patient_id: "p1", due_on: "2025-01-02" },
+];
+assert.deepEqual(
+  (await roundTrip("transfusions")).map((r) => r.due_on),
+  ["2025-01-02"],
+);
+lists["/districts"] = [{ id: "d", name: "District" }];
+lists["/tehsils"] = [{ id: "t", district_id: "d", name: "Town" }];
+lists["/villages"] = [{ id: "v", tehsil_id: "t", name: "Village" }];
+const patientSpec = spec("patients");
+const sample = Object.fromEntries(
+  patientSpec.fields.map((f, i) => [
+    f.replace(/[#!?]/g, ""),
+    patientSpec.example[i],
+  ]),
+);
+const profile = {
+  patient: { ...sample, village_id: "v", created_at: "2025-01-01T00:00:00Z" },
+  family: {},
+  support: null,
+  history: [],
+};
+lists["/patients"] = [{ id: "future" }, { id: "empty" }];
+lists["/patients/future"] = {
+  ...profile,
+  history: [
+    { effective_on: "2031-03-01", reason: "Later", free_medicines: false },
+    { effective_on: "2031-02-01", reason: "Future", free_medicines: true },
+    { effective_on: "2031-02-01", reason: "Older", free_medicines: false },
+  ],
+};
+lists["/patients/empty"] = profile;
+const exported = await roundTrip("patients");
+assert.deepEqual(
+  exported.map((r) => [r.support.effective_on, r.support.free_medicines]),
+  [
+    ["2031-02-01", true],
+    ["2025-01-01", false],
+  ],
+);
+console.log(
+  "PASS all attendance codes, cancelled bookings excluded, future and empty support",
+);

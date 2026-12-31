@@ -408,6 +408,41 @@ export function AddAccountSheet({
   );
 }
 
+export function AddCategorySheet({
+  close,
+  saved,
+}: {
+  close: () => void;
+  saved: (category: ExpenseCategory) => void;
+}) {
+  return (
+    <FormSheet
+      title="Add category"
+      close={close}
+      submitLabel="Save category"
+      save={async (f) => {
+        const value: ExpenseCategoryInput = {
+          name: val(f, "category_name"),
+          classification: val(f, "classification"),
+          zakat_allowed: f.has("allowed"),
+        };
+        const added = await addRecord<ExpenseCategory>(
+          "/expense-categories",
+          value,
+          val(f, "submission_id"),
+        );
+        toast.success(
+          added.revived ? revivedNote(value.name) : "Category saved",
+        );
+        saved(added.data);
+      }}
+    >
+      {field("category_name", "Category name")}
+      <CategoryPolicy fixed={false} />
+    </FormSheet>
+  );
+}
+
 /** Classification decides Zakat: running costs can never allow it. */
 function CategoryPolicy({
   category,
@@ -423,11 +458,17 @@ function CategoryPolicy({
   const admin = kind === "administrative";
   return (
     <>
+      {!fixed && (
+        <p className="text-sm text-muted-foreground">
+          Use a category name such as Ambulance services, Scholarships or Tree
+          planting. The reporting group determines which funds can pay for it.
+        </p>
+      )}
       {fixed ? (
         <input type="hidden" name="classification" value={kind} />
       ) : (
         <label>
-          Type
+          Reporting group
           <NativeSelect
             name="classification"
             value={kind}

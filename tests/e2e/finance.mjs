@@ -139,6 +139,31 @@ export async function finance({
   await fill("payee", "Test office");
   await fill("amount", "100000.01");
   await choose("account_id", { index: 1 });
+  await dialog()
+    .getByRole("button", { name: "Add category", exact: true })
+    .click();
+  const category = page.getByRole("dialog", {
+    name: "Add category",
+    exact: true,
+  });
+  await category
+    .locator('[name="category_name"]')
+    .fill("Community scholarships");
+  assert(await category.locator('[name="allowed"]').isDisabled());
+  await category.getByRole("button", { name: "Save category" }).click();
+  await category.waitFor({ state: "detached" });
+  assert.equal(
+    await dialog().locator('[name="payee"]').inputValue(),
+    "Test office",
+  );
+  assert.equal(
+    await dialog().locator('[name="amount"]').inputValue(),
+    "100000.01",
+  );
+  assert.match(
+    await dialog().locator('[name="category_id"] option:checked').innerText(),
+    /Community scholarships.*not from Zakat/,
+  );
   await choose("category_id", { label: "Rent (not from Zakat)" });
   await choose("fund", "zakat");
   await uploadClinical();
