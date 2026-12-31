@@ -62,6 +62,8 @@ const messages: Record<string, string> = {
     "Another save or open window is already showing. Finish or close it first.",
   KEEP_NEWEST_COPY:
     "The newest copy from before an update is always kept. Leave it out of the cleanup.",
+  INCOMPLETE_SAFETY_COPY:
+    "Import stopped. The safety copy lacks attachments. Check the files on this computer and verify the archive again.",
   OTHER_EDITION:
     "This backup was made by the other edition of Thalas and cannot be restored here.",
   EDITION_UNKNOWN:

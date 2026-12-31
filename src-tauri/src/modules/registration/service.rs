@@ -27,6 +27,14 @@ pub fn date(s: &str) -> Result<chrono::NaiveDate> {
     chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").map_err(|_| INVALID)
 }
 fn validate_family(f: &mut FamilyInput) -> Result<()> {
+    f.father_name = f
+        .father_name
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if let Some(mother) = &mut f.mother_name {
+        *mother = mother.split_whitespace().collect::<Vec<_>>().join(" ");
+    }
     if f.father_name.trim().is_empty()
         || f.members < 1
         || f.income_paisa < 0
@@ -179,11 +187,12 @@ pub async fn change_support(s: &App, h: &HeaderMap, uid: &str, i: SupportInput) 
 /// bookings are cancelled and scheduled checkups are closed, each audited with the reason
 /// (AG 4.2). Donors were already released by the caller.
 async fn close_open_plans(tx: &mut Tx<'_>, actor: &str, uid: &str, status: &str) -> Result<()> {
-    let why = if status == "deceased" {
-        "Child died"
-    } else {
-        "Child transferred to another centre"
+    let why = match status {
+        "deceased" => "Child died",
+        "completed_bmt" => "Child completed treatment / BMT",
+        _ => "Child transferred to another centre",
     };
+    crate::modules::labs::service::close_open_orders(tx, actor, uid, why).await?;
     let reason = format!("Child moved, stopped or died: {why}");
     for id in repo::cancel_bookings(tx, uid, actor, &reason).await? {
         audit::log(
@@ -221,9 +230,7 @@ pub async fn lifecycle(s: &App, h: &HeaderMap, uid: &str, i: Lifecycle) -> Resul
         .ok_or(INVALID)?;
     validate_status(&i.lifecycle_status, &i.status_date, &p.dob)?;
     if i.lifecycle_status != "active" {
-        crate::modules::demand::service::release(&mut tx, &a.id, uid, true).await?
-    }
-    if matches!(i.lifecycle_status.as_str(), "deceased" | "transferred") {
+        crate::modules::demand::service::release(&mut tx, &a.id, uid, true).await?;
         close_open_plans(&mut tx, &a.id, uid, &i.lifecycle_status).await?;
     }
     let row = repo::apply_status(&mut tx, &i, uid).await?;
@@ -705,5 +712,6 @@ pub async fn matches(s: &App, h: &HeaderMap, q: MatchQuery) -> Result<Vec<Patien
         _ => 2,
     };
     rows.sort_by(|a, b| rank(a).cmp(&rank(b)).then(a.reg_no.cmp(&b.reg_no)));
+    rows.truncate(20);
     Ok(rows)
 }

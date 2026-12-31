@@ -304,7 +304,7 @@ pub async fn output(s: &App, h: &HeaderMap, template: &str, r: OutputRequest) ->
             );
             let message = format!(
                 "{}\n{title}\nReceived {}, {} fund, {}\nPKR {}\n{words}",
-                s.policy.summary().organization,
+                crate::modules::administration::service::branding(s).await?.organization,
                 text::date(&x.received_on),
                 text::label(&x.fund),
                 text::label(&x.method),
@@ -333,7 +333,7 @@ pub async fn output(s: &App, h: &HeaderMap, template: &str, r: OutputRequest) ->
                     "Phone",
                     donor
                         .as_ref()
-                        .and_then(|d| d.phone.clone())
+                        .and_then(|d| d.phone.as_deref()).map(text::phone)
                         .unwrap_or_default(),
                 ),
                 (
@@ -473,7 +473,7 @@ pub async fn output(s: &App, h: &HeaderMap, template: &str, r: OutputRequest) ->
                     "Phone",
                     donor
                         .as_ref()
-                        .and_then(|d| d.phone.clone())
+                        .and_then(|d| d.phone.as_deref()).map(text::phone)
                         .unwrap_or_default(),
                 ),
                 (
@@ -642,14 +642,14 @@ pub async fn output(s: &App, h: &HeaderMap, template: &str, r: OutputRequest) ->
             let until = today + chrono::Duration::days(7);
             let mut text = format!(
                 "Weekly blood requirement: {} through {} (including overdue)\n",
-                today, until
+                text::date(&today.to_string()), text::date(&until.to_string())
             );
             let mut lines = vec![];
             let mut total = [0u64; 5];
             for x in rows {
                 text.push_str(&format!(
                     "{}: {} not yet arranged, {} ready donors\n",
-                    x.group,
+                    text::group(&x.group),
                     text::plural(x.remaining_bags.into(), "bag", "bags"),
                     x.ready
                 ));
@@ -708,7 +708,7 @@ pub async fn output(s: &App, h: &HeaderMap, template: &str, r: OutputRequest) ->
             if !d.ready || d.reserved.is_some() {
                 return Err(CONFLICT);
             }
-            Ok(printed(vec![],Some(format!("Our support team is coordinating a {} blood request. Please reply if available to speak with our coordinator.",d.blood_group))))
+            Ok(printed(vec![],Some(format!("Our support team is coordinating a {} blood request. Please reply if available to speak with our coordinator.",text::group(&d.blood_group)))))
         }
         "reminder" if r.format == "text" => {
             let x = alerts::list(s, h, f)

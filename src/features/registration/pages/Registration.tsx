@@ -180,6 +180,7 @@ export function Registration({
   family,
   locations,
   addVillages,
+  canBook,
   finish,
 }: {
   owner: string;
@@ -188,6 +189,7 @@ export function Registration({
   locations: boolean;
   /** Can add a missing village inline. */
   addVillages: boolean;
+  canBook: boolean;
   /** Leaves the form: the new child's profile (on Schedule transfusion with `book`), or back. */
   finish: (id: string, book?: boolean) => void;
 }) {
@@ -347,6 +349,11 @@ export function Registration({
         el.value = value;
     }
     setName(initial("full_name") ?? "");
+    setTyped({
+      father_name: initial("father_name") ?? "",
+      father_cnic: initial("father_cnic") ?? "",
+      phone: initial("phone") ?? "",
+    });
     // Restored values are unsaved work: announce them the way typing does,
     // so an update or sign-out treats the form as holding entries.
     ref.current?.dispatchEvent(new Event("input", { bubbles: true }));
@@ -493,6 +500,7 @@ export function Registration({
               setPhoto(undefined);
               setPapers([]);
               setName("");
+              setTyped({ father_name: "", father_cnic: "", phone: "" });
               setStep(1);
               setDone([false, false, false]);
             }}
@@ -551,7 +559,7 @@ export function Registration({
             };
             const saved = (await submit(body)).data.id;
             discard();
-            finish(saved, book.current);
+            finish(saved, canBook && book.current);
           } catch (e) {
             // Enter after a refused save registers without booking unless that button is pressed again.
             book.current = false;
@@ -1075,17 +1083,19 @@ export function Registration({
                     ? "Register sibling"
                     : "Register child"}
               </Button>
-              <Button
-                type="submit"
-                disabled={busy || pending || (!!f && !shared)}
-                onClick={() => {
-                  book.current = true;
-                }}
-              >
-                {busy && book.current
-                  ? "Saving…"
-                  : "Register and book first transfusion"}
-              </Button>
+              {canBook && (
+                <Button
+                  type="submit"
+                  disabled={busy || pending || (!!f && !shared)}
+                  onClick={() => {
+                    book.current = true;
+                  }}
+                >
+                  {busy && book.current
+                    ? "Saving…"
+                    : "Register and book first transfusion"}
+                </Button>
+              )}
             </span>
           )}
         </footer>

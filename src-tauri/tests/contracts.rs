@@ -2640,6 +2640,11 @@ async fn m7_recovery_cross_key_tamper_journal_and_revoke() {
     client
         .post("backup/recovery", json!({"password":"incorrect"}), 401)
         .await;
+    // Evaluation mode reports active but has no installed Standard licence.
+    let denied = app.backup.pick(&actor, "restore", path.clone());
+    client.post("restores/verify", json!({
+        "selection_token":denied, "recovery_key":hex::encode(ctx.recovery), "import_review":true
+    }), 403).await;
     let pick = app.backup.pick(&actor, "restore", path);
     let j = client
         .post(
@@ -6192,7 +6197,7 @@ async fn m7_receipt_and_statement_print_as_signed_documents_with_contact_and_wor
     assert_eq!(fact(&receipt, "Receipt number"), "REC-2024-0001");
     assert_eq!(fact(&receipt, "Date received"), "5 Mar 2024");
     assert_eq!(fact(&receipt, "Received from"), "Synthetic Print Donor");
-    assert_eq!(fact(&receipt, "Phone"), "03001112233");
+    assert_eq!(fact(&receipt, "Phone"), "0300 1112233");
     assert_eq!(fact(&receipt, "Email"), "donor@example.org");
     assert_eq!(fact(&receipt, "City"), "Mirpur, Pakistan");
     assert_eq!(fact(&receipt, "Paid by"), "Cash");
@@ -6271,7 +6276,7 @@ async fn m7_receipt_and_statement_print_as_signed_documents_with_contact_and_wor
         statement["file_parts"],
         json!(["Synthetic Print Donor", "Annual Statement", "2024"])
     );
-    assert_eq!(fact(&statement, "Phone"), "03001112233");
+    assert_eq!(fact(&statement, "Phone"), "0300 1112233");
     // Invalid and denied.
     c.post("outputs/receipt", json!({"format":"a4"}), 400).await;
     c.post(
@@ -7303,12 +7308,20 @@ async fn deceased_or_transferred_child_keeps_no_open_plans_and_prints_no_next_da
     assert!(after["next_due"].is_null() && after["next_checkup"].is_null());
     let print = c.get(&format!("patients/{p}/print"), 200).await;
     assert!(print["sections"]["next_due"].is_null() && print["sections"]["next_checkup"].is_null());
-    // A child who completed BMT keeps the records but shows no next dates either.
+    // Completed BMT keeps history but closes open plans.
     let village = after["patient"]["village_id"].clone();
     let family = after["patient"]["family_id"].clone();
     let other = c.post("patients", json!({"patient":{"full_name":"Synthetic BMT","dob":"2016-05-01","gender":"male","blood_group":"A+","address":"Synthetic","village_id":village,"phone":"0300-0000000","lifecycle_status":"active","status_date":"2025-01-01","diagnosis":"Synthetic"},"family":{"id":family},"support":{"effective_on":"2025-01-01","reason":"Initial","free_medicines":true,"free_lab_tests":false,"blood_transfusion_support":true,"financial_assistance":false},"media_ids":[]}), 201).await;
     let o = key(&other).to_string();
     c.post("transfusions", json!({"patient_id":o,"due_on":day(7)}), 201)
+        .await;
+    let cat = &c.get("lab-test-types", 200).await[0]["id"];
+    let order = c
+        .post(
+            "lab-orders",
+            json!({"patient_id":o,"test_type_id":cat,"due_on":day(3)}),
+            201,
+        )
         .await;
     let fresh = c.get(&format!("patients/{o}"), 200).await;
     c.send(
@@ -7329,6 +7342,20 @@ async fn deceased_or_transferred_child_keeps_no_open_plans_and_prints_no_next_da
             )
         )
         .await,
+        0
+    );
+    assert_eq!(
+        count(
+            &db,
+            &format!(
+                "SELECT count(*) FROM lab_orders WHERE patient_id='{o}' AND deleted_at IS NULL"
+            )
+        )
+        .await,
+        0
+    );
+    assert_eq!(
+        audit_reason(&db, key(&order), "Child completed treatment / BMT").await,
         1
     );
 }
@@ -8387,6 +8414,10 @@ async fn home_follow_up_month_setup_and_settings() {
     for bad in [
         json!({"hb_target_low_g_dl":"10.5","hb_target_high_g_dl":"9"}),
         json!({"hb_target_low_g_dl":"abc"}),
+        json!({"hb_target_low_g_dl":"9","hb_target_high_g_dl":""}),
+        json!({"hb_target_high_g_dl":"12","hb_target_low_g_dl":""}),
+        json!({"hb_check_low_g_dl":"9","hb_check_high_g_dl":""}),
+        json!({"hb_check_high_g_dl":"12","hb_check_low_g_dl":""}),
         json!({"ferritin_every_months":"0"}),
         json!({"ferritin_every_months":"25"}),
         json!({"ferritin_every_months":"three"}),
@@ -9187,4 +9218,77 @@ async fn patient_matches_before_registration() {
     )
     .await;
     assert!(hits(c.get("patients/matches?phone=03000000000", 200).await).is_empty());
+}
+
+#[tokio::test]
+async fn centre_branding_requires_admin_and_updates_prints_atomically() {
+    let (c, _dir, p, db) = Client::fixture().await;
+    let before = c.get("branding", 200).await;
+    let input = json!({"organization":"Synthetic Centre","logo_png":null,"remove_logo":false,"reason":"Fixture"});
+    let manager = c.restricted(&[]).await;
+    manager
+        .send("PUT", "branding", input.clone(), "initial", 403)
+        .await;
+    manager
+        .post(
+            "restores/verify",
+            json!({"selection_token":"test","recovery_key":"test","import_review":true}),
+            403,
+        )
+        .await;
+    for bad in [
+        json!({"organization":" "}),
+        json!({"reason":""}),
+        json!({"organization":"x".repeat(161)}),
+        json!({"logo_png":"iVBORw0KGgo="}),
+    ] {
+        let mut v = input.clone();
+        v.as_object_mut()
+            .unwrap()
+            .extend(bad.as_object().unwrap().clone());
+        c.send("PUT", "branding", v, "initial", 400).await;
+    }
+    assert_eq!(c.get("branding", 200).await, before);
+    let saved = c
+        .send("PUT", "branding", input.clone(), "initial", 200)
+        .await;
+    assert_eq!(saved["organization"], "Synthetic Centre");
+    assert_eq!(
+        c.get(&format!("patients/{p}/print"), 200).await["branding"],
+        "Synthetic Centre"
+    );
+    c.send("PUT", "branding", input, "initial", 412).await;
+    assert_eq!(
+        count(
+            &db,
+            "SELECT count(*) FROM audit_logs WHERE record_id IN (SELECT id FROM clinic_branding)"
+        )
+        .await,
+        1
+    );
+    db::close(db).await;
+}
+
+#[tokio::test]
+async fn patient_matches_rank_before_limit() {
+    let (c, _dir, patient, db) = Client::fixture().await;
+    let hits = |v: Value| v.as_array().unwrap().clone();
+    sqlx::query("UPDATE families SET father_name='Demo   Father'")
+        .execute(&db)
+        .await
+        .unwrap();
+    for i in 0..21 {
+        sqlx::query("INSERT INTO patients(id,created_at,updated_at,created_by,reg_no,family_id,full_name,dob,gender,blood_group,village_id,address,phone,lifecycle_status,status_date,diagnosis) SELECT ?,created_at,updated_at,created_by,?,family_id,?,dob,gender,blood_group,village_id,address,phone,lifecycle_status,status_date,diagnosis FROM patients WHERE id=?")
+            .bind(uuid::Uuid::new_v4().to_string()).bind(format!("A{i:03}")).bind(format!("Synthetic {i}")).bind(&patient).execute(&db).await.unwrap();
+    }
+    let crowded = hits(
+        c.get(
+            "patients/matches?full_name=Demo%20Child&father_name=Demo%20Father&phone=03000000000",
+            200,
+        )
+        .await,
+    );
+    assert_eq!(crowded.len(), 20);
+    assert_eq!(crowded[0]["id"], patient);
+    assert_eq!(crowded[0]["reason"], "name_and_father");
 }

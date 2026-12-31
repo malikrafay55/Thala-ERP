@@ -157,6 +157,7 @@ export function Recovery({ admin, write }: { admin: boolean; write: boolean }) {
     [busy, wait] = useState(false),
     [paper, sheet] = useState(""),
     [ready, verify] = useState(""),
+    [reviewJob, setReviewJob] = useState(""),
     [consent, allow] = useState<Consent>(),
     [health, report] = useState<Diagnostics>(),
     [latest, last] = useState(""),
@@ -221,6 +222,8 @@ export function Recovery({ admin, write }: { admin: boolean; write: boolean }) {
     (await request<NativeSelection>("/backup/select", "POST", { kind })).data
       .selection_token;
   const selected = jobs.find((j) => j.id === ready && j.status === "verified");
+  const canImport = !review && info?.activated && info.mode === "active";
+  const importing = !!ready && reviewJob === ready;
   const refused = jobs.find(
     (j) =>
       j.id === ready &&
@@ -536,6 +539,10 @@ export function Recovery({ admin, write }: { admin: boolean; write: boolean }) {
                     onSubmit={(e) => {
                       e.preventDefault();
                       const form = e.currentTarget;
+                      const importReview =
+                        (e.nativeEvent as SubmitEvent).submitter?.getAttribute(
+                          "value",
+                        ) === "review";
                       // Typed as printed: groups of four with spaces, any case.
                       const key = String(new FormData(form).get("key") ?? "")
                         .replace(/[\s-]+/g, "")
@@ -548,9 +555,11 @@ export function Recovery({ admin, write }: { admin: boolean; write: boolean }) {
                           "POST",
                           {
                             recovery_key: key,
+                            import_review: importReview,
                             selection_token: await pick("restore"),
                           },
                         );
+                        setReviewJob(importReview ? j.data.id : "");
                         verify(j.data.id);
                         last(j.data.id);
                       });
@@ -573,13 +582,20 @@ export function Recovery({ admin, write }: { admin: boolean; write: boolean }) {
                       <Button type="submit" variant="outline">
                         Choose archive and check it
                       </Button>
+                      {canImport && (
+                        <Button type="submit" variant="outline" value="review">
+                          Check a Thalas Review backup for import
+                        </Button>
+                      )}
                     </div>
                   </form>
                   {refused && (
                     <Note tone="danger" className="border-t pt-4">
-                      This backup was made by the other edition of Thalas
-                      (Thalas or Thalas Review), so it cannot be restored here.
-                      Each edition keeps its own records.
+                      {importing
+                        ? "Choose a backup marked Thalas Review."
+                        : canImport
+                          ? "For synthetic Thalas Review records, enter the recovery key again and choose Check a Thalas Review backup for import."
+                          : "This backup belongs to a different edition and cannot be restored here."}
                     </Note>
                   )}
                   {selected && (
@@ -591,7 +607,9 @@ export function Recovery({ admin, write }: { admin: boolean; write: boolean }) {
                       }}
                     >
                       <Note tone="ok">
-                        The archive was checked and can be restored.
+                        {importing
+                          ? "Review backup verified. Import replaces records, files and user accounts. You will need the Review administrator login. Your Standard licence and recovery key stay on this computer."
+                          : "The archive was checked and can be restored."}
                       </Note>
                       {selected.error_code === "EDITION_UNKNOWN" && (
                         <Note tone="warn">
@@ -602,7 +620,9 @@ export function Recovery({ admin, write }: { admin: boolean; write: boolean }) {
                       )}
                       <div>
                         <Button type="submit" variant="danger">
-                          Apply restore
+                          {importing
+                            ? "Import Review records"
+                            : "Apply restore"}
                         </Button>
                       </div>
                     </form>
@@ -886,16 +906,26 @@ export function Recovery({ admin, write }: { admin: boolean; write: boolean }) {
         onOpenChange={confirmReplace}
         destructive
         busy={busy}
-        title="Apply the restore now?"
-        description="Thalas makes a safety copy, replaces this computer's records and files with the checked archive, and restarts. Anyone signed in loses unsaved work."
-        confirmLabel="Apply restore"
+        title={
+          importing
+            ? "Replace this clinic with Review test records?"
+            : "Apply the restore now?"
+        }
+        description={
+          importing
+            ? "Use synthetic records only. After a safety copy, Thalas replaces all records, files and accounts, then restarts. Unsaved work will be lost. Sign in with the Review administrator account."
+            : "Thalas makes a safety copy, replaces this computer's records and files with the checked archive, and restarts. Anyone signed in loses unsaved work."
+        }
+        confirmLabel={
+          importing ? "Replace with Review records" : "Apply restore"
+        }
         onConfirm={() =>
           run(async () => {
             if (!selected) return;
             await request(
               "/restores/" + selected.id + "/apply",
               "POST",
-              { confirmation: true },
+              { confirmation: true, import_review: importing },
               selected.updated_at,
             );
             confirmReplace(false);

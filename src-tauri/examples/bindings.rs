@@ -20,6 +20,8 @@ use ts_rs::TS;
 fn main() {
     println!("// Generated from Rust DTOs. Do not edit.");
     for d in [
+        Branding::decl(),
+        BrandingInput::decl(),
         Pick::decl(),
         NativeSelection::decl(),
         Destination::decl(),

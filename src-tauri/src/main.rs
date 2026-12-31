@@ -199,7 +199,12 @@ tokio::time::sleep(std::time::Duration::from_secs(60)).await;}});
         .build(tauri::generate_context!())
         .expect("desktop initialization")
         .run(|app, event| {
-            if let tauri::RunEvent::ExitRequested { .. } = event {
+            if let tauri::RunEvent::ExitRequested { api, code, .. } = event {
+                // A normal window close can wait off the Win32 message loop.
+                // Explicit exits (including updater restarts) retain their exit code.
+                if code.is_none() {
+                    api.prevent_exit();
+                }
                 if let Some(tx) = app
                     .state::<std::sync::Mutex<Option<tokio::sync::oneshot::Sender<()>>>>()
                     .lock()
@@ -207,8 +212,22 @@ tokio::time::sleep(std::time::Duration::from_secs(60)).await;}});
                     .take()
                 {
                     let _ = tx.send(());
-let state=app.state::<App>();
-tauri::async_runtime::block_on(async{let _freeze=state.backup.gate.write().await;let _=state.policy.checkpoint();let _=backup::daily(&state,true).await;state.db.close().await;});
+                    let state = app.state::<App>().inner().clone();
+                    let finish = async move {
+                        let _freeze = state.backup.gate.write().await;
+                        let _ = state.policy.checkpoint();
+                        let _ = backup::daily(&state, true).await;
+                        thalas::core::db::close(state.db.clone()).await;
+                    };
+                    if code.is_none() {
+                        let handle = app.clone();
+                        tauri::async_runtime::spawn(async move {
+                            finish.await;
+                            handle.exit(0);
+                        });
+                    } else {
+                        tauri::async_runtime::block_on(finish);
+                    }
                 }
             }
         });

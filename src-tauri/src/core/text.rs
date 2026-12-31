@@ -241,6 +241,23 @@ pub fn label(value: &str) -> String {
     }
 }
 
+/// Display local mobile numbers without changing the stored value.
+pub fn phone(value: &str) -> String {
+    let digits: String = value
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '-')
+        .collect();
+    if digits.len() == 11 && digits.starts_with('0') && digits.bytes().all(|c| c.is_ascii_digit()) {
+        format!("{} {}", &digits[..4], &digits[4..])
+    } else {
+        value.trim().to_owned()
+    }
+}
+
+pub fn group(value: &str) -> String {
+    value.replace('-', "−")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

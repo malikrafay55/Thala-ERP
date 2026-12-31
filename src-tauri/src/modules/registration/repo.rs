@@ -283,10 +283,10 @@ pub async fn matches(
     Ok(sqlx::query_as(
         "SELECT p.id,p.reg_no,p.full_name,f.father_name,p.phone,p.secondary_phone,f.father_cnic
         FROM patients p JOIN families f ON f.id=p.family_id WHERE p.deleted_at IS NULL AND (
-        (?1<>'' AND ?2<>'' AND lower(trim(p.full_name))=?1 AND lower(trim(f.father_name))=?2)
+        (?1<>'' AND ?2<>'' AND lower(trim(p.full_name))=?1)
         OR (?3<>'' AND f.father_cnic=?3)
         OR (length(?4)>=10 AND (substr(p.phone,-10)=?4 OR substr(coalesce(p.secondary_phone,''),-10)=?4)))
-        ORDER BY p.reg_no LIMIT 20",
+        ",
     )
     .bind(name)
     .bind(father)

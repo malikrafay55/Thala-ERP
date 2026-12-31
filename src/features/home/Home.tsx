@@ -975,7 +975,7 @@ export function Home({
       steps={steps}
       act={(s) =>
         ({
-          branding: link("backups"),
+          branding: superAdmin ? link("clinic") : undefined,
           backup: link("backups"),
           clinic: link("clinic"),
           staff: link("users"),

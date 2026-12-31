@@ -9,6 +9,7 @@ custom-protocol= ["tauri/custom-protocol"]
 [build-dependencies]
 tauri-build= { version = "2", features = [] }
 [dependencies]
+png="0.18"
 tauri= { version = "2", features = [] }
 axum= {version="0.8",features= ["multipart"] }
 tokio= {version="1",features= ["full"] }

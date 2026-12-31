@@ -205,17 +205,20 @@ export function Giving({
     () => donorGiving(yearGifts.data ?? []),
     [yearGifts.data],
   );
+  const phoneQuery = q.replace(/\D/g, "");
   const matches = useMemo(
     () =>
       donors.data?.filter(
         (x) =>
           inFilter(filter, x, states.get(x.id) ?? { kind: "none" }, day) &&
-          [x.name, x.phone, x.email, x.city, x.country]
-            .join(" ")
-            .toLowerCase()
-            .includes(q.trim().toLowerCase()),
+          ((phoneQuery.length > 0 &&
+            (x.phone ?? "").replace(/\D/g, "").includes(phoneQuery)) ||
+            [x.name, x.phone, x.email, x.city, x.country]
+              .join(" ")
+              .toLowerCase()
+              .includes(q.trim().toLowerCase())),
       ),
-    [donors.data, q, filter, states, day],
+    [donors.data, q, phoneQuery, filter, states, day],
   );
 
   const donorColumns = useMemo<ColumnDef<FinancialDonor, unknown>[]>(
@@ -568,19 +571,6 @@ export function Giving({
       {loadError && (
         <p role="alert" className="text-danger">
           {loadError}
-        </p>
-      )}
-      {from && !d && (
-        <p role="status" className="text-sm text-muted-foreground">
-          Donors from {from.name}.{" "}
-          <Button
-            variant="link"
-            size="sm"
-            className="h-auto p-0"
-            onClick={() => setFrom(undefined)}
-          >
-            Show all villages
-          </Button>
         </p>
       )}
 

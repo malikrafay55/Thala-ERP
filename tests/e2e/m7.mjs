@@ -661,7 +661,7 @@ async function run({ page, browser, out, kept }) {
     "Rupees one lakh twenty thousand only",
     "Bank transfer",
     "Zakat",
-    "03001112233",
+    "0300 1112233",
     "Authorised signature and stamp",
   ])
     assert(receipt.includes(v), "receipt shows " + v);

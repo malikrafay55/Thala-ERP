@@ -172,6 +172,37 @@ export async function exerciseSettings({ page, api }) {
     await page.locator("#hb-check-on").getAttribute("aria-checked"),
     "false",
   );
+  await page.getByRole("button", { name: "Edit name and logo" }).click();
+  const branding = page.getByRole("dialog", { name: "Centre name and logo" });
+  await branding
+    .getByLabel("Organisation name")
+    .fill("Synthetic Community Centre");
+  const png = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 16;
+    canvas.getContext("2d").fillRect(0, 0, 16, 16);
+    return canvas.toDataURL().split(",")[1];
+  });
+  await branding.locator("input[type=file]").setInputFiles({
+    name: "centre.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(png, "base64"),
+  });
+  await branding
+    .getByLabel("Reason for change")
+    .fill("Synthetic branding check");
+  await branding.getByRole("button", { name: "Save branding" }).click();
+  await branding.waitFor({ state: "detached" });
+  await page.locator('[title="Synthetic Community Centre"]').first().waitFor();
+  await page.reload();
+  await page.locator('[title="Synthetic Community Centre"]').first().waitFor();
+  await page.waitForFunction(() =>
+    Array.from(document.querySelectorAll('img[alt="Organization logo"]')).some(
+      (img) => img.naturalWidth === 16,
+    ),
+  );
+  await navTo(page, "Clinic settings");
+  console.log("PASS centre name and PNG logo persist after reload");
   await page.locator("#weekly-off").selectOption("friday");
   await page.locator("#slip-reminder").fill("Bring this slip to every visit.");
   await page.getByRole("button", { name: "Save settings" }).click();

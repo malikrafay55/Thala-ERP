@@ -35,6 +35,17 @@ export async function exerciseHomeFirstRun({ page }) {
   const current = setup.locator('li[aria-current="step"]');
   assert.equal(await current.count(), 1, "one current step");
   assert.equal(await current.getByRole("button").count(), 1);
+  assert.equal(
+    await setup.getByRole("button", { name: "Enter centre name" }).count(),
+    0,
+  );
+  await setup.getByRole("button", { name: "Edit name and logo" }).click();
+  await main
+    .getByRole("heading", { name: "Clinic settings", exact: true })
+    .waitFor();
+  await main.getByRole("button", { name: "Edit name and logo" }).waitFor();
+  await navTo(page, "Home");
+  await setup.waitFor();
   // Show all steps lists all seven with the admin step done; the toggle folds them again.
   await setup.getByRole("button", { name: "Show all steps" }).click();
   assert.equal(await steps.count(), 7, "seven setup steps");

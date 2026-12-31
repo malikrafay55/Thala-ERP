@@ -1,5 +1,26 @@
 use super::models::*;
 use crate::core::{error::*, http::Filter, Tx};
+pub async fn branding(tx: &mut Tx<'_>) -> Result<Option<(String, String, bool, String)>> {
+    Ok(sqlx::query_as("SELECT id,organization,logo IS NOT NULL,updated_at FROM clinic_branding WHERE deleted_at IS NULL").fetch_optional(&mut **tx).await?)
+}
+pub async fn logo(tx: &mut Tx<'_>) -> Result<Option<Option<Vec<u8>>>> {
+    Ok(
+        sqlx::query_scalar("SELECT logo FROM clinic_branding WHERE deleted_at IS NULL")
+            .fetch_optional(&mut **tx)
+            .await?,
+    )
+}
+pub async fn save_branding(
+    tx: &mut Tx<'_>,
+    id: &str,
+    actor: &str,
+    name: &str,
+    logo: Option<&[u8]>,
+) -> Result<()> {
+    sqlx::query("INSERT INTO clinic_branding(id,created_at,updated_at,created_by,updated_by,organization,logo) VALUES(?1,?2,?2,?3,?3,?4,?5) ON CONFLICT(id) DO UPDATE SET updated_at=excluded.updated_at,updated_by=excluded.updated_by,organization=excluded.organization,logo=excluded.logo")
+        .bind(id).bind(crate::core::now()).bind(actor).bind(name).bind(logo).execute(&mut **tx).await?;
+    Ok(())
+}
 pub async fn user(tx: &mut Tx<'_>, id: &str) -> Result<User> {
     Ok(
         sqlx::query_as("SELECT * FROM users WHERE id=? AND deleted_at IS NULL")

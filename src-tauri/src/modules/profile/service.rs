@@ -687,7 +687,7 @@ pub async fn output(s: &App, h: &HeaderMap, template: &str, req: PrintRequest) -
         father_name,
         father_cnic,
         family_code,
-        branding: s.policy.summary().organization,
+        branding: crate::modules::administration::service::branding(s).await?.organization,
         as_of: today().to_string(),
         sections: p,
         copy: "full".into(),

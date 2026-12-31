@@ -63,7 +63,7 @@ pub struct Runtime {
     cloud_prune_skipped: Mutex<usize>,
     pub network: tokio::sync::Mutex<()>,
     picks: Mutex<HashMap<String, (String, String, PathBuf, Instant)>>,
-    stages: Mutex<HashMap<String, (String, tempfile::TempDir, Instant)>>,
+    stages: Mutex<HashMap<String, Stage>>,
     pub stopping: AtomicBool,
     pub gate: tokio::sync::RwLock<()>,
     pub restart: Option<Arc<dyn Fn() + Send + Sync>>,
@@ -170,7 +170,7 @@ fn color(value: Option<&str>) -> String {
 pub async fn status(s: &App) -> Result<BackupStatus> {
     let(local_at,cloud_at,pending):(Option<String>,Option<String>,i32)=sqlx::query_as("SELECT max(CASE WHEN target='local' AND status='verified' AND operation!='restore' THEN finished_at END),max(CASE WHEN target IN ('cloud','sync_folder') AND status='verified' THEN finished_at END),count(CASE WHEN status IN ('queued','running') THEN 1 END) FROM backup_logs").fetch_one(&s.db).await?;
     let check: Option<(String, Option<i32>)> = sqlx::query_as(
-        "SELECT created_at,json_extract(changes_json,'$.problems') FROM audit_logs WHERE record_id=? ORDER BY created_at DESC,rowid DESC LIMIT 1",
+        "SELECT created_at,json_extract(changes_json,'$.problems') FROM audit_logs WHERE record_id=? AND json_type(changes_json,'$.problems')='integer' ORDER BY created_at DESC,rowid DESC LIMIT 1",
     )
     .bind(db::MEDIA_CHECK_RECORD)
     .fetch_optional(&s.db)
@@ -248,7 +248,13 @@ pub async fn start(
     });
     Ok(job)
 }
-async fn snapshot(s: &App, job: &Job, folder: PathBuf, target: &str, closing: bool) -> Result<()> {
+async fn snapshot(
+    s: &App,
+    job: &Job,
+    folder: PathBuf,
+    target: &str,
+    closing: bool,
+) -> Result<bool> {
     let ctx = s.backup.config()?;
     state(s, job, "running").await?;
     let name = format!(
@@ -285,7 +291,7 @@ async fn snapshot(s: &App, job: &Job, folder: PathBuf, target: &str, closing: bo
             }
         }
     }
-    Ok(())
+    Ok(missing.is_empty())
 }
 /// Most media ids one attachment-check audit row lists.
 const MISSING_LISTED: usize = 100;
@@ -294,7 +300,7 @@ const MISSING_LISTED: usize = 100;
 /// A clean backup after such a warning records the all-clear; other clean backups write nothing.
 async fn record_missing(s: &App, job: &Job, missing: &[String]) -> Result<()> {
     let last: Option<i64> = sqlx::query_scalar(
-        "SELECT json_extract(changes_json,'$.problems') FROM audit_logs WHERE record_id=? ORDER BY created_at DESC,rowid DESC LIMIT 1",
+        "SELECT json_extract(changes_json,'$.problems') FROM audit_logs WHERE record_id=? AND json_type(changes_json,'$.problems')='integer' ORDER BY created_at DESC,rowid DESC LIMIT 1",
     )
     .bind(db::MEDIA_CHECK_RECORD)
     .fetch_optional(&s.db)
@@ -374,7 +380,7 @@ async fn daily_within(s: &App, closing: bool, wait: std::time::Duration) -> Resu
             return Ok(());
         }
         let job = enqueue(s, &a, "local", "daily", None).await?;
-        snapshot(s, &job, s.backup.folder()?, "local", closing).await?
+        snapshot(s, &job, s.backup.folder()?, "local", closing).await?;
     }
     Ok(())
 }
@@ -783,7 +789,31 @@ pub async fn transfer(s: &App) -> Result<()> {
     Ok(())
 }
 
-pub async fn verify(s: &App, actor: &str, path: PathBuf, key: [u8; 32]) -> Result<Job> {
+struct Stage {
+    actor: String,
+    dir: tempfile::TempDir,
+    checked: Instant,
+    import_review: bool,
+}
+
+fn authorize_source(s: &App, import_review: bool) -> Result<()> {
+    if import_review {
+        let licence = s.policy.summary();
+        if EDITION != "standard" || !licence.activated || licence.mode != "active" {
+            return Err(DENIED);
+        }
+    }
+    Ok(())
+}
+
+pub async fn verify(
+    s: &App,
+    actor: &str,
+    path: PathBuf,
+    key: [u8; 32],
+    import_review: bool,
+) -> Result<Job> {
+    authorize_source(s, import_review)?;
     let ctx = s.backup.config()?.clone();
     let job = enqueue(s, actor, "local", "restore", None).await?;
     let app = s.clone();
@@ -793,11 +823,20 @@ pub async fn verify(s: &App, actor: &str, path: PathBuf, key: [u8; 32]) -> Resul
         if state(&app, &j, "running").await.is_err() {
             return;
         }
-        let (ok, code) = match archive::stage_checked(path, key, &ctx, EDITION).await {
+        let (ok, code) = match archive::stage_source(path, key, &ctx, EDITION, import_review).await
+        {
             Ok((dir, unstamped)) => {
                 let mut stages = app.backup.stages.lock().unwrap();
                 stages.clear();
-                stages.insert(j.id.clone(), (j.created_by.clone(), dir, Instant::now()));
+                stages.insert(
+                    j.id.clone(),
+                    Stage {
+                        actor: j.created_by.clone(),
+                        dir,
+                        checked: Instant::now(),
+                        import_review,
+                    },
+                );
                 (true, unstamped.then_some(EDITION_UNKNOWN))
             }
             Err(e) if e.to_string() == archive::OTHER_EDITION => (false, Some(OTHER_EDITION)),
@@ -909,23 +948,28 @@ pub async fn cleanup(s: &App, actor: &str, names: &[String]) -> Result<Vec<inven
     }
     Ok(removed)
 }
-pub async fn apply(s: &App, actor: &str, key: &str) -> Result<Job> {
+pub async fn apply(s: &App, actor: &str, key: &str, import_review: bool) -> Result<Job> {
+    authorize_source(s, import_review)?;
     let j = list(s, Some(key)).await?.pop().ok_or(MISSING)?;
     if j.status != "verified" || j.operation != "restore" || j.created_by != actor {
         return Err(CONFLICT);
     }
-    let (_, dir, t) = s
+    let stage = s
         .backup
         .stages
         .lock()
         .unwrap()
         .remove(key)
         .ok_or(CONFLICT)?;
-    if t.elapsed().as_secs() > 1800 {
+    if stage.actor != actor
+        || stage.import_review != import_review
+        || stage.checked.elapsed().as_secs() > 1800
+    {
         return Err(CONFLICT);
     }
     let ctx = s.backup.config()?;
     let _lock = s.backup.serial.lock().await;
+    let dir = stage.dir;
     let staged = dir.path().join("clinic.db");
     db::inspect(&staged, &ctx.db_key)
         .await
@@ -943,7 +987,11 @@ pub async fn apply(s: &App, actor: &str, key: &str) -> Result<Job> {
             "administration",
             key,
             "RESTORE",
-            Some(&format!("Approved on destination by {actor}")),
+            Some(&if import_review {
+                format!("Review import approved on Standard by {actor}")
+            } else {
+                format!("Approved on destination by {actor}")
+            }),
         )
         .await?;
         tx.commit().await?;
@@ -954,7 +1002,11 @@ pub async fn apply(s: &App, actor: &str, key: &str) -> Result<Job> {
     db::close(pool).await;
     approved?;
     let safety = enqueue(s, actor, "local", "safety", None).await?;
-    snapshot(s, &safety, s.backup.folder()?, "local", false).await?;
+    let complete = snapshot(s, &safety, s.backup.folder()?, "local", false).await?;
+    if import_review && !complete {
+        return Err(Error(409, "INCOMPLETE_SAFETY_COPY"));
+    }
+    authorize_source(s, import_review)?;
     let mut tx = s.db.begin().await?;
     audit::log(
         &mut tx,
@@ -1297,7 +1349,7 @@ mod tests {
         .unwrap();
         tx.commit().await.unwrap();
     }
-    async fn bare_app(root: &Path, settings: Settings) -> (App, Config) {
+    pub(super) async fn bare_app(root: &Path, settings: Settings) -> (App, Config) {
         let db_key = hex::encode(rand::random::<[u8; 32]>());
         let pool = db::open(&root.join("clinic.db"), &db_key).await.unwrap();
         let a = id();
@@ -1314,6 +1366,23 @@ mod tests {
         app.backup = Arc::new(Runtime::configured(config.clone(), settings, None));
         (app, config)
     }
+    #[tokio::test]
+    async fn marker_failure_does_not_clear_attachment_warning() {
+        let dir = tempfile::tempdir().unwrap();
+        let (app, _) = bare_app(dir.path(), Settings::default()).await;
+        let actor: String = sqlx::query_scalar("SELECT id FROM users WHERE role='super_admin'")
+            .fetch_one(&app.db)
+            .await
+            .unwrap();
+        let job = enqueue(&app, &actor, "local", "daily", None).await.unwrap();
+        record_missing(&app, &job, &[id()]).await.unwrap();
+        db::mark_check_due(&app.db, dir.path()).await.unwrap();
+        assert_eq!(status(&app).await.unwrap().media_problems, 1);
+        record_missing(&app, &job, &[]).await.unwrap();
+        assert_eq!(status(&app).await.unwrap().media_problems, 0);
+        db::close(app.db).await;
+    }
+
     #[tokio::test]
     async fn failed_cloud_copies_stay_queued_without_secrets_in_diagnostics() {
         use r2::fake::{reply, Fake};
@@ -1995,6 +2064,12 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(rows.len(), 2);
+        let safety = enqueue(&app, &a, "local", "safety", None).await.unwrap();
+        assert!(
+            !snapshot(&app, &safety, app.backup.folder().unwrap(), "local", false)
+                .await
+                .unwrap()
+        );
         // Once the file is back, the next backup holds both and clears the warning.
         fs::write(&lost, saved).unwrap();
         let job = enqueue(&app, &a, "local", "manual", None).await.unwrap();
@@ -2217,6 +2292,7 @@ mod tests {
         assert!(archive::edition_check(None, EDITION).unwrap());
         assert!(!archive::edition_check(Some(EDITION), EDITION).unwrap());
         assert!(archive::edition_check(Some(other), EDITION).is_err());
+        db::close(app.db).await;
     }
     #[tokio::test]
     async fn leftover_copies_list_and_clean_up_keeping_the_newest_pre_migration_copy() {

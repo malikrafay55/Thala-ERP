@@ -508,6 +508,7 @@ export async function download(
         if (
           r.voided ||
           r.transfusion_id ||
+          (s.path === "transfusions" && r.cancelled_at) ||
           (s.path === "consultations" &&
             !["scheduled", "completed"].includes(str(r.status))) ||
           (s.path === "payroll-runs" && r.status !== "draft")
@@ -515,11 +516,21 @@ export async function download(
           continue;
         if (s.path === "patients") {
           const p = await profileOf(String(r.id));
-          if (!p.family || !p.support)
-            throw Error(
-              "Registration export requires family and active support access.",
-            );
-          r = { ...p.patient, ...p.family, ...p.support, id: r.id };
+          if (!p.family)
+            throw Error("Registration export requires family access.");
+          // History is newest first. With only future plans, keep the first
+          // upcoming package and its effective date rather than activating it today.
+          const nextDate = p.history.at(-1)?.effective_on;
+          const plan = p.support ??
+            p.history.find((entry) => entry.effective_on === nextDate) ?? {
+              effective_on: p.patient.created_at.slice(0, 10),
+              reason: "No support recorded",
+              free_medicines: false,
+              free_lab_tests: false,
+              blood_transfusion_support: false,
+              financial_assistance: false,
+            };
+          r = { ...p.patient, ...p.family, ...plan, id: r.id };
         }
         if (s.path === "lab-reports") {
           const profile = await profileOf(String(r.patient_id));
@@ -866,9 +877,14 @@ export async function preview(
         throw Error("Use YYYY-MM for payroll");
       if (
         s.path === "attendance" &&
-        !["present", "absent", "paid_leave", "half_day"].includes(
-          str(body.status),
-        )
+        ![
+          "present",
+          "absent",
+          "paid_leave",
+          "half_day",
+          "public_holiday",
+          "weekly_off",
+        ].includes(str(body.status))
       )
         throw Error("Invalid attendance status");
       if (s.path === "attendance") {

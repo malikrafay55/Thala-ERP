@@ -1,4 +1,5 @@
 use super::models::*;
+use crate::modules::locations::models::VILLAGE_TEHSIL;
 use crate::core::{error::*, Tx};
 
 const PHOTO: &str = "(SELECT m.id FROM media m WHERE m.patient_id=p.id AND m.purpose='photo' AND m.deleted_at IS NULL ORDER BY m.created_at DESC,m.id LIMIT 1)";
@@ -18,7 +19,7 @@ pub async fn early(tx: &mut Tx<'_>, from: &str, to: &str) -> Result<Vec<QueueRow
         .bind(from).bind(to).fetch_all(&mut **tx).await?)
 }
 fn queue_cols() -> String {
-    format!("t.id transfusion_id,p.id patient_id,p.full_name name,p.reg_no,v.name||', '||tt.name place,p.blood_group,
+    format!("t.id transfusion_id,p.id patient_id,p.full_name name,p.reg_no,v.name||CASE WHEN lower(trim(tt.name))=lower(trim(v.name)) THEN '' ELSE ', '||tt.name END place,p.blood_group,
         t.due_on,t.arrived_at,t.started_at,t.performed_on,t.arrangement_status,
         (SELECT b.name FROM blood_donors b WHERE b.id=t.assigned_donor_id) assigned_donor_name,t.donor_arrived_at,t.updated_at,{PHOTO} photo_id,p.phone
         FROM transfusions t JOIN patients p ON p.id=t.patient_id JOIN villages v ON v.id=p.village_id JOIN tehsils tt ON tt.id=v.tehsil_id")
@@ -79,7 +80,7 @@ pub struct Child {
 }
 /// Active children with what a follow-up row shows of them.
 pub async fn children(tx: &mut Tx<'_>) -> Result<Vec<Child>> {
-    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT p.id,p.full_name name,p.reg_no,p.blood_group,v.name||', '||t.name place,p.phone,{PHOTO} photo_id,p.updated_at,
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT p.id,p.full_name name,p.reg_no,p.blood_group,{VILLAGE_TEHSIL} place,p.phone,{PHOTO} photo_id,p.updated_at,
         date(p.created_at,'+5 hours') registered_on
         FROM patients p JOIN villages v ON v.id=p.village_id JOIN tehsils t ON t.id=v.tehsil_id WHERE p.deleted_at IS NULL AND p.lifecycle_status='active'")))
         .fetch_all(&mut **tx).await?)

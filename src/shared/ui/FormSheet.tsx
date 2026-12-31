@@ -134,6 +134,7 @@ export function showError(el: Control) {
  */
 export function FormSheet({
   submitLabel = "Save record",
+  canSave = true,
   title,
   description,
   children,
@@ -144,6 +145,7 @@ export function FormSheet({
   notice,
 }: {
   submitLabel?: string;
+  canSave?: boolean;
   title: string;
   description?: ReactNode;
   /** Stays pinned under the title while the fields scroll (for example an allergy notice). */
@@ -165,11 +167,20 @@ export function FormSheet({
   const askingNow = useRef(false);
   const resume = useRef<Element | null>(null);
   const setAsking = (on: boolean) => {
-    setAskingState(on);
     if (on) {
       askingNow.current = true;
       resume.current = document.activeElement;
-    } else setTimeout(() => (askingNow.current = false));
+      setAskingState(true);
+    } else if (askingNow.current) {
+      // Remove the confirmation and its focus trap before the next keystroke.
+      // Radix otherwise waits for the exit animation and a later timer.
+      flushSync(() => setAskingState(false));
+      const back = resume.current;
+      resume.current = null;
+      if (back instanceof HTMLElement && back.isConnected)
+        back.focus({ preventScroll: true });
+      queueMicrotask(() => (askingNow.current = false));
+    }
   };
   const opener = useRef<Element | null>(null);
   if (opener.current === null) opener.current = document.activeElement;
@@ -210,7 +221,7 @@ export function FormSheet({
   async function submit(form: HTMLFormElement) {
     // Enter, Ctrl+Enter and the Save button all land here; none may save while a file is still
     // uploading, or the record would be saved without it.
-    if (busy || uploading || submitting.current) return;
+    if (!canSave || busy || uploading || submitting.current) return;
     const controls = Array.from(form.elements).filter(
       (el): el is Control =>
         (el instanceof HTMLInputElement ||
@@ -353,7 +364,7 @@ export function FormSheet({
                 </p>
               )}
               <div className="flex flex-wrap gap-2">
-                <Button type="submit" disabled={busy || uploading}>
+                <Button type="submit" disabled={!canSave || busy || uploading}>
                   {busy ? "Saving…" : submitLabel}
                 </Button>
                 <Button
@@ -369,27 +380,19 @@ export function FormSheet({
           </form>
         </SheetContent>
       </Sheet>
-      <ConfirmDialog
-        open={asking}
-        onOpenChange={setAsking}
-        title="Discard unsaved changes?"
-        description="What you typed in this form will be lost."
-        confirmLabel="Discard"
-        cancelLabel="Keep editing"
-        destructive
-        onCloseAutoFocus={(e) => {
-          // Keep editing: back to the field the person was in.
-          const back = resume.current;
-          if (back instanceof HTMLElement && back.isConnected) {
-            e.preventDefault();
-            back.focus({ preventScroll: true });
-          }
-        }}
-        onConfirm={() => {
-          setAsking(false);
-          finish();
-        }}
-      />
+      {asking && (
+        <ConfirmDialog
+          open
+          onOpenChange={setAsking}
+          title="Discard unsaved changes?"
+          description="What you typed in this form will be lost."
+          confirmLabel="Discard"
+          cancelLabel="Keep editing"
+          destructive
+          onCloseAutoFocus={(e) => e.preventDefault()}
+          onConfirm={finish}
+        />
+      )}
     </>
   );
 }

@@ -44,7 +44,11 @@ Versions 0.1.2 and earlier have no updater key, so they cannot verify a release.
 
 ### v0.1.6 and v0.1.7 testing scope
 
-Both editions are for synthetic testing only. Updater signatures authenticate the installer files. Windows Authenticode publisher signing is separate and is absent for this test release. Recovery remains compatible across editions, including older archives without an edition marker. A key holder could restore a standard archive into Review, where standard licensing is not enforced. Never use production records or distribute the recovery key with the backup.
+Both editions are for synthetic testing only. Updater signatures authenticate the installer files. Windows Authenticode publisher signing is separate and is absent for this test release. Ordinary restore rejects backups stamped for the other edition. Older archives without an edition marker produce a warning. Never use production records or distribute the recovery key with the backup.
+
+### Import Review test records into Standard (0.1.11)
+
+Sign in to an activated Standard installation as Super Admin. Keep the Review archive with its objects folder. Enter the Review recovery key under Backups and licence and choose **Check a Thalas Review backup for import**. Confirm only if you can sign in with the Review administrator account and intend to replace all destination records, files and accounts. This is a replacement, not a merge. Standard makes a safety copy first. Keep its recovery sheet. The destination licence and recovery key remain in use after restart. Review cannot import a stamped Standard backup.
 
 The first start of 0.1.7 on a 0.1.6 clinic makes a checked pre-migration copy of the database and applies migrations 010 to 016, which can take several seconds on a large clinic (about 11 seconds on the synthetic large-clinic test). Later starts apply nothing. The release notes ask administrators to back up first and not to close the window during that start.
 
