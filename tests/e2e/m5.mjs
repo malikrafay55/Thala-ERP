@@ -57,9 +57,28 @@ export async function exerciseM5({ page, browser }) {
   };
   const today = karachiToday();
   const month = today.slice(0, 7);
-  const previous = shift(month, -1);
   const staff = await call("GET", "/staff?sort=name");
   const cash = (await call("GET", "/payment-accounts"))[0];
+
+  // The earlier print fixture may have created its draft just before a
+  // Karachi month rollover. Keep a current draft for proration and choose
+  // an unused past month for the create, approve and undo workflow.
+  const runs = await call("GET", "/payroll-runs?limit=100");
+  const used = new Set(runs.map((run) => run.month));
+  if (!used.has(month))
+    await call("POST", "/payroll-runs", { month, account_id: cash.id });
+  let previous = shift(month, -1);
+  while (used.has(previous)) previous = shift(previous, -1);
+  const openPastMonth = async () => {
+    const back = page.getByRole("button", { name: "Previous month" });
+    const first = page.locator("th[data-date]").first();
+    await first.waitFor();
+    const displayed = (await first.getAttribute("data-date")).slice(0, 7);
+    for (let m = displayed; m > previous; m = shift(m, -1)) {
+      await back.click();
+      await page.locator('th[data-date="' + shift(m, -1) + '-01"]').waitFor();
+    }
+  };
 
   // Donors: two monthly donors behind on their pledges; a donor's page shows
   // only that donor's overdue pledge.
@@ -129,14 +148,14 @@ export async function exerciseM5({ page, browser }) {
     "PASS overdue pledges are filtered to the open donor, back link on the left",
   );
 
-  // Attendance, previous month (every day is past): Fill marks the weekly off
+  // Attendance, selected month (every day is past): Fill marks the weekly off
   // day as Off and working days as P; a date column becomes a public holiday
   // in one action; saved totals match GET /attendance/summary.
   await go("Attendance");
   await page
     .getByRole("button", { name: "Fill working days present" })
     .waitFor();
-  await page.getByRole("button", { name: "Previous month" }).click();
+  await openPastMonth();
   const summary0 = await call("GET", "/attendance/summary?month=" + previous);
   const off = summary0.weekly_off_day;
   await page.getByRole("button", { name: "Fill working days present" }).click();
@@ -305,7 +324,7 @@ export async function exerciseM5({ page, browser }) {
     "PASS attendance: Mark today sets one person with a key or a click, moves with the arrows and saves today's marks; on the weekly off day it says so instead",
   );
 
-  // Approve the previous month: attendance locks with the owner's message;
+  // Approve the selected month: attendance locks with the owner's message;
   // Undo approval (Super Admin, reason) opens it; edit; approve again.
   const approve = async () => {
     const run = await call("POST", "/payroll-runs", {
@@ -322,7 +341,7 @@ export async function exerciseM5({ page, browser }) {
   await approve();
   await go("Salaries");
   await go("Attendance");
-  await page.getByRole("button", { name: "Previous month" }).click();
+  await openPastMonth();
   const lockText = new RegExp(
     `Salary for \\w+ \\d{4} is approved\\. Undo it to change attendance\\.`,
   );
@@ -606,7 +625,7 @@ export async function exerciseM5({ page, browser }) {
     "PASS cash book: money spent with a bill and preview, running balance matches the account balances, below zero flagged, cancel entry with a reason",
   );
 
-  if (process.env.M5_SHOTS) await screenshots({ page, go });
+  if (process.env.M5_SHOTS) await screenshots({ page, go, openPastMonth });
 }
 
 /** The table scroller on the screen when it is wider than its box, else "". */
@@ -622,7 +641,7 @@ async function sideways(page) {
   });
 }
 
-async function screenshots({ page, go }) {
+async function screenshots({ page, go, openPastMonth }) {
   const settle = async () => {
     await page.locator("main h1").first().waitFor();
     await page.waitForLoadState("networkidle");
@@ -727,7 +746,7 @@ async function screenshots({ page, go }) {
     await page.waitForTimeout(100);
     await shot("attendance-holiday-marked");
     await page.getByRole("button", { name: "Discard changes" }).click();
-    await page.getByRole("button", { name: "Previous month" }).click();
+    await openPastMonth();
     await page
       .getByText(/is approved\. Undo it to change attendance/)
       .waitFor();

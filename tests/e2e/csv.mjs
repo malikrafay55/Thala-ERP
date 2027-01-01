@@ -30,7 +30,7 @@ export async function exerciseCsv(page, dir) {
   assert(paths.length >= 25, "record types listed: " + paths.length);
   const button = (name) => panel.getByRole("button", { name, exact: true });
   const problems = [];
-  let reg = "REG-" + new Date().getFullYear() + "-0001";
+  let reg;
   for (const path of paths) {
     await choose.selectOption(path);
     if (path === "attendance")
@@ -44,7 +44,10 @@ export async function exerciseCsv(page, dir) {
         "Kotli / Kotli / Example",
         "Example District / Example Tehsil / Example Village / North",
       )
-      .replaceAll("REG-2025-0001", reg);
+      .replaceAll("REG-2025-0001", () => {
+        assert(reg, "Import the patient before " + path);
+        return reg;
+      });
     if (path === "lab-reports")
       await panel.locator("[multiple]").setInputFiles({
         name: "example.pdf",
@@ -83,6 +86,12 @@ export async function exerciseCsv(page, dir) {
     await panel.getByText("Saved " + records, { exact: true }).waitFor();
     const saved = await readFile(join(dir, records), "utf8");
     assert(saved.includes('"saved-'), path);
+    if (path === "patients") {
+      // Use the saved patient, even when the runner and Karachi disagree on the year.
+      const match = saved.match(/"saved-REG(\d{4})(\d{4,})"/);
+      assert(match, "Patient export should contain its registration reference");
+      reg = "REG-" + match[1] + "-" + match[2];
+    }
     await upload(text);
     assert(await button("Confirm import").isDisabled(), path);
     console.log("PASS import, persisted export and retry", path);
