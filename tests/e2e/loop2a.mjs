@@ -51,6 +51,11 @@ export async function exerciseLoop2a({ page }) {
     });
   /** Ctrl+K, a query, then the option that reads `option` (under `group` when given). */
   const palette = async (query, option, group) => {
+    // A new search can start while the previous dialog is still animating out.
+    const search = page.locator('[role="dialog"]').filter({
+      has: page.locator('[role="combobox"][aria-label="Search patients"]'),
+    });
+    await search.waitFor({ state: "detached" });
     await page.keyboard.press("Control+k");
     const box = page.getByRole("combobox", { name: "Search patients" });
     await box.waitFor();
@@ -61,6 +66,7 @@ export async function exerciseLoop2a({ page }) {
     const item = scope.getByRole("option", { name: option }).first();
     await item.waitFor();
     await item.click();
+    await search.waitFor({ state: "detached" });
   };
 
   // A child with an earlier visit, a booking today and last month's medicines.
